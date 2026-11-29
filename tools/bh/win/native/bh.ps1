@@ -976,13 +976,14 @@ function Open-Dashboard {
 
 # ---- Open WebUI（AI 对话页，wslc 容器 bh-open-webui，:8080）--------------------
 # 2026-11-25 起由 wslc 容器承载（替代旧 Python venv 形态）：镜像 ghcr.io/open-webui/open-webui
-# 固定 v0.13.3（与旧 venv 版本一致，避免自动升级破坏 webui.db 数据格式），数据卷 bh-openwebui-data。
+# 固定 v0.13.5（2026-11-29 从 v0.13.3 升级；升级前已备份数据卷 bh-openwebui-data，
+# 备份文件 ~/.baihua/backup/bh-openwebui-data-pre-v0.13.5.tgz），数据卷 bh-openwebui-data。
 # wslc.exe 缺失（无 WSL3）时降级提示：AI 对话页不可用，不影响核心功能。
 $OpenWebUiContainerName = 'bh-open-webui'
 $OpenWebUiPort = 8080
 $OpenWebUiNetwork = 'bh-net'
 $OpenWebUiVolume = 'bh-openwebui-data'
-$OpenWebUiImage = 'ghcr.io/open-webui/open-webui:v0.13.3'
+$OpenWebUiImage = 'ghcr.io/open-webui/open-webui:v0.13.5'
 
 function Get-OpenWebUiContainerState {
     # running / exited / created / ...；'' = 没有这个容器或没有 wslc（语义同 Get-OvmsContainerState）
