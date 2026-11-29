@@ -9,6 +9,7 @@
 | [DSH_INTEGRATION.md](DSH_INTEGRATION.md) | DSH 插件生态集成（桥接 / 运维 / 绘图 / 本地 AI / MCP） |
 | [DSH_DEV_SETUP.md](DSH_DEV_SETUP.md) | DSH 开发环境配置（新机器/新开发者的安装与配置清单） |
 | [COMPUTE_POOL_DRAW.md](COMPUTE_POOL_DRAW.md) | 算力池文生图/文生视频（ComfyUI 网关）使用 |
+| [COMFY_MULTIMODAL.md](COMFY_MULTIMODAL.md) | 本机 ComfyUI 六模态使用：启停、open-webui、API、视频抽帧与排障 |
 | [LAN_COMPUTE_POOL.md](LAN_COMPUTE_POOL.md) | 局域网算力池整体架构 |
 | [LINUX_NATIVE.md](LINUX_NATIVE.md) | Linux 原生部署（systemd + SQLite）、PostgreSQL 迁移、备份/排障 |
 | [CONFIG_STORAGE_ARCHITECTURE.md](CONFIG_STORAGE_ARCHITECTURE.md) | 配置与存储架构（单文件 SQLite / 密钥加密 / 数据目录） |

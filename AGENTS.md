@@ -205,8 +205,16 @@ dotnet build services/BaiHua.slnx -c Release
 | Baihua.Server | 8788 | 唯一后端 HTTP API（家庭/亲子、AI、知识库三模块合一；含 MCP `/mcp`） |
 | Baihua.Web | 5177 | HTTP Blazor Server（仍是独立进程） |
 | OVMS（本地推理） | 8000 | OpenAI 兼容；Windows 为 wslc 容器 `ovms-gpu`，Linux 用 compose `--profile inference` 的 `openvino` 容器或自行部署 |
-| Open WebUI | 8080 | AI 对话页（独立应用，**可选**）：Windows 统一为 wslc 容器 `bh-open-webui`（数据卷 `bh-openwebui-data`，镜像固定 v0.13.3）；Linux 不在默认部署里，Web 的 `/open-webui` 是入口页（打开链接 + 部署步骤），需要时自行 docker run |
+| Open WebUI | 8080 | AI 对话页（独立应用，**可选**）：Windows 统一为 wslc 容器 `bh-open-webui`（数据卷 `bh-openwebui-data`，镜像固定 v0.13.5）；Linux 不在默认部署里，Web 的 `/open-webui` 是入口页（打开链接 + 部署步骤），需要时自行 docker run |
+| ComfyUI OpenVINO（本机多模态） | 8188 | Windows 文生图；仅按需启动，见 `docs/COMFY_MULTIMODAL.md` |
+| ComfyUI main（本机多模态） | 8189 | Windows 图生图 / 文生视频 / 图生视频；仅按需启动，见 `docs/COMFY_MULTIMODAL.md` |
 | 局域网入口 | 80 | Windows native 用 `bh lan on` 的 portproxy（:80 → 127.0.0.1:8788）/ Linux 系统 nginx（`bh proxy install`） |
+
+**本机 ComfyUI 六模态约定（Windows）**：使用、参数与排障见 `docs/COMFY_MULTIMODAL.md`；助手代为验收或修改相关配置时还必须遵守：
+- **GPU 重任务串行**：ComfyUI 与 OVMS 不同时运行，生成任务不并发；:8189 必须使用 `--lowvram --cpu-vae`，切换 FLUX / Wan2.1 / Wan2.2 模型族时重启。
+- 视频只使用已验证的 **480×320 / 3 秒 / 49 帧 / 16 fps**；图生视频固定 seed=42，除非后续重新完成随机种子画质验收。
+- 容器经 `172.30.208.1` 访问 ComfyUI；:8188/:8189 实际绑定该地址，不能只凭 127.0.0.1 连接失败误判服务未启动。
+- 不能把 HTTP 200 当作能力验收完成：图片/视频必须检查实际画面（视频抽帧），图生文/视频生文必须核对语义。当前 OVMS 不支持 `video_url`，视频生文使用六帧有序图片兜底。
 
 **路由命名（合并后）**：单进程下 `api/AI/*` 与 `api/ai/*` 在 ASP.NET Core 大小写不敏感路由下冲突，
 助手域（ask / chat / chat-stream / providers / prompt-templates / generate-missing-note / functions-call）
@@ -281,7 +289,7 @@ dotnet build services/BaiHua.slnx -c Release
   的 `openvino` 容器（:8000）或自行部署；
   后端经 `OpenVinoOms__BaseUrl` 访问（默认 `http://127.0.0.1:8000`，OpenAI 兼容路径 `/v1`）。
 - **AI 对话页（open-webui）**：Windows 统一为 wslc 容器 `bh-open-webui`（:8080，`bh open-webui install|start|stop|status|logs`；
-  镜像固定 `v0.13.3` 防自动升级破坏 webui.db，数据卷 `bh-openwebui-data` 保留 wslc 时代聊天记录）；
+  镜像固定 `v0.13.5` 防自动升级破坏 webui.db，数据卷 `bh-openwebui-data` 保留 wslc 时代聊天记录）；
   Linux 不在默认部署里，Web 的 `/open-webui` 是入口页（打开链接 + 部署步骤），需要时自行 docker run。
 
 **OpenObserve 凭据约定**（默认口令 `Complexpass#123` 已废弃，appsettings 中不再有默认值）：
