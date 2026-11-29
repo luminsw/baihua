@@ -13,6 +13,9 @@
 # CodeArts Doer 配置
 .codeartsdoer/
 
+# Trae 本地计划与配置
+.trae/
+
 # 临时调试脚本
 tmp_check_db.csx
 

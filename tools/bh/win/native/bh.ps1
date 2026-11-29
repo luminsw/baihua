@@ -1035,6 +1035,8 @@ function New-OpenWebUiContainer {
     $owEnv = @('-e', 'ENABLE_OLLAMA_API=false', '-e', 'OLLAMA_BASE_URL=http://localhost:1',
         '-e', 'OPENAI_API_KEY=dummy', '-e', 'RAG_OPENAI_API_KEY=dummy',
         '-e', 'RAG_EMBEDDING_ENGINE=openai', '-e', 'RAG_EMBEDDING_MODEL=qwen3-embedding-0.6b',
+        # 本机 Arc XPU 的 Wan 5B 图生视频可能超过 Open WebUI 默认的 900 秒上限。
+        '-e', 'VIDEO_GENERATION_TIMEOUT=3600',
         '-e', 'HF_HUB_OFFLINE=1', '-e', 'TRANSFORMERS_OFFLINE=1', '-e', 'WEBUI_AUTH=false') + $ovEnv
     $runArgs = @('run', '-d', '--name', $OpenWebUiContainerName, '--network', $OpenWebUiNetwork,
         '--restart', 'always',
