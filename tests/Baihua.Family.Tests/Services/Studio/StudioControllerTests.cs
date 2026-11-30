@@ -32,7 +32,7 @@ public sealed class StudioControllerTests
         var (controller, host) = Create();
         using (host)
         {
-            var result = await controller.Status(CancellationToken.None);
+            var result = await controller.Status(force: false, CancellationToken.None);
 
             var ok = Assert.IsType<OkObjectResult>(result.Result);
             var status = Assert.IsType<StudioStatusDto>(ok.Value);

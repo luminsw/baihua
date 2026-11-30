@@ -22,8 +22,8 @@ public class StudioController : ControllerBase
     }
 
     [HttpGet("status")]
-    public async Task<ActionResult<StudioStatusDto>> Status(CancellationToken ct)
-        => Ok(await _studio.GetStatusAsync(ct));
+    public async Task<ActionResult<StudioStatusDto>> Status(bool force, CancellationToken ct)
+        => Ok(await _studio.GetStatusAsync(force, ct));
 
     [HttpPost("generate")]
     public ActionResult<StudioSubmitDto> Generate([FromBody] StudioGenerateRequest request)

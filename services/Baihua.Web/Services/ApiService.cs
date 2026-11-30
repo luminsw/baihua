@@ -247,7 +247,7 @@ namespace Baihua.Web.Services
 
         // 生成工作室（六模态：文生图 / 图生图 / 文生视频 / 图生视频 / 图生文 / 视频生文）
         // 页面走 IApiService 注入（与其余页面一致）；contracts 见 Baihua.Contracts.Draw。
-        Task<Baihua.Contracts.Draw.StudioStatusDto?> GetStudioStatusAsync(CancellationToken cancellationToken = default);
+        Task<Baihua.Contracts.Draw.StudioStatusDto?> GetStudioStatusAsync(bool force = false, CancellationToken cancellationToken = default);
         Task<Baihua.Contracts.Draw.StudioSubmitDto?> SubmitStudioJobAsync(Baihua.Contracts.Draw.StudioGenerateRequest request, CancellationToken cancellationToken = default);
         Task<Baihua.Contracts.Draw.StudioTaskDto?> GetStudioTaskAsync(string id, CancellationToken cancellationToken = default);
         Task<Baihua.Contracts.Draw.StudioUploadDto?> UploadStudioImageAsync(byte[] bytes, string name, CancellationToken cancellationToken = default);

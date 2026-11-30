@@ -16,13 +16,21 @@
         </div>
         <div class="studio-services">
             <div class="studio-services-head">
-                <span class="small text-muted">服务状态 · 未就绪时生成会自动拉起并等待（可在配置关闭）</span>
+                <div class="d-flex flex-column">
+                    <span class="small text-muted">服务状态 · 未就绪时生成会自动拉起并等待（可在配置关闭）</span>
+                    <span class="small text-muted" data-testid="status-updated">@_statusUpdatedText</span>
+                </div>
                 <span class="d-flex align-items-center gap-2">
-                    @if (_serviceBusy)
+                    @if (_statusBusy || _serviceBusy)
                     {
-                        <span class="spinner-border spinner-border-sm text-primary" role="status" aria-label="处理中"></span>
+                        <span class="spinner-border spinner-border-sm text-primary" role="status" aria-label="刷新中"></span>
                     }
-                    <button class="btn btn-sm btn-outline-secondary" @onclick="RefreshStatusAsync" disabled="@_serviceBusy">刷新</button>
+                    <button class="btn btn-sm btn-outline-secondary"
+                            data-testid="refresh-status"
+                            @onclick="@(() => RefreshStatusAsync(force: true))"
+                            disabled="@(_serviceBusy || _statusBusy)">
+                        @(_statusBusy ? "刷新中…" : "刷新")
+                    </button>
                 </span>
             </div>
             <div class="studio-service-grid">
@@ -247,8 +255,12 @@
             <section class="bh-card p-3">
                 <div class="d-flex justify-content-between align-items-center">
                     <h2 class="h6 mb-0">最近生成</h2>
-                    <button class="btn btn-link btn-sm" @onclick="LoadGalleryAsync">刷新</button>
+                    <button class="btn btn-link btn-sm" data-testid="refresh-gallery"
+                            @onclick="LoadGalleryAsync" disabled="@_galleryBusy">
+                        @(_galleryBusy ? "刷新中…" : "刷新")
+                    </button>
                 </div>
+                <div class="small text-muted" data-testid="gallery-updated">@_galleryUpdatedText</div>
                 <div class="studio-gallery mt-2">
                     @foreach (var item in _gallery.Take(30))
                     {
@@ -374,6 +386,10 @@
     private int _serviceElapsed;
     private bool _serviceFailed;
     private string? _serviceProgress;
+    private bool _statusBusy;
+    private string _statusUpdatedText = "尚未刷新";
+    private bool _galleryBusy;
+    private string _galleryUpdatedText = "尚未刷新";
 
     protected override async Task OnInitializedAsync()
     {
@@ -382,16 +398,36 @@
         await LoadGalleryAsync();
     }
 
-    private async Task RefreshStatusAsync()
+    private async Task RefreshStatusAsync(bool force = false)
     {
-        _status = await Api.GetStudioStatusAsync();
-        if (_status?.Capabilities.Count > 0)
+        if (_statusBusy) return;
+        _statusBusy = true;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
         {
-            _capabilities = _status.Capabilities.Select(c => new CapVm
+            var status = await Api.GetStudioStatusAsync(force);
+            sw.Stop();
+            if (status == null)
             {
-                Kind = c.Kind, Label = c.Label, Hint = c.Hint,
-                NeedUpload = c.NeedsImage, MultiImage = c.MultiImage
-            }).ToList();
+                _statusUpdatedText = $"刷新失败 · {DateTime.Now:HH:mm:ss}（后台不可达？）";
+            }
+            else
+            {
+                _status = status;
+                _statusUpdatedText = $"状态更新于 {DateTime.Now:HH:mm:ss} · 用时 {sw.Elapsed.TotalSeconds:0.0} 秒";
+                if (_status.Capabilities.Count > 0)
+                {
+                    _capabilities = _status.Capabilities.Select(c => new CapVm
+                    {
+                        Kind = c.Kind, Label = c.Label, Hint = c.Hint,
+                        NeedUpload = c.NeedsImage, MultiImage = c.MultiImage
+                    }).ToList();
+                }
+            }
+        }
+        finally
+        {
+            _statusBusy = false;
         }
     }
 
@@ -606,7 +642,19 @@
 
     private async Task LoadGalleryAsync()
     {
-        _gallery = await Api.GetStudioGalleryAsync();
+        if (_galleryBusy) return;
+        _galleryBusy = true;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            _gallery = await Api.GetStudioGalleryAsync();
+            sw.Stop();
+            _galleryUpdatedText = $"共 {_gallery.Count} 条 · 更新于 {DateTime.Now:HH:mm:ss} · 用时 {sw.Elapsed.TotalSeconds:0.0} 秒";
+        }
+        finally
+        {
+            _galleryBusy = false;
+        }
     }
 
     public void Dispose()

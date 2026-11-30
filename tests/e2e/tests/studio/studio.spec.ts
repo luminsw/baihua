@@ -78,6 +78,32 @@ test.describe('生成工作室', () => {
     }
     // 未操作时不应有进度条
     await expect(page.getByTestId('service-progress')).toHaveCount(0);
+
+    // 手动刷新要有反馈：按钮忙碌文案 + "状态更新于 HH:mm:ss · 用时 N 秒"（否则用户看不出点了没反应）
+    const updated = page.getByTestId('status-updated');
+    await expect(updated).toContainText('状态更新于');
+    const before = await updated.innerText();
+    await page.waitForTimeout(1100); // 时间戳精确到秒，隔一秒再点才能看出变化
+    await page.getByTestId('refresh-status').click();
+    await expect.poll(async () => await updated.innerText(), { timeout: 20000 }).not.toBe(before);
+    await expect(updated).toContainText('用时');
+    await expect(page.getByTestId('refresh-status')).toHaveText('刷新');
+    await expect(page.locator('.studio-service')).toHaveCount(4);
+  });
+
+  test('最近生成刷新有反馈', async ({ page }) => {
+    await openStudio(page);
+
+    const updated = page.getByTestId('gallery-updated');
+    await expect(updated).not.toHaveText('尚未刷新', { timeout: 20000 });
+    const before = await updated.innerText();
+
+    await page.waitForTimeout(1100);
+    await page.getByTestId('refresh-gallery').click();
+
+    await expect.poll(async () => await updated.innerText(), { timeout: 20000 }).not.toBe(before);
+    await expect(updated).toContainText('共');
+    await expect(page.getByTestId('refresh-gallery')).toHaveText('刷新');
   });
 
   test('六个能力标签齐全且默认选中文生图', async ({ page }) => {

@@ -12,13 +12,15 @@ public partial class ApiService
     // 依赖后端容错大小写才能跑通，属于 AGENTS.md 明令避免的写法。
     private static readonly JsonSerializerOptions StudioJsonOptions = JsonSerializerOptions.Web;
 
-    public async Task<StudioStatusDto?> GetStudioStatusAsync(CancellationToken ct = default)
+    public async Task<StudioStatusDto?> GetStudioStatusAsync(bool force = false, CancellationToken ct = default)
     {
         try
         {
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
             linked.CancelAfter(TimeSpan.FromSeconds(15));
-            using var response = await _httpClient.GetAsync("/api/studio/status", linked.Token);
+            // force=true：用户手动点「刷新」时跳过后端 2 秒缓存，保证看到的是实时状态
+            var url = force ? "/api/studio/status?force=true" : "/api/studio/status";
+            using var response = await _httpClient.GetAsync(url, linked.Token);
             response.EnsureSuccessStatusCode();
             return await response.Content.ReadFromJsonAsync<StudioStatusDto>(StudioJsonOptions, linked.Token);
         }

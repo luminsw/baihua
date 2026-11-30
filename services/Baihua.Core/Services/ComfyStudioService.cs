@@ -353,9 +353,14 @@ public sealed class ComfyStudioService : BackgroundService
         return new StudioResultDto { Type = "text", Text = text, Elapsed = elapsed };
     }
 
-    public async Task<StudioStatusDto> GetStatusAsync(CancellationToken ct = default)
+    /// <summary>
+    /// 工作台状态。默认用 2 秒缓存（页面轮询不必每次都打三个后端）；
+    /// <paramref name="force"/> = true 时跳过缓存——用户手动点「刷新」必须是权威结果，
+    /// 否则刚启动的服务会因缓存继续显示"未启动"，看起来像刷新没生效。
+    /// </summary>
+    public async Task<StudioStatusDto> GetStatusAsync(bool force = false, CancellationToken ct = default)
     {
-        if (_statusCache != null && DateTimeOffset.UtcNow - _statusCacheAt < TimeSpan.FromSeconds(2))
+        if (!force && _statusCache != null && DateTimeOffset.UtcNow - _statusCacheAt < TimeSpan.FromSeconds(2))
             return _statusCache;
 
         var ovTask = _comfy.ProbeAsync(_options.ComfyOvUrl, ct);

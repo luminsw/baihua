@@ -839,6 +839,29 @@ public sealed class ComfyStudioServiceTests
         Assert.Equal(probes, comfy.ProbeCount + ovms.ProbeCount);
     }
 
+    /// <summary>手动「刷新」必须绕过 2 秒缓存，否则刚启动的服务仍显示"未启动"，像刷新没生效。</summary>
+    [Fact]
+    public async Task GetStatus_ForceBypassesCache()
+    {
+        await using var comfy = new FakeComfyServer();
+        await using var ovms = new FakeOvmsServer();
+        using var host = new StudioHost(o =>
+        {
+            o.ComfyOvUrl = comfy.BaseUrl;
+            o.OvmsUrl = ovms.BaseUrl;
+        });
+        var svc = host.CreateService();
+
+        await svc.GetStatusAsync(); // 填缓存
+        var probes = comfy.ProbeCount + ovms.ProbeCount;
+        await svc.GetStatusAsync(); // 2 秒内命中缓存
+        Assert.Equal(probes, comfy.ProbeCount + ovms.ProbeCount);
+
+        await svc.GetStatusAsync(force: true); // 强制刷新 → 重新探测
+        Assert.True(comfy.ProbeCount + ovms.ProbeCount > probes,
+            "force=true 时必须绕过缓存重新探测后端");
+    }
+
     /// <summary>
     /// ComfyUI 推理时 /system_stats 会被阻塞到超时，只看探测会把"正在生成"显示成"未启动"，
     /// 页面还会给出"启动"按钮（点了会再拉起一个实例抢显存）。运行中必须按运行任务补齐就绪态。
