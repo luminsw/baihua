@@ -2,7 +2,7 @@
 @using Baihua.Contracts.Draw
 @using Baihua.Web.Services
 @using Microsoft.AspNetCore.Components.Forms
-@inject ApiService Api
+@inject IApiService Api
 @inject IJSRuntime JS
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 @implements IDisposable
@@ -97,8 +97,8 @@
                     </div>
                 }
 
-                <label class="form-label">@(_kind is "vision" or "video2text" ? "你的问题" : "画面描述")</label>
-                <textarea class="form-control" rows="4" @bind="_prompt" placeholder="用一句话描述你想生成的画面…"></textarea>
+                <label class="form-label">@(_kind is "vision" or "video2text" ? "你的问题（可留空）" : "画面描述")</label>
+                <textarea class="form-control" rows="4" @bind="_prompt" placeholder="@(_currentCap?.PromptOptional == true ? "想问这张图/这段视频什么？留空则让模型直接描述…" : "用一句话描述你想生成的画面…")"></textarea>
 
                 <div class="studio-chips mt-3">
                     @if (_kind == "text2image")
@@ -137,8 +137,8 @@
                 </details>
 
                 <div class="mt-3 d-flex align-items-center gap-2">
-                    <button class="btn btn-primary" disabled="@_busy" @onclick="SubmitAsync">
-                        @(_busy ? "生成中…" : "开始生成")
+                    <button class="btn btn-primary" disabled="@(_busy || _uploading)" @onclick="SubmitAsync">
+                        @(_uploading ? "上传中…" : (_busy ? "生成中…" : "开始生成"))
                     </button>
                     @if (_status?.Queue > 0)
                     {
@@ -275,6 +275,10 @@
         public string Hint { get; init; } = "";
         public bool NeedUpload { get; init; }
         public int MultiImage { get; init; }
+        /// <summary>视觉类（图生文 / 视频生文）允许不写问题，后端会用默认提示词。</summary>
+        public bool PromptOptional => Kind is "vision" or "video2text";
+        /// <summary>需要上传的图片张数（多图能力为固定张数，其余 1 张）。</summary>
+        public int RequiredImages => MultiImage > 0 ? MultiImage : (NeedUpload ? 1 : 0);
     }
 
     private static readonly List<CapVm> Defaults = new()
@@ -308,6 +312,7 @@
     private List<StudioGalleryItemDto> _gallery = new();
     private Dictionary<string, StudioPresetCapabilityDto> _presets = new();
     private CancellationTokenSource? _pollCts;
+    private bool _uploading;
     private bool _serviceBusy;
     private string? _serviceBusyKey;
 
@@ -338,25 +343,50 @@
         _images.Clear();
         _presetGroup = null;
         _task = null;
+        _note = null;
     }
 
     private async Task OnFilesSelectedAsync(InputFileChangeEventArgs e)
     {
         _images.Clear();
-        foreach (var file in e.GetMultipleFiles(6))
+        _note = null;
+        _uploading = true;
+        try
         {
-            using var stream = file.OpenReadStream(25 * 1024 * 1024);
-            using var ms = new MemoryStream();
-            await stream.CopyToAsync(ms);
-            var uploaded = await Api.UploadStudioImageAsync(ms.ToArray(), file.Name);
-            if (uploaded != null) _images.Add(uploaded);
+            // 视频生文固定 6 帧；其余能力最多 1 张（后端 Submit 会按张数校验，这里先挡在本地）
+            var max = Math.Max(1, _currentCap?.RequiredImages ?? 1);
+            foreach (var file in e.GetMultipleFiles(max))
+            {
+                using var stream = file.OpenReadStream(25 * 1024 * 1024);
+                using var ms = new MemoryStream();
+                await stream.CopyToAsync(ms);
+                var uploaded = await Api.UploadStudioImageAsync(ms.ToArray(), file.Name);
+                if (uploaded != null) _images.Add(uploaded);
+            }
+            var required = _currentCap?.RequiredImages ?? 0;
+            if (required > 0 && _images.Count != required)
+                _note = required == 1 ? "请上传 1 张图片" : $"请上传 {required} 张图片（当前 {_images.Count} 张）";
+        }
+        catch (Exception ex)
+        {
+            _note = $"上传失败：{ex.Message}";
+        }
+        finally
+        {
+            _uploading = false;
         }
     }
 
     private async Task SubmitAsync()
     {
-        if (string.IsNullOrWhiteSpace(_prompt)) { _note = "请先填写提示词"; return; }
-        if (_currentCap?.NeedUpload == true && _images.Count == 0) { _note = "请先上传图片"; return; }
+        if (_busy) return;
+        if (string.IsNullOrWhiteSpace(_prompt) && _currentCap?.PromptOptional != true) { _note = "请先填写提示词"; return; }
+        var required = _currentCap?.RequiredImages ?? 0;
+        if (required > 0 && _images.Count != required)
+        {
+            _note = required == 1 ? "请先上传图片" : $"请上传 {required} 张图片（当前 {_images.Count} 张）";
+            return;
+        }
 
         _busy = true;
         _note = null;
@@ -458,5 +488,10 @@
         _gallery = await Api.GetStudioGalleryAsync();
     }
 
-    public void Dispose() => _pollCts?.Dispose();
+    public void Dispose()
+    {
+        // 离开页面要取消轮询：否则循环继续在已释放的组件上 InvokeAsync(StateHasChanged)，会打断 Blazor 电路
+        try { _pollCts?.Cancel(); } catch (ObjectDisposedException) { }
+        _pollCts?.Dispose();
+    }
 }

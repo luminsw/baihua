@@ -20,7 +20,6 @@ public sealed class BaihuaStudioTools
     private readonly ComfyStudioService _studio;
     private readonly string _publicBaseUrl;
     private static readonly JsonSerializerOptions JsonOpts = JsonSerializerOptions.Web;
-    private static readonly string[] ImageExts = [".png", ".jpg", ".jpeg", ".webp", ".gif"];
 
     public BaihuaStudioTools(ComfyStudioService studio, IOptions<ComfyStudioOptions> options)
     {
@@ -185,17 +184,13 @@ public sealed class BaihuaStudioTools
         {
             var full = Path.GetFullPath(raw);
             if (!File.Exists(full)) throw new FileNotFoundException($"图片不存在: {raw}");
-            var ext = Path.GetExtension(full).ToLowerInvariant();
-            if (Array.IndexOf(ImageExts, ext) < 0)
-                throw new ArgumentException($"不支持的图片格式: {ext}（支持 png/jpg/jpeg/webp/gif）");
-            var mime = ext switch
+            if (!StudioMedia.IsSupportedImageExtension(full))
             {
-                ".jpg" or ".jpeg" => "image/jpeg",
-                ".webp" => "image/webp",
-                ".gif" => "image/gif",
-                _ => "image/png"
-            };
-            var dataUrl = $"data:{mime};base64,{Convert.ToBase64String(File.ReadAllBytes(full))}";
+                var ext = Path.GetExtension(full).ToLowerInvariant();
+                throw new ArgumentException($"不支持的图片格式: {ext}（支持 png/jpg/jpeg/webp/gif）");
+            }
+            // 统一走 StudioMedia：data URL 的 MIME 必须与真实扩展名一致（服务端按 MIME 决定落盘后缀）
+            var dataUrl = StudioMedia.BuildDataUrl(File.ReadAllBytes(full), full);
             ids.Add(_studio.SaveUpload(Path.GetFileName(full), dataUrl).Id);
         }
         return ids.ToArray();

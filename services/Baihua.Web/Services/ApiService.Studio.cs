@@ -7,7 +7,10 @@ namespace Baihua.Web.Services;
 /// <summary>六模态生成工作台 API 客户端。契约类型来自 Baihua.Contracts.Draw，前后端共用。</summary>
 public partial class ApiService
 {
-    private static readonly JsonSerializerOptions StudioJsonOptions = new() { PropertyNameCaseInsensitive = true };
+    // 统一用 JsonSerializerOptions.Web（camelCase + 大小写不敏感）：之前这里只有
+    // PropertyNameCaseInsensitive（只影响反序列化），序列化仍输出 PascalCase，
+    // 依赖后端容错大小写才能跑通，属于 AGENTS.md 明令避免的写法。
+    private static readonly JsonSerializerOptions StudioJsonOptions = JsonSerializerOptions.Web;
 
     public async Task<StudioStatusDto?> GetStudioStatusAsync(CancellationToken ct = default)
     {
@@ -52,7 +55,8 @@ public partial class ApiService
 
     public async Task<StudioUploadDto?> UploadStudioImageAsync(byte[] bytes, string name, CancellationToken ct = default)
     {
-        var dataUrl = $"data:image/png;base64,{Convert.ToBase64String(bytes)}";
+        // 按文件名推断 MIME：一律写 image/png 会把 JPEG/GIF 存成 .png（服务端按 MIME 定后缀）
+        var dataUrl = StudioMedia.BuildDataUrl(bytes, name);
         using var response = await _httpClient.PostAsJsonAsync(
             "/api/studio/upload", new StudioUploadRequest { Name = name, Data = dataUrl }, StudioJsonOptions, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
@@ -107,6 +111,34 @@ public partial class ApiService
         {
             _logger.LogWarning(ex, "工作台服务操作失败: {Name}/{Action}", name, action);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// 读取工作室媒体文件（WebUI 同源代理 /api/studio/{path} 用）。
+    ///
+    /// 页面的 &lt;img&gt;/&lt;video&gt; 由浏览器直接请求 WebUI(5177)，而媒体实际由后端(8788) 提供；
+    /// 之前页面里写相对 URL，浏览器请求 5177 一律 404（上传缩略图/结果图/历史画廊全破图）。
+    /// </summary>
+    public async Task<(byte[] Bytes, string ContentType)?> GetStudioMediaAsync(string relativePath, CancellationToken ct = default)
+    {
+        if (!StudioMedia.IsServableMediaPath(relativePath)) return null;
+
+        try
+        {
+            EnsurePrimaryBaseAddress();
+            using var response = await _httpClient.GetAsync($"/api/studio/{relativePath}", ct);
+            if (!response.IsSuccessStatusCode) return null;
+
+            var bytes = await response.Content.ReadAsByteArrayAsync(ct);
+            var contentType = response.Content.Headers.ContentType?.MediaType
+                              ?? StudioMedia.ContentTypeFromPath(relativePath);
+            return (bytes, contentType);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "读取工作台媒体失败: {Path}", relativePath);
+            return null;
         }
     }
 

@@ -1,5 +1,4 @@
 using System.Net.Http.Json;
-using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -79,8 +78,10 @@ public sealed class ComfyStudioComfyClient
         if (!resp.IsSuccessStatusCode)
             throw new InvalidOperationException($"ComfyUI 拒绝任务 ({(int)resp.StatusCode}): {Truncate(body, 400)}");
         using var doc = JsonDocument.Parse(body);
-        return doc.RootElement.GetProperty("prompt_id").GetString()
-               ?? throw new InvalidOperationException("ComfyUI 未返回 prompt_id");
+        // TryGetProperty 而不是 GetProperty：缺字段时前者给可读错误，后者抛 KeyNotFoundException
+        return doc.RootElement.TryGetProperty("prompt_id", out var id) && id.ValueKind == JsonValueKind.String
+            ? id.GetString() ?? throw new InvalidOperationException("ComfyUI 未返回 prompt_id")
+            : throw new InvalidOperationException($"ComfyUI 未返回 prompt_id: {Truncate(body, 300)}");
     }
 
     /// <summary>
@@ -238,17 +239,50 @@ public sealed class ComfyStudioVisionClient
         var body = await resp.Content.ReadAsStringAsync(ct);
         if (!resp.IsSuccessStatusCode)
             throw new InvalidOperationException($"OVMS 返回 {(int)resp.StatusCode}: {Truncate(body, 400)}");
-        using var doc = JsonDocument.Parse(body);
-        return doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString() ?? "";
+        return ParseContent(body);
+    }
+
+    /// <summary>
+    /// 解析 OpenAI 兼容响应。用 GetProperty 链会抛 KeyNotFoundException（用户只看到
+    /// "The given key was not present"），这里改成带响应体摘要的可读错误。
+    /// </summary>
+    internal static string ParseContent(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty("choices", out var choices) &&
+                choices.ValueKind == JsonValueKind.Array && choices.GetArrayLength() > 0 &&
+                choices[0].ValueKind == JsonValueKind.Object &&
+                choices[0].TryGetProperty("message", out var message) &&
+                message.ValueKind == JsonValueKind.Object &&
+                message.TryGetProperty("content", out var content))
+            {
+                // content: null 是合法返回（例如模型只回了工具调用），按空文本处理
+                if (content.ValueKind == JsonValueKind.Null) return "";
+                if (content.ValueKind == JsonValueKind.String) return content.GetString() ?? "";
+            }
+        }
+        catch (JsonException) { }
+
+        throw new InvalidOperationException($"OVMS 响应缺少 choices[0].message.content: {Truncate(body, 400)}");
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
-    private static string DetectMime(byte[] bytes)
+    /// <summary>按文件头嗅探 MIME：OVMS 的 data URL 必须与实际字节一致，否则可能被拒。</summary>
+    internal static string DetectMime(byte[] bytes)
     {
-        if (bytes.Length > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8) return "image/jpeg";
-        if (bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50) return "image/png";
-        if (bytes.Length > 12 && Encoding.ASCII.GetString(bytes, 0, 4) == "RIFF") return "image/webp";
+        if (bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8) return "image/jpeg";
+        if (bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47) return "image/png";
+        if (bytes.Length >= 12 && bytes[0] == (byte)'R' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F' && bytes[3] == (byte)'F'
+            && bytes[8] == (byte)'W' && bytes[9] == (byte)'E' && bytes[10] == (byte)'B' && bytes[11] == (byte)'P')
+            return "image/webp";
+        // GIF87a / GIF89a：之前漏判会当成 PNG 发出去（工作台允许上传 .gif）
+        if (bytes.Length >= 6 && bytes[0] == (byte)'G' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F' && bytes[3] == (byte)'8')
+            return "image/gif";
         return "image/png";
     }
 

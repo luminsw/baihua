@@ -247,9 +247,19 @@ public class ComfyController : ControllerBase
         {
             e.Id, e.Kind, e.Prompt, e.Model, e.FileName, e.Subfolder, e.IsSuccess, e.ErrorMessage,
             e.DurationSeconds, e.CreatedAt,
-            url = $"/api/comfy/file?filename={Uri.EscapeDataString(e.FileName)}&subfolder={Uri.EscapeDataString(e.Subfolder)}"
+            url = FileUrlFor(e)
         }));
     }
+
+    /// <summary>
+    /// 历史条目的文件地址。生成工作室（Model 前缀 studio:）的产物落在
+    /// comfy-studio/results/{yyyy-MM-dd}/ 下，跟 ComfyUI 的 output 目录无关，
+    /// 必须走 /api/studio/results/*，否则历史里的缩略图全是 404。
+    /// </summary>
+    private static string FileUrlFor(AiComfyArtworkDto e) =>
+        e.Model.StartsWith("studio:", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(e.Subfolder)
+            ? $"/api/studio/results/{e.Subfolder}/{e.FileName}"
+            : $"/api/comfy/file?filename={Uri.EscapeDataString(e.FileName)}&subfolder={Uri.EscapeDataString(e.Subfolder)}";
 
     /// <summary>删除一条历史记录</summary>
     [HttpDelete("history/{id}")]

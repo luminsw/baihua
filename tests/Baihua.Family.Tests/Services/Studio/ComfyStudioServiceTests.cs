@@ -1,0 +1,872 @@
+using System.Text.Json;
+using Baihua.Contracts.Draw;
+using Baihua.Core.Services;
+using Xunit;
+
+namespace Baihua.Family.Tests.Services.Studio;
+
+/// <summary>
+/// 六模态生成工作台核心服务（ComfyStudioService）测试：
+/// ① 提交校验（能力、提示词、图片张数、禁用态）
+/// ② 上传落盘与按 MIME 定后缀、路径穿越防护
+/// ③ 历史清单（manifest）加载与 MaxResults 上限
+/// ④ 过期文件清理（RetentionDays）
+/// ⑤ worker 真实链路：提交→探测→上传→提交 ComfyUI→轮询→取文件→落盘→写历史/画廊
+/// ⑥ 失败路径：服务未就绪、ComfyUI 报错、无输出、超时
+/// </summary>
+public sealed class ComfyStudioServiceTests
+{
+    // ---------------- 能力定义 ----------------
+
+    [Fact]
+    public void Capabilities_ExposeSixKinds_WithExpectedResultTypesAndServices()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        Assert.Equal(6, svc.Capabilities.Count);
+        Assert.Equal(
+            new[] { "text2image", "edit", "t2v", "i2v", "vision", "video2text" },
+            svc.Capabilities.Select(c => c.Kind).ToArray());
+
+        var byKind = svc.Capabilities.ToDictionary(c => c.Kind);
+        Assert.Equal("image", byKind["text2image"].Result);
+        Assert.Equal("image", byKind["edit"].Result);
+        Assert.Equal("video", byKind["t2v"].Result);
+        Assert.Equal("video", byKind["i2v"].Result);
+        Assert.Equal("text", byKind["vision"].Result);
+        Assert.Equal("text", byKind["video2text"].Result);
+
+        Assert.Equal("text2image", byKind["text2image"].Service);
+        Assert.Equal("edit", byKind["edit"].Service);
+        Assert.Equal("video", byKind["t2v"].Service);
+        Assert.Equal("video", byKind["i2v"].Service);
+        Assert.Equal("vision", byKind["vision"].Service);
+        Assert.Equal("vision", byKind["video2text"].Service);
+
+        // 多图能力固定 6 帧，单图能力 NeedsImage
+        Assert.Equal(6, byKind["video2text"].MultiImage);
+        Assert.True(byKind["i2v"].NeedsImage);
+        Assert.False(byKind["t2v"].NeedsImage);
+    }
+
+    // ---------------- 提交校验 ----------------
+
+    [Fact]
+    public void Submit_UnknownKind_Throws()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        var ex = Assert.Throws<ArgumentException>(() =>
+            svc.Submit(new StudioGenerateRequest { Kind = "video3d", Prompt = "x" }));
+        Assert.Contains("未知能力", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("text2image")]
+    [InlineData("edit")]
+    [InlineData("t2v")]
+    [InlineData("i2v")]
+    public void Submit_ImageKinds_RequirePrompt(string kind)
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        var ex = Assert.Throws<ArgumentException>(() =>
+            svc.Submit(new StudioGenerateRequest { Kind = kind, Prompt = "   " }));
+        Assert.Contains("提示词", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("edit")]
+    [InlineData("i2v")]
+    [InlineData("vision")]
+    [InlineData("video2text")]
+    public void Submit_ImageKinds_RequireAtLeastOneImage(string kind)
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        var ex = Assert.Throws<ArgumentException>(() =>
+            svc.Submit(new StudioGenerateRequest { Kind = kind, Prompt = "描述" }));
+        Assert.Contains("上传图片", ex.Message);
+    }
+
+    [Fact]
+    public void Submit_Text2Image_RejectsImages()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        var ex = Assert.Throws<ArgumentException>(() => svc.Submit(new StudioGenerateRequest
+        {
+            Kind = "text2image",
+            Prompt = "一只猫",
+            Images = { "a.png" }
+        }));
+        Assert.Contains("最多上传 0 张", ex.Message);
+    }
+
+    [Fact]
+    public void Submit_Vision_AcceptsBlankPrompt_AndAtMostOneImage()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        // 视觉类允许空问题（后端用默认提示词）
+        var ok = svc.Submit(new StudioGenerateRequest { Kind = "vision", Prompt = "", Images = { "a.png" } });
+        Assert.False(string.IsNullOrWhiteSpace(ok.TaskId));
+
+        var ex = Assert.Throws<ArgumentException>(() => svc.Submit(new StudioGenerateRequest
+        {
+            Kind = "vision",
+            Prompt = "看图",
+            Images = { "a.png", "b.png" }
+        }));
+        Assert.Contains("最多上传 1 张", ex.Message);
+    }
+
+    [Fact]
+    public void Submit_Video2Text_RequiresExactlySixFrames()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        var few = Assert.Throws<ArgumentException>(() => svc.Submit(new StudioGenerateRequest
+        {
+            Kind = "video2text",
+            Prompt = "总结视频",
+            Images = { "1.png", "2.png", "3.png", "4.png", "5.png" }
+        }));
+        Assert.Contains("请上传 6 张", few.Message);
+
+        var many = Assert.Throws<ArgumentException>(() => svc.Submit(new StudioGenerateRequest
+        {
+            Kind = "video2text",
+            Prompt = "总结视频",
+            Images = { "1.png", "2.png", "3.png", "4.png", "5.png", "6.png", "7.png" }
+        }));
+        Assert.Contains("最多上传 6 张", many.Message);
+
+        var ok = svc.Submit(new StudioGenerateRequest
+        {
+            Kind = "video2text",
+            Prompt = "总结视频",
+            Images = { "1.png", "2.png", "3.png", "4.png", "5.png", "6.png" }
+        });
+        Assert.Equal(1, ok.Position);
+    }
+
+    [Fact]
+    public void Submit_ReturnsIncreasingQueuePositions()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        var first = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "一" });
+        var second = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "二" });
+
+        Assert.Equal(1, first.Position);
+        Assert.Equal(2, second.Position);
+        Assert.NotEqual(first.TaskId, second.TaskId);
+        Assert.Equal("queued", svc.GetTask(first.TaskId)!.Status);
+    }
+
+    /// <summary>
+    /// 工作台禁用（ComfyStudio:Enabled=false）时 worker 不会启动，若仍接收提交，
+    /// 任务会永远停在"排队中"——必须在提交处直接拒绝。
+    /// </summary>
+    [Fact]
+    public void Submit_WhenDisabled_IsRejected()
+    {
+        using var host = new StudioHost(o => o.Enabled = false);
+        var svc = host.CreateService();
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "x" }));
+        Assert.Contains("禁用", ex.Message);
+    }
+
+    [Fact]
+    public void GetTask_UnknownId_ReturnsNull()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        Assert.Null(svc.GetTask("nope"));
+    }
+
+    // ---------------- 上传与文件取回 ----------------
+
+    [Theory]
+    [InlineData("image/png", ".png")]
+    [InlineData("image/jpeg", ".jpg")]
+    [InlineData("image/webp", ".webp")]
+    [InlineData("image/gif", ".gif")]
+    [InlineData("image/bmp", ".png")]
+    public void SaveUpload_UsesExtensionFromMime(string mime, string expectedExt)
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+        var bytes = StudioHost.TinyPng();
+
+        var dto = svc.SaveUpload("photo.bin", $"data:{mime};base64,{Convert.ToBase64String(bytes)}");
+
+        Assert.EndsWith(expectedExt, dto.Id);
+        Assert.Equal(bytes.Length, dto.Size);
+        Assert.Equal($"/api/studio/uploads/{StudioHost.TodayDir()}/{dto.Id}", dto.Url);
+
+        var file = svc.GetUploadFile($"{StudioHost.TodayDir()}/{dto.Id}");
+        Assert.NotNull(file);
+        Assert.Equal(bytes, File.ReadAllBytes(file!.FullName));
+
+        // 任务里只裸存文件名，靠日期目录回查
+        Assert.NotNull(svc.GetUploadFile(dto.Id));
+    }
+
+    [Theory]
+    [InlineData("not-a-data-url")]
+    [InlineData("data:text/plain;base64,aGVsbG8=")]
+    [InlineData("data:image/png;base64,")]
+    public void SaveUpload_InvalidPayload_Throws(string payload)
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        var ex = Assert.Throws<ArgumentException>(() => svc.SaveUpload("x.png", payload));
+        Assert.Contains("图片格式无效", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("../appsettings.json")]
+    [InlineData("..")]
+    [InlineData("..\\appsettings.json")]
+    [InlineData("/etc/passwd")]
+    [InlineData("C:\\Windows\\win.ini")]
+    [InlineData("2026-01-01/../../secret.png")]
+    [InlineData("2026-01-01/..\\secret.png")]
+    [InlineData("2026-01-01/")]
+    [InlineData("")]
+    public void FileLookup_RejectsPathTraversal(string name)
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        Assert.Null(svc.GetUploadFile(name));
+        Assert.Null(svc.GetResultFile(name));
+    }
+
+    [Fact]
+    public void GetResultFile_SupportsDatedLayoutAndLegacyFlatLayout()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        var datedDir = Path.Combine(host.ResultsDir, StudioHost.TodayDir());
+        Directory.CreateDirectory(datedDir);
+        File.WriteAllBytes(Path.Combine(datedDir, "a.png"), StudioHost.TinyPng());
+        File.WriteAllBytes(Path.Combine(host.ResultsDir, "legacy.png"), StudioHost.TinyPng());
+
+        Assert.NotNull(svc.GetResultFile($"{StudioHost.TodayDir()}/a.png"));
+        Assert.NotNull(svc.GetResultFile("legacy.png"));
+        Assert.Null(svc.GetResultFile($"{StudioHost.TodayDir()}/missing.png"));
+    }
+
+    // ---------------- 历史清单 ----------------
+
+    [Fact]
+    public void Gallery_LoadsManifestFromPreviousRun()
+    {
+        using var host = new StudioHost();
+        var items = Enumerable.Range(0, 3).Select(i => new StudioGalleryItemDto
+        {
+            Id = $"t{i}",
+            Kind = "text2image",
+            Label = "文生图",
+            Prompt = $"p{i}",
+            Created = "2026-01-01 00:00:00",
+            Result = new StudioResultDto { Type = "image", Url = $"/api/studio/results/2026-01-01/{i}.png" }
+        }).ToList();
+        File.WriteAllText(Path.Combine(host.DataDir, "manifest.json"),
+            JsonSerializer.Serialize(items, JsonSerializerOptions.Web));
+
+        var svc = host.CreateService();
+
+        var gallery = svc.GetGallery();
+        Assert.Equal(3, gallery.Count);
+        Assert.Equal("t0", gallery[0].Id);
+        Assert.Equal("/api/studio/results/2026-01-01/0.png", gallery[0].Result!.Url);
+    }
+
+    /// <summary>MaxResults 配置项此前被写死的 60 覆盖，配置形同虚设。</summary>
+    [Fact]
+    public void Gallery_RespectsMaxResultsOption()
+    {
+        using var host = new StudioHost(o => o.MaxResults = 2);
+        var items = Enumerable.Range(0, 5).Select(i => new StudioGalleryItemDto
+        {
+            Id = $"t{i}", Kind = "vision", Label = "图生文", Prompt = $"p{i}",
+            Result = new StudioResultDto { Type = "text", Text = "ok" }
+        }).ToList();
+        File.WriteAllText(Path.Combine(host.DataDir, "manifest.json"),
+            JsonSerializer.Serialize(items, JsonSerializerOptions.Web));
+
+        var svc = host.CreateService();
+
+        Assert.Equal(2, svc.GetGallery().Count);
+    }
+
+    [Fact]
+    public void Gallery_WithoutManifest_IsEmpty()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        Assert.Empty(svc.GetGallery());
+    }
+
+    [Fact]
+    public void Gallery_CorruptManifest_DegradesToEmpty()
+    {
+        using var host = new StudioHost();
+        File.WriteAllText(Path.Combine(host.DataDir, "manifest.json"), "{ not json");
+
+        var svc = host.CreateService();
+
+        Assert.Empty(svc.GetGallery());
+    }
+
+    // ---------------- 过期清理 ----------------
+
+    [Fact]
+    public void Retention_RemovesExpiredFilesAndEmptyDateDirs()
+    {
+        using var host = new StudioHost(o => o.RetentionDays = 30);
+
+        var oldDir = Path.Combine(host.ResultsDir, "2020-01-01");
+        Directory.CreateDirectory(oldDir);
+        var oldFile = Path.Combine(oldDir, "old.png");
+        File.WriteAllBytes(oldFile, [1, 2, 3]);
+        File.SetLastWriteTimeUtc(oldFile, DateTime.UtcNow.AddDays(-40));
+
+        var newDir = Path.Combine(host.UploadsDir, StudioHost.TodayDir());
+        Directory.CreateDirectory(newDir);
+        var newFile = Path.Combine(newDir, "new.png");
+        File.WriteAllBytes(newFile, [1, 2, 3]);
+
+        host.CreateService(); // 构造时清理一次
+
+        Assert.False(File.Exists(oldFile));
+        Assert.False(Directory.Exists(oldDir));
+        Assert.True(File.Exists(newFile));
+    }
+
+    [Fact]
+    public void Retention_Zero_KeepsEverything()
+    {
+        using var host = new StudioHost(o => o.RetentionDays = 0);
+
+        var oldDir = Path.Combine(host.ResultsDir, "2020-01-01");
+        Directory.CreateDirectory(oldDir);
+        var oldFile = Path.Combine(oldDir, "old.png");
+        File.WriteAllBytes(oldFile, [1]);
+        File.SetLastWriteTimeUtc(oldFile, DateTime.UtcNow.AddDays(-400));
+
+        host.CreateService();
+
+        Assert.True(File.Exists(oldFile));
+    }
+
+    // ---------------- worker 真实链路 ----------------
+
+    [Fact]
+    public async Task Worker_Text2Image_SavesResult_GalleryAndHistory()
+    {
+        await using var comfy = new FakeComfyServer
+        {
+            HistoryBody = FakeComfyServer.CompletedHistory("pid-1", "out_00001_.png")
+        };
+        using var host = new StudioHost(o => o.ComfyOvUrl = comfy.BaseUrl);
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var submit = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "一只戴墨镜的柴犬", Size = "512" });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("done", task.Status);
+
+            var result = task.Result!;
+            Assert.Equal("image", result.Type);
+            var file = Assert.Single(result.Files);
+            Assert.EndsWith(".png", file.Name);
+            Assert.Equal("out_00001_.png", file.Source);
+            Assert.Equal($"/api/studio/results/{StudioHost.TodayDir()}/{file.Name}", file.Url);
+            Assert.Equal(file.Url, result.Url);
+
+            var onDisk = Path.Combine(host.ResultsDir, StudioHost.TodayDir(), file.Name);
+            Assert.True(File.Exists(onDisk));
+            Assert.Equal(comfy.FileBytes, await File.ReadAllBytesAsync(onDisk));
+            Assert.NotNull(svc.GetResultFile($"{StudioHost.TodayDir()}/{file.Name}"));
+
+            // 共享历史：FileName + Subfolder 必须能拼回 /api/studio/results/{id}
+            var record = Assert.Single(host.Artworks.Saved);
+            Assert.Equal("text2image", record.Kind);
+            Assert.Equal("studio:text2image", record.Model);
+            Assert.Equal(file.Name, record.FileName);
+            Assert.Equal(StudioHost.TodayDir(), record.Subfolder);
+            Assert.True(record.IsSuccess);
+
+            var gallery = Assert.Single(svc.GetGallery());
+            Assert.Equal(file.Url, gallery.Result!.Url);
+            Assert.Equal("一只戴墨镜的柴犬", gallery.Prompt);
+
+            // 提交到 :8188（ov）且工作流参数被注入
+            Assert.Equal(1, comfy.SubmitCount);
+            using var doc = JsonDocument.Parse(comfy.LastSubmittedWorkflow!);
+            var wf = doc.RootElement.GetProperty("prompt");
+            Assert.Equal("一只戴墨镜的柴犬", wf.GetProperty("2").GetProperty("inputs").GetProperty("text").GetString());
+            Assert.Equal(512, wf.GetProperty("1").GetProperty("inputs").GetProperty("width").GetInt32());
+
+            Assert.Equal(0, (await svc.GetStatusAsync()).Queue);
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Worker_Edit_UploadsInputImage_AndInjectsWorkflowNodes()
+    {
+        await using var comfy = new FakeComfyServer
+        {
+            UploadedName = "server-side-input.png",
+            HistoryBody = FakeComfyServer.CompletedHistory("pid-1", "edited.png")
+        };
+        using var host = new StudioHost(o => o.ComfyMainUrl = comfy.BaseUrl);
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var upload = svc.SaveUpload("photo.png",
+                $"data:image/png;base64,{Convert.ToBase64String(StudioHost.TinyPng())}");
+
+            var submit = svc.Submit(new StudioGenerateRequest
+            {
+                Kind = "edit",
+                Prompt = "改成水彩画",
+                Guidance = 4.2,
+                Seed = 7,
+                Images = { upload.Id }
+            });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("done", task.Status);
+            Assert.Equal(1, comfy.UploadCount);
+
+            using var doc = JsonDocument.Parse(comfy.LastSubmittedWorkflow!);
+            var wf = doc.RootElement.GetProperty("prompt");
+            Assert.Equal("server-side-input.png", wf.GetProperty("4").GetProperty("inputs").GetProperty("image").GetString());
+            Assert.Equal("改成水彩画", wf.GetProperty("7").GetProperty("inputs").GetProperty("text").GetString());
+            Assert.Equal(4.2, wf.GetProperty("9").GetProperty("inputs").GetProperty("guidance").GetDouble());
+            Assert.Equal(7, wf.GetProperty("11").GetProperty("inputs").GetProperty("seed").GetInt32());
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Worker_Vision_ReturnsTextAndElapsed()
+    {
+        await using var ovms = new FakeOvmsServer { Reply = "画面里是一只橘猫。" };
+        using var host = new StudioHost(o => o.OvmsUrl = ovms.BaseUrl);
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var upload = svc.SaveUpload("cat.png",
+                $"data:image/png;base64,{Convert.ToBase64String(StudioHost.TinyPng())}");
+
+            var submit = svc.Submit(new StudioGenerateRequest { Kind = "vision", Prompt = "这是什么？", Images = { upload.Id } });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("done", task.Status);
+            Assert.Equal("text", task.Result!.Type);
+            Assert.Equal("画面里是一只橘猫。", task.Result.Text);
+            Assert.Equal(1, ovms.ChatCount);
+
+            var request = ovms.LastChatRequest!;
+            Assert.Contains("qwen3-vl-4b", request);
+            Assert.Contains("data:image/png;base64,", request);
+
+            // 单图不加时序说明（解析后判断，避免被 JSON 转义掩盖）
+            using var visionDoc = JsonDocument.Parse(request);
+            var visionContent = visionDoc.RootElement.GetProperty("messages")[0].GetProperty("content")
+                .EnumerateArray().ToList();
+            Assert.DoesNotContain(visionContent, c =>
+                c.GetProperty("type").GetString() == "text" &&
+                (c.GetProperty("text").GetString() ?? "").Contains("按时间顺序"));
+
+            var record = Assert.Single(host.Artworks.Saved);
+            Assert.Equal("studio:vision", record.Model);
+            Assert.Equal("", record.FileName);
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Worker_Video2Text_SendsSixFramesInOrder()
+    {
+        await using var ovms = new FakeOvmsServer { Reply = "视频里有人在走路。" };
+        using var host = new StudioHost(o => o.OvmsUrl = ovms.BaseUrl);
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var ids = Enumerable.Range(0, 6)
+                .Select(i => svc.SaveUpload($"frame{i}.png",
+                    $"data:image/png;base64,{Convert.ToBase64String(StudioHost.TinyPng())}").Id)
+                .ToList();
+
+            var submit = svc.Submit(new StudioGenerateRequest
+            {
+                Kind = "video2text",
+                Prompt = "描述这段视频",
+                Images = ids
+            });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("done", task.Status);
+            Assert.Equal("视频里有人在走路。", task.Result!.Text);
+
+            // 请求体中的中文被 JSON 转义，解析后断言
+            using var doc = JsonDocument.Parse(ovms.LastChatRequest!);
+            var content = doc.RootElement.GetProperty("messages")[0].GetProperty("content").EnumerateArray().ToList();
+            Assert.Contains(content, c => c.GetProperty("type").GetString() == "text" &&
+                                         (c.GetProperty("text").GetString() ?? "").Contains("按时间顺序"));
+            Assert.Equal(6, content.Count(c => c.GetProperty("type").GetString() == "image_url"));
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Worker_SerializesQueuedTasks()
+    {
+        await using var comfy = new FakeComfyServer
+        {
+            SubmitDelayMs = 150,
+            HistoryBody = FakeComfyServer.CompletedHistory("pid-1", "out.png")
+        };
+        using var host = new StudioHost(o => o.ComfyOvUrl = comfy.BaseUrl);
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var first = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "一" });
+            var second = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "二" });
+
+            var task1 = await WaitForTerminalAsync(svc, first.TaskId);
+            var task2 = await WaitForTerminalAsync(svc, second.TaskId);
+
+            Assert.Equal("done", task1.Status);
+            Assert.Equal("done", task2.Status);
+            Assert.Equal(2, comfy.SubmitCount);
+            Assert.Equal(1, comfy.MaxConcurrentSubmits);
+            Assert.Equal(2, svc.GetGallery().Count);
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    // ---------------- 失败路径 ----------------
+
+    [Fact]
+    public async Task Worker_WhenServiceNotReady_ReportsActionableError()
+    {
+        await using var comfy = new FakeComfyServer { ProbeReady = false };
+        using var host = new StudioHost(o =>
+        {
+            o.ComfyOvUrl = comfy.BaseUrl;
+            o.AutoStartServices = false;
+        });
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var submit = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "x" });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("error", task.Status);
+            Assert.Contains("未就绪", task.Error);
+            Assert.Contains("8188", task.Error);
+            Assert.Empty(svc.GetGallery());
+            Assert.Empty(host.Artworks.Saved);
+            Assert.Equal(0, (await svc.GetStatusAsync()).Queue);
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Worker_ComfyExecutionError_SurfacesUpstreamMessage()
+    {
+        await using var comfy = new FakeComfyServer
+        {
+            HistoryBody = FakeComfyServer.ErrorHistory("pid-1", "CUDA out of memory")
+        };
+        using var host = new StudioHost(o => o.ComfyOvUrl = comfy.BaseUrl);
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var submit = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "x" });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("error", task.Status);
+            Assert.Contains("生成失败", task.Error);
+            Assert.Contains("out of memory", task.Error);
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Worker_CompletedWithoutOutput_ReportsError()
+    {
+        await using var comfy = new FakeComfyServer
+        {
+            HistoryBody = FakeComfyServer.CompletedWithoutOutput("pid-1")
+        };
+        using var host = new StudioHost(o => o.ComfyOvUrl = comfy.BaseUrl);
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var submit = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "x" });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("error", task.Status);
+            Assert.Contains("未找到输出文件", task.Error);
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    /// <summary>
+    /// 超时以前会以 "The operation was canceled." 的形式冒出来（超时令牌直接传播 OCE），
+    /// 末尾那句 TimeoutException 是死代码。现在必须给出可读的中文超时错误。
+    /// </summary>
+    [Fact]
+    public async Task Worker_Timeout_ReportsReadableTimeoutError()
+    {
+        await using var comfy = new FakeComfyServer { HistoryBody = "{}" }; // 永远"未完成"
+        using var host = new StudioHost(o =>
+        {
+            o.ComfyOvUrl = comfy.BaseUrl;
+            o.TaskTimeoutMinutes = 0; // 0 → 内部按 0.6 秒超时处理
+        });
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var submit = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "x" });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("error", task.Status);
+            Assert.Contains("生成超时", task.Error);
+            Assert.DoesNotContain("canceled", task.Error, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    // ---------------- 状态 ----------------
+
+    [Fact]
+    public async Task GetStatus_ReportsPerServiceReadiness_WithShortCache()
+    {
+        await using var comfy = new FakeComfyServer();
+        await using var ovms = new FakeOvmsServer();
+        using var host = new StudioHost(o =>
+        {
+            o.ComfyOvUrl = comfy.BaseUrl;
+            o.OvmsUrl = ovms.BaseUrl;
+            // ComfyMainUrl 保持"没人监听"，用来验证 main 侧两个能力都显示未就绪
+        });
+        var svc = host.CreateService();
+
+        var status = await svc.GetStatusAsync();
+
+        Assert.Equal(6, status.Capabilities.Count);
+        Assert.True(status.Services["text2image"].Ready);
+        Assert.True(status.Services["vision"].Ready);
+        Assert.False(status.Services["edit"].Ready);
+        Assert.False(status.Services["video"].Ready);
+        Assert.Null(status.Running);
+
+        // 2 秒内命中缓存，不再重复探测
+        var probes = comfy.ProbeCount + ovms.ProbeCount;
+        await svc.GetStatusAsync();
+        Assert.Equal(probes, comfy.ProbeCount + ovms.ProbeCount);
+    }
+
+    /// <summary>
+    /// ComfyUI 推理时 /system_stats 会被阻塞到超时，只看探测会把"正在生成"显示成"未启动"，
+    /// 页面还会给出"启动"按钮（点了会再拉起一个实例抢显存）。运行中必须按运行任务补齐就绪态。
+    /// </summary>
+    [Fact]
+    public async Task GetStatus_MarksServiceReady_WhileItsTaskIsRunning()
+    {
+        await using var comfy = new FakeComfyServer { HistoryBody = "{}" }; // 任务保持 running
+        using var host = new StudioHost(o => o.ComfyOvUrl = comfy.BaseUrl);
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var submit = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "长任务" });
+            // 等到任务已提交给 ComfyUI（说明已越过就绪探测，进入轮询阶段），再模拟"GPU 忙 → 探测超时"
+            await WaitUntilAsync(() => Task.FromResult(comfy.SubmitCount >= 1), 5000);
+            Assert.Equal("running", svc.GetTask(submit.TaskId)!.Status);
+
+            comfy.ProbeReady = false;
+
+            var status = await svc.GetStatusAsync();
+            var snapshot = svc.GetTask(submit.TaskId);
+            Assert.True(status.Running != null,
+                $"status.Running 为 null；任务快照 = {snapshot?.Status}/{snapshot?.Message}/{snapshot?.Error}");
+            Assert.True(status.Services["text2image"].Ready);
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    // ---------------- 服务启停 ----------------
+
+    [Fact]
+    public async Task StartService_UnknownName_Throws()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => svc.StartServiceAsync("gpu2"));
+        Assert.Contains("未知服务", ex.Message);
+    }
+
+    [Fact]
+    public async Task StartService_AlreadyReady_DoesNotSpawn()
+    {
+        await using var comfy = new FakeComfyServer();
+        using var host = new StudioHost(o => o.ComfyOvUrl = comfy.BaseUrl);
+        var svc = host.CreateService();
+
+        var result = await svc.StartServiceAsync("text2image");
+
+        Assert.True(result.Ok);
+        Assert.Contains("已就绪", result.Message);
+    }
+
+    /// <summary>
+    /// 未配置启动脚本时不能再"假装成功"：旧实现会退化成向上找 tools/bh/bh.ps1 并执行它
+    /// （只打印用法），接口却回报"服务启动中"，用户看到按钮一直转。
+    /// </summary>
+    [Fact]
+    public async Task StartService_WithoutConfiguredScript_ReportsConfigError()
+    {
+        using var host = new StudioHost(o => o.StartMainScript = "");
+        var svc = host.CreateService();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => svc.StartServiceAsync("video"));
+        Assert.Contains("StartMainScript", ex.Message);
+    }
+
+    [Fact]
+    public async Task StartService_ConfiguredScriptMissing_ThrowsFileNotFound()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        var ex = await Assert.ThrowsAsync<FileNotFoundException>(() => svc.StartServiceAsync("text2image"));
+        Assert.Contains("找不到启动脚本", ex.Message);
+    }
+
+    /// <summary>StopServiceAsync("text2image") 会真的去停宿主机 8188，测试里只验证非法名与脚本缺失两条安全路径。</summary>
+    [Fact]
+    public async Task StopService_UnknownName_Throws()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => svc.StopServiceAsync("gpu2"));
+    }
+
+    [Fact]
+    public async Task StopService_VisionWithoutBhScript_ThrowsFileNotFound()
+    {
+        using var host = new StudioHost(o => o.BhScript = Path.Combine(o.DataDirectory!, "no-such-bh.ps1"));
+        var svc = host.CreateService();
+
+        await Assert.ThrowsAsync<FileNotFoundException>(() => svc.StopServiceAsync("vision"));
+    }
+
+    // ---------------- 测试小工具 ----------------
+
+    private static async Task<StudioTaskDto> WaitForTerminalAsync(ComfyStudioService svc, string taskId, int timeoutMs = 15000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            var task = svc.GetTask(taskId);
+            if (task is { Status: "done" or "error" }) return task;
+            await Task.Delay(100);
+        }
+
+        var last = svc.GetTask(taskId);
+        Assert.Fail($"任务 {taskId} 在 {timeoutMs}ms 内未结束（当前状态 {last?.Status} / {last?.Message}）");
+        throw new InvalidOperationException("unreachable");
+    }
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition, int timeoutMs)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline)
+        {
+            if (await condition()) return;
+            await Task.Delay(50);
+        }
+        Assert.Fail($"条件在 {timeoutMs}ms 内未满足");
+    }
+
+    private static int CountOccurrences(string haystack, string needle)
+    {
+        var count = 0;
+        var index = 0;
+        while ((index = haystack.IndexOf(needle, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += needle.Length;
+        }
+        return count;
+    }
+}

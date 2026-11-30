@@ -74,6 +74,9 @@ public sealed class ComfyStudioService : BackgroundService
 
     public bool Enabled => _options.Enabled;
 
+    /// <summary>画廊保留条数（配置项 MaxResults，收口在这里，避免历史清单与内存列表各写一个魔数）。</summary>
+    private int GalleryLimit => Math.Clamp(_options.MaxResults, 1, 200);
+
     public IReadOnlyList<StudioCapabilityDto> Capabilities { get; } = new[]
     {
         new StudioCapabilityDto { Kind = "text2image", Label = "文生图", Service = "text2image", Hint = "用一句话描述画面。Qwen-Image 2.1 Turbo · OpenVINO，512–768 像素。", Result = "image", Icon = "image" },
@@ -159,8 +162,12 @@ public sealed class ComfyStudioService : BackgroundService
 
     private async Task<StudioResultDto> RunComfyAsync(StudioTask task, CancellationToken ct)
     {
-        var baseUrl = await _comfy.ResolveAsync(
-            task.Kind == "text2image" ? _options.ComfyOvUrl : _options.ComfyMainUrl, ct);
+        // 端点漂移防护：工作流与端点由 ComfyStudioWorkflows.EndpointFor 统一决定，
+        // 这里不再自己写 kind→地址 的映射（两处各写一份迟早对不上）。
+        var configured = ComfyStudioWorkflows.EndpointFor(task.Kind) == ComfyStudioWorkflows.OvEndpoint
+            ? _options.ComfyOvUrl
+            : _options.ComfyMainUrl;
+        var baseUrl = await _comfy.ResolveAsync(configured, ct);
 
         string? imageName = null;
         if (task.ImageIds.Count > 0)
@@ -181,58 +188,96 @@ public sealed class ComfyStudioService : BackgroundService
         task.PromptId = promptId;
         task.Message = $"已提交到 ComfyUI（{promptId[..Math.Min(8, promptId.Length)]}），等待生成…";
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromMinutes(_options.TaskTimeoutMinutes));
         var started = DateTimeOffset.UtcNow;
-
-        while (!timeout.IsCancellationRequested)
-        {
-            var polled = await _comfy.PollAsync(baseUrl, promptId, timeout.Token);
-            if (polled != null)
+        var polled = await AwaitComfyResultAsync(
+            token => _comfy.PollAsync(baseUrl, promptId, token),
+            TimeSpan.FromMinutes(Math.Max(0.01, _options.TaskTimeoutMinutes)),
+            TimeSpan.FromSeconds(3),
+            elapsed =>
             {
-                if (polled.IsError)
-                    throw new InvalidOperationException("生成失败: " + polled.Error);
+                task.Elapsed = elapsed;
+                task.Message = $"生成中… 已等待 {elapsed} 秒";
+            },
+            ct);
 
-                if (polled.Files.Count == 0)
-                    throw new InvalidOperationException("生成完成但未找到输出文件");
+        if (polled.IsError)
+            throw new InvalidOperationException("生成失败: " + polled.Error);
 
-                var files = new List<StudioResultFileDto>();
-                var dayDir = DayDirectory(_resultsDir);
-                foreach (var file in polled.Files)
-                {
-                    var bytes = await _comfy.GetFileAsync(baseUrl, file, timeout.Token);
-                    var ext = Path.GetExtension(file.Filename);
-                    if (string.IsNullOrWhiteSpace(ext)) ext = task.ResultType == "video" ? ".mp4" : ".png";
-                    var name = $"{Guid.NewGuid():N}{ext}";
-                    await File.WriteAllBytesAsync(Path.Combine(dayDir, name), bytes, timeout.Token);
-                    files.Add(new StudioResultFileDto
-                    {
-                        Name = name,
-                        Type = task.ResultType,
-                        // URL 带日期段，对应 results/yyyy-MM-dd/{name} 物理布局
-                        Url = $"/api/studio/results/{Path.GetFileName(dayDir)}/{name}",
-                        Source = file.Filename
-                    });
-                }
-                // 生成完成后顺带清理过期文件（按 RetentionDays）
-                CleanExpiredFiles();
+        if (polled.Files.Count == 0)
+            throw new InvalidOperationException("生成完成但未找到输出文件");
 
-                return new StudioResultDto
-                {
-                    Type = task.ResultType,
-                    Files = files,
-                    Url = files.FirstOrDefault()?.Url,
-                    Elapsed = (int)(DateTimeOffset.UtcNow - started).TotalSeconds
-                };
+        var files = new List<StudioResultFileDto>();
+        var dayDir = DayDirectory(_resultsDir);
+        task.ResultDay = Path.GetFileName(dayDir);
+        foreach (var file in polled.Files)
+        {
+            var bytes = await _comfy.GetFileAsync(baseUrl, file, ct);
+            var ext = Path.GetExtension(file.Filename);
+            if (string.IsNullOrWhiteSpace(ext)) ext = task.ResultType == "video" ? ".mp4" : ".png";
+            var name = $"{Guid.NewGuid():N}{ext}";
+            await File.WriteAllBytesAsync(Path.Combine(dayDir, name), bytes, ct);
+            files.Add(new StudioResultFileDto
+            {
+                Name = name,
+                Type = task.ResultType,
+                // URL 带日期段，对应 results/yyyy-MM-dd/{name} 物理布局
+                Url = $"/api/studio/results/{Path.GetFileName(dayDir)}/{name}",
+                Source = file.Filename
+            });
+        }
+        // 生成完成后顺带清理过期文件（按 RetentionDays）
+        CleanExpiredFiles();
+
+        return new StudioResultDto
+        {
+            Type = task.ResultType,
+            Files = files,
+            Url = files.FirstOrDefault()?.Url,
+            Elapsed = (int)(DateTimeOffset.UtcNow - started).TotalSeconds
+        };
+    }
+
+    /// <summary>
+    /// 轮询 ComfyUI 直到完成/报错，超时统一抛 <see cref="TimeoutException"/>。
+    ///
+    /// 单独抽出来是为了让"超时"这条路径可测且错误文案正确：原实现把超时令牌直接传给
+    /// HttpClient/延时，超时后抛的是 <see cref="OperationCanceledException"/>，最终
+    /// 用户看到的是 "The operation was canceled."（而不是"生成超时"），末尾那句
+    /// TimeoutException 实际上永远走不到（循环条件先退出了）。
+    /// </summary>
+    internal static async Task<StudioComfyResult> AwaitComfyResultAsync(
+        Func<CancellationToken, Task<StudioComfyResult?>> poll,
+        TimeSpan timeout,
+        TimeSpan interval,
+        Action<int>? onWaiting,
+        CancellationToken ct)
+    {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(timeout);
+        var started = DateTimeOffset.UtcNow;
+        try
+        {
+            while (!timeoutCts.IsCancellationRequested)
+            {
+                var polled = await poll(timeoutCts.Token);
+                if (polled != null) return polled;
+
+                onWaiting?.Invoke((int)(DateTimeOffset.UtcNow - started).TotalSeconds);
+                await Task.Delay(interval, timeoutCts.Token);
             }
-
-            task.Elapsed = (int)(DateTimeOffset.UtcNow - started).TotalSeconds;
-            task.Message = $"生成中… 已等待 {task.Elapsed} 秒";
-            await Task.Delay(TimeSpan.FromSeconds(3), timeout.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // 外部未取消 ⇒ 是超时令牌到期：翻译成明确的超时错误
+            throw new TimeoutException(DescribeTimeout(timeout));
         }
 
-        throw new TimeoutException($"生成超时（{_options.TaskTimeoutMinutes} 分钟）");
+        throw new TimeoutException(DescribeTimeout(timeout));
     }
+
+    private static string DescribeTimeout(TimeSpan timeout) => timeout.TotalMinutes >= 1
+        ? $"生成超时（等待 {timeout.TotalMinutes:0.#} 分钟未完成）"
+        : $"生成超时（等待 {timeout.TotalSeconds:0.#} 秒未完成）";
 
     private async Task<StudioResultDto> RunVisionAsync(StudioTask task, CancellationToken ct)
     {
@@ -243,10 +288,25 @@ public sealed class ComfyStudioService : BackgroundService
             images.Add(await File.ReadAllBytesAsync(imageFile.FullName, ct));
         }
         task.Message = "正在调用视觉模型…";
+
+        var started = DateTimeOffset.UtcNow;
+        var visionTimeout = TimeSpan.FromMinutes(Math.Max(0.01, _options.VisionTimeoutMinutes));
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromMinutes(_options.VisionTimeoutMinutes));
-        var text = await _vision.DescribeAsync(task.Request.Prompt, images, timeout.Token);
-        return new StudioResultDto { Type = "text", Text = text };
+        timeout.CancelAfter(visionTimeout);
+        string text;
+        try
+        {
+            text = await _vision.DescribeAsync(task.Request.Prompt, images, timeout.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException(DescribeTimeout(visionTimeout));
+        }
+
+        // 视觉理解也是几十秒级任务：同样要把耗时回填，否则页面上一直显示 0 秒（历史里也是 0）
+        var elapsed = (int)(DateTimeOffset.UtcNow - started).TotalSeconds;
+        task.Elapsed = elapsed;
+        return new StudioResultDto { Type = "text", Text = text, Elapsed = elapsed };
     }
 
     public async Task<StudioStatusDto> GetStatusAsync(CancellationToken ct = default)
@@ -259,24 +319,48 @@ public sealed class ComfyStudioService : BackgroundService
         var visionTask = _vision.ProbeAsync(ct);
         await Task.WhenAll(ovTask, mainTask, visionTask);
 
+        var runningTask = _tasks.Values.FirstOrDefault(t => t.Status == "running");
         var status = new StudioStatusDto
         {
             Queue = Volatile.Read(ref _queueDepth),
-            Running = _tasks.Values.FirstOrDefault(t => t.Status == "running")?.ToDto(),
+            Running = runningTask?.ToDto(),
             Capabilities = Capabilities.ToList()
         };
         status.Services["text2image"] = new StudioServiceStatusDto { Key = "text2image", Label = "文生图", Port = 8188, Ready = await ovTask, Group = "comfy-ov" };
         status.Services["edit"] = new StudioServiceStatusDto { Key = "edit", Label = "图生图", Port = 8189, Ready = await mainTask, Group = "comfy-main" };
         status.Services["video"] = new StudioServiceStatusDto { Key = "video", Label = "视频生成", Port = 8189, Ready = await mainTask, Group = "comfy-main" };
         status.Services["vision"] = new StudioServiceStatusDto { Key = "vision", Label = "视觉理解", Port = 8000, Ready = await visionTask, Group = "ovms" };
+        MarkRunningServiceReady(status, runningTask);
 
         _statusCache = status;
         _statusCacheAt = DateTimeOffset.UtcNow;
         return status;
     }
 
+    /// <summary>
+    /// 正在跑任务的服务一定是活的：ComfyUI 推理时会阻塞事件循环，/system_stats 探测会超时，
+    /// 仅凭探测会把"正在生成"误报成"未启动"，页面上还会给出"启动"按钮
+    /// （点了会再拉起一个 ComfyUI 实例，和正在跑的任务抢显存）。这里按运行中任务补齐同组服务状态。
+    /// </summary>
+    private void MarkRunningServiceReady(StudioStatusDto status, StudioTask? runningTask)
+    {
+        if (runningTask == null) return;
+        var cap = Capabilities.FirstOrDefault(c => c.Kind == runningTask.Kind);
+        if (cap == null || !status.Services.TryGetValue(cap.Service, out var running)) return;
+
+        foreach (var svc in status.Services.Values)
+        {
+            if (string.Equals(svc.Group, running.Group, StringComparison.Ordinal))
+                svc.Ready = true;
+        }
+    }
+
     public StudioSubmitDto Submit(StudioGenerateRequest request)
     {
+        // 工作台被禁用时 worker 不会启动：若照常接收，任务会永远停在"排队中"（页面/调用方无从得知）。
+        if (!_options.Enabled)
+            throw new InvalidOperationException("生成工作台已在配置中禁用（ComfyStudio:Enabled=false），无法提交任务");
+
         var cap = Capabilities.FirstOrDefault(c => c.Kind == request.Kind);
         if (cap == null) throw new ArgumentException($"未知能力: {request.Kind}");
         if (cap.Kind is not ("vision" or "video2text") && string.IsNullOrWhiteSpace(request.Prompt))
@@ -323,13 +407,7 @@ public sealed class ComfyStudioService : BackgroundService
         var mime = match.Groups[1].Value;
         var raw = Convert.FromBase64String(match.Groups[2].Value);
         if (raw.Length > 25 * 1024 * 1024) throw new ArgumentException("图片超过 25 MB");
-        var ext = mime switch
-        {
-            "image/jpeg" => ".jpg",
-            "image/webp" => ".webp",
-            "image/gif" => ".gif",
-            _ => ".png"
-        };
+        var ext = StudioMedia.ExtensionFromMime(mime);
         var id = $"{Guid.NewGuid():N}{ext}";
         var dayDir = DayDirectory(_uploadsDir);
         File.WriteAllBytes(Path.Combine(dayDir, id), raw);
@@ -435,15 +513,30 @@ public sealed class ComfyStudioService : BackgroundService
         switch (name)
         {
             case "text2image":
+                RequireConfiguredScript(_options.StartOvScript, "ComfyStudio:StartOvScript");
                 await SpawnAsync(_options.StartOvScript, Array.Empty<string>()); break;
             case "edit":
             case "video":
+                RequireConfiguredScript(_options.StartMainScript, "ComfyStudio:StartMainScript");
                 await SpawnAsync(_options.StartMainScript, new[] { "-LowVram", "-CpuVae" }); break;
             case "vision":
                 await SpawnAsync(_options.BhScript, new[] { "ovms", "start" }); break;
             default:
                 throw new ArgumentException($"未知服务: {name}");
         }
+    }
+
+    /// <summary>
+    /// ComfyUI 启动脚本必须显式配置：留空时 <see cref="ResolveScript"/> 会退化成"向上找 tools/bh/bh.ps1"，
+    /// 结果是把 bh CLI 当成启动脚本跑起来（只打印用法），接口却回报"服务启动中"，
+    /// 用户于是看到按钮一直转、服务永远不就绪。这里直接给出可执行的错误。
+    /// </summary>
+    private static void RequireConfiguredScript(string? script, string configKey)
+    {
+        if (string.IsNullOrWhiteSpace(script))
+            throw new InvalidOperationException(
+                $"未配置 {configKey}（appsettings.json 的 ComfyStudio 节），无法从这里启动服务；" +
+                "请先手工启动 ComfyUI，或补齐启动脚本路径。");
     }
 
     public async Task<StudioServiceActionDto> StartServiceAsync(string name, CancellationToken ct = default)
@@ -538,7 +631,8 @@ public sealed class ComfyStudioService : BackgroundService
 
     /// <summary>
     /// 把 Studio 成功产物写入统一的 ComfyArtworks 数据库表，与 /api/comfy/* 绘图共享历史。
-    /// FileName 用结果 URL（含日期段），使既有 /api/studio/results/* 端点可直接取文件；
+    /// FileName 为结果文件名、Subfolder 记日期段（yyyy-MM-dd），合起来正好是
+    /// /api/studio/results/{**id} 能解析的相对路径；Model 前缀 studio: 用于让历史接口区分来源。
     /// PromptId 用 task.Id 作为本次生成的唯一标识（vision 类无 ComfyUI promptId）。
     /// </summary>
     private async Task SaveArtworkRecordAsync(StudioTask task, DateTimeOffset started)
@@ -558,7 +652,7 @@ public sealed class ComfyStudioService : BackgroundService
                     Images = task.ImageIds.Count
                 }, JsonSerializerOptions.Web),
                 FileName = files.FirstOrDefault()?.Name ?? "",
-                Subfolder = "",
+                Subfolder = task.ResultDay ?? "",
                 FileType = task.ResultType,
                 PromptId = task.PromptId ?? task.Id,
                 IsSuccess = true,
@@ -587,7 +681,7 @@ public sealed class ComfyStudioService : BackgroundService
         lock (_galleryLock)
         {
             _gallery.Insert(0, entry);
-            if (_gallery.Count > 60) _gallery.RemoveRange(60, _gallery.Count - 60);
+            if (_gallery.Count > GalleryLimit) _gallery.RemoveRange(GalleryLimit, _gallery.Count - GalleryLimit);
         }
         try
         {
@@ -606,7 +700,7 @@ public sealed class ComfyStudioService : BackgroundService
         {
             var items = JsonSerializer.Deserialize<List<StudioGalleryItemDto>>(
                 File.ReadAllText(_manifestPath), JsonSerializerOptions.Web);
-            if (items != null) _gallery.AddRange(items.Take(60));
+            if (items != null) _gallery.AddRange(items.Take(GalleryLimit));
         }
         catch (Exception ex)
         {
@@ -750,6 +844,8 @@ public sealed class ComfyStudioService : BackgroundService
         public string Message { get; set; } = "排队中";
         public int Elapsed { get; set; }
         public string? PromptId { get; set; }
+        /// <summary>结果落盘的日期子目录（yyyy-MM-dd），写历史记录时作为 Subfolder。</summary>
+        public string? ResultDay { get; set; }
         public StudioResultDto? Result { get; set; }
         public string? Error { get; set; }
         public DateTimeOffset CreatedAt { get; init; }

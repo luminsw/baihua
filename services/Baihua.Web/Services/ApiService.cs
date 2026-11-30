@@ -244,6 +244,22 @@ namespace Baihua.Web.Services
 
         Task<byte[]?> SynthesizeSpeechAsync(string text, string voice, float speed = 1.0f, CancellationToken cancellationToken = default);
         Task<List<TtsVoice>?> GetTtsVoicesAsync(CancellationToken cancellationToken = default);
+
+        // 生成工作室（六模态：文生图 / 图生图 / 文生视频 / 图生视频 / 图生文 / 视频生文）
+        // 页面走 IApiService 注入（与其余页面一致）；contracts 见 Baihua.Contracts.Draw。
+        Task<Baihua.Contracts.Draw.StudioStatusDto?> GetStudioStatusAsync(CancellationToken cancellationToken = default);
+        Task<Baihua.Contracts.Draw.StudioSubmitDto?> SubmitStudioJobAsync(Baihua.Contracts.Draw.StudioGenerateRequest request, CancellationToken cancellationToken = default);
+        Task<Baihua.Contracts.Draw.StudioTaskDto?> GetStudioTaskAsync(string id, CancellationToken cancellationToken = default);
+        Task<Baihua.Contracts.Draw.StudioUploadDto?> UploadStudioImageAsync(byte[] bytes, string name, CancellationToken cancellationToken = default);
+        Task<List<Baihua.Contracts.Draw.StudioGalleryItemDto>> GetStudioGalleryAsync(CancellationToken cancellationToken = default);
+        Task<Dictionary<string, Baihua.Contracts.Draw.StudioPresetCapabilityDto>> GetStudioPresetsAsync(CancellationToken cancellationToken = default);
+        Task<Baihua.Contracts.Draw.StudioServiceActionDto?> StudioServiceActionAsync(string name, string action, CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// 读取工作室媒体（upload/results）字节，供 WebUI 同源代理 /api/studio/{path} 使用。
+        /// 返回 null 表示后端没有该文件（页面按缺图处理）。
+        /// </summary>
+        Task<(byte[] Bytes, string ContentType)?> GetStudioMediaAsync(string relativePath, CancellationToken cancellationToken = default);
     }
 
 

@@ -24,4 +24,8 @@
     <None Include="ComfyStudio\workflows\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="ComfyStudio\presets.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Baihua.Family.Tests" />
+  </ItemGroup>
 </Project>

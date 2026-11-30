@@ -5,8 +5,11 @@ import * as fs from 'fs';
 // shared-e2e folder sits under tests/shared-e2e relative to this file (tests/e2e)
 const sharedE2EPath = path.resolve(__dirname, '..', 'shared-e2e');
 
-process.env.PLAYWRIGHT_BASE_URL = 'http://127.0.0.1:5177';   // WebUI（仍独立进程）
-process.env.API_PORT = '8788';                              // 唯一后端 Baihua.Server
+// 允许用环境变量指向临时实例（例如本地调试 WebUI 起在 5179），默认仍是 5177。
+const baseURL = process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:5177';
+
+process.env.PLAYWRIGHT_BASE_URL = baseURL;                  // WebUI（仍独立进程）
+process.env.API_PORT = process.env.API_PORT || '8788';      // 唯一后端 Baihua.Server
 process.env.CATEGORY_NAME = '笔记';
 
 export default defineConfig({
@@ -18,7 +21,7 @@ export default defineConfig({
   retries: 1,
   reporter: [['list'], ['json', { outputFile: 'test-results.json' }]],
   use: {
-    baseURL: 'http://127.0.0.1:5177',
+    baseURL,
     headless: true,
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',
@@ -84,5 +87,7 @@ export default defineConfig({
     // 旧套件迁移（原 tests/Baihua.Web.E2e，已并入）：冒烟/听书/溢出检查（本地）。
     // 依赖 Docker/nginx 部署的用例（deploy-verify/website）在文件内整体 test.describe.skip。
     { name: 'legacy-e2e', testDir: './tests/legacy-e2e', testMatch: /.*\.spec\.ts/ },
+    // 生成工作室：页面渲染/服务状态/六模态切换/上传缩略图/本地校验/API 契约（不触发真实生成）
+    { name: 'studio', testDir: './tests/studio', testMatch: /.*\.spec\.ts/ },
   ],
 });

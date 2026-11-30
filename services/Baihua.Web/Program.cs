@@ -490,6 +490,22 @@ app.MapControllers();
 // Map SignalR Hub
 app.MapHub<Baihua.Web.Hubs.StatusHub>("/hubs/status");
 
+// 生成工作室媒体同源代理：页面在 5177 渲染 <img src="/api/studio/uploads|results/...">，
+// 而媒体实际由 Baihua.Server(8788) 提供；不转发则浏览器请求 5177 一律 404
+// （上传缩略图、生成结果、历史画廊全是破图，2026-11-30 实机确认）。
+// 只放行 uploads/ 与 results/ 两个前缀，其它路径（含 ../ 穿越）一律 404。
+app.MapGet("/api/studio/{**path}", async (string path, Baihua.Web.Services.IApiService api, CancellationToken cancellationToken) =>
+{
+    if (!Baihua.Contracts.Draw.StudioMedia.IsServableMediaPath(path))
+        return Results.NotFound();
+
+    var media = await api.GetStudioMediaAsync(path, cancellationToken);
+    if (media is not { } found)
+        return Results.NotFound();
+
+    return Results.File(found.Bytes, found.ContentType, enableRangeProcessing: true);
+});
+
 // CLI 一次性令牌端点：仅供本机/宿主机调用，用于命令行一键授权
 app.MapPost("/api/auth/cli-token", (HttpContext context, Baihua.Web.Services.AuthService authService) =>
 {

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Baihua.Core.Services;
+using Baihua.Family.Tests.Services.Studio;
 using Baihua.Modules.Family.Services.Mcp;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -32,9 +33,10 @@ public sealed class BaihuaStudioToolsTests : IDisposable
             Enabled = true,
             DataDirectory = _dataDir,
             ResourceDirectory = Path.Combine(repoRoot, "services", "Baihua.Core", "ComfyStudio"),
-            StartOvScript = "",
-            StartMainScript = "",
-            BhScript = ""
+            // 指向不存在的脚本：测试里绝不允许真的拉起 ComfyUI / bh
+            StartOvScript = Path.Combine(_dataDir, "no-such-ov.ps1"),
+            StartMainScript = Path.Combine(_dataDir, "no-such-main.ps1"),
+            BhScript = Path.Combine(_dataDir, "no-such-bh.ps1")
         });
 
         var factory = new Mock<IHttpClientFactory>();
@@ -127,6 +129,64 @@ public sealed class BaihuaStudioToolsTests : IDisposable
         var json = await _tools.ServiceAction("text2image", "explode");
         using var doc = JsonDocument.Parse(json);
         Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+    }
+
+    [Fact]
+    public void Generate_Text2Image_WithImagePaths_ReturnsOkFalse()
+    {
+        var image = WriteTempImage("photo.png", StudioHost.TinyPng());
+
+        var json = _tools.Generate("text2image", "一只猫", image_paths: image);
+        using var doc = JsonDocument.Parse(json);
+        Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Contains("最多上传 0 张", doc.RootElement.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public void Generate_UnsupportedImageExtension_ReturnsOkFalse()
+    {
+        var image = WriteTempImage("scan.bmp", [1, 2, 3, 4]);
+
+        var json = _tools.Generate("vision", "这是什么？", image_paths: image);
+        using var doc = JsonDocument.Parse(json);
+        Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Contains("不支持的图片格式", doc.RootElement.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public void Generate_Video2Text_RequiresSixFrames()
+    {
+        var paths = string.Join(",", Enumerable.Range(0, 3)
+            .Select(i => WriteTempImage($"frame{i}.png", StudioHost.TinyPng())));
+
+        var json = _tools.Generate("video2text", "描述视频", image_paths: paths);
+        using var doc = JsonDocument.Parse(json);
+        Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Contains("请上传 6 张", doc.RootElement.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public void Generate_Vision_WithJpegPath_AcceptsAndQueues()
+    {
+        // JPEG 路径经 StudioMedia 编码成 data:image/jpeg;base64,...，服务端落成 .jpg
+        var image = WriteTempImage("photo.jpg", StudioHost.TinyJpeg());
+
+        var json = _tools.Generate("vision", "这是什么？", image_paths: image);
+        using var doc = JsonDocument.Parse(json);
+        Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
+        Assert.False(string.IsNullOrWhiteSpace(doc.RootElement.GetProperty("task_id").GetString()));
+
+        var uploads = Directory.EnumerateFiles(Path.Combine(_dataDir, "uploads"), "*.jpg", SearchOption.AllDirectories).ToList();
+        Assert.Single(uploads);
+    }
+
+    private string WriteTempImage(string name, byte[] bytes)
+    {
+        var dir = Path.Combine(_dataDir, "inputs");
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, name);
+        File.WriteAllBytes(path, bytes);
+        return path;
     }
 
     private static string FindRepoRoot()

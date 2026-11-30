@@ -36,6 +36,11 @@ public class StudioController : ControllerBase
         {
             return BadRequest(new { error = ex.Message });
         }
+        catch (InvalidOperationException ex)
+        {
+            // 典型场景：ComfyStudio:Enabled=false，工作台整体禁用（此时 worker 不会消费队列）
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = ex.Message });
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "ComfyStudio 提交任务失败");

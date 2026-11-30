@@ -37,15 +37,27 @@ public sealed class ComfyStudioWorkflows
     /// <summary>构造工作流；返回工作流与应提交到的 ComfyUI 地址键（ov / main）。</summary>
     public (Dictionary<string, object> Workflow, string Endpoint) Build(string kind, StudioGenerateParams p)
     {
-        switch (kind)
+        var workflow = kind switch
         {
-            case "text2image": return (BuildText2Image(p), "ov");
-            case "edit": return (BuildEdit(p), "main");
-            case "t2v": return (BuildT2v(p), "main");
-            case "i2v": return (BuildI2v(p), "main");
-            default: throw new InvalidOperationException($"不支持的能力: {kind}");
-        }
+            "text2image" => BuildText2Image(p),
+            "edit" => BuildEdit(p),
+            "t2v" => BuildT2v(p),
+            "i2v" => BuildI2v(p),
+            _ => throw new InvalidOperationException($"不支持的能力: {kind}")
+        };
+        return (workflow, EndpointFor(kind));
     }
+
+    /// <summary>能力 → ComfyUI 端点键（ov = :8188 文生图；main = :8189 图生图/视频）。</summary>
+    public static string EndpointFor(string kind) => kind switch
+    {
+        "text2image" => OvEndpoint,
+        "edit" or "t2v" or "i2v" => MainEndpoint,
+        _ => throw new InvalidOperationException($"不支持的能力: {kind}")
+    };
+
+    public const string OvEndpoint = "ov";
+    public const string MainEndpoint = "main";
 
     private Dictionary<string, object> BuildText2Image(StudioGenerateParams p)
     {
