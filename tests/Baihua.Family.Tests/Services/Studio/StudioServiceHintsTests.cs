@@ -28,6 +28,42 @@ public sealed class StudioServiceHintsTests
     ];
 
     [Fact]
+    public void BuildViews_MergesSharedInstanceIntoOneCard()
+    {
+        var views = StudioServiceHints.BuildViews(Services());
+
+        Assert.Equal(3, views.Count);
+        Assert.Equal(["text2image", "edit", "vision"], views.Select(v => v.Key).ToArray());
+
+        var shared = views.Single(v => v.Key == "edit");
+        Assert.Equal(8189, shared.Port);
+        Assert.Equal("图生图 / 视频生成", shared.Label);
+        Assert.Equal(["edit", "video"], shared.Keys);
+        Assert.True(shared.Ready);
+
+        Assert.Equal("文生图", views.Single(v => v.Key == "text2image").Label);
+        Assert.Equal("视觉理解", views.Single(v => v.Key == "vision").Label);
+    }
+
+    [Fact]
+    public void BuildViews_NotReadyInstance_ShowsNotReady()
+    {
+        var services = Services(allReady: false);
+        services.Single(s => s.Key == "video").Ready = true; // 同一实例任一侧就绪即视为就绪
+
+        var shared = StudioServiceHints.BuildViews(services).Single(v => v.Key == "edit");
+
+        Assert.True(shared.Ready);
+    }
+
+    [Fact]
+    public void BuildViews_NullOrEmpty_ReturnsEmpty()
+    {
+        Assert.Empty(StudioServiceHints.BuildViews(null));
+        Assert.Empty(StudioServiceHints.BuildViews(Array.Empty<StudioServiceStatusDto>()));
+    }
+
+    [Fact]
     public void EditOom_SuggestsOtherInstances_NotItsOwnPort()
     {
         var suggestions = StudioServiceHints.SuggestStops(Services(), Capabilities(), "edit");

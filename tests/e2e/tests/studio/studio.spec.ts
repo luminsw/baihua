@@ -55,15 +55,20 @@ test.describe('生成工作室', () => {
     ).toEqual([]);
   });
 
-  test('服务状态卡展示四个后端与端口', async ({ page }) => {
+  test('服务状态卡展示三个后端实例与端口', async ({ page }) => {
     await openStudio(page);
 
     const cards = page.locator('.studio-service');
-    await expect(cards).toHaveCount(4);
-    await expect(page.locator('.studio-service', { hasText: '文生图' })).toContainText(':8188');
-    await expect(page.locator('.studio-service', { hasText: '图生图' })).toContainText(':8189');
-    await expect(page.locator('.studio-service', { hasText: '视频生成' })).toContainText(':8189');
-    await expect(page.locator('.studio-service', { hasText: '视觉理解' })).toContainText(':8000');
+    // 按后端实例合并后只有 3 张卡：:8188 文生图、:8189 图生图/视频生成、:8000 视觉理解
+    await expect(cards).toHaveCount(3);
+    await expect(page.locator('.studio-service[data-service="text2image"]')).toContainText(':8188');
+    await expect(page.locator('.studio-service[data-service="vision"]')).toContainText(':8000');
+
+    // :8189 是同一个 ComfyUI 实例，合并成一张卡、一个启停按钮
+    const shared = page.locator('.studio-service[data-service="edit"]');
+    await expect(shared).toContainText(':8189');
+    await expect(shared).toContainText('图生图 / 视频生成');
+    await expect(shared.getByRole('button')).toHaveCount(1);
 
     // 每张卡要么"就绪"要么"未启动"，不能是空白或异常文案
     for (const text of await cards.allInnerTexts()) {
@@ -71,11 +76,13 @@ test.describe('生成工作室', () => {
     }
 
     // 每张卡都必须有一个可点的启/停按钮（回归：路由用了保留 token {action}，点了必 404）
-    for (const key of ['text2image', 'edit', 'video', 'vision']) {
+    for (const key of ['text2image', 'edit', 'vision']) {
       const button = page.locator(`.studio-service button[data-service="${key}"]`);
       await expect(button).toHaveCount(1);
       expect((await button.innerText()).trim()).toMatch(/^(启动|停止|启动中.*|停止中…)$/);
     }
+    // 「图生图 / 视频生成」合并成一张卡：卡片标题里就能看出是同一实例，不会误以为有两个按钮互相影响
+
     // 未操作时不应有进度条
     await expect(page.getByTestId('service-progress')).toHaveCount(0);
 
@@ -88,7 +95,7 @@ test.describe('生成工作室', () => {
     await expect.poll(async () => await updated.innerText(), { timeout: 20000 }).not.toBe(before);
     await expect(updated).toContainText('用时');
     await expect(page.getByTestId('refresh-status')).toHaveText('刷新');
-    await expect(page.locator('.studio-service')).toHaveCount(4);
+    await expect(page.locator('.studio-service')).toHaveCount(3);
   });
 
   test('最近生成刷新有反馈', async ({ page }) => {
@@ -241,8 +248,8 @@ test.describe('生成工作室 · 真实后端操作', () => {
   const heavy = process.env.STUDIO_E2E_SERVICES === '1' || process.env.STUDIO_E2E_GENERATE === '1';
   test.skip(!heavy, '需要真实后端/GPU：设置 STUDIO_E2E_SERVICES=1 / STUDIO_E2E_GENERATE=1 才运行');
 
-  function serviceCard(page: Page, label: string) {
-    return page.locator('.studio-service', { hasText: label }).first();
+  function serviceCard(page: Page, key: string) {
+    return page.locator(`.studio-service[data-service="${key}"]`).first();
   }
 
   /** 断言点击后立刻出现"正在启动/正在停止"的可见反馈。 */
@@ -255,7 +262,7 @@ test.describe('生成工作室 · 真实后端操作', () => {
   test('视觉理解（:8000）：停止 → 启动，进度可见且最终生效', async ({ page }) => {
     test.setTimeout(600000);
     await openStudio(page);
-    const vision = serviceCard(page, '视觉理解');
+    const vision = serviceCard(page, 'vision');
 
     // 先确保在运行状态
     if ((await vision.innerText()).includes('未启动')) {
@@ -278,7 +285,7 @@ test.describe('生成工作室 · 真实后端操作', () => {
   test('文生图（:8188）：停止 → 启动，进度可见且最终生效', async ({ page }) => {
     test.setTimeout(900000);
     await openStudio(page);
-    const t2i = serviceCard(page, '文生图');
+    const t2i = serviceCard(page, 'text2image');
 
     if ((await t2i.innerText()).includes('未启动')) {
       await t2i.getByRole('button', { name: /启动/ }).click();
@@ -300,24 +307,24 @@ test.describe('生成工作室 · 真实后端操作', () => {
     await expect(page.getByTestId('service-progress')).toContainText('已就绪', { timeout: 30000 });
   });
 
-  test('图生图 / 视频生成（共用 :8189）：启动一个两张卡同步，停止后都归零', async ({ page }) => {
+  test('图生图 / 视频生成（共用 :8189）：一张卡一个按钮，启停都生效', async ({ page }) => {
     test.setTimeout(900000);
     await openStudio(page);
-    const edit = serviceCard(page, '图生图');
-    const video = serviceCard(page, '视频生成');
+    // 合并后 :8189 只有一张卡（key 取 edit），标题是「图生图 / 视频生成」
+    const instance = serviceCard(page, 'edit');
+    await expect(instance).toContainText('图生图 / 视频生成');
 
-    if ((await edit.innerText()).includes('未启动')) {
-      await edit.getByRole('button', { name: /启动/ }).click();
+    if ((await instance.innerText()).includes('未启动')) {
+      await instance.getByRole('button', { name: /启动/ }).click();
       await expectProgressText(page, /正在启动/);
-      await expect(edit).toContainText('就绪', { timeout: 480000 });
+      await expect(instance).toContainText('就绪', { timeout: 480000 });
     }
-    // 同端口两张卡必须同步
-    await expect(video).toContainText('就绪', { timeout: 30000 });
 
-    await video.getByRole('button', { name: /停止/ }).click();
+    await instance.getByRole('button', { name: /停止/ }).click();
     await expectProgressText(page, /正在停止/);
-    await expect(video).toContainText('未启动', { timeout: 180000 });
-    await expect(edit).toContainText('未启动', { timeout: 30000 });
+    await expect(instance).toContainText('停止中', { timeout: 15000 });
+    await expect(instance).toContainText('未启动', { timeout: 180000 });
+    await expect(page.getByTestId('service-progress')).toContainText('已停止', { timeout: 30000 });
   });
 
   test('图生图不需要手动启动服务：提交后自动拉起 :8189 并出图', async ({ page }) => {
@@ -335,7 +342,7 @@ test.describe('生成工作室 · 真实后端操作', () => {
     await expect(page.locator('.studio-thumb').first()).toBeVisible({ timeout: 30000 });
     await page.locator('textarea').first().fill('把这张图改成水彩画风格，保留构图');
 
-    const editCard = page.locator('.studio-service', { hasText: '图生图' }).first();
+    const editCard = page.locator('.studio-service[data-service="edit"]').first();
     const wasReady = (await editCard.innerText()).includes('就绪');
 
     await page.getByRole('button', { name: '开始生成' }).click();

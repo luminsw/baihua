@@ -34,6 +34,8 @@ public sealed class ComfyStudioService : BackgroundService
     // 无界 Channel 的 Reader.Count 不受支持（会抛 NotSupportedException），自行维护队列深度。
     private int _queueDepth;
     private readonly ConcurrentDictionary<string, StudioTask> _tasks = new();
+    /// <summary>运行中任务的取消令牌（手工停止服务时用来中断对应任务）。</summary>
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> _taskCancellations = new();
     private readonly List<StudioGalleryItemDto> _gallery = new();
     private readonly object _galleryLock = new();
     private readonly Dictionary<string, StudioPresetCapabilityDto> _presets = new();
@@ -112,8 +114,14 @@ public sealed class ComfyStudioService : BackgroundService
         }
     }
 
-    private async Task RunTaskAsync(StudioTask task, CancellationToken ct)
+    private async Task RunTaskAsync(StudioTask task, CancellationToken stoppingToken)
     {
+        // 每个任务一个可单独取消的令牌：用户手工「停止」某个服务时，要能把正在用它的任务一起中断，
+        // 否则任务会继续轮询/等待，状态面板还会因为"有任务在跑"而一直显示就绪（实机串台感就来自这里）。
+        using var taskCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        _taskCancellations[task.Id] = taskCts;
+        var ct = taskCts.Token;
+
         var started = DateTimeOffset.UtcNow;
         task.Status = "running";
         task.Message = "正在准备模型与工作流…";
@@ -130,6 +138,10 @@ public sealed class ComfyStudioService : BackgroundService
             });
             if (!ready)
             {
+                // 被手工停止 / 停机取消时，EnsureServiceReadyAsync 会返回 false；
+                // 这里必须先走取消分支，否则用户看到的是误导性的"服务未就绪"。
+                ct.ThrowIfCancellationRequested();
+
                 var port = cap.Service switch { "text2image" => 8188, "vision" => 8000, _ => 8189 };
                 throw new InvalidOperationException(
                     $"{cap.Label} 服务未就绪（:{port}）。页面右上角可点「启动」，" +
@@ -154,7 +166,9 @@ public sealed class ComfyStudioService : BackgroundService
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             task.Status = "error";
-            task.Error = "服务停止，任务已取消";
+            task.Error = stoppingToken.IsCancellationRequested
+                ? "服务停止，任务已取消"
+                : "任务已中断：服务被手工停止（页面右上角的「停止」）";
             task.Message = "已取消";
         }
         catch (Exception ex)
@@ -166,6 +180,10 @@ public sealed class ComfyStudioService : BackgroundService
             task.ErrorCode = code;
             task.Message = "失败";
             task.Elapsed = (int)(DateTimeOffset.UtcNow - started).TotalSeconds;
+        }
+        finally
+        {
+            _taskCancellations.TryRemove(task.Id, out _);
         }
     }
 
@@ -635,6 +653,10 @@ public sealed class ComfyStudioService : BackgroundService
         await _serviceLock.WaitAsync(ct);
         try
         {
+            // 先中断正在用这个实例的任务：否则它继续轮询，状态面板会因"有任务在跑"继续显示就绪，
+            // 而服务其实已经被杀掉了（图生图/视频生成共用 :8189 时尤其容易串台）。
+            CancelRunningTasksForService(name);
+
             switch (name)
             {
                 case "text2image": StopPort(8188); break;
@@ -758,6 +780,39 @@ public sealed class ComfyStudioService : BackgroundService
         {
             // 外部取消或等待超时：停止命令已发出，状态由页面下一次刷新确认
         }
+    }
+
+    /// <summary>服务名 → 端口（edit 与 video 共用 8189，判断"同一实例"要按端口而不是名字）。</summary>
+    internal static int ServicePort(string name) => name switch
+    {
+        "text2image" => 8188,
+        "edit" or "video" => 8189,
+        "vision" => 8000,
+        _ => 0
+    };
+
+    /// <summary>
+    /// 取消所有正在使用该服务实例的任务（含共用同一端口的兄弟服务：
+    /// 停止「图生图」时也在用 :8189 的「视频生成」任务要一起中断）。
+    /// </summary>
+    internal int CancelRunningTasksForService(string name)
+    {
+        var port = ServicePort(name);
+        if (port == 0) return 0;
+
+        var cancelled = 0;
+        foreach (var task in _tasks.Values.Where(t => t.Status == "running"))
+        {
+            var cap = Capabilities.FirstOrDefault(c => c.Kind == task.Kind);
+            if (cap == null || ServicePort(cap.Service) != port) continue;
+            if (!_taskCancellations.TryGetValue(task.Id, out var cts)) continue;
+
+            _logger.LogInformation("ComfyStudio 手工停止 {Name}(:{Port})：中断任务 {TaskId}（{Kind}）",
+                name, port, task.Id, task.Kind);
+            try { cts.Cancel(); cancelled++; }
+            catch (ObjectDisposedException) { }
+        }
+        return cancelled;
     }
 
     private static void StopPort(int port)

@@ -34,19 +34,20 @@
                 </span>
             </div>
             <div class="studio-service-grid">
-                @foreach (var svc in (_status?.Services.Values ?? Enumerable.Empty<StudioServiceStatusDto>()))
+                @foreach (var view in _serviceViews)
                 {
-                    <div class="studio-service @(svc.Ready ? "ready" : "") @(IsServiceBusy(svc.Key) ? "busy" : "")">
+                    <div class="studio-service @(view.Ready ? "ready" : "") @(IsServiceBusy(view.Key) ? "busy" : "")"
+                         data-service="@view.Key">
                         <span class="studio-dot"></span>
                         <div class="studio-service-info">
-                            <strong>@svc.Label</strong>
-                            <span class="text-muted">:@svc.Port · @(svc.Ready ? "就绪" : "未启动")</span>
+                            <strong>@view.Label</strong>
+                            <span class="text-muted">:@view.Port · @(view.Ready ? "就绪" : "未启动")</span>
                         </div>
-                        <button class="btn btn-sm @(svc.Ready ? "btn-outline-secondary" : "btn-outline-primary")"
+                        <button class="btn btn-sm @(view.Ready ? "btn-outline-secondary" : "btn-outline-primary")"
                                 disabled="@_serviceBusy"
-                                data-service="@svc.Key"
-                                @onclick="@(() => ToggleServiceAsync(svc))">
-                            @ServiceButtonLabel(svc)
+                                data-service="@view.Key"
+                                @onclick="@(() => ToggleServiceAsync(view))">
+                            @ServiceButtonLabel(view)
                         </button>
                     </div>
                 }
@@ -72,10 +73,11 @@
 
     @{
         // 任务失败（尤其 GPU OOM）必须显眼：放在页面上部，用户不用滚到表单底部才看见。
-        // 顺带给出"直接可点"的释放显存建议。
+        // 顺带给出"直接可点"的释放显存建议（按实例合并，:8189 只出现一次）。
         var oomCandidates = _task?.ErrorCode == "oom"
-            ? StudioServiceHints.SuggestStops(_status?.Services.Values, _status?.Capabilities, _task.Kind)
-            : new List<StudioServiceStatusDto>();
+            ? StudioServiceHints.BuildViews(
+                StudioServiceHints.SuggestStops(_status?.Services.Values, _status?.Capabilities, _task.Kind))
+            : new List<StudioServiceView>();
     }
     @if (_task is { Status: "error", Error: not null })
     {
@@ -89,13 +91,13 @@
             {
                 <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
                     <span class="small">先停掉其中一个释放显存，再点「开始生成」重试：</span>
-                    @foreach (var svc in oomCandidates)
+                    @foreach (var view in oomCandidates)
                     {
                         <button class="btn btn-sm btn-outline-danger"
                                 disabled="@_serviceBusy"
-                                data-stop-service="@svc.Key"
-                                @onclick="@(() => ToggleServiceAsync(svc))">
-                            停掉 @svc.Label（:@svc.Port）
+                                data-stop-service="@view.Key"
+                                @onclick="@(() => ToggleServiceAsync(view))">
+                            停掉 @view.Label（:@view.Port）
                         </button>
                     }
                 </div>
@@ -382,6 +384,7 @@
     private bool _uploading;
     private bool _serviceBusy;
     private string? _serviceBusyKey;
+    private string? _serviceBusyGroup;
     private bool _serviceStarting;
     private int _serviceElapsed;
     private bool _serviceFailed;
@@ -543,28 +546,33 @@
         catch (OperationCanceledException) { }
     }
 
-    private async Task ToggleServiceAsync(StudioServiceStatusDto svc)
+    /// <summary>服务面板的卡片：按后端实例合并（:8189 的图生图/视频生成是一张卡、一个按钮）。</summary>
+    private IReadOnlyList<StudioServiceView> _serviceViews =>
+        StudioServiceHints.BuildViews(_status?.Services.Values);
+
+    private async Task ToggleServiceAsync(StudioServiceView view)
     {
         if (_serviceBusy) return;
 
-        var starting = !svc.Ready;
+        var starting = !view.Ready;
         _serviceBusy = true;
-        _serviceBusyKey = svc.Key;
+        _serviceBusyKey = view.Key;
+        _serviceBusyGroup = view.Group;
         _serviceStarting = starting;
         _serviceElapsed = 0;
         _serviceFailed = false;
         _error = null;
         _serviceProgress = starting
-            ? $"正在启动 {svc.Label}（:{svc.Port}）…"
-            : $"正在停止 {svc.Label}（:{svc.Port}）…";
+            ? $"正在启动 {view.Label}（:{view.Port}）…"
+            : $"正在停止 {view.Label}（:{view.Port}）…";
 
         var startedAt = DateTimeOffset.UtcNow;
         try
         {
-            var result = await Api.StudioServiceActionAsync(svc.Key, starting ? "start" : "stop");
+            var result = await Api.StudioServiceActionAsync(view.Key, starting ? "start" : "stop");
             if (starting && !string.IsNullOrWhiteSpace(result?.Message))
             {
-                _serviceProgress = $"{svc.Label}：{result.Message}（冷加载通常 1–3 分钟，页面每 3 秒自动刷新）";
+                _serviceProgress = $"{view.Label}：{result.Message}（冷加载通常 1–3 分钟，页面每 3 秒自动刷新）";
             }
 
             if (starting)
@@ -576,17 +584,18 @@
                 {
                     await Task.Delay(TimeSpan.FromSeconds(3));
                     _serviceElapsed = (int)(DateTimeOffset.UtcNow - startedAt).TotalSeconds;
-                    _serviceProgress = $"正在启动 {svc.Label}（:{svc.Port}）… 已等待 {_serviceElapsed} 秒（冷加载通常 1–3 分钟）";
-                    await RefreshStatusAsync();
+                    _serviceProgress = $"正在启动 {view.Label}（:{view.Port}）… 已等待 {_serviceElapsed} 秒（冷加载通常 1–3 分钟）";
+                    // force：手动启停必须看实时状态，2 秒缓存会让"刚起来的服务"继续显示未启动
+                    await RefreshStatusAsync(force: true);
                     await InvokeAsync(StateHasChanged);
 
-                    ready = _status?.Services.TryGetValue(svc.Key, out var current) == true && current.Ready;
+                    ready = _status?.Services.TryGetValue(view.Key, out var current) == true && current.Ready;
                 }
 
                 _serviceFailed = !ready;
                 _serviceProgress = ready
-                    ? $"{svc.Label} 已就绪（用时 {_serviceElapsed} 秒）"
-                    : $"{svc.Label} 启动超时：{Math.Round((DateTimeOffset.UtcNow - startedAt).TotalSeconds)} 秒内仍未就绪。" +
+                    ? $"{view.Label} 已就绪（用时 {_serviceElapsed} 秒）"
+                    : $"{view.Label} 启动超时：{Math.Round((DateTimeOffset.UtcNow - startedAt).TotalSeconds)} 秒内仍未就绪。" +
                       "可查看 bh logs server 与 ComfyUI 启动窗口排查（模型首次加载或显存不足都会卡住）。";
             }
             else
@@ -596,48 +605,56 @@
                 for (var i = 0; i < 30 && !stopped; i++)
                 {
                     await Task.Delay(TimeSpan.FromSeconds(1));
-                    await RefreshStatusAsync();
-                    stopped = _status?.Services.TryGetValue(svc.Key, out var current) == true && !current.Ready;
+                    await RefreshStatusAsync(force: true);
+                    stopped = _status?.Services.TryGetValue(view.Key, out var current) == true && !current.Ready;
                     _serviceProgress = stopped
-                        ? $"{svc.Label} 已停止"
-                        : $"正在停止 {svc.Label}（:{svc.Port}）… 已等待 {i + 1} 秒";
+                        ? $"{view.Label} 已停止"
+                        : $"正在停止 {view.Label}（:{view.Port}）… 已等待 {i + 1} 秒";
                     await InvokeAsync(StateHasChanged);
                 }
 
                 _serviceFailed = !stopped;
                 if (!stopped)
                 {
-                    _serviceProgress = $"{svc.Label} 仍然显示就绪：停止命令可能没生效，请点「刷新」再试，" +
+                    _serviceProgress = $"{view.Label} 仍然显示就绪：停止命令可能没生效，请点「刷新」再试，" +
                                       "或用 bh logs server 查看是否有权限/端口占用问题。";
                 }
             }
 
-            await RefreshStatusAsync();
+            await RefreshStatusAsync(force: true);
         }
         catch (Exception ex)
         {
             _serviceFailed = true;
-            _serviceProgress = $"{svc.Label} 操作失败：{ex.Message}";
+            _serviceProgress = $"{view.Label} 操作失败：{ex.Message}";
             _error = ex.Message;
         }
         finally
         {
             _serviceBusy = false;
             _serviceBusyKey = null;
+            _serviceBusyGroup = null;
             _serviceStarting = false;
         }
     }
 
-    private bool IsServiceBusy(string key) =>
-        _serviceBusy && string.Equals(_serviceBusyKey, key, StringComparison.Ordinal);
-
-    private string ServiceButtonLabel(StudioServiceStatusDto svc)
+    /// <summary>卡片按键时判断忙碌态：按实例（Group）共享，避免同一实例的两张卡状态不一致。</summary>
+    private bool IsServiceBusy(string key)
     {
-        if (IsServiceBusy(svc.Key))
+        if (!_serviceBusy) return false;
+        var group = _status?.Services.TryGetValue(key, out var s) == true ? s.Group : null;
+        return string.IsNullOrEmpty(group)
+            ? string.Equals(_serviceBusyKey, key, StringComparison.Ordinal)
+            : string.Equals(group, _serviceBusyGroup, StringComparison.Ordinal);
+    }
+
+    private string ServiceButtonLabel(StudioServiceView view)
+    {
+        if (IsServiceBusy(view.Key))
         {
             return _serviceStarting ? $"启动中 {_serviceElapsed}s" : "停止中…";
         }
-        return svc.Ready ? "停止" : "启动";
+        return view.Ready ? "停止" : "启动";
     }
 
     private async Task LoadGalleryAsync()

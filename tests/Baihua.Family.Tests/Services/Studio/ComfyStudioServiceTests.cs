@@ -411,6 +411,7 @@ public sealed class ComfyStudioServiceTests
             Assert.NotNull(svc.GetResultFile($"{StudioHost.TodayDir()}/{file.Name}"));
 
             // 共享历史：FileName + Subfolder 必须能拼回 /api/studio/results/{id}
+            await WaitForArtworksAsync(host, 1);
             var record = Assert.Single(host.Artworks.Saved);
             Assert.Equal("text2image", record.Kind);
             Assert.Equal("studio:text2image", record.Model);
@@ -511,6 +512,7 @@ public sealed class ComfyStudioServiceTests
                 c.GetProperty("type").GetString() == "text" &&
                 (c.GetProperty("text").GetString() ?? "").Contains("按时间顺序"));
 
+            await WaitForArtworksAsync(host, 1);
             var record = Assert.Single(host.Artworks.Saved);
             Assert.Equal("studio:vision", record.Model);
             Assert.Equal("", record.FileName);
@@ -665,6 +667,9 @@ public sealed class ComfyStudioServiceTests
 
             Assert.Equal("done", task.Status);
             Assert.NotNull(task.Result);
+            // 任务状态先变 done、再写历史（AppendGallery/SaveArtworkRecordAsync 在同一个 try 里），
+            // 所以这里要稍等历史落库，避免和后台线程竞态（全量并行跑时才会偶发）。
+            await WaitForArtworksAsync(host, 1);
             Assert.Single(host.Artworks.Saved);
         }
         finally
@@ -807,6 +812,76 @@ public sealed class ComfyStudioServiceTests
         {
             await svc.StopAsync(CancellationToken.None);
         }
+    }
+
+    /// <summary>
+    /// 手工停止服务必须中断正在跑的任务：否则任务继续轮询、状态面板因"有任务在跑"一直显示就绪，
+    /// 而服务其实已经停了（图生图/视频生成共用 :8189 时表现为两张卡状态打架/串台）。
+    /// </summary>
+    [Fact]
+    public async Task CancelRunningTasksForService_StopsTasksUsingSamePort()
+    {
+        await using var comfy = new FakeComfyServer { HistoryBody = "{}" }; // 永远不完成 → 任务保持 running
+        using var host = new StudioHost(o => o.ComfyOvUrl = comfy.BaseUrl);
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var submit = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "长任务" });
+            await WaitUntilAsync(
+                () => Task.FromResult(svc.GetTask(submit.TaskId)?.Status == "running"), 10000);
+
+            // 按端口匹配：停止 text2image(:8188) 会中断该任务
+            var cancelled = svc.CancelRunningTasksForService("text2image");
+            Assert.Equal(1, cancelled);
+
+            var task = await WaitForTerminalAsync(svc, submit.TaskId, 20000);
+            Assert.Equal("error", task.Status);
+            Assert.Contains("手工停止", task.Error);
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task CancelRunningTasksForService_IgnoresOtherInstances()
+    {
+        await using var comfy = new FakeComfyServer { HistoryBody = "{}" };
+        using var host = new StudioHost(o => o.ComfyOvUrl = comfy.BaseUrl);
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var submit = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "长任务" });
+            await WaitUntilAsync(
+                () => Task.FromResult(svc.GetTask(submit.TaskId)?.Status == "running"), 10000);
+
+            // 停 :8189 不应影响 :8188 上的任务
+            Assert.Equal(0, svc.CancelRunningTasksForService("video"));
+            Assert.Equal(0, svc.CancelRunningTasksForService("vision"));
+
+            var stillRunning = svc.GetTask(submit.TaskId);
+            Assert.Equal("running", stillRunning!.Status);
+
+            svc.CancelRunningTasksForService("text2image"); // 清理
+            await WaitForTerminalAsync(svc, submit.TaskId, 20000);
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Theory]
+    [InlineData("text2image", 8188)]
+    [InlineData("edit", 8189)]
+    [InlineData("video", 8189)]
+    [InlineData("vision", 8000)]
+    public void ServicePort_MapsServicesToPorts(string name, int expected)
+    {
+        Assert.Equal(expected, ComfyStudioService.ServicePort(name));
     }
 
     // ---------------- 状态 ----------------
@@ -983,6 +1058,14 @@ public sealed class ComfyStudioServiceTests
     }
 
     // ---------------- 测试小工具 ----------------
+
+    /// <summary>任务状态先变 done、再写历史/画廊（同一 try 内），等它落库再断言，避免与后台线程竞态。</summary>
+    private static async Task WaitForArtworksAsync(StudioHost host, int expected, int timeoutMs = 5000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (DateTime.UtcNow < deadline && host.Artworks.Saved.Count < expected)
+            await Task.Delay(50);
+    }
 
     private static async Task<StudioTaskDto> WaitForTerminalAsync(ComfyStudioService svc, string taskId, int timeoutMs = 15000)
     {
