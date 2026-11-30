@@ -83,13 +83,19 @@ public sealed class ComfyStudioComfyClient
                ?? throw new InvalidOperationException("ComfyUI 未返回 prompt_id");
     }
 
-    /// <summary>轮询 history；返回 null 表示尚未完成。</summary>
+    /// <summary>
+    /// 轮询 history；返回 null 表示尚未完成或本轮探测暂时失败。
+    /// ComfyUI 为单线程服务，GPU 推理期间 /history 请求可能阻塞数十秒，
+    /// 因此这里放宽超时并把暂时性失败当作“未完成”，由调用方继续轮询。
+    /// </summary>
     public async Task<StudioComfyResult?> PollAsync(string baseUrl, string promptId, CancellationToken ct = default)
     {
-        using var client = CreateClient(baseUrl, TimeSpan.FromSeconds(30));
-        using var resp = await client.GetAsync($"/history/{Uri.EscapeDataString(promptId)}", ct);
-        if (!resp.IsSuccessStatusCode) return null;
-        var body = await resp.Content.ReadAsStringAsync(ct);
+        try
+        {
+            using var client = CreateClient(baseUrl, TimeSpan.FromMinutes(2));
+            using var resp = await client.GetAsync($"/history/{Uri.EscapeDataString(promptId)}", ct);
+            if (!resp.IsSuccessStatusCode) return null;
+            var body = await resp.Content.ReadAsStringAsync(ct);
         using var doc = JsonDocument.Parse(body);
         if (!doc.RootElement.TryGetProperty(promptId, out var entry)) return null;
 
@@ -127,9 +133,20 @@ public sealed class ComfyStudioComfyClient
         var completed = status.ValueKind == JsonValueKind.Object &&
                         status.TryGetProperty("completed", out var c) &&
                         c.ValueKind == JsonValueKind.True;
-        return completed || files.Count > 0
-            ? new StudioComfyResult(false, files, null)
-            : null;
+            return completed || files.Count > 0
+                ? new StudioComfyResult(false, files, null)
+                : null;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw; // 任务被外部取消，正常传播
+        }
+        catch (Exception ex)
+        {
+            // HttpClient 超时或连接重置：ComfyUI 推理忙时的暂时性失败，当作“未完成”继续轮询
+            _logger.LogDebug("ComfyUI history 轮询暂时失败，稍后重试: {Message}", ex.Message);
+            return null;
+        }
     }
 
     public async Task<byte[]> GetFileAsync(string baseUrl, StudioComfyFile file, CancellationToken ct = default)
