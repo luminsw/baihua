@@ -55,6 +55,10 @@ bh autostart on                   # 登录自启（不需要管理员）
 
 - 数据目录 `%USERPROFILE%\.baihua`（`BAIHUA_DATA_HOME` 可覆盖；服务进程内为 `BAIHUA_HOME`）
 - 数据库 `db\baihua.db`（SQLite 单库，三模块共用）；知识库 `vaults\`；日志 `logs\`
+- 服务日志：`logs\<svc>.log` 由 `bh-launch-v3.exe --log` 以宽松共享打开后交给服务进程（不再用 cmd `>>`，
+  见 `docs/BUG_BH_SERVER_LOG_LOCK.md`）；超过 `BAIHUA_LOG_ROTATE_MB`（默认 64）会在 `bh start` 时轮换成
+  `<svc>.<时间戳>.log`（保留 5 份）；日志被别的进程占住时自动改道 `<svc>-<时间戳>.log`，
+  当前生效路径见 `logs\active-<svc>.txt`（`bh logs` / `bh status` / `bh doctor` 都读它）
 - 可选组件数据：ovms 模型 `models\`、open-webui 聊天记录在 wslc 卷 `bh-openwebui-data`
 
 ## 部署包（最终用户）

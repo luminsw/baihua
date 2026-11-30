@@ -40,7 +40,7 @@ $PSDefaultParameterValues['*:Encoding'] = 'utf8'
 
 ### 服务日志编码（native cell）
 
-`out\native\logs\{server,webui}.log` 是**控制台输出重定向**来的（`start-*.cmd` 里 `exe >> log 2>> log.err`），
+`out\native\logs\{server,webui}.log` 是**控制台输出重定向**来的，
 所以文件编码一度跟随启动上下文：从带 UTF-8 控制台的终端启动写 UTF-8，计划任务启动写系统 OEM 代码页（简中 936/GBK），
 同一个文件被两种编码追加，用 `Get-Content`（pwsh 7 默认 UTF-8）看就是一半乱码。
 
@@ -49,6 +49,16 @@ $PSDefaultParameterValues['*:Encoding'] = 'utf8'
 - 服务进程内 `Console.OutputEncoding = UTF8(no BOM)`（`Baihua.Server` / `Baihua.Web` 启动第一行）；
 - `start-*.cmd` 生成时先 `chcp 65001 >nul`（子进程/原生输出同样 UTF-8）；
 - 新建日志文件带 UTF-8 BOM（记事本 / `powershell` 5.1 也能正确识别）。
+
+**2026-11-30 起日志不再由 cmd 用 `>>` 打开**：`start-<svc>.cmd` 改调
+`bh-launch-v3.exe --log <exe> <log> <errlog> <dir>`，由启动器以 `FileShare.ReadWrite|Delete` 打开后
+交给服务进程当 stdout/stderr。原因见 `docs/BUG_BH_SERVER_LOG_LOCK.md`：cmd 的重定向句柄是可继承的
+「只允许别人读」句柄，服务的子孙进程（ComfyUI 的 python 等）会继承拷贝，服务被强杀后日志被永久占住，
+下一次追加失败 → 服务起不来且只报 `port not ready in 60s`。同时 `bh start` 会在启动前：
+超过 64MB（`BAIHUA_LOG_ROTATE_MB` 可调）先轮换成 `<svc>.<时间戳>.log`（保留 5 份）；
+日志被占用时报出占用者（Windows Restart Manager，无需管理员）并改道 `<svc>-<时间戳>.log`，
+生效路径记在 `logs\active-<svc>.txt`（`bh logs` / `bh status` / `bh doctor` 都读它）。
+**不要再把 `>>` 写回 `start-*.cmd`**，也不要给 `bh-launch` 换回 cmd 重定向。
 
 排查旧文件时：`bh logs <svc>` 会先按严格 UTF-8 解码、失败再回退 ANSI 代码页，两种都能看清；
 需要重新开始可直接把旧文件改名（服务停掉后 `Move-Item server.log server.log.mixed-<时间>.bak`，再让 bh 重建）。

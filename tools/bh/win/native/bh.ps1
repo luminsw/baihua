@@ -51,6 +51,13 @@ $LogDir = Join-Path $OutDir 'logs'
 $DataHome = if ($env:BAIHUA_DATA_HOME) { $env:BAIHUA_DATA_HOME } else { Join-Path $HOME '.baihua' }
 $DbPath = Join-Path $DataHome 'db\baihua.db'
 
+# 服务日志策略（BUG_BH_SERVER_LOG_LOCK，2026-11-30）：
+# 启动前若 <svc>.log 超过阈值就先轮换成 <svc>.<时间戳>.log，只保留最近 $LogKeepRotated 份。
+# 为什么需要：控制台重定向出来的日志是**单文件追加**，native 上跑几天就是百兆级，
+# 编辑器/杀软/句柄持有者都会被这个体积放大成问题。BAIHUA_LOG_ROTATE_MB 可覆盖阈值。
+$LogRotateBytes = if ($env:BAIHUA_LOG_ROTATE_MB) { [int64]$env:BAIHUA_LOG_ROTATE_MB * 1MB } else { [int64]64MB }
+$LogKeepRotated = 5
+
 # 合并后单一服务架构：server(8788) → webui(5177)
 # server 承载家庭/AI/知识库三模块（进程内直调，无模块间 HTTP）
 # server 绑 0.0.0.0（跨机入口：算力池 /mg/*、服务器互联）；webui 绑 127.0.0.1
@@ -475,14 +482,27 @@ function Invoke-OvmsCommand {
 # 换成一个 WindowsApplication（GUI 子系统）外壳：它自身没有控制台，再用 CreateNoWindow
 # 起子进程并 WaitForExit —— 全程没有任何窗口可闪，也不需要 VBScript。
 #
-# 两种调用方式（都保持"父进程一直等到子进程退出"的语义，任务/快捷方式因此继续持有服务）：
+# 三种调用方式（都保持"父进程一直等到子进程退出"的语义，任务/快捷方式因此继续持有服务）：
 #   bh-launch.exe <script.cmd> [workdir]            → cmd /c <script.cmd>（服务启动用）
 #   bh-launch.exe --ps1 <script.ps1> [args...]      → powershell -File <script> <args>（自启/open-webui 用）
+#   bh-launch.exe --log <exe> <log> <errlog> [dir]  → 启动器自己打开日志，把句柄交给 <exe> 当
+#                                                     stdout/stderr（服务启动用，见下）
+#
+# 为什么日志改由启动器打开（docs/BUG_BH_SERVER_LOG_LOCK.md 的根治点）：
+# 旧实现是 cmd 的 `>> server.log 2>> server.log.err`。cmd 打开重定向文件时用的是**可继承**的句柄，
+# 且共享模式是「只允许别的进程读」；服务进程派生出去的子孙（ComfyUI 的 python、wslc、git、
+# openclaw…）每个都持有一份句柄拷贝。服务被 Stop-Process -Force 强杀后子孙还活着 → 日志被永久
+# 占住：下一次 `>>` 直接打不开（cmd 只把错误写进它自己的 stderr，bh 看不到），服务进程压根没起来，
+# 健康检查只能空等 60 秒报 `port not ready in 60s`。
+# 改成启动器用 FileShare.ReadWrite|Delete 打开后：即便句柄仍被子孙继承，后续的追加 / 改名 / 删除
+# 都不再被挡，启动不会再因为"日志被占用"而失败（旧文件被旧版本句柄占着的极端情况下还有轮换/改道兜底）。
 # 放在 %BAIHUA_HOME%\bin（稳定路径，与 out/ 是否重编无关）；版本号变了会重新编译。
-$script:BhLauncherVersion = '2'
+# 文件名带版本号：服务在跑时旧 exe 正被占用、无法原地覆盖，换名才不会升级失败。
+$script:BhLauncherVersion = '3'
 function Get-BhLauncherExe {
     $binDir = Join-Path $DataHome 'bin'
-    $exe = Join-Path $binDir 'bh-launch.exe'
+    $exe = Join-Path $binDir "bh-launch-v$($script:BhLauncherVersion).exe"
+    $legacyExe = Join-Path $binDir 'bh-launch.exe'
     $verFile = Join-Path $binDir 'bh-launch.version'
     $ver = if (Test-Path $verFile) { (Get-Content $verFile -Raw).Trim() } else { '' }
     if ((Test-Path $exe) -and $ver -eq $script:BhLauncherVersion) { return $exe }
@@ -490,13 +510,79 @@ function Get-BhLauncherExe {
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 
 public static class BhLaunch
 {
+    private const int STARTF_USESTDHANDLES = 0x00000100;
+    private const int CREATE_NO_WINDOW = 0x08000000;
+    private const uint HANDLE_FLAG_INHERIT = 0x00000001;
+    private const uint GENERIC_READ = 0x80000000;
+    private const uint OPEN_EXISTING = 3;
+    private const uint SHARE_READ_WRITE = 0x00000003;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct STARTUPINFO
+    {
+        public int cb;
+        public string lpReserved;
+        public string lpDesktop;
+        public string lpTitle;
+        public int dwX;
+        public int dwY;
+        public int dwXSize;
+        public int dwYSize;
+        public int dwXCountChars;
+        public int dwYCountChars;
+        public int dwFillAttribute;
+        public int dwFlags;
+        public short wShowWindow;
+        public short cbReserved2;
+        public IntPtr lpReserved2;
+        public IntPtr hStdInput;
+        public IntPtr hStdOutput;
+        public IntPtr hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESS_INFORMATION
+    {
+        public IntPtr hProcess;
+        public IntPtr hThread;
+        public int dwProcessId;
+        public int dwThreadId;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CreateProcess(string lpApplicationName, string lpCommandLine,
+        IntPtr lpProcessAttributes, IntPtr lpThreadAttributes, bool bInheritHandles,
+        int dwCreationFlags, IntPtr lpEnvironment, string lpCurrentDirectory,
+        ref STARTUPINFO lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetExitCodeProcess(IntPtr hProcess, out int lpExitCode);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetHandleInformation(IntPtr hObject, uint dwMask, uint dwFlags);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern IntPtr CreateFileW(string lpFileName, uint dwDesiredAccess, uint dwShareMode,
+        IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
     public static int Main(string[] args)
     {
         if (args == null || args.Length < 1 || string.IsNullOrEmpty(args[0])) return 2;
+
+        // --log <exe> <log> <errlog> [workdir]：日志由启动器打开后交给服务进程（不经过 cmd 重定向）
+        if (string.Equals(args[0], "--log", StringComparison.OrdinalIgnoreCase))
+        {
+            if (args.Length < 4) return 2;
+            string dir = (args.Length > 4 && !string.IsNullOrEmpty(args[4])) ? args[4] : Path.GetDirectoryName(args[1]);
+            return RunWithLog(args[1], args[2], args[3], dir);
+        }
+
         ProcessStartInfo psi;
         if (string.Equals(args[0], "--ps1", StringComparison.OrdinalIgnoreCase))
         {
@@ -528,6 +614,127 @@ public static class BhLaunch
         }
     }
 
+    //
+    // 以「宽松共享」打开日志并把句柄交给子进程当 stdout/stderr。
+    // 宽松共享（ReadWrite|Delete）是本 bug 的关键：句柄即使被子孙进程继承，后续 bh 追加、轮换改名
+    // 或删除日志都不会被共享冲突挡住；而 cmd 的 `>>` 用的是只读共享，才会把文件永久锁死。
+    //
+    private static int RunWithLog(string exe, string logPath, string errPath, string workDir)
+    {
+        if (!File.Exists(exe)) return 5;
+        string usedLog;
+        using (FileStream log = OpenAppend(logPath, out usedLog))
+        {
+            string usedErr;
+            using (FileStream err = OpenAppend(errPath, out usedErr))
+            {
+                IntPtr hLog = log.SafeFileHandle.DangerousGetHandle();
+                IntPtr hErr = err.SafeFileHandle.DangerousGetHandle();
+                SetHandleInformation(hLog, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+                SetHandleInformation(hErr, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+                // stdin 给 NUL：服务里 ReadLine 之类不会去等一个并不存在的控制台
+                IntPtr hNul = CreateFileW("NUL", GENERIC_READ, SHARE_READ_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+                try
+                {
+                    STARTUPINFO si = new STARTUPINFO();
+                    si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+                    si.dwFlags = STARTF_USESTDHANDLES;
+                    si.hStdInput = hNul;
+                    si.hStdOutput = hLog;
+                    si.hStdError = hErr;
+                    PROCESS_INFORMATION pi;
+                    bool ok = CreateProcess(exe, "\"" + exe + "\"", IntPtr.Zero, IntPtr.Zero, true,
+                        CREATE_NO_WINDOW, IntPtr.Zero, workDir, ref si, out pi);
+                    if (!ok)
+                    {
+                        int code = Marshal.GetLastWin32Error();
+                        Note(usedLog, "[bh-launch] CreateProcess 失败（" + exe + "）：win32=" + code);
+                        return 4;
+                    }
+                    try
+                    {
+                        WaitForSingleObject(pi.hProcess, 0xFFFFFFFF);
+                        int exit;
+                        if (!GetExitCodeProcess(pi.hProcess, out exit)) exit = -1;
+                        return exit;
+                    }
+                    finally
+                    {
+                        CloseHandle(pi.hThread);
+                        CloseHandle(pi.hProcess);
+                    }
+                }
+                finally
+                {
+                    if (hNul != IntPtr.Zero && hNul != new IntPtr(-1)) CloseHandle(hNul);
+                }
+            }
+        }
+    }
+
+    // 追加打开；被别的进程以独占/只读共享方式占住时，退回时间戳文件名并留一条说明。
+    private static FileStream OpenAppend(string path, out string usedPath)
+    {
+        usedPath = path;
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        FileStream fs;
+        try
+        {
+            fs = new FileStream(path, FileMode.Append, FileAccess.Write,
+                FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.None);
+        }
+        catch (IOException)
+        {
+            string alt = Path.Combine(Path.GetDirectoryName(path),
+                Path.GetFileNameWithoutExtension(path) + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + Path.GetExtension(path));
+            Note(path, "[bh-launch] " + path + " 被占用，本次日志改用 " + alt);
+            usedPath = alt;
+            WriteActiveMarker(path, alt);
+            fs = new FileStream(alt, FileMode.Append, FileAccess.Write,
+                FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.None);
+        }
+        // 新日志带 UTF-8 BOM（与 bh.ps1 的约定一致：记事本 / powershell 5.1 都能认对编码）
+        if (fs.Length == 0)
+        {
+            byte[] bom = new byte[] { (byte)0xEF, (byte)0xBB, (byte)0xBF };
+            fs.Write(bom, 0, bom.Length);
+            fs.Flush();
+        }
+        return fs;
+    }
+
+    // 改道时同步 bh.ps1 的 active-<svc>.txt 标记，保证 bh logs / status / doctor 读到的是真在写的文件
+    private static void WriteActiveMarker(string originalPath, string usedPath)
+    {
+        try
+        {
+            string marker = Path.Combine(Path.GetDirectoryName(originalPath),
+                "active-" + Path.GetFileNameWithoutExtension(originalPath) + ".txt");
+            File.WriteAllText(marker, usedPath, new UTF8Encoding(false));
+        }
+        catch
+        {
+        }
+    }
+
+    private static void Note(string nearPath, string message)
+    {
+        try
+        {
+            string file = Path.Combine(Path.GetDirectoryName(nearPath), "bh-launch.log");
+            using (FileStream fs = new FileStream(file, FileMode.Append, FileAccess.Write,
+                FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.None))
+            using (StreamWriter w = new StreamWriter(fs, new UTF8Encoding(false)))
+            {
+                w.WriteLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + message);
+            }
+        }
+        catch
+        {
+            // 诊断日志写不了就算了，绝不能因此让服务起不来
+        }
+    }
+
     private static string PowerShellPath()
     {
         var sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
@@ -541,12 +748,245 @@ public static class BhLaunch
         Remove-Item $exe -Force -ErrorAction SilentlyContinue
         Add-Type -TypeDefinition $src -OutputAssembly $exe -OutputType WindowsApplication -ErrorAction Stop
         Set-Content -Path $verFile -Value $script:BhLauncherVersion -Encoding ASCII
+        # 兼容旧引用（scripts\start-open-webui.ps1、旧 Startup 快捷方式都写死了不带版本号的
+        # bh-launch.exe）：尽力再覆盖一份副本；旧版正在运行就覆盖不了，跳过即可（新版走带版本号的文件）。
+        try { Copy-Item -LiteralPath $exe -Destination $legacyExe -Force -ErrorAction Stop } catch { }
+        # 不删除旧版本文件：登录自启的 .lnk 里写的是生成当时的带版本号路径，
+        # 删掉会让旧快捷方式指向不存在的文件；单个 exe 只有 ~9 KB，留着更安全。
     } catch {
         Write-Warning ('[launcher] 生成静默启动器失败：' + $_.Exception.Message + '（退回 PowerShell 隐藏外壳）')
         return ''
     }
     if (Test-Path $exe) { return $exe }
     return ''
+}
+
+# ---- 服务日志：占用检测 / 轮换 / 改道 ------------------------------------------
+# 背景见 docs/BUG_BH_SERVER_LOG_LOCK.md（2026-11-30：cmd `>>` 的句柄被子孙进程继承后，
+# 日志被永久占住 → 下一次启动追加失败 → 服务起不来，bh 只看到 "port not ready in 60s"）。
+# 这里的三件事：
+#   1) Get-LogLockers  —— 谁开着这个文件（Windows Restart Manager，无需管理员/handle.exe）；
+#   2) Rotate-LogFile  —— 超阈值或被占用时把 <svc>.log 改名成 <svc>.<时间戳>.log；
+#   3) Initialize-ServiceLog —— 启动前预检：能写就用；写不了先轮换，再不行就改道时间戳文件名，
+#      并把当前生效路径记到 logs\active-<svc>.txt（bh logs / status / doctor 都读它）。
+# 这样"日志被占用"永远不会再把服务启动卡住 60 秒，而会当场打印占用者。
+
+function Get-ActiveLogPath([string]$Name) {
+    $marker = Join-Path $LogDir "active-$Name.txt"
+    if (Test-Path $marker) {
+        try { $p = ([System.IO.File]::ReadAllText($marker)).Trim() } catch { $p = '' }
+        if ($p -and (Test-Path $p)) { return $p }
+    }
+    return (Join-Path $LogDir "$Name.log")
+}
+
+function Set-ActiveLogPath([string]$Name, [string]$Path) {
+    New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+    # 用无 BOM 的 UTF-8 写（路径里可能有中文用户名；PS 5.1 的 -Encoding UTF8 会带 BOM）
+    [System.IO.File]::WriteAllText((Join-Path $LogDir "active-$Name.txt"), $Path, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Test-LogAppendable([string]$Path) {
+    # 用与服务相同的宽松共享（ReadWrite|Delete）试开：这才是"bh 能不能追加"的真实答案。
+    # 注意：别用 [IO.File]::Open(...,'None') 判断——那样连我们自己正常持有句柄的文件也会被判成锁死。
+    $dir = Split-Path -Parent $Path
+    if (-not (Test-Path $dir)) { return $false }
+    $share = ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete)
+    try {
+        $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::Write, $share)
+        $fs.Dispose()
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function New-ServiceLogFile([string]$Path) {
+    if (Test-Path $Path) { return }
+    $dir = Split-Path -Parent $Path
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    # AGENTS.md 约定：新建日志带 UTF-8 BOM（记事本 / powershell 5.1 也能正确识别）
+    [System.IO.File]::WriteAllBytes($Path, [byte[]](0xEF, 0xBB, 0xBF))
+}
+
+function Get-LogLockers {
+    # 谁占着这个文件：Windows Restart Manager（rstrtmgr.dll），系统安装器用的同一套 API。
+    # 不需要管理员权限，也不需要 handle.exe / openfiles（后者要开"维护对象列表"，默认没开）。
+    param([string]$Path)
+    if (-not $Path -or -not (Test-Path $Path)) { return @() }
+    if (-not ('BaihuaRmFileLock' -as [type])) {
+        $rmSrc = @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public static class BaihuaRmFileLock
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RM_UNIQUE_PROCESS
+    {
+        public int dwProcessId;
+        public System.Runtime.InteropServices.ComTypes.FILETIME ProcessStartTime;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct RM_PROCESS_INFO
+    {
+        public RM_UNIQUE_PROCESS Process;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string strAppName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string strServiceShortName;
+        public int ApplicationType;
+        public uint AppStatus;
+        public uint TSSessionId;
+        [MarshalAs(UnmanagedType.Bool)] public bool bRestartable;
+    }
+
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+    private static extern int RmStartSession(out uint pSessionHandle, int dwSessionFlags, string strSessionKey);
+    [DllImport("rstrtmgr.dll")]
+    private static extern int RmEndSession(uint pSessionHandle);
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)]
+    private static extern int RmRegisterResources(uint pSessionHandle, uint nFiles, string[] rgsFilenames,
+        uint nApplications, IntPtr rgApplications, uint nServices, string[] rgsServiceNames);
+    [DllImport("rstrtmgr.dll")]
+    private static extern int RmGetList(uint dwSessionHandle, out uint pnProcInfoNeeded, ref uint pnProcInfo,
+        [In, Out] RM_PROCESS_INFO[] rgAffectedApps, out uint lpdwRebootReasons);
+
+    // 返回 "pid|进程名" 字符串数组；查询不到就返回空数组（绝不能因为诊断失败影响启动）
+    public static string[] Who(string path)
+    {
+        uint session;
+        int rc = RmStartSession(out session, 0, Guid.NewGuid().ToString());
+        if (rc != 0) return new string[0];
+        try
+        {
+            rc = RmRegisterResources(session, 1, new string[] { path }, 0, IntPtr.Zero, 0, null);
+            if (rc != 0) return new string[0];
+            uint needed = 0;
+            uint count = 0;
+            uint reasons = 0;
+            rc = RmGetList(session, out needed, ref count, null, out reasons);
+            if (rc != 234 && rc != 0) return new string[0];
+            count = needed;
+            if (count == 0) return new string[0];
+            RM_PROCESS_INFO[] arr = new RM_PROCESS_INFO[count];
+            rc = RmGetList(session, out needed, ref count, arr, out reasons);
+            if (rc != 0) return new string[0];
+            string[] result = new string[count];
+            for (int i = 0; i < count; i++)
+            {
+                result[i] = arr[i].Process.dwProcessId.ToString() + "|" + arr[i].strAppName;
+            }
+            return result;
+        }
+        finally
+        {
+            RmEndSession(session);
+        }
+    }
+}
+'@
+        try { Add-Type -TypeDefinition $rmSrc -ErrorAction Stop } catch { return @() }
+    }
+    try { return @([BaihuaRmFileLock]::Who($Path)) } catch { return @() }
+}
+
+function Format-LogLockers($Lockers) {
+    $names = @()
+    foreach ($l in @($Lockers)) {
+        if (-not $l) { continue }
+        $parts = $l -split '\|', 2
+        if ($parts.Count -eq 2 -and $parts[1]) { $names += ($parts[1] + '(pid ' + $parts[0] + ')') }
+        elseif ($parts[0]) { $names += ('pid ' + $parts[0]) }
+    }
+    return ($names -join ', ')
+}
+
+function Remove-OldRotatedLogs([string]$Name) {
+    # 轮换文件按「对」计数：只统计 <svc>.<时间戳>.log，删除时连带它的 .err
+    $pattern = '^' + [regex]::Escape($Name) + '\.\d{8}-\d{6}(-\d+)?\.log$'
+    $files = @(Get-ChildItem -Path (Join-Path $LogDir ($Name + '.*.log')) -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -match $pattern } |
+        Sort-Object LastWriteTime -Descending)
+    if ($files.Count -le $LogKeepRotated) { return }
+    $files | Select-Object -Skip $LogKeepRotated | ForEach-Object {
+        Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue
+        Remove-Item ($_.FullName + '.err') -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Rotate-LogFile([string]$Name, [string]$Path) {
+    # 轮换：<svc>.log → <svc>.<yyyyMMdd-HHmmss>.log（err 一起改名，保持同一时段配对）。
+    # 被独占时改名会失败（旧版 cmd 句柄不允许 delete 共享），此时返回空串由调用方决定下一步。
+    if (-not (Test-Path $Path)) { return '' }
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $target = Join-Path $LogDir ('{0}.{1}.log' -f $Name, $stamp)
+    $i = 1
+    while (Test-Path $target) {
+        $target = Join-Path $LogDir ('{0}.{1}-{2}.log' -f $Name, $stamp, $i)
+        $i++
+    }
+    try {
+        Move-Item -LiteralPath $Path -Destination $target -ErrorAction Stop
+    } catch {
+        return ''
+    }
+    $err = $Path + '.err'
+    if (Test-Path $err) {
+        try { Move-Item -LiteralPath $err -Destination ($target + '.err') -ErrorAction Stop } catch { }
+    }
+    Remove-OldRotatedLogs $Name
+    return (Split-Path -Leaf $target)
+}
+
+function Initialize-ServiceLog($svc) {
+    # 返回本次启动真正要用的日志路径（写进 start-<svc>.cmd），顺带完成轮换/占用检测/改道。
+    New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+    $name = $svc.Name
+    $log = Join-Path $LogDir "$name.log"
+
+    # 1) 体积守卫：超阈值先轮换（百兆单文件既慢又放大占用问题）
+    if (Test-Path $log) {
+        $size = (Get-Item $log).Length
+        if ($size -ge $LogRotateBytes) {
+            $rotated = Rotate-LogFile $name $log
+            if ($rotated) {
+                Write-Host ('[{0}] 日志 {1:N1} MB ≥ 阈值 {2:N0} MB，已轮换为 {3}' -f $name, ($size / 1MB), ($LogRotateBytes / 1MB), $rotated)
+            } else {
+                Write-Warning ('[{0}] 日志 {1} 已 {2:N1} MB，但被占用无法轮换（下面报占用者）' -f $name, $log, ($size / 1MB))
+            }
+        }
+    }
+
+    # 2) 可写性预检：打不开就别启动，绝不空等 60 秒
+    New-ServiceLogFile $log
+    if (Test-LogAppendable $log) {
+        Set-ActiveLogPath $name $log
+        return $log
+    }
+
+    # 3) 被占用：先报占用者，再试一次改名（旧句柄若带 delete 共享就能成功）
+    $lockers = @(Get-LogLockers $log)
+    if ($lockers.Count -gt 0) {
+        Write-Warning ('[{0}] {1} 被占用：{2}' -f $name, $log, (Format-LogLockers $lockers))
+        Write-Warning ('[{0}] 典型原因：服务的子孙进程继承了上一代启动时的日志句柄（例如 ComfyUI 的 python 还在跑）' -f $name)
+    } else {
+        Write-Warning ('[{0}] {1} 不可写（查不到占用者，可能是杀软/索引器短暂扫描）' -f $name, $log)
+    }
+    $rotated = Rotate-LogFile $name $log
+    if ($rotated -and (Test-LogAppendable $log)) {
+        New-ServiceLogFile $log
+        Write-Warning ('[{0}] 已把旧文件改名为 {1}，本次继续写 {2}' -f $name, $rotated, $log)
+        Set-ActiveLogPath $name $log
+        return $log
+    }
+
+    # 4) 仍然不可写：改道时间戳文件（保证服务能起来；旧文件解锁后自行清理）
+    $alt = Join-Path $LogDir ('{0}-{1}.log' -f $name, (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    New-ServiceLogFile $alt
+    Write-Warning ('[{0}] 改用本次启动日志 {1}（旧文件解锁后建议删除；bh logs {0} 会自动读新文件）' -f $name, $alt)
+    Set-ActiveLogPath $name $alt
+    return $alt
 }
 
 function Start-One($svc) {
@@ -564,14 +1004,14 @@ function Start-One($svc) {
             if (Test-Path $pf) { $knownPid = [int](Get-Content $pf) }
             if ($knownPid -eq $owner.Id) {
                 Write-Host "[$($svc.Name)] 已在运行（pid=$($owner.Id), port=$($svc.Port)），跳过"
-                return
+                return $true
             }
             Write-Warning "[$($svc.Name)] port $($svc.Port) 被残留进程 $($owner.ProcessName)($($owner.Id)) 占用，补杀后重试"
             Stop-Process -Id $owner.Id -Force -ErrorAction SilentlyContinue
-            if (-not (Wait-PortClosed $svc.Port 10)) { Write-Warning "[$($svc.Name)] port $($svc.Port) 仍被占用，跳过"; return }
+            if (-not (Wait-PortClosed $svc.Port 10)) { Write-Warning "[$($svc.Name)] port $($svc.Port) 仍被占用，跳过"; return $true }
         } else {
             Write-Warning "[$($svc.Name)] port $($svc.Port) already in use, skip"
-            return
+            return $true
         }
     }
     # server 是跨机入口（算力池 /mg/*、服务器互联），绑 0.0.0.0；webui 绑回环
@@ -605,9 +1045,14 @@ function Start-One($svc) {
         $envBlock['BaihuaServer__BaseUrl'] = 'http://127.0.0.1:8788/'
     }
     New-Item -ItemType Directory -Force -Path $PidDir, $LogDir | Out-Null
-    $logFile = Join-Path $LogDir "$($svc.Name).log"
     # 启动前自愈：产物目录若带 Low 标签，从这里启动的进程会是 Low IL（能读不能写）
     Repair-LowIntegrityLabel (Split-Path $exe)
+    # 静默启动器（GUI 子系统的小 exe）。必须在生成 .cmd 之前拿到：日志改由它自己打开再交给服务进程，
+    # 而不是让 cmd 用 `>>`（cmd 的句柄可继承且只允许别人读，正是 BUG_BH_SERVER_LOG_LOCK 的根因）。
+    $launcherExe = Get-BhLauncherExe
+    # 日志策略：超阈值先轮换；真被占用就先报占用者，实在不行改道时间戳文件（绝不空等健康检查）
+    $logFile = Initialize-ServiceLog $svc
+    $errFile = "$logFile.err"
     # 用一次性计划任务启动：脱离调用方（终端/工具）的 Job Object（Start-Process 会随命令结束被杀）。
     # 注意：进程的完整性级别由 .exe 文件自带的标签决定，切换启动方式（WMI/Start-Process/schtasks）
     # 不会改变它 —— 曾因此误判为「WMI 令牌降级」。
@@ -621,19 +1066,25 @@ function Start-One($svc) {
     $lines += "cd /d `"$(Split-Path $exe)`""
     # 计划任务以用户 Medium 令牌运行，能修好调用方（可能处于低完整性沙箱）修不了的标签
     $lines += "icacls `"$(Split-Path $exe)`" /setintegritylevel `"(OI)(CI)Medium`" >nul 2>&1"
-    $lines += "`"$exe`" >> `"$logFile`" 2>> `"$logFile.err`""
+    if ($launcherExe) {
+        # 启动器用 FileShare.ReadWrite|Delete 打开日志后交给服务进程当 stdout/stderr。
+        # 这样即使句柄被子孙进程继承，后续追加/轮换/删除也不会再被共享冲突挡死。
+        $lines += '"' + $launcherExe + '" --log "' + $exe + '" "' + $logFile + '" "' + $errFile + '" "' + (Split-Path $exe) + '"'
+    } else {
+        # 兜底（启动器编译不出来）：退回 cmd 重定向；此时仍有被占用风险，但上面预检已确认当前可写
+        $lines += "`"$exe`" >> `"$logFile`" 2>> `"$errFile`""
+    }
     Set-Content -Path $startCmd -Value $lines -Encoding ASCII
 
     # ---- 静默启动外壳 ------------------------------------------------------------
     # 目标：任务在用户会话里拉起控制台程序时**一个窗口都不出现**（2026-11-15 用户两次反馈黑框）。
     # 优先级：
-    #   1) bh-launch.exe —— GUI 子系统的小启动器（自己不是控制台程序，天生没有窗口可闪），
+    #   1) bh-launch-<ver>.exe —— GUI 子系统的小启动器（自己不是控制台程序，天生没有窗口可闪），
     #      内部 CreateProcess(cmd.exe /c start-<svc>.cmd, CREATE_NO_WINDOW) 并 WaitForExit；
     #   2) 编译不出来 → powershell -WindowStyle Hidden（控制台先创建再隐藏，可能闪 0.1~0.3s）；
     #   3) 再不行 → 直接 cmd（可见窗口，功能优先）。
     # 无论哪条路，外壳都必须**同步等** cmd 结束：任务实例要继续持有服务进程，
     # 否则任务结束会把它连坐杀掉（2026-11-04 实测）。
-    $launcherExe = Get-BhLauncherExe
     $psLauncher = ''
     if (-not $launcherExe) {
         $psLauncher = Join-Path $LogDir "start-$($svc.Name).ps1"
@@ -676,7 +1127,44 @@ function Start-One($svc) {
         $null = & schtasks /delete /tn $taskName /f 2>&1
         $ErrorActionPreference = 'Stop'
     }
-    Write-Host "[$($svc.Name)] started (silent, scheduled task) port=$($svc.Port) log=$logFile"
+    # 启动后快速自证（最多 15s）：慢启动只是"继续等"，但**进程根本没起来**（启动脚本/日志被占用
+    # 这类失败）必须当场说清楚，而不是让健康检查空等 60 秒只报一句 "port not ready"。
+    if (Wait-Port $svc.Port 15) {
+        Write-Host "[$($svc.Name)] started (silent, scheduled task) port=$($svc.Port) log=$logFile"
+        return $true
+    }
+    $procName = $svc.Exe -replace '\.exe$', ''
+    $alive = @(Get-Process -Name $procName -ErrorAction SilentlyContinue)
+    if ($alive.Count -gt 0) {
+        Write-Host "[$($svc.Name)] 进程已在（pid $($alive[0].Id)），端口还没开：冷启动中，继续等健康检查"
+        return $false
+    }
+
+    Write-Warning "[$($svc.Name)] 进程 $procName 没有起来（15s），启动脚本/计划任务执行失败：$startCmd"
+    if (-not (Test-LogAppendable $logFile)) {
+        $lockers = @(Get-LogLockers $logFile)
+        $who = if ($lockers.Count -gt 0) { Format-LogLockers $lockers } else { '未知进程' }
+        Write-Warning ('[{0}] 日志 {1} 现在被占用：{2}（停掉占用者，或删除/改名该文件后重试）' -f $svc.Name, $logFile, $who)
+    }
+    if (Test-Path $errFile) {
+        $tail = @(Get-Content $errFile -Tail 5 -ErrorAction SilentlyContinue)
+        if ($tail.Count -gt 0) {
+            Write-Warning "[$($svc.Name)] $errFile 末尾："
+            foreach ($l in $tail) { Write-Host ('    ' + $l) }
+        }
+    }
+    return $false
+}
+
+# 启动结果统一收口：Start-One 已经自证过（返回 $true），只有它失败时才需要再等 $Timeout 秒。
+function Wait-StartedService($svc, [bool]$StartedOk, [int]$Timeout = 60) {
+    if ($StartedOk -or (Wait-Port $svc.Port $Timeout)) {
+        Update-RealPid $svc
+        Write-Host "[$($svc.Name)] ready on $($svc.Port)"
+        return $true
+    }
+    Write-Warning "[$($svc.Name)] port $($svc.Port) not ready in ${Timeout}s（原因见上方诊断；bh doctor 可复查日志/端口）"
+    return $false
 }
 
 function Update-RealPid($svc) {
@@ -686,12 +1174,12 @@ function Update-RealPid($svc) {
 
 function Start-Services {
     New-Item -ItemType Directory -Force -Path $DataHome | Out-Null
-    foreach ($svc in $Services) { Start-One $svc }
+    $started = @{}
+    foreach ($svc in $Services) { $started[$svc.Name] = [bool](Start-One $svc) }
     Write-Host "[start] waiting for health ..."
     $ok = $true
     foreach ($svc in $Services) {
-        if (-not (Wait-Port $svc.Port 60)) { Write-Warning "[$($svc.Name)] port $($svc.Port) not ready in 60s"; $ok = $false }
-        else { Update-RealPid $svc; Write-Host "[$($svc.Name)] ready on $($svc.Port)" }
+        if (-not (Wait-StartedService $svc $started[$svc.Name])) { $ok = $false }
     }
     if ($ok) { Write-Host "[start] all services up. WebUI: http://localhost:5177" }
     # AI 对话页：wslc 容器 bh-open-webui（:8080）。容器已创建未运行 → 拉起；
@@ -838,6 +1326,16 @@ function Show-Status {
                  else { 'stopped' }
         $color = if ($state -like 'RUNNING*') { 'Green' } elseif ($state -like 'PORT-OPEN*') { 'Yellow' } elseif ($state -eq 'stopped') { 'DarkGray' } else { 'Yellow' }
         Write-Host ("{0,-8} port={1,-5} {2}" -f $svc.Name, $svc.Port, $state) -ForegroundColor $color
+        # 服务没起来时顺手把「日志被占用」暴露出来——这是最容易被误判成"启动慢/卡住"的原因
+        if ($state -eq 'stopped') {
+            $log = Get-ActiveLogPath $svc.Name
+            if ((Test-Path $log) -and -not (Test-LogAppendable $log)) {
+                $lockers = @(Get-LogLockers $log)
+                $who = if ($lockers.Count -gt 0) { Format-LogLockers $lockers } else { '未知进程' }
+                Write-Host ('         日志被占用：{0}（{1}）' -f $log, $who) -ForegroundColor Yellow
+                Write-Host '         → bh start 会自动轮换/改道；先停掉占用者更干净' -ForegroundColor DarkYellow
+            }
+        }
     }
     # OVMS 形态现在可能是 wslc 容器（2026-11-15 起）/ Windows 服务（历史）/ 外部进程
     $ov = Get-OvmsState -SkipModels
@@ -942,7 +1440,9 @@ function Show-StatusJson {
 function Show-Logs($svcName, $n, [switch]$Follow, [switch]$ErrLog) {
     $svc = $Services | Where-Object { $_.Name -eq $svcName }
     if (-not $svc) { Write-Host "unknown service: $svcName (server|webui)" -ForegroundColor Yellow; return }
-    $log = if ($ErrLog) { Join-Path $LogDir "$svcName.log.err" } else { Join-Path $LogDir "$svcName.log" }
+    # 当前生效的日志：可能是默认 <svc>.log，也可能因"被占用改道"成了 <svc>-<时间戳>.log
+    $active = Get-ActiveLogPath $svcName
+    $log = if ($ErrLog) { "$active.err" } else { $active }
     if (-not (Test-Path $log)) { Write-Host "no log yet: $log"; return }
     if ($Follow) {
         # -f：跟随输出（Ctrl+C 退出）；日志本身由服务以 UTF-8 写入
@@ -1367,6 +1867,41 @@ function Invoke-DoctorChecks {
         Add-DoctorCheck $checks '产物完整性标签' 'fail' ('带 Low 标签：' + ($low -join ', ') + '（能读不能写）') ('icacls "' + $OutDir + '" /setintegritylevel (OI)(CI)Medium')
     } else {
         Add-DoctorCheck $checks '产物完整性标签' 'ok' 'Medium' ''
+    }
+
+    # 3.5) 服务日志（BUG_BH_SERVER_LOG_LOCK）：被占用 ⇒ 下次 bh start 追加失败、服务根本起不来；
+    #      百兆单文件 ⇒ 打开/轮换都变慢。这两个都在这里提前暴露，别等健康检查空等 60 秒。
+    $rotateMb = $LogRotateBytes / 1MB
+    foreach ($svc in $Services) {
+        $log = Get-ActiveLogPath $svc.Name
+        $label = '日志 ' + $svc.Name
+        if (-not (Test-Path $log)) {
+            Add-DoctorCheck $checks $label 'ok' ('尚无日志（' + $log + '）') ''
+            continue
+        }
+        $sizeMb = (Get-Item $log).Length / 1MB
+        $serviceUp = Test-PortOpen $svc.Port
+        if (-not (Test-LogAppendable $log)) {
+            $lockers = @(Get-LogLockers $log)
+            $who = if ($lockers.Count -gt 0) { Format-LogLockers $lockers } else { '未知进程' }
+            $ageMin = ((Get-Date) - (Get-Item $log).LastWriteTime).TotalMinutes
+            if ($serviceUp -and $ageMin -lt 5) {
+                # 服务正在跑、而且一直在写：句柄是它自己持有的（旧版 cmd 重定向不支持共享写，属预期）
+                Add-DoctorCheck $checks $label 'ok' ('{0:N1} MB，正被运行中的服务持有（正常）' -f $sizeMb) ''
+            } elseif ($serviceUp) {
+                # 服务在跑但这个文件已经不再增长 ⇒ 是被上一代进程留下的句柄占着（本 bug 的现场）
+                $detail = ('被旧句柄占用（{0}），已 {1:N0} 分钟没写入：{2}' -f $who, $ageMin, $log)
+                Add-DoctorCheck $checks $label 'warn' $detail '当前服务可能写在别的文件（旧文件解锁后删除即可）；下次 bh start 会自动轮换/改道'
+            } else {
+                $detail = ('被占用（{0:N1} MB，占用者：{1}）：{2}' -f $sizeMb, $who, $log)
+                Add-DoctorCheck $checks $label 'fail' $detail 'bh stop 后把该文件改名/删除；或直接 bh start（被占用时会自动轮换或改道到时间戳日志）'
+            }
+        } elseif ($sizeMb -ge $rotateMb) {
+            $detail = ('{0:N1} MB ≥ 轮换阈值 {1:N0} MB：{2}' -f $sizeMb, $rotateMb, $log)
+            Add-DoctorCheck $checks $label 'warn' $detail '下次 bh start 会自动轮换成 <svc>.<时间戳>.log（也可 bh stop 后手工改名）'
+        } else {
+            Add-DoctorCheck $checks $label 'ok' ('{0:N1} MB，可写' -f $sizeMb) ''
+        }
     }
 
     # 4) SQLite 数据库（单库 baihua.db；首次启动自动建库，缺失不算致命）
@@ -1838,12 +2373,10 @@ switch ($Command.ToLower()) {
         if ($targets.Count -eq $Services.Count) {
             Start-Services
         } else {
-            foreach ($svc in $targets) { Start-One $svc }
+            $started = @{}
+            foreach ($svc in $targets) { $started[$svc.Name] = [bool](Start-One $svc) }
             Write-Host "[build-restart] waiting for health ..."
-            foreach ($svc in $targets) {
-                if (-not (Wait-Port $svc.Port 60)) { Write-Warning "[$($svc.Name)] port $($svc.Port) not ready in 60s" }
-                else { Write-Host "[$($svc.Name)] ready on $($svc.Port)" }
-            }
+            foreach ($svc in $targets) { [void](Wait-StartedService $svc $started[$svc.Name]) }
             Write-Host "[build-restart] done: $($targets.Name -join ', ')"
         }
     }
@@ -1858,12 +2391,13 @@ switch ($Command.ToLower()) {
         if ($regular.Count -gt 0) {
             $targets = Resolve-ServiceList $regular
             if ($targets.Count -gt 0) {
-                foreach ($svc in $targets) { Start-One $svc; Write-Host "[start] $($svc.Name) starting..." }
-                Write-Host "[start] waiting for health ..."
+                $started = @{}
                 foreach ($svc in $targets) {
-                    if (-not (Wait-Port $svc.Port 60)) { Write-Warning "[$($svc.Name)] port $($svc.Port) not ready in 60s" }
-                    else { Update-RealPid $svc; Write-Host "[$($svc.Name)] ready on $($svc.Port)" }
+                    $started[$svc.Name] = [bool](Start-One $svc)
+                    Write-Host "[start] $($svc.Name) starting..."
                 }
+                Write-Host "[start] waiting for health ..."
+                foreach ($svc in $targets) { [void](Wait-StartedService $svc $started[$svc.Name]) }
             }
         }
     }
@@ -1894,7 +2428,7 @@ switch ($Command.ToLower()) {
                 foreach ($svc in $targets) {
                     if (-not (Wait-PortClosed $svc.Port 15)) { Write-Warning "[$($svc.Name)] port $($svc.Port) 15s 内未释放" }
                 }
-                foreach ($svc in $targets) { Start-One $svc }
+                foreach ($svc in $targets) { [void](Start-One $svc) }
                 Write-Host "[restart] restarting: $($targets.Name -join ', ')"
             }
         }

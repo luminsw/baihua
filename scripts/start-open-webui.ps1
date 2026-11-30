@@ -134,10 +134,15 @@ function Start-OpenWebUIDetached {
     # 一直 wait 到它退出 —— 这样任务本身的生命周期 = 服务生命周期，任务结束不会连坐杀掉服务。
     # （2026-11-04 实测：旧实现 Start-Process 后任务立即结束，Task Scheduler 关闭 job object 时
     #  把服务子进程一起杀掉，表现为“启动成功但过一会儿就静默消失”。）
-    # 优先用 bh-launch.exe（GUI 子系统，自身没有控制台）：
+    # 优先用 bh-launch（GUI 子系统，自身没有控制台）：
     # `powershell -WindowStyle Hidden` 只是"先创建控制台再隐藏"，而 -Detached 实例要一直持有
     # open-webui 进程，窗口会挂到它关闭为止（2026-11-17 用户重启后仍看到这个黑框）。
+    # bh 从 2026-11-30 起按版本号命名（bh-launch-v3.exe：服务在跑时旧 exe 无法原地覆盖），
+    # 这里取最新的那个，取不到再退回不带版本号的老文件名。
     $launcher = Join-Path $DataHome 'bin\bh-launch.exe'
+    $versioned = @(Get-ChildItem -Path (Join-Path $DataHome 'bin\bh-launch-v*.exe') -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+    if ($versioned.Count -gt 0) { $launcher = $versioned[0].FullName }
     if (Test-Path $launcher) {
         $action = New-ScheduledTaskAction -Execute $launcher -Argument ('--ps1 "' + $self + '" -Detached')
     } else {
