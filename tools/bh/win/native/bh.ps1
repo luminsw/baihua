@@ -941,9 +941,12 @@ function Rotate-LogFile([string]$Name, [string]$Path) {
 
 function Initialize-ServiceLog($svc) {
     # 返回本次启动真正要用的日志路径（写进 start-<svc>.cmd），顺带完成轮换/占用检测/改道。
+    # 预检优先复用 active marker 指向的日志：上一次因占用改道后，后续启动继续写同一个文件，
+    # 避免每次重启都生成一个新的 <svc>-<时间戳>.log；marker 不存在/失效时才回默认 <svc>.log。
     New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
     $name = $svc.Name
-    $log = Join-Path $LogDir "$name.log"
+    $defaultLog = Join-Path $LogDir "$name.log"
+    $log = Get-ActiveLogPath $name
 
     # 1) 体积守卫：超阈值先轮换（百兆单文件既慢又放大占用问题）
     if (Test-Path $log) {
@@ -952,6 +955,8 @@ function Initialize-ServiceLog($svc) {
             $rotated = Rotate-LogFile $name $log
             if ($rotated) {
                 Write-Host ('[{0}] 日志 {1:N1} MB ≥ 阈值 {2:N0} MB，已轮换为 {3}' -f $name, ($size / 1MB), ($LogRotateBytes / 1MB), $rotated)
+                # 轮换后先试默认路径；若它仍被旧句柄占着，下面的预检会再改道。
+                $log = $defaultLog
             } else {
                 Write-Warning ('[{0}] 日志 {1} 已 {2:N1} MB，但被占用无法轮换（下面报占用者）' -f $name, $log, ($size / 1MB))
             }
@@ -974,17 +979,17 @@ function Initialize-ServiceLog($svc) {
         Write-Warning ('[{0}] {1} 不可写（查不到占用者，可能是杀软/索引器短暂扫描）' -f $name, $log)
     }
     $rotated = Rotate-LogFile $name $log
-    if ($rotated -and (Test-LogAppendable $log)) {
-        New-ServiceLogFile $log
-        Write-Warning ('[{0}] 已把旧文件改名为 {1}，本次继续写 {2}' -f $name, $rotated, $log)
-        Set-ActiveLogPath $name $log
-        return $log
+    if ($rotated -and (Test-LogAppendable $defaultLog)) {
+        New-ServiceLogFile $defaultLog
+        Write-Warning ('[{0}] 已把旧文件改名为 {1}，本次继续写 {2}' -f $name, $rotated, $defaultLog)
+        Set-ActiveLogPath $name $defaultLog
+        return $defaultLog
     }
 
-    # 4) 仍然不可写：改道时间戳文件（保证服务能起来；旧文件解锁后自行清理）
+    # 4) 仍然不可写：改道时间戳文件（保证服务能起来；旧文件解锁后清理 marker 即可回默认）
     $alt = Join-Path $LogDir ('{0}-{1}.log' -f $name, (Get-Date -Format 'yyyyMMdd-HHmmss'))
     New-ServiceLogFile $alt
-    Write-Warning ('[{0}] 改用本次启动日志 {1}（旧文件解锁后建议删除；bh logs {0} 会自动读新文件）' -f $name, $alt)
+    Write-Warning ('[{0}] 改用本次启动日志 {1}（旧文件解锁后建议删除 marker/旧文件；bh logs {0} 会自动读新文件）' -f $name, $alt)
     Set-ActiveLogPath $name $alt
     return $alt
 }

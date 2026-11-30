@@ -75,11 +75,13 @@ ComfyUI 的 python 还是独立进程，日志因此一直被占住，直到它�
    - 带版本号的文件名（`bh-launch-v3.exe`）：服务在跑时旧 exe 被占用无法原地覆盖，换名才不会升级失败；
      尽力再维护一份不带版本号的 `bh-launch.exe` 供旧脚本/快捷方式使用。
 2. **启动前预检 + 轮换 + 改道**（`Initialize-ServiceLog`）：
+   - **优先复用 active 日志**：预检对象是 `logs\active-<svc>.txt` 指向的文件（没有/失效才是默认 `<svc>.log`）；
+     改道后后续启动继续写同一个文件，不再每次重启生成一个新时间戳日志；
    - 日志 ≥ 64 MB（`BAIHUA_LOG_ROTATE_MB` 可调）先轮换为 `<svc>.<yyyyMMdd-HHmmss>.log`，保留最近 5 份；
    - 预检"能不能以宽松共享追加"，能写才启动；
    - 被占用时用 Restart Manager 报出占用者（pid + 进程名），并再试一次改名；
-   - 仍然不行就改道 `<svc>-<时间戳>.log`，把生效路径写进 `logs\active-<svc>.txt`
-     （`bh logs` 自动读它）；旧文件解锁后下一次启动自动回到 `<svc>.log`。
+   - 仍然不行就改道 `<svc>-<时间戳>.log`，把生效路径写进 `logs\active-<svc>.txt`（`bh logs` 自动读它）。
+     想回到默认文件名：删掉 `active-<svc>.txt` 并确保 `<svc>.log` 可写，下次启动即回默认。
 3. **失败不再空等**：`Start-One` 启动后最多 15s 自证；进程**根本没起来**就当场打印诊断
    （日志占用者、`start-<svc>.cmd` 路径、`*.log.err` 末尾）；进程在、只是冷启动则继续走原有 60s 健康检查。
 4. **把这类错误暴露到 `bh status` / `bh doctor`**：
@@ -104,9 +106,10 @@ ComfyUI 的 python 还是独立进程，日志因此一直被占住，直到它�
 ## 7. 遗留与后续
 
 - 现场那个 194 MB 的 `server.log` 仍被 4 个 ComfyUI python 占着（它们还在跑）。等它们退出（或 `bh stop`
-  里停掉 ComfyUI）后删掉即可；`bh start` 自那之后会写新文件，不会再被挡住。
-- 当前 server 是手工 `start-server-alt.cmd` 起的（`bh status` 显示"外部启动"），`bh restart` 一次即可回到
-  bh 托管 + `server.log`（若旧文件仍被占，会自动轮换/改道，不会失败）。
+  里停掉 ComfyUI）后删掉即可；因为预检优先复用 active 日志，日常启动/重启不再碰这个旧文件，也不会被它挡住。
+- 2026-11-30 18:29 已用 `bh build-restart` 回到 bh 托管。因当时旧 `server.log` 仍被占，生效日志是改道文件
+  （以 `active-server.txt` 为准，当前为 `server-20261130-183026.log`）；改成优先复用 active 后，
+  连续两次 `bh restart` 都写同一个文件，没有再生成新改道日志。
 - 反向方案（**未采用**）：在服务进程内把 stdout/stderr 句柄设为不可继承，可让子孙拿不到句柄；
   但这样"没有自行重定向 stdout 的子进程"会失去输出，收益不抵风险。CLI 侧用"宽松共享"解耦已经足够。
 - 未做：`bh doctor --fix` 自动清理轮换旧文件（当前由 `bh start` 自动轮换）。

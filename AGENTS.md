@@ -57,7 +57,8 @@ $PSDefaultParameterValues['*:Encoding'] = 'utf8'
 下一次追加失败 → 服务起不来且只报 `port not ready in 60s`。同时 `bh start` 会在启动前：
 超过 64MB（`BAIHUA_LOG_ROTATE_MB` 可调）先轮换成 `<svc>.<时间戳>.log`（保留 5 份）；
 日志被占用时报出占用者（Windows Restart Manager，无需管理员）并改道 `<svc>-<时间戳>.log`，
-生效路径记在 `logs\active-<svc>.txt`（`bh logs` / `bh status` / `bh doctor` 都读它）。
+生效路径记在 `logs\active-<svc>.txt`（`bh logs` / `bh status` / `bh doctor` 都读它），
+**后续启动优先复用 active 指向的日志**，不会因为默认 `<svc>.log` 仍被旧句柄占着就每次生成一个新改道文件。
 **不要再把 `>>` 写回 `start-*.cmd`**，也不要给 `bh-launch` 换回 cmd 重定向。
 
 排查旧文件时：`bh logs <svc>` 会先按严格 UTF-8 解码、失败再回退 ANSI 代码页，两种都能看清；
