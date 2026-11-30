@@ -111,7 +111,7 @@ public sealed class BaihuaStudioTools
             {
                 id = task.Id, kind = task.Kind, label = task.Label, status = task.Status,
                 message = task.Message, elapsed = task.Elapsed, created = task.Created,
-                prompt = task.Prompt, error = task.Error, result
+                prompt = task.Prompt, error = task.Error, error_code = task.ErrorCode, result
             };
             return JsonSerializer.Serialize(new { ok = true, task = payload }, JsonOpts);
         }

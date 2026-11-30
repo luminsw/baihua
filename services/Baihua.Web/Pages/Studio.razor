@@ -62,6 +62,39 @@
         <div class="alert alert-warning">@_error</div>
     }
 
+    @{
+        // 任务失败（尤其 GPU OOM）必须显眼：放在页面上部，用户不用滚到表单底部才看见。
+        // 顺带给出"直接可点"的释放显存建议。
+        var oomCandidates = _task?.ErrorCode == "oom"
+            ? StudioServiceHints.SuggestStops(_status?.Services.Values, _status?.Capabilities, _task.Kind)
+            : new List<StudioServiceStatusDto>();
+    }
+    @if (_task is { Status: "error", Error: not null })
+    {
+        <div class="alert alert-danger" data-testid="task-error">
+            <div class="d-flex justify-content-between align-items-start gap-3">
+                <strong>@(_task.ErrorCode == "oom" ? "生成失败：显存不足（GPU OOM）" : "生成失败")</strong>
+                <span class="small text-muted">@_task.Label · @_task.Elapsed 秒</span>
+            </div>
+            <div class="small mt-1">@_task.Error</div>
+            @if (oomCandidates.Count > 0)
+            {
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+                    <span class="small">先停掉其中一个释放显存，再点「开始生成」重试：</span>
+                    @foreach (var svc in oomCandidates)
+                    {
+                        <button class="btn btn-sm btn-outline-danger"
+                                disabled="@_serviceBusy"
+                                data-stop-service="@svc.Key"
+                                @onclick="@(() => ToggleServiceAsync(svc))">
+                            停掉 @svc.Label（:@svc.Port）
+                        </button>
+                    }
+                </div>
+            }
+        </div>
+    }
+
     <nav class="studio-tabs" role="tablist">
         @foreach (var cap in _capabilities)
         {
@@ -177,10 +210,7 @@
                         <div class="progress-bar @(_task.Status == "error" ? "bg-danger" : "")"
                              style="width: @(_task.Status == "done" ? 100 : (_task.Status == "error" ? 100 : 15))%"></div>
                     </div>
-                    @if (_task.Error != null)
-                    {
-                        <div class="alert alert-danger small mt-2 mb-0">@_task.Error</div>
-                    }
+                    @* 失败详情（含 OOM 的停服务建议）统一显示在页面上方，这里只留状态，避免重复 *@
                 </section>
             }
 

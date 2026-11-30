@@ -82,6 +82,12 @@ public class StudioTaskDto
     public string Prompt { get; set; } = string.Empty;
     public StudioResultDto? Result { get; set; }
     public string? Error { get; set; }
+
+    /// <summary>
+    /// 错误类别，供客户端分支处理（不用解析错误文本）：
+    /// <c>oom</c> = 显存不足（应提示停服务/降参数）、<c>timeout</c> = 生成超时、null = 其它（看 Error 文本）。
+    /// </summary>
+    public string? ErrorCode { get; set; }
 }
 
 /// <summary>生成结果（图片/视频/文本）。</summary>

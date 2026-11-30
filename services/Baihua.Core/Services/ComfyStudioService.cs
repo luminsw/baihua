@@ -160,8 +160,10 @@ public sealed class ComfyStudioService : BackgroundService
         catch (Exception ex)
         {
             _logger.LogError(ex, "ComfyStudio 任务失败: {TaskId} {Kind}", task.Id, task.Kind);
+            var (message, code) = DescribeTaskError(ex);
             task.Status = "error";
-            task.Error = DescribeTaskError(ex);
+            task.Error = message;
+            task.ErrorCode = code;
             task.Message = "失败";
             task.Elapsed = (int)(DateTimeOffset.UtcNow - started).TotalSeconds;
         }
@@ -287,24 +289,29 @@ public sealed class ComfyStudioService : BackgroundService
         : $"生成超时（等待 {timeout.TotalSeconds:0.#} 秒未完成）";
 
     /// <summary>
-    /// 把底层错误翻译成用户能照着处理的提示。GPU OOM 是本机最常见的失败
-    /// （OVMS + 两个 ComfyUI 同开时显存不够），而 ComfyUI 原始报错是一大段 JSON，
-    /// 直接丢给用户看不懂、也不知道下一步该做什么（2026-11-30 实机 edit 任务 OOM）。
+    /// 把底层错误翻译成用户能照着处理的提示，并给出机器可读的错误类别
+    /// （<c>oom</c> / <c>timeout</c>），供 WebUI / MCP 客户端决定要不要提示"停掉某个服务"。
+    ///
+    /// GPU OOM 是本机最常见的失败（OVMS + 两个 ComfyUI 同开时显存不够），而 ComfyUI 原始报错
+    /// 是一大段 JSON，直接丢给用户看不懂、也不知道下一步该做什么（2026-11-30 实机 edit 任务 OOM）。
     /// </summary>
-    internal static string DescribeTaskError(Exception ex)
+    internal static (string Message, string? Code) DescribeTaskError(Exception ex)
     {
         var raw = (ex.Message ?? string.Empty).Trim();
         if (raw.Length == 0) raw = ex.GetType().Name;
 
         if (IsOutOfMemory(raw))
         {
-            return "显存不足（GPU OOM）：显卡当前被其他服务占满，生成无法继续。" +
-                   "可以：① 在右上角停止暂时不用的服务（例如另一个 ComfyUI 实例或视觉服务）；" +
-                   "② 把尺寸/步数调小后重试。" +
-                   "原始错误：" + Truncate(raw, 300);
+            return ("显存不足（GPU OOM）：显卡当前被其他服务占满，生成无法继续。" +
+                    "可以：① 停止暂时不用的服务（例如另一个 ComfyUI 实例 :8188 / 视觉服务 OVMS :8000）；" +
+                    "② 把尺寸/步数调小后重试。" +
+                    "原始错误：" + Truncate(raw, 300), "oom");
         }
 
-        return Truncate(raw, 600);
+        if (ex is TimeoutException)
+            return (Truncate(raw, 600), "timeout");
+
+        return (Truncate(raw, 600), null);
     }
 
     internal static bool IsOutOfMemory(string? message) =>
@@ -988,6 +995,8 @@ public sealed class ComfyStudioService : BackgroundService
         public string? ResultDay { get; set; }
         public StudioResultDto? Result { get; set; }
         public string? Error { get; set; }
+        /// <summary>错误类别：oom / timeout / null（见 <see cref="ComfyStudioService.DescribeTaskError"/>）。</summary>
+        public string? ErrorCode { get; set; }
         public DateTimeOffset CreatedAt { get; init; }
 
         public StudioTaskDto ToDto()
@@ -997,7 +1006,7 @@ public sealed class ComfyStudioService : BackgroundService
             {
                 Id = Id, Kind = Kind, Label = label, Status = Status, Message = Message,
                 Elapsed = Elapsed, Created = CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
-                Prompt = Request.Prompt, Result = Result, Error = Error
+                Prompt = Request.Prompt, Result = Result, Error = Error, ErrorCode = ErrorCode
             };
         }
     }

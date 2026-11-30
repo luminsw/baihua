@@ -101,6 +101,8 @@ public sealed class BaihuaStudioToolsTests : IDisposable
         var task = queried.GetProperty("task");
         Assert.Equal(taskId, task.GetProperty("id").GetString());
         Assert.Equal("text2image", task.GetProperty("kind").GetString());
+        // error_code 字段必须存在（客户端按类别处理 OOM/超时，不靠解析文本）
+        Assert.True(task.TryGetProperty("error_code", out _));
     }
 
     [Fact]

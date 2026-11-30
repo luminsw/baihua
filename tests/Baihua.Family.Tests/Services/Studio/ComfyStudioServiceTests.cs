@@ -691,6 +691,7 @@ public sealed class ComfyStudioServiceTests
             Assert.Equal("error", task.Status);
             Assert.Contains("生成失败", task.Error);
             Assert.Contains("workflow validation failed", task.Error);
+            Assert.Null(task.ErrorCode); // 非 OOM/超时：没有专门类别
         }
         finally
         {
@@ -721,6 +722,7 @@ public sealed class ComfyStudioServiceTests
             Assert.Contains("显存不足", task.Error);
             Assert.Contains("停止", task.Error);             // 给出可执行建议
             Assert.Contains("out of memory", task.Error);     // 原始错误保留，便于排查
+            Assert.Equal("oom", task.ErrorCode);              // 机器可读类别：WebUI/MCP 用它提示停服务
             Assert.True(task.Error!.Length < 600, $"错误信息过长，不应把整段 ComfyUI JSON 丢给用户：{task.Error.Length} 字符");
         }
         finally
@@ -745,8 +747,9 @@ public sealed class ComfyStudioServiceTests
     {
         var huge = "生成失败: " + new string('x', 5000);
 
-        var described = ComfyStudioService.DescribeTaskError(new InvalidOperationException(huge));
+        var (described, code) = ComfyStudioService.DescribeTaskError(new InvalidOperationException(huge));
 
+        Assert.Null(code); // 普通错误没有专门类别
         Assert.True(described.Length < 700, $"长错误应被截断，实际 {described.Length} 字符");
         Assert.Contains("完整内容见服务日志", described);
     }
@@ -797,6 +800,7 @@ public sealed class ComfyStudioServiceTests
 
             Assert.Equal("error", task.Status);
             Assert.Contains("生成超时", task.Error);
+            Assert.Equal("timeout", task.ErrorCode);
             Assert.DoesNotContain("canceled", task.Error, StringComparison.OrdinalIgnoreCase);
         }
         finally
