@@ -168,7 +168,7 @@
 
             @if (_task != null)
             {
-                <section class="bh-card p-3 mt-3">
+                <section class="bh-card p-3 mt-3" data-testid="task-progress">
                     <div class="d-flex justify-content-between small">
                         <strong>@_task.Label · @_task.Message</strong>
                         <span class="text-muted">@_task.Elapsed 秒</span>
@@ -457,12 +457,21 @@
         var ct = _pollCts.Token;
         try
         {
+            var tick = 0;
             while (!ct.IsCancellationRequested)
             {
                 await Task.Delay(2000, ct);
                 _task = await Api.GetStudioTaskAsync(taskId, ct);
                 await InvokeAsync(StateHasChanged);
                 if (_task is { Status: "done" or "error" }) break;
+
+                // 任务可能在"自动启动服务"阶段停留几分钟：顺便刷新服务状态，
+                // 否则卡片上一直显示"未启动"，让人误以为必须手动点启动。
+                if (++tick % 7 == 0)
+                {
+                    await RefreshStatusAsync();
+                    await InvokeAsync(StateHasChanged);
+                }
             }
         }
         catch (OperationCanceledException) { }

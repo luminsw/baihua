@@ -621,6 +621,58 @@ public sealed class ComfyStudioServiceTests
         }
     }
 
+    /// <summary>
+    /// 按需启动（默认开启）：图生图/视频这类服务未就绪时，任务会自己拉起服务并等待，
+    /// 期间任务消息要持续给出"已等待 N 秒"——否则用户会以为卡死、或以为必须先手动点启动。
+    /// </summary>
+    [Fact]
+    public async Task Worker_AutoStartsService_ShowsProgress_ThenSucceeds()
+    {
+        await using var comfy = new FakeComfyServer
+        {
+            ProbeReady = false, // 初始未就绪，模拟 ComfyUI 未启动
+            HistoryBody = FakeComfyServer.CompletedHistory("pid-1", "auto.png")
+        };
+        using var host = new StudioHost();
+        // 假启动脚本：立刻正常退出（测试里绝不允许真的拉起 ComfyUI）；随后测试把探测翻成就绪
+        var scriptPath = Path.Combine(host.DataDir, "fake-start.ps1");
+        File.WriteAllText(scriptPath, "Start-Sleep -Milliseconds 200\nexit 0\n");
+
+        host.Options.ComfyOvUrl = comfy.BaseUrl;
+        host.Options.StartOvScript = scriptPath;
+        host.Options.AutoStartServices = true;
+        host.Options.AutoStartWaitSeconds = 60;
+
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var submit = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "自动启动" });
+
+            // 自动启动阶段必须能看到进度消息
+            var sawAutoStart = false;
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (DateTime.UtcNow < deadline && !sawAutoStart)
+            {
+                var snapshot = svc.GetTask(submit.TaskId);
+                if (snapshot?.Message.Contains("自动启动") == true) sawAutoStart = true;
+                else await Task.Delay(100);
+            }
+            Assert.True(sawAutoStart, "自动启动期间任务消息应包含【自动启动】进度提示");
+
+            comfy.ProbeReady = true; // 模拟冷加载完成
+            var task = await WaitForTerminalAsync(svc, submit.TaskId, 30000);
+
+            Assert.Equal("done", task.Status);
+            Assert.NotNull(task.Result);
+            Assert.Single(host.Artworks.Saved);
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
     [Fact]
     public async Task Worker_ComfyExecutionError_SurfacesUpstreamMessage()
     {

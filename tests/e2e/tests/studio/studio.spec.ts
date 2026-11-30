@@ -294,6 +294,45 @@ test.describe('生成工作室 · 真实后端操作', () => {
     await expect(edit).toContainText('未启动', { timeout: 30000 });
   });
 
+  test('图生图不需要手动启动服务：提交后自动拉起 :8189 并出图', async ({ page }) => {
+    test.skip(process.env.STUDIO_E2E_GENERATE !== '1', '设置 STUDIO_E2E_GENERATE=1 才跑真实生成');
+    test.setTimeout(1500000);
+    await openStudio(page);
+
+    // 先确保原图能上传
+    await capabilityTab(page, '图生图').click();
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    await page.locator('input[type=file]').setInputFiles({ name: 'start.png', mimeType: 'image/png', buffer: png });
+    await expect(page.locator('.studio-thumb').first()).toBeVisible({ timeout: 30000 });
+    await page.locator('textarea').first().fill('把这张图改成水彩画风格，保留构图');
+
+    const editCard = page.locator('.studio-service', { hasText: '图生图' }).first();
+    const wasReady = (await editCard.innerText()).includes('就绪');
+
+    await page.getByRole('button', { name: '开始生成' }).click();
+
+    // 未就绪时任务自己会进入"自动启动"阶段，并把已等待秒数写在任务消息里
+    if (!wasReady) {
+      const taskCard = page.getByTestId('task-progress');
+      await expect(taskCard).toBeVisible({ timeout: 30000 });
+      await expect
+        .poll(async () => (await taskCard.innerText()).match(/自动启动|已等待 \d+ 秒|正在检查/)?.[0] ?? '', { timeout: 60000 })
+        .not.toBe('');
+      // 页面轮询会顺带刷新服务状态：自动拉起后卡片最终应显示就绪
+      await expect(editCard).toContainText('就绪', { timeout: 900000 });
+    }
+
+    const result = page.locator('.studio-result-media').first();
+    await expect(result).toBeVisible({ timeout: 900000 });
+    await expect
+      .poll(async () => await result.evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 60000 })
+      .toBeGreaterThan(0);
+    await expect(page.locator('.alert-danger')).toHaveCount(0);
+  });
+
   test('文生图端到端：提交 → 完成 → 图片可显示', async ({ page }) => {
     test.skip(process.env.STUDIO_E2E_GENERATE !== '1', '设置 STUDIO_E2E_GENERATE=1 才跑真实生成');
     test.setTimeout(1200000);

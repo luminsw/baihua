@@ -77,6 +77,6 @@ public class ComfyStudioOptions
     /// <summary>提交/执行生成任务时，若目标服务未就绪是否自动拉起（默认开启）。</summary>
     public bool AutoStartServices { get; set; } = true;
 
-    /// <summary>按需启动后等待服务就绪的秒数（默认 4 分钟，ComfyUI 冷加载较慢）。</summary>
-    public int AutoStartWaitSeconds { get; set; } = 240;
+    /// <summary>按需启动后等待服务就绪的秒数（默认 10 分钟；ComfyUI :8189 冷加载可能超过 4 分钟）。</summary>
+    public int AutoStartWaitSeconds { get; set; } = 600;
 }

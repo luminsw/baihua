@@ -122,12 +122,19 @@ public sealed class ComfyStudioService : BackgroundService
             // 按需启动：目标服务未就绪时自动拉起并等待（可在配置里关闭）
             var cap = Capabilities.First(c => c.Kind == task.Kind);
             task.Message = $"正在检查 {cap.Label} 服务…";
-            if (!await EnsureServiceReadyAsync(cap.Service, ct))
+            var probeStarted = DateTimeOffset.UtcNow;
+            var ready = await EnsureServiceReadyAsync(cap.Service, ct, message =>
+            {
+                task.Elapsed = (int)(DateTimeOffset.UtcNow - probeStarted).TotalSeconds;
+                task.Message = message;
+            });
+            if (!ready)
             {
                 var port = cap.Service switch { "text2image" => 8188, "vision" => 8000, _ => 8189 };
                 throw new InvalidOperationException(
-                    $"{cap.Label} 服务未就绪（:{port}）。请在生成工作室页面点击启动，" +
-                    "或开启 ComfyStudio:AutoStartServices 并配置启动脚本。");
+                    $"{cap.Label} 服务未就绪（:{port}）。页面右上角可点「启动」，" +
+                    "或检查 ComfyStudio:AutoStartServices / 启动脚本配置（自动启动最多等待 " +
+                    $"{Math.Max(10, _options.AutoStartWaitSeconds)} 秒）。");
             }
 
             task.Message = "正在准备模型与工作流…";
@@ -502,26 +509,42 @@ public sealed class ComfyStudioService : BackgroundService
     /// 按需启动：任务执行前若目标服务未就绪且开启了 AutoStartServices，则自动拉起并等待就绪。
     /// 带 _serviceLock 串行化，避免多任务同时探测→重复启动；同一服务的启动者只有一个。
     /// 不开启自动启动时直接返回当前就绪状态，由调用方决定是否报错。
+    ///
+    /// <paramref name="onProgress"/> 用来把"正在自动启动…已等待 N 秒"回给任务卡片：
+    /// 图生图/视频首次冷加载要 1-4 分钟，不给进度的话用户会以为卡死（或以为必须手动点启动）。
     /// </summary>
-    private async Task<bool> EnsureServiceReadyAsync(string name, CancellationToken ct)
+    private async Task<bool> EnsureServiceReadyAsync(string name, CancellationToken ct, Action<string>? onProgress = null)
     {
         if (!IsValidService(name)) return false;
         if (await ProbeServiceAsync(name, ct)) return true;
         if (!_options.AutoStartServices) return false;
 
+        var label = ServiceLabels.TryGetValue(name, out var l) ? l : name;
         await _serviceLock.WaitAsync(ct);
         try
         {
             // 双重检查：等锁期间可能已被另一个任务/手动按钮拉起
             if (await ProbeServiceAsync(name, ct)) return true;
             _logger.LogInformation("ComfyStudio 按需启动服务: {Name}", name);
+            onProgress?.Invoke($"正在自动启动 {label} 服务（未就绪，冷加载 1–4 分钟）…");
+            var started = DateTimeOffset.UtcNow;
             await StartCoreAsync(name, ct);
 
+            var waitTimeout = TimeSpan.FromSeconds(Math.Max(10, _options.AutoStartWaitSeconds));
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            wait.CancelAfter(TimeSpan.FromSeconds(Math.Max(10, _options.AutoStartWaitSeconds)));
+            wait.CancelAfter(waitTimeout);
             while (!wait.IsCancellationRequested)
             {
-                if (await ProbeServiceAsync(name, wait.Token)) return true;
+                if (await ProbeServiceAsync(name, wait.Token))
+                {
+                    var elapsed = (int)(DateTimeOffset.UtcNow - started).TotalSeconds;
+                    _logger.LogInformation("ComfyStudio 按需启动成功: {Name} 用时 {Elapsed}s", name, elapsed);
+                    onProgress?.Invoke($"{label} 服务已就绪（自动启动用时 {elapsed} 秒）");
+                    return true;
+                }
+
+                var waited = (int)(DateTimeOffset.UtcNow - started).TotalSeconds;
+                onProgress?.Invoke($"正在自动启动 {label} 服务… 已等待 {waited} 秒（最多 {Math.Round(waitTimeout.TotalSeconds)} 秒）");
                 await Task.Delay(TimeSpan.FromSeconds(3), wait.Token);
             }
             return await ProbeServiceAsync(name, CancellationToken.None);
@@ -534,6 +557,11 @@ public sealed class ComfyStudioService : BackgroundService
         }
         finally { _serviceLock.Release(); }
     }
+
+    internal static readonly Dictionary<string, string> ServiceLabels = new()
+    {
+        ["text2image"] = "文生图", ["edit"] = "图生图", ["video"] = "视频生成", ["vision"] = "视觉理解"
+    };
 
     /// <summary>实际拉起服务进程（不含锁、不含就绪等待）。</summary>
     private async Task StartCoreAsync(string name, CancellationToken ct)
