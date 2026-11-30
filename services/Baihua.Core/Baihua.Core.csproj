@@ -19,4 +19,9 @@
     <ProjectReference Include="../Baihua.Contracts/Baihua.Contracts.csproj" />
     <ProjectReference Include="../Baihua.Data/Baihua.Data.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <None Include="ComfyStudio\workflows\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="ComfyStudio\presets.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

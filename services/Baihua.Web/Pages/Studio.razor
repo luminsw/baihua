@@ -1,0 +1,462 @@
+@page "/studio"
+@using Baihua.Contracts.Draw
+@using Baihua.Web.Services
+@using Microsoft.AspNetCore.Components.Forms
+@inject ApiService Api
+@inject IJSRuntime JS
+@inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
+@implements IDisposable
+<PageTitle>生成工作室</PageTitle>
+
+<div class="studio-page">
+    <header class="studio-head">
+        <div>
+            <h1 class="bh-page-title"><span class="bh-page-emoji">🎨</span>生成工作室</h1>
+            <p class="text-muted small mb-0">只填最重要的参数，其余走已验证的默认值。任务串行执行，避免显存不足。</p>
+        </div>
+        <div class="studio-services">
+            <div class="studio-services-head">
+                <span class="small text-muted">服务状态 · 未就绪时生成会自动拉起并等待（可在配置关闭）</span>
+                <button class="btn btn-sm btn-outline-secondary" @onclick="RefreshStatusAsync" disabled="@_serviceBusy">刷新</button>
+            </div>
+            <div class="studio-service-grid">
+                @foreach (var svc in (_status?.Services.Values ?? Enumerable.Empty<StudioServiceStatusDto>()))
+                {
+                    <div class="studio-service @(svc.Ready ? "ready" : "")">
+                        <span class="studio-dot"></span>
+                        <div class="studio-service-info">
+                            <strong>@svc.Label</strong>
+                            <span class="text-muted">:@svc.Port · @(svc.Ready ? "就绪" : "未启动")</span>
+                        </div>
+                        <button class="btn btn-sm @(svc.Ready ? "btn-outline-secondary" : "btn-outline-primary")"
+                                disabled="@_serviceBusy"
+                                @onclick="@(() => ToggleServiceAsync(svc))">
+                            @(_serviceBusy && _serviceBusyKey == svc.Key ? "处理中…" : (svc.Ready ? "停止" : "启动"))
+                        </button>
+                    </div>
+                }
+            </div>
+        </div>
+    </header>
+
+    @if (_error != null)
+    {
+        <div class="alert alert-warning">@_error</div>
+    }
+
+    <nav class="studio-tabs" role="tablist">
+        @foreach (var cap in _capabilities)
+        {
+            <button class="studio-tab @(_kind == cap.Kind ? "active" : "")" role="tab"
+                    @onclick="@(() => SelectCapability(cap.Kind))">@cap.Label</button>
+        }
+    </nav>
+
+    <div class="row g-3">
+        <div class="col-lg-8">
+            <section class="bh-card p-3">
+                <p class="text-muted small">@_currentHint</p>
+
+                @if (_currentCap?.NeedUpload == true)
+                {
+                    <div class="mb-3">
+                        <label class="form-label small">上传图片 @(_currentCap.MultiImage > 0 ? $"（{_currentCap.MultiImage} 张，按顺序）" : "")</label>
+                        <InputFile OnChange="OnFilesSelectedAsync" multiple accept="image/*" class="form-control form-control-sm" />
+                        <div class="studio-thumbs mt-2">
+                            @foreach (var img in _images)
+                            {
+                                <img src="@img.Url" class="studio-thumb" alt="upload" />
+                            }
+                        </div>
+                    </div>
+                }
+
+                @if (_presets.TryGetValue(_kind, out var presetGroup) && presetGroup.Groups.Count > 0)
+                {
+                    <div class="mb-3">
+                        <label class="form-label small">灵感库 <span class="text-muted">（点一个自动填提示词）</span></label>
+                        <div class="studio-preset-cats">
+                            @foreach (var g in presetGroup.Groups)
+                            {
+                                <button class="btn btn-outline-secondary btn-sm @(_presetGroup == g.Id ? "active" : "")"
+                                        @onclick="@(() => _presetGroup = g.Id)">@g.Label</button>
+                            }
+                        </div>
+                        <div class="studio-preset-grid mt-2">
+                            @foreach (var g in presetGroup.Groups.Where(g => _presetGroup == null || g.Id == _presetGroup))
+                            {
+                                @foreach (var item in g.Items)
+                                {
+                                    <button class="studio-preset" title="@item.Desc" @onclick="@(() => _prompt = item.Prompt)">
+                                        <span class="studio-preset-label">@item.Label</span>
+                                        <span class="studio-preset-desc">@item.Desc</span>
+                                    </button>
+                                }
+                            }
+                        </div>
+                    </div>
+                }
+
+                <label class="form-label">@(_kind is "vision" or "video2text" ? "你的问题" : "画面描述")</label>
+                <textarea class="form-control" rows="4" @bind="_prompt" placeholder="用一句话描述你想生成的画面…"></textarea>
+
+                <div class="studio-chips mt-3">
+                    @if (_kind == "text2image")
+                    {
+                        <span class="small text-muted">尺寸</span>
+                        @foreach (var size in new[] { "384", "512", "640", "768" })
+                        {
+                            <button class="btn btn-sm @(_size == size ? "btn-primary" : "btn-outline-secondary")" @onclick="@(() => _size = size)">@size</button>
+                        }
+                    }
+                    @if (_kind is "t2v" or "i2v")
+                    {
+                        <span class="small text-muted">时长</span>
+                        @foreach (var sec in new[] { 2, 3 })
+                        {
+                            <button class="btn btn-sm @(_seconds == sec ? "btn-primary" : "btn-outline-secondary")" @onclick="@(() => _seconds = sec)">@sec 秒</button>
+                        }
+                        <span class="small text-muted ms-2">固定 480×320 · 16 fps · seed=42</span>
+                    }
+                </div>
+
+                <details class="mt-3">
+                    <summary class="small text-muted">高级参数（一般不用改）</summary>
+                    <div class="row g-2 mt-2">
+                        <div class="col-md-6">
+                            <label class="form-label small">负面提示词</label>
+                            <textarea class="form-control form-control-sm" rows="2" @bind="_negative"></textarea>
+                        </div>
+                        <div class="col-md-2"><label class="form-label small">步数</label><input class="form-control form-control-sm" type="number" @bind="_steps" /></div>
+                        <div class="col-md-2"><label class="form-label small">种子</label><input class="form-control form-control-sm" type="number" @bind="_seed" /></div>
+                        @if (_kind == "edit")
+                        {
+                            <div class="col-md-2"><label class="form-label small">引导强度</label><input class="form-control form-control-sm" type="number" step="0.1" @bind="_guidance" /></div>
+                        }
+                    </div>
+                </details>
+
+                <div class="mt-3 d-flex align-items-center gap-2">
+                    <button class="btn btn-primary" disabled="@_busy" @onclick="SubmitAsync">
+                        @(_busy ? "生成中…" : "开始生成")
+                    </button>
+                    @if (_status?.Queue > 0)
+                    {
+                        <span class="small text-muted">队列中有 @_status.Queue 个任务</span>
+                    }
+                    <span class="small text-warning">@_note</span>
+                </div>
+            </section>
+
+            @if (_task != null)
+            {
+                <section class="bh-card p-3 mt-3">
+                    <div class="d-flex justify-content-between small">
+                        <strong>@_task.Label · @_task.Message</strong>
+                        <span class="text-muted">@_task.Elapsed 秒</span>
+                    </div>
+                    <div class="progress mt-2" style="height: 4px;">
+                        <div class="progress-bar @(_task.Status == "error" ? "bg-danger" : "")"
+                             style="width: @(_task.Status == "done" ? 100 : (_task.Status == "error" ? 100 : 15))%"></div>
+                    </div>
+                    @if (_task.Error != null)
+                    {
+                        <div class="alert alert-danger small mt-2 mb-0">@_task.Error</div>
+                    }
+                </section>
+            }
+
+            @if (_task?.Result != null)
+            {
+                <section class="bh-card p-3 mt-3">
+                    <h2 class="h6">生成结果</h2>
+                    @if (_task.Result.Type == "text")
+                    {
+                        <pre class="studio-result-text">@_task.Result.Text</pre>
+                    }
+                    else
+                    {
+                        <div class="studio-results">
+                            @foreach (var file in _task.Result.Files)
+                            {
+                                @if (file.Type == "video")
+                                {
+                                    <video controls class="studio-result-media" src="@file.Url"></video>
+                                }
+                                else
+                                {
+                                    <img class="studio-result-media" src="@file.Url" alt="result" />
+                                }
+                                <a class="btn btn-sm btn-outline-secondary" href="@file.Url" download="@file.Name">下载</a>
+                            }
+                        </div>
+                    }
+                </section>
+            }
+        </div>
+
+        <div class="col-lg-4">
+            <section class="bh-card p-3">
+                <div class="d-flex justify-content-between align-items-center">
+                    <h2 class="h6 mb-0">最近生成</h2>
+                    <button class="btn btn-link btn-sm" @onclick="LoadGalleryAsync">刷新</button>
+                </div>
+                <div class="studio-gallery mt-2">
+                    @foreach (var item in _gallery.Take(30))
+                    {
+                        <div class="studio-gallery-item" title="@item.Prompt">
+                            @if (item.Result?.Url != null)
+                            {
+                                @if (item.Result.Type == "video")
+                                {
+                                    <video src="@item.Result.Url" muted class="studio-gallery-thumb"></video>
+                                }
+                                else
+                                {
+                                    <img src="@item.Result.Url" class="studio-gallery-thumb" alt="@item.Label" />
+                                }
+                            }
+                            else
+                            {
+                                <span class="studio-gallery-text">@item.Label</span>
+                            }
+                            <span class="studio-gallery-label">@item.Label · @item.Created</span>
+                        </div>
+                    }
+                    @if (_gallery.Count == 0)
+                    {
+                        <p class="text-muted small">还没有生成记录。</p>
+                    }
+                </div>
+            </section>
+        </div>
+    </div>
+</div>
+
+<style>
+    .studio-page { max-width: 1400px; margin: 0 auto; }
+    .studio-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+    .studio-services { min-width: 520px; max-width: 620px; }
+    .studio-services-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .studio-service-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .studio-service { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--bs-border-color); border-radius: 10px; font-size: 12px; }
+    .studio-service.ready { border-color: var(--bs-success); }
+    .studio-service-info { display: flex; flex-direction: column; flex: 1; line-height: 1.25; }
+    .studio-service-info .text-muted { font-size: 11px; }
+    .studio-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bs-secondary-color); flex: none; }
+    .studio-service.ready .studio-dot { background: var(--bs-success); }
+    .studio-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; border-bottom: 1px solid var(--bs-border-color); padding-bottom: 8px; }
+    .studio-tab { background: none; border: none; padding: 8px 14px; border-radius: 8px; cursor: pointer; color: var(--bs-body-color); font-size: 14px; }
+    .studio-tab.active { background: var(--bs-primary); color: #fff; }
+    .studio-thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .studio-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; border: 1px solid var(--bs-border-color); }
+    .studio-preset-cats { display: flex; gap: 4px; flex-wrap: wrap; }
+    .studio-preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; max-height: 220px; overflow-y: auto; }
+    .studio-preset { text-align: left; border: 1px solid var(--bs-border-color); background: var(--bs-body-bg); color: var(--bs-body-color); border-radius: 8px; padding: 8px; cursor: pointer; }
+    .studio-preset:hover { border-color: var(--bs-primary); }
+    .studio-preset-label { display: block; font-size: 13px; font-weight: 500; }
+    .studio-preset-desc { display: block; font-size: 11px; color: var(--bs-secondary-color); }
+    .studio-chips { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .studio-result-text { white-space: pre-wrap; background: var(--bs-tertiary-bg); padding: 12px; border-radius: 8px; font-size: 13px; }
+    .studio-results { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
+    .studio-result-media { max-width: 100%; max-height: 420px; border-radius: 8px; }
+    .studio-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; }
+    .studio-gallery-item { border: 1px solid var(--bs-border-color); border-radius: 8px; overflow: hidden; }
+    .studio-gallery-thumb { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+    .studio-gallery-text { display: block; padding: 12px 6px; font-size: 12px; aspect-ratio: 1; }
+    .studio-gallery-label { display: block; padding: 4px 6px; font-size: 11px; color: var(--bs-secondary-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+</style>
+
+@code {
+    private sealed class CapVm
+    {
+        public string Kind { get; init; } = "";
+        public string Label { get; init; } = "";
+        public string Hint { get; init; } = "";
+        public bool NeedUpload { get; init; }
+        public int MultiImage { get; init; }
+    }
+
+    private static readonly List<CapVm> Defaults = new()
+    {
+        new() { Kind = "text2image", Label = "文生图", Hint = "用一句话描述画面。Qwen-Image 2.1 Turbo · OpenVINO，512–768 像素。" },
+        new() { Kind = "edit", Label = "图生图", Hint = "上传原图并描述要改成什么。FLUX.1 Kontext 会尽量保留人物与构图。", NeedUpload = true },
+        new() { Kind = "t2v", Label = "文生视频", Hint = "描述主体与动作。固定 480×320、3 秒、16 fps。" },
+        new() { Kind = "i2v", Label = "图生视频", Hint = "上传起始画面并描述运动。固定 480×320、3 秒。", NeedUpload = true },
+        new() { Kind = "vision", Label = "图生文", Hint = "上传图片后提问，Qwen3-VL 会描述画面内容。", NeedUpload = true },
+        new() { Kind = "video2text", Label = "视频生文", Hint = "按时间顺序上传 6 帧图片，让模型概括视频内容。", NeedUpload = true, MultiImage = 6 }
+    };
+
+    private List<CapVm> _capabilities = Defaults;
+    private string _kind = "text2image";
+    private CapVm? _currentCap => _capabilities.FirstOrDefault(c => c.Kind == _kind);
+    private string _currentHint => _currentCap?.Hint ?? "";
+    private string _prompt = "";
+    private string _negative = "";
+    private string _size = "512";
+    private int _seconds = 3;
+    private int _steps = 0;
+    private int? _seed;
+    private double? _guidance;
+    private string? _presetGroup;
+    private bool _busy;
+    private string? _error;
+    private string? _note;
+    private StudioStatusDto? _status;
+    private StudioTaskDto? _task;
+    private List<StudioUploadDto> _images = new();
+    private List<StudioGalleryItemDto> _gallery = new();
+    private Dictionary<string, StudioPresetCapabilityDto> _presets = new();
+    private CancellationTokenSource? _pollCts;
+    private bool _serviceBusy;
+    private string? _serviceBusyKey;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshStatusAsync();
+        _presets = await Api.GetStudioPresetsAsync();
+        await LoadGalleryAsync();
+    }
+
+    private async Task RefreshStatusAsync()
+    {
+        _status = await Api.GetStudioStatusAsync();
+        if (_status?.Capabilities.Count > 0)
+        {
+            _capabilities = _status.Capabilities.Select(c => new CapVm
+            {
+                Kind = c.Kind, Label = c.Label, Hint = c.Hint,
+                NeedUpload = c.NeedsImage, MultiImage = c.MultiImage
+            }).ToList();
+        }
+    }
+
+    private void SelectCapability(string kind)
+    {
+        _kind = kind;
+        _prompt = "";
+        _images.Clear();
+        _presetGroup = null;
+        _task = null;
+    }
+
+    private async Task OnFilesSelectedAsync(InputFileChangeEventArgs e)
+    {
+        _images.Clear();
+        foreach (var file in e.GetMultipleFiles(6))
+        {
+            using var stream = file.OpenReadStream(25 * 1024 * 1024);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            var uploaded = await Api.UploadStudioImageAsync(ms.ToArray(), file.Name);
+            if (uploaded != null) _images.Add(uploaded);
+        }
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_prompt)) { _note = "请先填写提示词"; return; }
+        if (_currentCap?.NeedUpload == true && _images.Count == 0) { _note = "请先上传图片"; return; }
+
+        _busy = true;
+        _note = null;
+        _error = null;
+        try
+        {
+            var request = new StudioGenerateRequest
+            {
+                Kind = _kind,
+                Prompt = _prompt,
+                Negative = string.IsNullOrWhiteSpace(_negative) ? null : _negative,
+                Size = _size,
+                Seconds = _seconds,
+                Steps = _steps > 0 ? _steps : null,
+                Seed = _seed,
+                Guidance = _guidance,
+                Images = _images.Select(i => i.Id).ToList()
+            };
+            var submitted = await Api.SubmitStudioJobAsync(request);
+            if (submitted == null) throw new InvalidOperationException("提交失败");
+            _note = $"已排队，位置 {submitted.Position}";
+            await PollAsync(submitted.TaskId);
+            await LoadGalleryAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task PollAsync(string taskId)
+    {
+        _pollCts?.Cancel();
+        _pollCts = new CancellationTokenSource();
+        var ct = _pollCts.Token;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(2000, ct);
+                _task = await Api.GetStudioTaskAsync(taskId, ct);
+                await InvokeAsync(StateHasChanged);
+                if (_task is { Status: "done" or "error" }) break;
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private async Task ToggleServiceAsync(StudioServiceStatusDto svc)
+    {
+        if (_serviceBusy) return;
+        _serviceBusy = true;
+        _serviceBusyKey = svc.Key;
+        _error = null;
+        var starting = !svc.Ready;
+        try
+        {
+            var result = await Api.StudioServiceActionAsync(svc.Key, starting ? "start" : "stop");
+            _note = result?.Message ?? (starting ? $"{svc.Label} 启动中" : $"{svc.Label} 已停止");
+
+            if (starting)
+            {
+                // 启动是冷加载（ComfyUI 需 1-4 分钟）：轮询状态直到就绪，期间按钮保持忙碌。
+                for (var i = 0; i < 90; i++)
+                {
+                    await Task.Delay(3000);
+                    await RefreshStatusAsync();
+                    var current = _status?.Services.TryGetValue(svc.Key, out var s) == true ? s : null;
+                    if (current?.Ready == true)
+                    {
+                        _note = $"{svc.Label} 已就绪";
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                await Task.Delay(1200);
+            }
+            await RefreshStatusAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _serviceBusy = false;
+            _serviceBusyKey = null;
+        }
+    }
+
+    private async Task LoadGalleryAsync()
+    {
+        _gallery = await Api.GetStudioGalleryAsync();
+    }
+
+    public void Dispose() => _pollCts?.Dispose();
+}

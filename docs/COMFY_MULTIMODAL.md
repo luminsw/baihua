@@ -240,3 +240,69 @@ ComfyUI 实际绑定 `172.30.208.1`，不要只用 127.0.0.1 判断服务状态�
 | OVMS 容器管理 | `bh ovms start|stop|restart|status|logs` |
 
 OVMS 保持 wslc 容器运行。既有 A/B 测试显示它与 Windows native 的性能差异不足 1%，因此没有迁移运行形态。
+
+## 10. 百花 WebUI 生成工作室（`/studio`）
+
+六模态也可在百花 WebUI 的「AI 实验室 → 生成工作室」页面使用，不必再单独打开 open-webui 或 studio 脚本。页面把提示词、图片、时长/尺寸暴露为主参数，seed / steps / 负面提示词收进高级区，任务在服务端串行队列执行。
+
+| 能力 | 工作流模板 | 后端 |
+|---|---|---|
+| 文生图 | `qwen21-turbo-ov.json` | ComfyUI :8188 |
+| 图生图 | `flux-kontext-edit.json` | ComfyUI :8189 |
+| 文生视频 | `wan21-t2v.json` | ComfyUI :8189 |
+| 图生视频 | `wan22-i2v.json` | ComfyUI :8189（seed=42） |
+| 图生文 / 视频生文 | OVMS `/v1/chat/completions` | OVMS :8000（`qwen3-vl-4b`） |
+
+后端 API 统一挂在 `/api/studio/*`（status / generate / task / upload / results / gallery / presets / service），契约定义在 `Baihua.Contracts.Draw.StudioDtos.cs`，前后端共用。
+
+配置在 `appsettings.json` 的 `ComfyStudio` 节：两个 ComfyUI 地址、OVMS 地址与模型名、启动脚本路径、资源/数据目录、任务超时。工作流与灵感库资源位于 `services/Baihua.Core/ComfyStudio/`，模型文件名变动时通过 `ModelOverrides` 覆盖，不改工作流 JSON。
+
+**服务启停不再互斥**：启动 :8188 或 :8189 时不会停止另一个实例（本机实测可以同开）。但任务队列保持单 worker 串行，避免同时提交多个 GPU 重任务。服务页面的「启动 / 停止」按钮调用 `start-comfy-*.ps1` 与 `bh ovms`，未配置脚本路径时按钮会提示不可用，需按第 3 节手动启动。
+
+数据与历史：上传图片、生成结果和 `manifest.json` 历史清单默认落在 `%BAIHUA_HOME%\comfy-studio\`（未设置 `BAIHUA_HOME` 时在系统临时目录），与 open-webui 的数据卷相互独立。
+
+## 11. MCP 工具（`mcp__baihua__studio_*`）
+
+六模态已通过百花内置 MCP（`/mcp`，streamable-http）暴露给 DSH / Claude Desktop / Cursor 等 MCP 客户端。实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaStudioTools.cs`，注册在 `Baihua.Server/Program.cs` 的 `WithTools<BaihuaStudioTools>()`。工具进程内直调 `ComfyStudioService`，与 WebUI 和 `/api/studio/*` 共用同一套队列与结果存储。
+
+| 工具名 | 用途 |
+|---|---|
+| `baihua_studio_status` | 服务就绪状态、队列深度、运行任务、能力清单；提交前先确认后端就绪 |
+| `baihua_studio_generate` | 提交任务，返回 `task_id`（不阻塞等待），参数 kind/prompt/image_paths/高级参数 |
+| `baihua_studio_task` | 按 `task_id` 轮询进度与结果，建议 5-10 秒一次直至终态 |
+| `baihua_studio_presets` | 灵感库 61 条提示词，可作为 prompt 来源 |
+| `baihua_studio_gallery` | 最近生成历史 |
+| `baihua_studio_service` | 启动/停止依赖服务（text2image/edit/video/vision） |
+
+注意：
+
+- **生成是异步两步**：`generate` 只入队返回 `task_id`，必须再用 `baihua_studio_task` 轮询拿结果，不要在单次 MCP 调用里等生成完成（分钟级任务会超时）。
+- **图片走服务端本地路径**：`image_paths` 为百花服务所在机器上可读的文件绝对路径，多张用英文逗号分隔（vision 1 张、video2text 按顺序 6 张、edit/i2v 1 张）。工具会读文件并存入工作台上传区，不通过 MCP 传 base64（避免爆 token）。跨机场景需先把图片放到服务端或使用 `/api/studio/upload`。
+- `kind` 取值：`text2image` / `edit` / `t2v` / `i2v` / `vision` / `video2text`。
+- 这与 DSH 插件的 `baihua_draw` / `baihua_draw_video`（算力池网关、仅文生图/文生视频）是两套入口：前者是百花内置 MCP 的六模态能力，后者走跨机绘图网关，互不冲突。
+- MCP 结果地址：配置 `ComfyStudio:PublicBaseUrl`（如 `http://192.168.3.9:8788`）后，`baihua_studio_task` / `baihua_studio_gallery` 返回的 `url` 会拼成完整可访问地址，供跨机 MCP 客户端直接下载；留空则返回相对路径（同机够用）。
+
+## 12. 存储与生命周期
+
+落盘目录（默认 `%BAIHUA_HOME%\comfy-studio\`，可用 `ComfyStudio:DataDirectory` 覆盖）：
+
+```
+comfy-studio\
+├── uploads\yyyy-MM-dd\   # 上传原图（GUID 命名，按日期分目录）
+├── results\yyyy-MM-dd\   # 生成图片/视频（GUID 命名，按日期分目录）
+└── manifest.json         # 画廊清单（最近 MaxResults 条）
+```
+
+- **按日期分目录**：2026-11-30 起写入 `results/yyyy-MM-dd/`，URL 为 `/api/studio/results/{date}/{name}`；读取端兼容旧的扁平布局，历史文件无需迁移。
+- **自动清理**：`RetentionDays`（默认 30，0 = 永久保留）控制文件保留天数。服务启动时与每次生成完成后清理 `results/`、`uploads/` 下超过保留期的文件及空目录，依据文件 `LastWriteTime`。清理失败只记告警、不影响生成。
+- **统一历史**：每次生成成功后同时写入 `ComfyArtworks` 数据库表（`IComfyArtworkStore`），与 `/api/comfy/*` 绘图共用一套历史；`manifest.json` 只作 Studio 画廊的快速缓存（最多 `MaxResults` 条，默认 60）。`bh backup` 会连同 `comfy-studio` 一起备份。
+- **注意**：`bh stop` 不会清理这些文件；需要立即释放磁盘时，调大清理频率或手动删除对应日期目录（服务会在下次生成时重建）。
+
+## 13. 服务启停策略（按需启动）
+
+ComfyStudio 把三个后端服务（文生图 :8188、图生图/视频 :8189、视觉 OVMS :8000）当作可按需拉起的资源：
+
+- **按需自动启动**（`ComfyStudio:AutoStartServices`，默认 true）：任务执行前探测目标服务，未就绪则自动拉起并轮询等待就绪（`AutoStartWaitSeconds`，默认 240 秒）。探测→启动在 `_serviceLock` 内串行，多个任务同时到来不会重复启动同一个服务。
+- **手动启停**：生成工作室页顶部的服务面板对每个服务提供「启动 / 停止」按钮与实时就绪状态；点启动后按钮保持忙碌并轮询至就绪（ComfyUI 冷加载需 1-4 分钟）。也可通过 MCP `baihua_studio_service` 或 API `POST /api/studio/service/{name}/{action}` 操作。
+- **同开不互斥**：启动 :8188 不会停止 :8189（本机实测可共存），任务队列仍单 worker 串行，避免同时提交多个 GPU 重任务。共享 :8189 的 edit 与 video 停其一会同时停止该端口的服务。
+- **配置**：`StartOvScript` / `StartMainScript` 指向 `~\.baihua\comfyui-integration\start-comfy-*.ps1`（已按本机路径写入 appsettings）；`BhScript` 留空时自动查找 `%BAIHUA_HOME%\bin\bh.ps1` 或从程序集目录向上找仓库 `tools\bh\bh.ps1`，用于 `bh ovms start/stop`。脚本缺失时按需启动会失败并在任务错误中提示，不会静默挂起。

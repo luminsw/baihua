@@ -1,0 +1,82 @@
+namespace Baihua.Core.Services;
+
+/// <summary>
+/// 六模态生成工作台配置。对应 studio/README.md 的环境变量，改为 appsettings 配置节 "ComfyStudio"。
+/// 所有路径均可用绝对路径覆盖；相对路径按 BAIHUA_HOME 解析。
+/// </summary>
+public class ComfyStudioOptions
+{
+    public const string SectionName = "ComfyStudio";
+
+    /// <summary>是否注册工作台服务与 API（默认开启）。</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>文生图 ComfyUI（OV runtime）。</summary>
+    public string ComfyOvUrl { get; set; } = "http://127.0.0.1:8188";
+
+    /// <summary>图生图 / 文生视频 / 图生视频 ComfyUI。</summary>
+    public string ComfyMainUrl { get; set; } = "http://127.0.0.1:8189";
+
+    /// <summary>容器内无法访问 127.0.0.1 时的回退地址。</summary>
+    public string FallbackHost { get; set; } = "172.30.208.1";
+
+    /// <summary>OVMS 视觉模型服务。</summary>
+    public string OvmsUrl { get; set; } = "http://127.0.0.1:8000";
+
+    /// <summary>OVMS 视觉模型 ID。</summary>
+    public string VisionModel { get; set; } = "qwen3-vl-4b";
+
+    /// <summary>启动 :8188 的脚本（留空则不支持页面内启动）。</summary>
+    public string StartOvScript { get; set; } = "";
+
+    /// <summary>启动 :8189 的脚本（留空则不支持页面内启动）。</summary>
+    public string StartMainScript { get; set; } = "";
+
+    /// <summary>bh CLI 路径，用于 ovms start/stop（留空则不尝试）。</summary>
+    public string BhScript { get; set; } = "";
+
+    /// <summary>工作流与灵感库资源目录（留空则用 ContentRootPath/ComfyStudioResources）。</summary>
+    public string ResourceDirectory { get; set; } = "";
+
+    /// <summary>上传/结果数据目录（留空则用 BAIHUA_HOME/comfy-studio）。</summary>
+    public string DataDirectory { get; set; } = "";
+
+    /// <summary>单个 ComfyUI 任务超时（分钟）。图生视频实测约 6.5 分钟，默认 30 分钟。</summary>
+    public int TaskTimeoutMinutes { get; set; } = 30;
+
+    /// <summary>视觉理解任务超时（分钟）。</summary>
+    public int VisionTimeoutMinutes { get; set; } = 10;
+
+    /// <summary>服务就绪等待上限（秒）。</summary>
+    public int ServiceReadyTimeoutSeconds { get; set; } = 240;
+
+    /// <summary>
+    /// :8188 与 :8189 允许同时运行（本机实测可并发，OVMS + 单个 ComfyUI 已验证）。
+    /// 仅任务队列保持串行，避免同时提交多个 GPU 重任务；页面启停不再互相 kill 端口。
+    /// </summary>
+    public bool AllowBothComfyInstances { get; set; } = true;
+
+    /// <summary>
+    /// 模型名替换表：key 为工作流 JSON 里的默认文件名，value 为本机实际文件名。
+    /// 迁移机器或模型改名时只改配置，不改工作流 JSON。
+    /// </summary>
+    public Dictionary<string, string> ModelOverrides { get; set; } = new();
+
+    /// <summary>结果/上传文件保留天数（0 = 永久保留）。启动时与每次生成后清理过期文件。</summary>
+    public int RetentionDays { get; set; } = 30;
+
+    /// <summary>画廊清单最多保留条数（同时限制数据库 artwork 历史读取上限）。</summary>
+    public int MaxResults { get; set; } = 60;
+
+    /// <summary>
+    /// 对外可访问的基础地址，用于把 /api/studio/* 相对地址拼成完整 URL（MCP 跨机场景）。
+    /// 留空则返回相对地址（同机 WebUI 够用）。
+    /// </summary>
+    public string PublicBaseUrl { get; set; } = "";
+
+    /// <summary>提交/执行生成任务时，若目标服务未就绪是否自动拉起（默认开启）。</summary>
+    public bool AutoStartServices { get; set; } = true;
+
+    /// <summary>按需启动后等待服务就绪的秒数（默认 4 分钟，ComfyUI 冷加载较慢）。</summary>
+    public int AutoStartWaitSeconds { get; set; } = 240;
+}

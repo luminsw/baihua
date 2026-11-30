@@ -1,0 +1,589 @@
+{
+  "edit": {
+    "groups": [
+      {
+        "id": "beauty",
+        "label": "人像美化",
+        "items": [
+          {
+            "label": "自然精修",
+            "desc": "去瑕疵、匀肤色、提亮眼神，保留本人特征",
+            "prompt": "Professionally retouch this portrait: smooth the skin, remove blemishes, even out the skin tone, brighten the eyes, keep the person's exact face, identity, expression and pose unchanged, natural and realistic result."
+          },
+          {
+            "label": "证件照升级",
+            "desc": "干净浅灰背景，柔和棚拍光，发型利落",
+            "prompt": "Turn this into a clean professional ID photo: neutral light-gray background, soft studio lighting, neat hair, crisp business attire, keep the person's exact face and pose unchanged."
+          },
+          {
+            "label": "职业形象照",
+            "desc": "深色西装、白衬衫，办公室虚化背景",
+            "prompt": "Transform into a corporate portrait: tailored dark suit, white shirt, soft studio lighting, blurred modern office background, confident expression, keep the same face and pose."
+          },
+          {
+            "label": "电影氛围写真",
+            "desc": "暖色轮廓光、浅景深、轻微胶片颗粒",
+            "prompt": "Cinematic portrait with warm rim light, shallow depth of field, subtle film grain, elegant mood, keep the person's face, expression and pose unchanged."
+          },
+          {
+            "label": "青春校园",
+            "desc": "白衬衫、日光、校园虚化，清爽少年感",
+            "prompt": "Fresh campus-style portrait: casual white shirt, soft daylight, green campus bokeh, youthful and clean mood, keep the same face and pose."
+          },
+          {
+            "label": "复古胶片",
+            "desc": "35mm 胶片、暖色调、柔颗粒、暗角",
+            "prompt": "Vintage 35mm film portrait, warm tones, soft grain, gentle vignette, slightly faded colors, keep the person's face and composition unchanged."
+          },
+          {
+            "label": "黑白肖像",
+            "desc": "高对比黑白、戏剧光，质感克制",
+            "prompt": "Dramatic black and white studio portrait, strong side lighting, fine grain, deep shadows, keep the person's face and pose unchanged."
+          },
+          {
+            "label": "补光提亮",
+            "desc": "救回欠曝照片，柔和补光，肤色自然",
+            "prompt": "Fix the underexposed photo: lift the shadows, add soft fill light, recover natural skin tones, keep the person's exact face and pose unchanged."
+          }
+        ]
+      },
+      {
+        "id": "background",
+        "label": "换背景",
+        "items": [
+          {
+            "label": "纯白棚拍",
+            "desc": "干净白色背景，柔和投影",
+            "prompt": "Replace the background with a clean white studio backdrop, soft shadow under the subject, even lighting, keep the person's face, hair and pose unchanged."
+          },
+          {
+            "label": "证件蓝底",
+            "desc": "标准蓝色背景，边缘干净",
+            "prompt": "Replace the background with a solid professional blue ID-photo background, clean edges, even studio lighting, keep the person's face and pose unchanged."
+          },
+          {
+            "label": "城市夜景",
+            "desc": "蓝调时刻的天际线，灯光虚化",
+            "prompt": "Replace the background with a modern city skyline at blue hour, glowing bokeh lights, cinematic atmosphere, keep the person's face, hair and pose unchanged."
+          },
+          {
+            "label": "海边日落",
+            "desc": "金色夕阳、海面反光、暖风吹拂",
+            "prompt": "Replace the background with a beach at sunset, golden light, soft ocean reflection, warm breeze, keep the person's face, hair and pose unchanged."
+          },
+          {
+            "label": "森林氧吧",
+            "desc": "林间斑驳阳光，清新通透",
+            "prompt": "Replace the background with a lush green forest, dappled sunlight through leaves, fresh air, soft depth of field, keep the person's face and pose unchanged."
+          },
+          {
+            "label": "雪山高原",
+            "desc": "雪山与冷冽空气，画面干净",
+            "prompt": "Replace the background with snowy mountains and a clear blue sky, crisp cold air, clean composition, keep the person's face and pose unchanged."
+          },
+          {
+            "label": "温馨书房",
+            "desc": "书架、暖灯、安静的阅读角",
+            "prompt": "Replace the background with a cozy study room, wooden bookshelves, warm lamp light, quiet atmosphere, keep the person's face and pose unchanged."
+          },
+          {
+            "label": "街角咖啡店",
+            "desc": "窗边自然光，松弛生活感",
+            "prompt": "Replace the background with a cozy cafe interior, large window with soft daylight, warm wood tones, relaxed lifestyle mood, keep the person's face and pose unchanged."
+          },
+          {
+            "label": "中式庭院",
+            "desc": "红柱、竹影、青瓦，东方意境",
+            "prompt": "Replace the background with a traditional Chinese courtyard, red pillars, bamboo shadows, gray roof tiles, soft afternoon light, keep the person's face and pose unchanged."
+          },
+          {
+            "label": "演唱会舞台",
+            "desc": "彩色灯束、雾气、现场氛围",
+            "prompt": "Replace the background with a concert stage, colorful stage lights, haze, crowd bokeh, energetic atmosphere, keep the person's face and pose unchanged."
+          },
+          {
+            "label": "太空舷窗",
+            "desc": "空间站内舱，窗外是星空与地球",
+            "prompt": "Replace the background with a space station interior, large window showing stars and Earth, cool blue lighting, keep the person's face and pose unchanged."
+          },
+          {
+            "label": "赛博街道",
+            "desc": "霓虹、雨夜、未来都市",
+            "prompt": "Replace the background with a rainy cyberpunk street at night, neon signs, reflective wet pavement, futuristic city, keep the person's face and pose unchanged."
+          }
+        ]
+      },
+      {
+        "id": "outfit",
+        "label": "换装",
+        "items": [
+          {
+            "label": "商务西装",
+            "desc": "藏青定制西装，干练可信",
+            "prompt": "Dress the person in a tailored navy business suit with a white shirt, keep the exact face, hairstyle and pose, photorealistic fabric details."
+          },
+          {
+            "label": "休闲街头",
+            "desc": "宽松卫衣与工装裤，年轻随性",
+            "prompt": "Dress the person in an oversized hoodie and cargo pants, streetwear style, urban casual mood, keep the exact face, hairstyle and pose."
+          },
+          {
+            "label": "汉服",
+            "desc": "层叠衣袖、丝绸质感，温润古典",
+            "prompt": "Dress the person in elegant traditional Hanfu with layered flowing sleeves, silk texture, subtle embroidery, keep the exact face, hairstyle and pose."
+          },
+          {
+            "label": "旗袍",
+            "desc": "修身旗袍、盘扣与织锦纹样",
+            "prompt": "Dress the person in a fitted Chinese qipao with elegant frog buttons and subtle brocade patterns, refined studio lighting, keep the exact face and pose."
+          },
+          {
+            "label": "国风侠客",
+            "desc": "白衣长剑、竹林雾气",
+            "prompt": "Dress the person as a Chinese wuxia hero in flowing white robes, holding a sword, misty bamboo forest background, keep the exact face and pose."
+          },
+          {
+            "label": "运动装备",
+            "desc": "速干运动服，健康有活力",
+            "prompt": "Dress the person in modern athletic sportswear, breathable fabric, energetic and healthy mood, keep the exact face, hairstyle and pose."
+          },
+          {
+            "label": "机车皮衣",
+            "desc": "黑皮衣与机车，硬朗酷感",
+            "prompt": "Dress the person in a black leather biker jacket, standing next to a motorcycle, cool hard-edged mood, keep the exact face and pose."
+          },
+          {
+            "label": "实验室白大褂",
+            "desc": "白大褂、护目镜，理工科研感",
+            "prompt": "Dress the person in a white lab coat with safety glasses, modern research laboratory background, scientific and precise mood, keep the exact face and pose."
+          },
+          {
+            "label": "学术长袍",
+            "desc": "学位袍与书架，毕业典礼氛围",
+            "prompt": "Dress the person in an academic graduation gown, bookshelf background, ceremonial lighting, keep the exact face and pose."
+          },
+          {
+            "label": "机甲驾驶服",
+            "desc": "装甲驾驶舱，硬核科幻",
+            "prompt": "Dress the person in a futuristic mecha pilot suit with armored panels and glowing accents, inside a mecha cockpit, keep the exact face and pose."
+          },
+          {
+            "label": "宇航服",
+            "desc": "舱外宇航服，头盔夹在臂弯",
+            "prompt": "Dress the person in a detailed astronaut suit, helmet held under one arm, spacecraft interior background, keep the exact face and pose."
+          },
+          {
+            "label": "超级英雄",
+            "desc": "红金战术战衣与披风，英雄站姿",
+            "prompt": "Dress the person as a superhero in a red and gold tactical suit with a large five-pointed star emblem, metallic shoulder armor and a cape, heroic pose, keep the exact face."
+          },
+          {
+            "label": "魔法师",
+            "desc": "深色法袍与发光法杖，奇幻氛围",
+            "prompt": "Dress the person as a fantasy wizard in a dark embroidered robe, holding a glowing staff, magical particles, keep the exact face and pose."
+          },
+          {
+            "label": "中世纪骑士",
+            "desc": "板甲与披风，古堡光影",
+            "prompt": "Dress the person in polished medieval knight armor with a cape, castle hall background, dramatic light, keep the exact face and pose."
+          }
+        ]
+      },
+      {
+        "id": "toon",
+        "label": "动漫童趣",
+        "items": [
+          {
+            "label": "3D 动画电影",
+            "desc": "圆润造型、大眼睛，合家欢动画质感",
+            "prompt": "Turn the person into a 3D animated feature-film character, rounded friendly features, big expressive eyes, soft global illumination, keep the recognizable facial identity."
+          },
+          {
+            "label": "日系动漫",
+            "desc": "赛璐璐上色，清晰线稿",
+            "prompt": "Turn the person into a Japanese anime character, clean cel shading, crisp line art, expressive eyes, keep the recognizable facial identity and pose."
+          },
+          {
+            "label": "Q版手办",
+            "desc": "大头小身的盲盒手办，底座展示",
+            "prompt": "Turn the person into a chibi collectible figurine, big head and small body, glossy vinyl toy material, display base, studio product lighting, keep the recognizable facial identity."
+          },
+          {
+            "label": "积木玩具",
+            "desc": "积木拼装风格，方头仔造型",
+            "prompt": "Turn the person into a building-block toy character, blocky plastic pieces, square head, toy product photography, keep the recognizable facial identity."
+          },
+          {
+            "label": "手绘绘本",
+            "desc": "儿童绘本水彩，温柔笔触",
+            "prompt": "Turn the person into a children's storybook illustration, soft watercolor strokes, warm paper texture, gentle fairy-tale mood, keep the recognizable facial identity."
+          },
+          {
+            "label": "像素游戏",
+            "desc": "16-bit 像素风，复古游戏角色",
+            "prompt": "Turn the person into a 16-bit pixel art game character, retro palette, crisp pixel edges, simple background, keep the recognizable facial identity."
+          },
+          {
+            "label": "黏土定格",
+            "desc": "黏土捏塑质感，定格动画风格",
+            "prompt": "Turn the person into a claymation character, handmade clay texture, stop-motion animation style, warm studio lighting, keep the recognizable facial identity."
+          },
+          {
+            "label": "水彩插画",
+            "desc": "通透水彩与留白，轻盈文艺",
+            "prompt": "Turn the person into a soft watercolor illustration, translucent washes, delicate paper texture, airy artistic mood, keep the recognizable facial identity."
+          }
+        ]
+      },
+      {
+        "id": "scifi",
+        "label": "科幻机甲",
+        "items": [
+          {
+            "label": "赛博朋克",
+            "desc": "霓虹雨夜、义体光效",
+            "prompt": "Turn the person into a cyberpunk character, neon implants, rain-soaked neon city at night, magenta and cyan lighting, keep the recognizable face and pose."
+          },
+          {
+            "label": "未来机甲",
+            "desc": "重型装甲与能量核心",
+            "prompt": "Turn the person into a futuristic mecha pilot wearing heavy powered armor with glowing energy core, hangar background, keep the recognizable face."
+          },
+          {
+            "label": "星际指挥官",
+            "desc": "舰桥制服，星图与全息屏",
+            "prompt": "Turn the person into a starship commander in a formal space fleet uniform, holographic star map, starship bridge background, keep the recognizable face and pose."
+          },
+          {
+            "label": "量子实验室",
+            "desc": "冷光仪器、全息数据",
+            "prompt": "Turn the person into a scientist in a futuristic quantum laboratory, cold blue lighting, holographic data displays, keep the recognizable face and pose."
+          },
+          {
+            "label": "黑客帝国",
+            "desc": "绿色代码雨，黑色长风衣",
+            "prompt": "Turn the person into a hacker inside a digital matrix, green code rain, black long coat, cinematic sci-fi lighting, keep the recognizable face and pose."
+          },
+          {
+            "label": "蒸汽朋克",
+            "desc": "黄铜护目镜、齿轮与蒸汽",
+            "prompt": "Turn the person into a steampunk inventor, brass goggles, gears and steam, warm amber lighting, keep the recognizable face and pose."
+          },
+          {
+            "label": "深空探索",
+            "desc": "星云背景，宇航头盔反光",
+            "prompt": "Turn the person into a deep-space explorer, astronaut helmet reflecting a colorful nebula, stars all around, keep the recognizable face visible and unchanged."
+          }
+        ]
+      },
+      {
+        "id": "chinese",
+        "label": "国风复古",
+        "items": [
+          {
+            "label": "国风水墨",
+            "desc": "水墨晕染，留白与印章",
+            "prompt": "Turn the person into a Chinese ink wash painting, elegant brush strokes, generous negative space, subtle red seal, keep the recognizable facial identity."
+          },
+          {
+            "label": "民国风",
+            "desc": "老上海影调，旗袍与西装",
+            "prompt": "Turn the person into a 1930s Shanghai vintage portrait, sepia tones, retro studio lighting, elegant qipao or suit, keep the recognizable face and pose."
+          },
+          {
+            "label": "敦煌飞天",
+            "desc": "壁画质感，飘带与金线",
+            "prompt": "Turn the person into a Dunhuang mural figure, flowing ribbons, mineral pigment colors, faded gold lines, ancient wall texture, keep the recognizable facial identity."
+          },
+          {
+            "label": "武侠电影",
+            "desc": "雾气山峦，电影剧照质感",
+            "prompt": "Turn the person into a wuxia film still, misty mountains, flowing robes, cinematic cold tones, keep the recognizable face and pose."
+          },
+          {
+            "label": "新年红妆",
+            "desc": "红灯笼、窗花、喜庆暖光",
+            "prompt": "Turn the portrait into a Chinese New Year celebration, red lanterns, paper-cut window decorations, warm festive lighting, keep the person's exact face and pose."
+          }
+        ]
+      },
+      {
+        "id": "art",
+        "label": "艺术风格",
+        "items": [
+          {
+            "label": "古典油画",
+            "desc": "厚涂笔触，伦勃朗式光影",
+            "prompt": "Turn the person into a classical oil painting, thick impasto brush strokes, Rembrandt-style dramatic lighting, museum quality, keep the recognizable facial identity."
+          },
+          {
+            "label": "铅笔素描",
+            "desc": "细腻排线，纸张质感",
+            "prompt": "Turn the person into a detailed pencil sketch, fine cross-hatching, graphite texture on paper, keep the recognizable facial identity."
+          },
+          {
+            "label": "波普艺术",
+            "desc": "高饱和撞色，网点印刷",
+            "prompt": "Turn the person into a pop art portrait, bold saturated colors, halftone dots, graphic outlines, keep the recognizable facial identity."
+          },
+          {
+            "label": "复古海报",
+            "desc": "做旧印刷，电影海报构图",
+            "prompt": "Turn the person into a vintage movie poster, aged print texture, dramatic composition, retro typography-free layout, keep the recognizable facial identity."
+          },
+          {
+            "label": "低多边形",
+            "desc": "几何切面，现代数字艺术",
+            "prompt": "Turn the person into a low-poly 3D portrait, faceted geometric surfaces, clean studio background, modern digital art, keep the recognizable facial identity."
+          }
+        ]
+      },
+      {
+        "id": "festival",
+        "label": "节日氛围",
+        "items": [
+          {
+            "label": "圣诞暖光",
+            "desc": "雪花、暖灯、红绿点缀",
+            "prompt": "Turn the portrait into a cozy Christmas scene, falling snow, warm string lights, subtle red and green decorations, keep the person's exact face and pose."
+          },
+          {
+            "label": "生日派对",
+            "desc": "彩带、蛋糕、欢快气氛",
+            "prompt": "Turn the portrait into a birthday party scene, colorful confetti, cake and balloons, joyful warm lighting, keep the person's exact face and pose."
+          }
+        ]
+      }
+    ]
+  },
+  "text2image": {
+    "groups": [
+      {
+        "id": "scene",
+        "label": "场景灵感",
+        "items": [
+          {
+            "label": "国风山水",
+            "desc": "云雾山峦、松树与飞鸟",
+            "prompt": "中国风山水画，云雾缭绕的群山，松树与飞鸟，留白构图，青绿色调，细腻笔触，8K"
+          },
+          {
+            "label": "赛博城市",
+            "desc": "雨夜霓虹、飞行器与全息广告",
+            "prompt": "赛博朋克城市夜景，雨夜霓虹，飞行器穿过高楼，全息广告牌，蓝紫与洋红色调，电影感，超广角"
+          },
+          {
+            "label": "治愈森林",
+            "desc": "晨雾、溪流、丁达尔光",
+            "prompt": "清晨的森林，薄雾，溪流，阳光穿过树叶形成丁达尔光，绿色与金色调，宁静治愈，写实摄影"
+          },
+          {
+            "label": "电影人像",
+            "desc": "侧逆光、浅景深、胶片质感",
+            "prompt": "电影感人像，侧逆光，浅景深，35mm 胶片质感，人物神情自然，背景城市虚化，高级灰调"
+          },
+          {
+            "label": "儿童插画",
+            "desc": "温暖手绘、圆润角色",
+            "prompt": "儿童绘本插画，温暖手绘水彩，圆润可爱的角色，柔和配色，纸张纹理，童话氛围"
+          },
+          {
+            "label": "产品静物",
+            "desc": "棚拍布光、极简构图",
+            "prompt": "高端产品静物摄影，棚拍柔光，极简背景，细腻材质，商业广告质感，8K"
+          },
+          {
+            "label": "美食特写",
+            "desc": "热气、油亮质感、暖光",
+            "prompt": "美食特写摄影，热气升腾，油亮质感，暖色侧光，浅景深，令人垂涎，商业美食广告"
+          },
+          {
+            "label": "未来建筑",
+            "desc": "流线曲面、玻璃与光带",
+            "prompt": "未来主义建筑，流线型曲面，玻璃幕墙与光带，黄昏天空，超广角建筑摄影，干净构图"
+          },
+          {
+            "label": "太空星云",
+            "desc": "深空星云、行星与星环",
+            "prompt": "深空星云，彩色气体与尘埃，巨大行星与星环，星光璀璨，科幻概念艺术，超高清"
+          },
+          {
+            "label": "抽象艺术",
+            "desc": "流动色块、金箔与肌理",
+            "prompt": "抽象艺术，流动的色块，金箔肌理，厚涂颜料，强烈对比，现代画廊质感"
+          }
+        ]
+      }
+    ]
+  },
+  "t2v": {
+    "groups": [
+      {
+        "id": "motion",
+        "label": "镜头与动作",
+        "items": [
+          {
+            "label": "橘猫转头",
+            "desc": "窗台上的猫缓慢转头看镜头",
+            "prompt": "一只橘猫坐在洒满阳光的窗台上，缓慢转头看向镜头，胡须轻颤，背景窗帘微微飘动，写实摄影"
+          },
+          {
+            "label": "雨夜霓虹",
+            "desc": "雨滴落下，霓虹倒影晃动",
+            "prompt": "雨夜的城市街道，雨滴不断落下，霓虹灯在湿润地面形成晃动的倒影，镜头缓慢前推，电影感"
+          },
+          {
+            "label": "海浪拍岸",
+            "desc": "浪花翻涌，夕阳逆光",
+            "prompt": "夕阳下的海浪拍打礁石，浪花翻涌，金色逆光，水雾弥漫，慢动作，电影质感"
+          },
+          {
+            "label": "云海日出",
+            "desc": "云层流动，太阳从山脊升起",
+            "prompt": "高山云海日出，云层缓慢流动，太阳从山脊升起，金光洒满云面，延时摄影感"
+          },
+          {
+            "label": "烟花绽放",
+            "desc": "夜空烟花接连绽放",
+            "prompt": "夜晚城市上空的烟花接连绽放，彩色光点扩散，烟雾缓慢飘散，镜头微微仰拍"
+          },
+          {
+            "label": "城市延时",
+            "desc": "车流灯轨，云影掠过",
+            "prompt": "城市黄昏延时摄影，车流形成光轨，云影快速掠过楼顶，天空由蓝转橙"
+          },
+          {
+            "label": "粒子汇聚",
+            "desc": "光点汇聚成发光球体",
+            "prompt": "无数发光粒子在黑暗空间中缓慢汇聚，形成一个旋转的蓝色能量球，体积光，科幻特效"
+          },
+          {
+            "label": "人物回眸",
+            "desc": "背影缓慢回头，风吹发丝",
+            "prompt": "一个人站在海边背对镜头，缓慢回头看向镜头，海风吹动发丝和衣角，黄昏暖光，电影感"
+          }
+        ]
+      }
+    ]
+  },
+  "i2v": {
+    "groups": [
+      {
+        "id": "motion",
+        "label": "让画面动起来",
+        "items": [
+          {
+            "label": "转头微笑",
+            "desc": "缓慢转头并露出自然微笑",
+            "prompt": "画面中的人物缓慢转头看向镜头，露出自然微笑，眼神有光，背景轻微虚化，镜头稳定"
+          },
+          {
+            "label": "发丝飘动",
+            "desc": "微风拂过，发丝与衣角轻摆",
+            "prompt": "微风吹过，人物发丝和衣角轻轻飘动，表情自然，镜头缓慢推进，柔和自然光"
+          },
+          {
+            "label": "镜头推进",
+            "desc": "缓慢推近，氛围感增强",
+            "prompt": "镜头从半身缓慢推进到面部特写，背景景深逐渐变浅，人物保持自然表情，电影感运镜"
+          },
+          {
+            "label": "云层流动",
+            "desc": "天空云层快速流动",
+            "prompt": "背景天空的云层快速流动，光线随时间变化，人物保持不动，延时摄影效果"
+          },
+          {
+            "label": "火焰燃烧",
+            "desc": "火光跳动，暖光映在脸上",
+            "prompt": "画面中的火焰持续燃烧跳动，暖色火光映在人物脸上，光影闪烁，氛围温暖"
+          },
+          {
+            "label": "雨滴滑落",
+            "desc": "雨丝落下，玻璃出现水痕",
+            "prompt": "雨丝缓缓落下，玻璃表面出现滑落的水痕，霓虹倒影晃动，人物安静站立，忧郁氛围"
+          },
+          {
+            "label": "烟花绽放",
+            "desc": "身后烟花升起绽放",
+            "prompt": "人物身后的夜空不断升起烟花并绽放，彩色光点映亮人物轮廓，人物轻微抬头观看"
+          },
+          {
+            "label": "挥手打招呼",
+            "desc": "抬手挥手，亲切自然",
+            "prompt": "画面中的人物抬起手向镜头挥手打招呼，露出友善微笑，动作自然流畅，背景保持稳定"
+          }
+        ]
+      }
+    ]
+  },
+  "vision": {
+    "groups": [
+      {
+        "id": "ask",
+        "label": "看图提问",
+        "items": [
+          {
+            "label": "详细描述",
+            "desc": "人物、物体、场景、光线",
+            "prompt": "请详细描述这张图片：有哪些人物或物体、场景在哪里、光线和色彩如何、构图有什么特点。"
+          },
+          {
+            "label": "提取文字",
+            "desc": "识别并整理图中文字",
+            "prompt": "请提取图片中出现的所有文字，按阅读顺序整理，并说明每段文字大致的位置。"
+          },
+          {
+            "label": "分析构图",
+            "desc": "主体、视线、景深与配色",
+            "prompt": "请从摄影构图角度分析这张图片：主体位置、视线引导、景深、光影和色彩搭配。"
+          },
+          {
+            "label": "识别物体",
+            "desc": "列出画面中的主要对象",
+            "prompt": "请列出图片中的主要物体和人物，并说明它们之间的位置关系。"
+          },
+          {
+            "label": "判断场景",
+            "desc": "室内外、时间与氛围",
+            "prompt": "请判断这张图片的拍摄场景：是室内还是室外、大概的时间段、整体氛围是什么。"
+          },
+          {
+            "label": "起个标题",
+            "desc": "为图片写一个简短标题",
+            "prompt": "请为这张图片起一个简短、有画面感的标题，并说明理由。"
+          }
+        ]
+      }
+    ]
+  },
+  "video2text": {
+    "groups": [
+      {
+        "id": "summary",
+        "label": "视频概括",
+        "items": [
+          {
+            "label": "概括内容",
+            "desc": "主体、场景与整体事件",
+            "prompt": "这六张图片按时间顺序来自同一段视频。请概括视频的主体、场景和发生的事情。"
+          },
+          {
+            "label": "动作变化",
+            "desc": "按时间线描述动作",
+            "prompt": "这六张图片按时间顺序来自同一段视频。请按时间线描述画面中的动作变化。"
+          },
+          {
+            "label": "场景转换",
+            "desc": "地点或环境是否变化",
+            "prompt": "这六张图片按时间顺序来自同一段视频。请说明场景是否发生变化，以及变化发生在什么时候。"
+          },
+          {
+            "label": "关键事件",
+            "desc": "提炼最重要的瞬间",
+            "prompt": "这六张图片按时间顺序来自同一段视频。请提炼视频中最关键的事件或瞬间，并说明理由。"
+          }
+        ]
+      }
+    ]
+  }
+}

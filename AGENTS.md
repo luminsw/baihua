@@ -149,6 +149,7 @@ C:\Users\lumin\src\
 - `baihua_draw` / `baihua_draw_video` — 经算力池绘图网关出图/出视频（txt2img / txt2video，支持跨机）
 - `local_ai_small_task` — 小而有界的文本任务（短摘要/分类/取词/起标题/简短改写）交给本机 AI，省线上 token；**长文档 / 多步推理 / 写代码用远程模型**
 - `mcp__baihua__*` — 百花数据工具：只读（知识库检索/列表/读笔记、记账汇总、任务列表）+ 写（`baihua_vault_create` 建知识库、`baihua_vault_write_note` 写笔记），统一经 `Baihua.Server` 内置 `/mcp` 端点暴露（实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaMcpTools.cs`；`baihua-dsh-plugin` 不再注册数据工具）
+- `mcp__baihua__studio_*` — 六模态生成工作台（文生图/图生图/文生视频/图生视频/图生文/视频生文）：`studio_status`、`studio_generate`（提交返回 task_id）、`studio_task`（轮询结果）、`studio_presets`、`studio_gallery`、`studio_service`（服务启停）。实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaStudioTools.cs`。生成是异步两步，图片传服务端本地路径；存储生命周期与按需启停见 `docs/COMFY_MULTIMODAL.md` 第 11-13 节
 
 > 插件配置在 `~/.dsh/cordis.patch.yml`（token / drawGatewayUrl / drawToken / comfyModelType 等）；
 > 三个自研 DSH 插件已改**本地 link 方式**安装：`~/.dsh/profiles/web/package.json` 依赖为

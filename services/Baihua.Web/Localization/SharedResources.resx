@@ -3750,6 +3750,9 @@
   <data name="Nav_LocalModels" xml:space="preserve">
     <value>本地模型</value>
   </data>
+  <data name="Nav_Studio" xml:space="preserve">
+    <value>生成工作室</value>
+  </data>
   <data name="Nav_ModelBenchmark" xml:space="preserve">
     <value>模型评测</value>
   </data>

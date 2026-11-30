@@ -54,6 +54,14 @@ public sealed class FamilyModule : IBaihuaModule
         });
         services.AddSingleton<ComfyDrawService>();
 
+        // === 六模态生成工作台（studio 移植）===
+        services.Configure<ComfyStudioOptions>(configuration.GetSection(ComfyStudioOptions.SectionName));
+        services.AddSingleton<ComfyStudioComfyClient>();
+        services.AddSingleton<ComfyStudioVisionClient>();
+        services.AddSingleton<ComfyStudioWorkflows>();
+        services.AddSingleton<ComfyStudioService>();
+        services.AddHostedService(sp => sp.GetRequiredService<ComfyStudioService>());
+
         // === 知识库内容加工（笔记解析/卡片/RAG）===
         services.AddSingleton<NoteParser>();
         services.AddSingleton<CardRepository>();

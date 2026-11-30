@@ -1,0 +1,165 @@
+namespace Baihua.Contracts.Draw;
+
+/// <summary>六模态生成工作台：对外契约。前后端共用，禁止各自重复定义。</summary>
+
+/// <summary>工作台能力定义。</summary>
+public class StudioCapabilityDto
+{
+    public string Kind { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string Service { get; set; } = string.Empty;
+    public string Hint { get; set; } = string.Empty;
+    public bool NeedsImage { get; set; }
+    public int MultiImage { get; set; }
+    public string Result { get; set; } = "image";
+    public string Icon { get; set; } = string.Empty;
+}
+
+/// <summary>单个服务运行状态。</summary>
+public class StudioServiceStatusDto
+{
+    public string Key { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public int Port { get; set; }
+    public bool Ready { get; set; }
+    public string Group { get; set; } = string.Empty;
+}
+
+/// <summary>工作台状态：服务、队列、能力清单。</summary>
+public class StudioStatusDto
+{
+    public Dictionary<string, StudioServiceStatusDto> Services { get; set; } = new();
+    public int Queue { get; set; }
+    public StudioTaskDto? Running { get; set; }
+    public List<StudioCapabilityDto> Capabilities { get; set; } = new();
+}
+
+/// <summary>提交生成任务请求。</summary>
+public class StudioGenerateRequest
+{
+    /// <summary>能力标识：text2image / edit / t2v / i2v / vision / video2text。</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>正向提示词或视觉问题。</summary>
+    public string Prompt { get; set; } = string.Empty;
+
+    /// <summary>负面提示词（可选）。</summary>
+    public string? Negative { get; set; }
+
+    /// <summary>尺寸档位（文生图 384-768）。</summary>
+    public string? Size { get; set; }
+
+    /// <summary>视频秒数，2-3。</summary>
+    public int? Seconds { get; set; }
+
+    /// <summary>图生图引导强度。</summary>
+    public double? Guidance { get; set; }
+
+    public int? Steps { get; set; }
+    public int? Seed { get; set; }
+
+    /// <summary>已上传图片 ID 列表，按上传顺序。</summary>
+    public List<string> Images { get; set; } = new();
+}
+
+/// <summary>提交生成任务响应。</summary>
+public class StudioSubmitDto
+{
+    public string TaskId { get; set; } = string.Empty;
+    public int Position { get; set; }
+}
+
+/// <summary>任务状态与结果。</summary>
+public class StudioTaskDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Kind { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string Status { get; set; } = "queued";
+    public string Message { get; set; } = string.Empty;
+    public int Elapsed { get; set; }
+    public string Created { get; set; } = string.Empty;
+    public string Prompt { get; set; } = string.Empty;
+    public StudioResultDto? Result { get; set; }
+    public string? Error { get; set; }
+}
+
+/// <summary>生成结果（图片/视频/文本）。</summary>
+public class StudioResultDto
+{
+    public string Type { get; set; } = "image";
+    public string? Url { get; set; }
+    public string? Text { get; set; }
+    public List<StudioResultFileDto> Files { get; set; } = new();
+    public int Elapsed { get; set; }
+}
+
+/// <summary>结果文件。</summary>
+public class StudioResultFileDto
+{
+    public string Name { get; set; } = string.Empty;
+    public string Type { get; set; } = "image";
+    public string Url { get; set; } = string.Empty;
+    public string Source { get; set; } = string.Empty;
+}
+
+/// <summary>上传图片响应。</summary>
+public class StudioUploadDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Url { get; set; } = string.Empty;
+    public long Size { get; set; }
+}
+
+/// <summary>上传图片请求（data URL）。</summary>
+public class StudioUploadRequest
+{
+    public string Name { get; set; } = "image.png";
+    public string Data { get; set; } = string.Empty;
+}
+
+/// <summary>历史画廊条目。</summary>
+public class StudioGalleryItemDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Kind { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string Prompt { get; set; } = string.Empty;
+    public string Created { get; set; } = string.Empty;
+    public StudioResultDto? Result { get; set; }
+}
+
+/// <summary>灵感库分组。</summary>
+public class StudioPresetGroupDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public List<StudioPresetItemDto> Items { get; set; } = new();
+}
+
+/// <summary>灵感库提示词条目。</summary>
+public class StudioPresetItemDto
+{
+    public string Label { get; set; } = string.Empty;
+    public string Desc { get; set; } = string.Empty;
+    public string Prompt { get; set; } = string.Empty;
+}
+
+/// <summary>灵感库：能力标识 → { groups: [...] }。</summary>
+public class StudioPresetSetDto
+{
+    public Dictionary<string, StudioPresetCapabilityDto> Capabilities { get; set; } = new();
+}
+
+/// <summary>一个能力的灵感分组集合。</summary>
+public class StudioPresetCapabilityDto
+{
+    public List<StudioPresetGroupDto> Groups { get; set; } = new();
+}
+
+/// <summary>服务启停结果。</summary>
+public class StudioServiceActionDto
+{
+    public bool Ok { get; set; }
+    public string Message { get; set; } = string.Empty;
+}
