@@ -21,10 +21,10 @@ open-webui 地址：<http://127.0.0.1:8080>。
 
 ## 2. 最重要的使用约束
 
-1. **GPU 重任务串行执行。** 使用 ComfyUI 前停止 OVMS；使用 OVMS 前停止两个 ComfyUI。不要同时提交多个生成任务。
+1. **GPU 重任务默认串行；OVMS + 单个 ComfyUI 实例已验证可并发。** 2026-11-30 实测：:8188 文生图、:8189 文生视频、:8189 图生视频均可在 OVMS 保持运行时完成，未发生 OOM。但峰值系统可用内存分别约 1 MB、1.6 GB、252 MB，图生视频中间帧仍有轻微伪影，因此只建议单任务、短时验证运行；不要同时提交多个生成或理解任务，也不要同时运行 :8188 和 :8189。
 2. 图生图、文生视频、图生视频共用 :8189。**切换 FLUX / Wan2.1 / Wan2.2 模型族时重启 :8189**，避免旧模型继续占用显存。
 3. 视频保持 **480×320、3 秒、16 fps、49 帧**。不要直接提高到 832×480 或 5 秒，本机已验证会 OOM。
-4. 图生视频当前固定 **seed=42**，用于规避 Arc XPU 上部分随机种子造成的块状伪影。
+4. 图生视频当前固定 **seed=42**，用于规避 Arc XPU 上部分随机种子造成的块状伪影；2026-11-30 并发测试仍出现轻微色块/伪影，因此 seed=42 不等于画质保证。
 5. HTTP 200 只代表生成完成，不代表结果合格。图片要看画面，视频要抽帧检查，理解任务要核对语义。
 
 ## 3. 启动与停止
@@ -40,41 +40,49 @@ bh open-webui status
 
 ### 3.1 文生图：启动 :8188
 
+**可以与 OVMS 同时运行（已验证）。** OVMS 保持运行，直接启动 :8188：
+
 ```powershell
-bh ovms stop
+bh ovms status
 pwsh -File "$HOME\.baihua\comfyui-integration\start-comfy-ov.ps1" -Foreground
 ```
 
-另开终端检查：
+另开终端同时检查两个服务：
 
 ```powershell
 Invoke-RestMethod http://172.30.208.1:8188/system_stats
+(Invoke-RestMethod http://127.0.0.1:8000/v1/models).data.id
 ```
 
-用完后在运行 ComfyUI 的终端按 `Ctrl+C`。
+两者都正常即并发就绪，open-webui 无需重启；此时可选择 `comfyui-ov-local:` 进行文生图。不要在生成图片的同时提交 OVMS 图生文/视频生文任务。
+
+用完后在运行 ComfyUI 的终端按 `Ctrl+C`，OVMS 可继续运行。若出现明显内存压力，优先停止 :8188；传统串行模式仍可先执行 `bh ovms stop`。
 
 ### 3.2 图生图、文生视频、图生视频：启动 :8189
 
-先停止 :8188 和 OVMS，再运行：
+**文生视频和图生视频可以与 OVMS 同时运行（均已验证）。** 先停止 :8188，OVMS 可保持运行：
 
 ```powershell
-bh ovms stop
+bh ovms status
 pwsh -File "$HOME\.baihua\comfyui-integration\start-comfy-main.ps1" -Foreground -LowVram -CpuVae
 ```
 
 `-LowVram -CpuVae` 不要省略，尤其 Wan2.2 图生视频需要 CPU VAE 避免解码 OOM。
 
-另开终端检查：
+另开终端同时检查两个服务：
 
 ```powershell
 Invoke-RestMethod http://172.30.208.1:8189/system_stats
+(Invoke-RestMethod http://127.0.0.1:8000/v1/models).data.id
 ```
 
-用完后按 `Ctrl+C`。切换另一种模型族时，也先停止再重新执行同一条启动命令。
+两者都正常后，可在 open-webui 选择 `comfyui-wan-t2v:` 或 `comfyui-wan-i2v:`。一次只运行一个视频任务；切换 Wan2.1 / Wan2.2 模型族时，先按 `Ctrl+C` 停止 :8189，再重新执行同一条启动命令。不要同时启动 :8188。
+
+用完后按 `Ctrl+C` 停止 :8189，OVMS 可继续运行。若出现明显内存压力，优先停止 :8189。
 
 ### 3.3 图生文、视频生文：启动 OVMS
 
-先停止 :8188 和 :8189，再运行：
+OVMS 可以与 :8188 或 :8189 单个 ComfyUI 实例同时运行；不要同时与 :8188 和 :8189 运行。若对应 ComfyUI 已在运行，直接执行：
 
 ```powershell
 bh ovms start
@@ -98,6 +106,8 @@ bh ovms start
 - **图生视频**：选择 `comfyui-wan-i2v:`，上传起始图片并描述运动。尺寸和时长保持默认值。
 - **图生文**：在普通聊天中选择 `qwen3-vl-4b`，上传一张图片，再提问。例如：`请描述图片中的动物、毛色、姿势、位置和光线。`
 - **视频生文**：按第 5 节抽帧，在普通聊天中选择 `qwen3-vl-4b`，按顺序上传六张图片并明确说明它们来自同一视频。
+
+并发运行时，文生图或视频任务不要与 OVMS 图生文/视频生文同时提交；生成完成并释放内存后再切换任务。
 
 生成较慢时不要重复点击。Wan2.2 图生视频可能需要十几分钟；open-webui 的视频生成超时已配置为 **3600 秒**。
 
@@ -205,14 +215,14 @@ ComfyUI 实际绑定 `172.30.208.1`，不要只用 127.0.0.1 判断服务状态�
 
 ### OOM 或生成失败
 
-1. 停止 OVMS 和另一个 ComfyUI。
+1. 并发运行时优先停止正在生成的 ComfyUI（:8188 或 :8189），不要同时保留两个 ComfyUI；OVMS 可按需保留。
 2. 确认 :8189 启动参数包含 `-LowVram -CpuVae`。
 3. 视频恢复为 480×320、3 秒、49 帧。
 4. 切换模型族时重启 :8189，不要连续堆积多个模型或任务。
 
 ### 图生视频出现块状伪影
 
-确认当前 `wan22-i2v.api.json` 使用 seed=42，并且 open-webui 图生视频连接没有重新添加随机 seed 映射。修复后重新应用连接配置。
+确认当前 `wan22-i2v.api.json` 使用 seed=42，并且 open-webui 图生视频连接没有重新添加随机 seed 映射。2026-11-30 并发测试中即使 seed=42 仍出现轻微色块/伪影，因此并发成功不等于画质验收通过；必要时停止 OVMS 后串行重试，并检查输入图与提示词。修复后重新应用连接配置。
 
 ### 原生视频请求返回 `Unsupported content type`
 

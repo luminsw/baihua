@@ -211,7 +211,7 @@ dotnet build services/BaiHua.slnx -c Release
 | 局域网入口 | 80 | Windows native 用 `bh lan on` 的 portproxy（:80 → 127.0.0.1:8788）/ Linux 系统 nginx（`bh proxy install`） |
 
 **本机 ComfyUI 六模态约定（Windows）**：使用、参数与排障见 `docs/COMFY_MULTIMODAL.md`；助手代为验收或修改相关配置时还必须遵守：
-- **GPU 重任务串行**：ComfyUI 与 OVMS 不同时运行，生成任务不并发；:8189 必须使用 `--lowvram --cpu-vae`，切换 FLUX / Wan2.1 / Wan2.2 模型族时重启。
+- **GPU 重任务默认串行**：2026-11-30 已验证 OVMS 可分别与 :8188 文生图、:8189 文生视频、:8189 图生视频同时运行（均未 OOM）；但峰值系统可用内存最低约 1 MB / 1.6 GB / 252 MB，只允许单个 ComfyUI 实例、单任务运行，:8188 与 :8189 不得同时运行，生成/理解任务不得并发。:8189 必须使用 `--lowvram --cpu-vae`，切换 FLUX / Wan2.1 / Wan2.2 模型族时重启。
 - 视频只使用已验证的 **480×320 / 3 秒 / 49 帧 / 16 fps**；图生视频固定 seed=42，除非后续重新完成随机种子画质验收。
 - 容器经 `172.30.208.1` 访问 ComfyUI；:8188/:8189 实际绑定该地址，不能只凭 127.0.0.1 连接失败误判服务未启动。
 - 不能把 HTTP 200 当作能力验收完成：图片/视频必须检查实际画面（视频抽帧），图生文/视频生文必须核对语义。当前 OVMS 不支持 `video_url`，视频生文使用六帧有序图片兜底。
