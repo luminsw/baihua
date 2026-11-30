@@ -154,7 +154,7 @@ public sealed class ComfyStudioService : BackgroundService
         {
             _logger.LogError(ex, "ComfyStudio 任务失败: {TaskId} {Kind}", task.Id, task.Kind);
             task.Status = "error";
-            task.Error = ex.Message;
+            task.Error = DescribeTaskError(ex);
             task.Message = "失败";
             task.Elapsed = (int)(DateTimeOffset.UtcNow - started).TotalSeconds;
         }
@@ -278,6 +278,36 @@ public sealed class ComfyStudioService : BackgroundService
     private static string DescribeTimeout(TimeSpan timeout) => timeout.TotalMinutes >= 1
         ? $"生成超时（等待 {timeout.TotalMinutes:0.#} 分钟未完成）"
         : $"生成超时（等待 {timeout.TotalSeconds:0.#} 秒未完成）";
+
+    /// <summary>
+    /// 把底层错误翻译成用户能照着处理的提示。GPU OOM 是本机最常见的失败
+    /// （OVMS + 两个 ComfyUI 同开时显存不够），而 ComfyUI 原始报错是一大段 JSON，
+    /// 直接丢给用户看不懂、也不知道下一步该做什么（2026-11-30 实机 edit 任务 OOM）。
+    /// </summary>
+    internal static string DescribeTaskError(Exception ex)
+    {
+        var raw = (ex.Message ?? string.Empty).Trim();
+        if (raw.Length == 0) raw = ex.GetType().Name;
+
+        if (IsOutOfMemory(raw))
+        {
+            return "显存不足（GPU OOM）：显卡当前被其他服务占满，生成无法继续。" +
+                   "可以：① 在右上角停止暂时不用的服务（例如另一个 ComfyUI 实例或视觉服务）；" +
+                   "② 把尺寸/步数调小后重试。" +
+                   "原始错误：" + Truncate(raw, 300);
+        }
+
+        return Truncate(raw, 600);
+    }
+
+    internal static bool IsOutOfMemory(string? message) =>
+        message != null &&
+        (message.Contains("out of memory", StringComparison.OrdinalIgnoreCase) ||
+         message.Contains("allocation failed", StringComparison.OrdinalIgnoreCase) ||
+         message.Contains("outofmemory", StringComparison.OrdinalIgnoreCase));
+
+    private static string Truncate(string s, int max) =>
+        s.Length <= max ? s : s[..max] + "…（完整内容见服务日志）";
 
     private async Task<StudioResultDto> RunVisionAsync(StudioTask task, CancellationToken ct)
     {
@@ -514,13 +544,13 @@ public sealed class ComfyStudioService : BackgroundService
         {
             case "text2image":
                 RequireConfiguredScript(_options.StartOvScript, "ComfyStudio:StartOvScript");
-                await SpawnAsync(_options.StartOvScript, Array.Empty<string>()); break;
+                await SpawnAsync(_options.StartOvScript, Array.Empty<string>(), "text2image"); break;
             case "edit":
             case "video":
                 RequireConfiguredScript(_options.StartMainScript, "ComfyStudio:StartMainScript");
-                await SpawnAsync(_options.StartMainScript, new[] { "-LowVram", "-CpuVae" }); break;
+                await SpawnAsync(_options.StartMainScript, new[] { "-LowVram", "-CpuVae" }, "comfy-main"); break;
             case "vision":
-                await SpawnAsync(_options.BhScript, new[] { "ovms", "start" }); break;
+                await SpawnAsync(_options.BhScript, new[] { "ovms", "start" }, "vision"); break;
             default:
                 throw new ArgumentException($"未知服务: {name}");
         }
@@ -570,7 +600,12 @@ public sealed class ComfyStudioService : BackgroundService
                 case "text2image": StopPort(8188); break;
                 case "edit":
                 case "video": StopPort(8189); break;
-                default: await SpawnAsync(_options.BhScript, new[] { "ovms", "stop" }); break;
+                default:
+                    await SpawnAsync(_options.BhScript, new[] { "ovms", "stop" }, "vision-stop");
+                    // 容器 stop 是异步的：等它真的不可达再返回。否则页面刚看到"未启动"就点"启动"，
+                    // start 会和仍在进行的 stop 打架（实机：视觉服务自此再也没起来）。
+                    await WaitUntilNotReadyAsync(name, TimeSpan.FromSeconds(60), ct);
+                    break;
             }
             // 清掉状态缓存，让页面下次刷新立刻反映停机（缓存仅 2 秒，这里主动失效更稳）
             _statusCache = null;
@@ -579,7 +614,14 @@ public sealed class ComfyStudioService : BackgroundService
         finally { _serviceLock.Release(); }
     }
 
-    private async Task SpawnAsync(string script, IReadOnlyList<string> args)
+    /// <summary>
+    /// 拉起启动脚本。除了启动，还负责两件让用户"看得见"的事：
+    /// ① 抓脚本输出落到 studio 日志（comfy-studio/logs/studio-service-*.log）；
+    /// ② 3 秒内秒退且退出码非 0 时立刻抛错（带输出尾巴），而不是让页面干等几分钟。
+    /// 这条是实机教训：视觉服务 stop→start 挨得太近时 start 脚本会直接失败，
+    /// 旧实现把输出丢了、还回报"服务启动中"，页面只能一直转。
+    /// </summary>
+    private async Task SpawnAsync(string script, IReadOnlyList<string> args, string purpose)
     {
         var resolved = ResolveScript(script);
         if (string.IsNullOrWhiteSpace(resolved) || !File.Exists(resolved))
@@ -602,10 +644,80 @@ public sealed class ComfyStudioService : BackgroundService
 
         var proc = Process.Start(psi);
         if (proc == null) throw new InvalidOperationException("启动进程失败");
-        // 不 await 输出流，避免长时间运行的 ComfyUI 阻塞；本进程退出时子进程按设计为独立进程组。
-        _ = proc.StandardOutput.ReadToEndAsync();
-        _ = proc.StandardError.ReadToEndAsync();
-        await Task.CompletedTask;
+
+        var logPath = Path.Combine(_dataDir, "logs", $"studio-service-{purpose}-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+        var tail = new StringBuilder();
+        void Capture(object? _, DataReceivedEventArgs e)
+        {
+            if (e.Data == null) return;
+            lock (tail)
+            {
+                tail.AppendLine(e.Data);
+                if (tail.Length > 8000) tail.Remove(0, 4000);
+            }
+        }
+
+        proc.OutputDataReceived += Capture;
+        proc.ErrorDataReceived += Capture;
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
+
+        // 秒退检测：脚本立刻失败时把输出交给调用方（500 + 可读原因），让页面马上告警
+        var exitTask = proc.WaitForExitAsync();
+        var quick = await Task.WhenAny(exitTask, Task.Delay(TimeSpan.FromSeconds(3)));
+        if (quick == exitTask && proc.ExitCode != 0)
+        {
+            await Task.Delay(300); // 等异步输出读完
+            string output;
+            lock (tail) output = tail.ToString().Trim();
+            TryWriteLog(logPath, output);
+            throw new InvalidOperationException(
+                $"启动脚本异常退出（exit {proc.ExitCode}）：{Path.GetFileName(resolved)} " +
+                $"{string.Join(' ', args)}。输出：{Truncate(output, 400)}");
+        }
+
+        // 长驻进程：把输出继续落到日志文件，供 bh logs / 排查使用
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var writer = new StreamWriter(logPath, append: false);
+                string last;
+                lock (tail) last = tail.ToString();
+                if (last.Length > 0) await writer.WriteAsync(last);
+                await proc.WaitForExitAsync(CancellationToken.None);
+            }
+            catch { /* 日志写失败不影响服务 */ }
+        });
+    }
+
+    private static void TryWriteLog(string path, string content)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, content);
+        }
+        catch { /* 日志写失败不影响主流程 */ }
+    }
+
+    /// <summary>等到服务探测失败（不可达），最多等 timeout；用于把"停止"做完整。</summary>
+    private async Task WaitUntilNotReadyAsync(string name, TimeSpan timeout, CancellationToken ct)
+    {
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        wait.CancelAfter(timeout);
+        try
+        {
+            while (!wait.IsCancellationRequested)
+            {
+                if (!await ProbeServiceAsync(name, wait.Token)) return;
+                await Task.Delay(TimeSpan.FromSeconds(1), wait.Token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 外部取消或等待超时：停止命令已发出，状态由页面下一次刷新确认
+        }
     }
 
     private static void StopPort(int port)

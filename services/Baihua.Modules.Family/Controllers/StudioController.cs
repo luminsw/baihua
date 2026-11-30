@@ -96,17 +96,28 @@ public class StudioController : ControllerBase
     [HttpGet("presets")]
     public ActionResult<object> Presets() => Ok(_studio.GetPresets());
 
-    [HttpPost("service/{name}/{action}")]
-    public async Task<ActionResult<StudioServiceActionDto>> Service(string name, string action, CancellationToken ct)
+    /// <summary>
+    /// 页面上的启/停按钮：POST api/studio/service/{name}/start 与 .../{name}/stop。
+    ///
+    /// 注意：**不要**把路由写成 <c>service/{name}/{action}</c>。属性路由里 <c>{action}</c> 是保留 token，
+    /// 会按"动作名"匹配（本控制器的动作叫 Service），于是 /start、/stop 一律 404 ——
+    /// 四个启停按钮曾经全部点击无效（2026-11-30 实机日志确认）。拆成两条显式路由即可。
+    /// </summary>
+    [HttpPost("service/{name}/start")]
+    public Task<ActionResult<StudioServiceActionDto>> StartService(string name, CancellationToken ct)
+        => RunServiceActionAsync(name, "start", ct);
+
+    [HttpPost("service/{name}/stop")]
+    public Task<ActionResult<StudioServiceActionDto>> StopService(string name, CancellationToken ct)
+        => RunServiceActionAsync(name, "stop", ct);
+
+    private async Task<ActionResult<StudioServiceActionDto>> RunServiceActionAsync(string name, string action, CancellationToken ct)
     {
         try
         {
-            return action switch
-            {
-                "start" => Ok(await _studio.StartServiceAsync(name, ct)),
-                "stop" => Ok(await _studio.StopServiceAsync(name, ct)),
-                _ => BadRequest(new { error = "未知操作" })
-            };
+            return Ok(action == "start"
+                ? await _studio.StartServiceAsync(name, ct)
+                : await _studio.StopServiceAsync(name, ct));
         }
         catch (ArgumentException ex)
         {
@@ -114,6 +125,11 @@ public class StudioController : ControllerBase
         }
         catch (FileNotFoundException ex)
         {
+            return StatusCode(500, new { error = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            // 未配置启动脚本等配置类错误
             return StatusCode(500, new { error = ex.Message });
         }
         catch (Exception ex)

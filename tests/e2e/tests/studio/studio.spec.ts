@@ -69,6 +69,15 @@ test.describe('生成工作室', () => {
     for (const text of await cards.allInnerTexts()) {
       expect(text).toMatch(/就绪|未启动/);
     }
+
+    // 每张卡都必须有一个可点的启/停按钮（回归：路由用了保留 token {action}，点了必 404）
+    for (const key of ['text2image', 'edit', 'video', 'vision']) {
+      const button = page.locator(`.studio-service button[data-service="${key}"]`);
+      await expect(button).toHaveCount(1);
+      expect((await button.innerText()).trim()).toMatch(/^(启动|停止|启动中.*|停止中…)$/);
+    }
+    // 未操作时不应有进度条
+    await expect(page.getByTestId('service-progress')).toHaveCount(0);
   });
 
   test('六个能力标签齐全且默认选中文生图', async ({ page }) => {
@@ -182,10 +191,131 @@ test.describe('生成工作室', () => {
     const missingTask = await page.request.get(`${apiBase}/api/studio/task/does-not-exist`);
     expect(missingTask.status()).toBe(404);
 
+    // 启/停路由必须可达（回归：曾用保留 token {action} → 一律 404，按钮点了没反应）
+    const startRoute = await page.request.post(`${apiBase}/api/studio/service/gpu2/start`);
+    expect(startRoute.status()).toBe(400);           // 未知服务 → 400，而不是 404（404 = 路由不存在）
+    expect((await startRoute.json()).error).toContain('未知服务');
+    const stopRoute = await page.request.post(`${apiBase}/api/studio/service/gpu2/stop`);
+    expect(stopRoute.status()).toBe(400);
+    expect((await stopRoute.json()).error).toContain('未知服务');
+
     // 页面所在端口的媒体代理：不存在的文件必须是 404（不能把 HTML 当图片返回）
     const missingMedia = await page.request.get(`${baseURL}/api/studio/results/1999-01-01/none.png`);
     expect(missingMedia.status()).toBe(404);
     const traversal = await page.request.get(`${baseURL}/api/studio/results/../../appsettings.json`);
     expect(traversal.status()).not.toBe(200);
+  });
+});
+
+/**
+ * 真实服务启停与真实生成：会启动/停止 ComfyUI、OVMS 并占用 GPU，默认跳过。
+ * 手动验收时：STUDIO_E2E_SERVICES=1 STUDIO_E2E_GENERATE=1 npx playwright test --project=studio
+ */
+test.describe('生成工作室 · 真实后端操作', () => {
+  const heavy = process.env.STUDIO_E2E_SERVICES === '1' || process.env.STUDIO_E2E_GENERATE === '1';
+  test.skip(!heavy, '需要真实后端/GPU：设置 STUDIO_E2E_SERVICES=1 / STUDIO_E2E_GENERATE=1 才运行');
+
+  function serviceCard(page: Page, label: string) {
+    return page.locator('.studio-service', { hasText: label }).first();
+  }
+
+  /** 断言点击后立刻出现"正在启动/正在停止"的可见反馈。 */
+  async function expectProgressText(page: Page, pattern: RegExp) {
+    const progress = page.getByTestId('service-progress');
+    await expect(progress).toBeVisible({ timeout: 20000 });
+    await expect(progress).toContainText(pattern, { timeout: 20000 });
+  }
+
+  test('视觉理解（:8000）：停止 → 启动，进度可见且最终生效', async ({ page }) => {
+    test.setTimeout(600000);
+    await openStudio(page);
+    const vision = serviceCard(page, '视觉理解');
+
+    // 先确保在运行状态
+    if ((await vision.innerText()).includes('未启动')) {
+      await vision.getByRole('button', { name: /启动/ }).click();
+      await expectProgressText(page, /正在启动/);
+      await expect(vision).toContainText('就绪', { timeout: 300000 });
+    }
+
+    await vision.getByRole('button', { name: /停止/ }).click();
+    await expectProgressText(page, /正在停止/);
+    await expect(vision).toContainText('未启动', { timeout: 180000 });
+    await expect(page.getByTestId('service-progress')).toContainText('已停止', { timeout: 60000 });
+
+    await vision.getByRole('button', { name: /启动/ }).click();
+    await expectProgressText(page, /正在启动/);
+    await expect(vision).toContainText('就绪', { timeout: 300000 });
+    await expect(page.getByTestId('service-progress')).toContainText('已就绪', { timeout: 30000 });
+  });
+
+  test('文生图（:8188）：停止 → 启动，进度可见且最终生效', async ({ page }) => {
+    test.setTimeout(900000);
+    await openStudio(page);
+    const t2i = serviceCard(page, '文生图');
+
+    if ((await t2i.innerText()).includes('未启动')) {
+      await t2i.getByRole('button', { name: /启动/ }).click();
+      await expectProgressText(page, /正在启动/);
+      await expect(t2i).toContainText('就绪', { timeout: 420000 });
+    }
+
+    await t2i.getByRole('button', { name: /停止/ }).click();
+    await expectProgressText(page, /正在停止/);
+    await expect(t2i).toContainText('未启动', { timeout: 180000 });
+
+    await t2i.getByRole('button', { name: /启动/ }).click();
+    await expectProgressText(page, /正在启动/);
+    // 冷加载要几分钟：进度里必须持续出现"已等待 N 秒"（视觉服务可能几秒就绪，所以这条放这里验）
+    await expect
+      .poll(async () => (await page.getByTestId('service-progress').innerText()).match(/已等待 \d+ 秒/)?.[0] ?? '', { timeout: 60000 })
+      .not.toBe('');
+    await expect(t2i).toContainText('就绪', { timeout: 480000 });
+    await expect(page.getByTestId('service-progress')).toContainText('已就绪', { timeout: 30000 });
+  });
+
+  test('图生图 / 视频生成（共用 :8189）：启动一个两张卡同步，停止后都归零', async ({ page }) => {
+    test.setTimeout(900000);
+    await openStudio(page);
+    const edit = serviceCard(page, '图生图');
+    const video = serviceCard(page, '视频生成');
+
+    if ((await edit.innerText()).includes('未启动')) {
+      await edit.getByRole('button', { name: /启动/ }).click();
+      await expectProgressText(page, /正在启动/);
+      await expect(edit).toContainText('就绪', { timeout: 480000 });
+    }
+    // 同端口两张卡必须同步
+    await expect(video).toContainText('就绪', { timeout: 30000 });
+
+    await video.getByRole('button', { name: /停止/ }).click();
+    await expectProgressText(page, /正在停止/);
+    await expect(video).toContainText('未启动', { timeout: 180000 });
+    await expect(edit).toContainText('未启动', { timeout: 30000 });
+  });
+
+  test('文生图端到端：提交 → 完成 → 图片可显示', async ({ page }) => {
+    test.skip(process.env.STUDIO_E2E_GENERATE !== '1', '设置 STUDIO_E2E_GENERATE=1 才跑真实生成');
+    test.setTimeout(1200000);
+    await openStudio(page);
+
+    await capabilityTab(page, '文生图').click();
+    await page.locator('textarea').first().fill('一只戴墨镜的柴犬，赛博朋克风格，霓虹灯背景');
+    await page.getByRole('button', { name: '384', exact: true }).click(); // 小尺寸，缩短耗时
+    await page.getByRole('button', { name: '开始生成' }).click();
+
+    await expect(page.locator('.progress')).toBeVisible({ timeout: 30000 });
+    await expect(page.locator('.alert-danger')).toHaveCount(0, { timeout: 15000 });
+
+    // 冷加载 + 推理可能到 7 分钟（实机 432 秒），给足 15 分钟
+    const result = page.locator('.studio-result-media').first();
+    await expect(result).toBeVisible({ timeout: 900000 });
+    await expect
+      .poll(async () => await result.evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 60000 })
+      .toBeGreaterThan(0);
+    await expect(page.locator('.alert-danger')).toHaveCount(0);
+
+    // 画廊出现新条目（结果落盘 + 清单写入）
+    await expect(page.locator('.studio-gallery-item').first()).toBeVisible();
   });
 });

@@ -17,12 +17,18 @@
         <div class="studio-services">
             <div class="studio-services-head">
                 <span class="small text-muted">服务状态 · 未就绪时生成会自动拉起并等待（可在配置关闭）</span>
-                <button class="btn btn-sm btn-outline-secondary" @onclick="RefreshStatusAsync" disabled="@_serviceBusy">刷新</button>
+                <span class="d-flex align-items-center gap-2">
+                    @if (_serviceBusy)
+                    {
+                        <span class="spinner-border spinner-border-sm text-primary" role="status" aria-label="处理中"></span>
+                    }
+                    <button class="btn btn-sm btn-outline-secondary" @onclick="RefreshStatusAsync" disabled="@_serviceBusy">刷新</button>
+                </span>
             </div>
             <div class="studio-service-grid">
                 @foreach (var svc in (_status?.Services.Values ?? Enumerable.Empty<StudioServiceStatusDto>()))
                 {
-                    <div class="studio-service @(svc.Ready ? "ready" : "")">
+                    <div class="studio-service @(svc.Ready ? "ready" : "") @(IsServiceBusy(svc.Key) ? "busy" : "")">
                         <span class="studio-dot"></span>
                         <div class="studio-service-info">
                             <strong>@svc.Label</strong>
@@ -30,12 +36,24 @@
                         </div>
                         <button class="btn btn-sm @(svc.Ready ? "btn-outline-secondary" : "btn-outline-primary")"
                                 disabled="@_serviceBusy"
+                                data-service="@svc.Key"
                                 @onclick="@(() => ToggleServiceAsync(svc))">
-                            @(_serviceBusy && _serviceBusyKey == svc.Key ? "处理中…" : (svc.Ready ? "停止" : "启动"))
+                            @ServiceButtonLabel(svc)
                         </button>
                     </div>
                 }
             </div>
+            @if (_serviceProgress != null)
+            {
+                <div class="studio-service-progress @(_serviceFailed ? "danger" : (_serviceBusy ? "busy" : "ok"))"
+                     role="status" aria-live="polite" data-testid="service-progress">
+                    @if (_serviceBusy)
+                    {
+                        <span class="studio-spinner"></span>
+                    }
+                    <span>@_serviceProgress</span>
+                </div>
+            }
         </div>
     </header>
 
@@ -241,6 +259,13 @@
     .studio-service-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     .studio-service { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--bs-border-color); border-radius: 10px; font-size: 12px; }
     .studio-service.ready { border-color: var(--bs-success); }
+    .studio-service.busy { border-color: var(--bs-primary); box-shadow: 0 0 0 .15rem rgba(13, 110, 253, .15); }
+    .studio-service-progress { margin-top: 6px; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 8px; background: var(--bs-tertiary-bg); font-size: 12px; line-height: 1.35; }
+    .studio-service-progress.ok { color: var(--bs-success); }
+    .studio-service-progress.danger { color: var(--bs-danger); }
+    .studio-service-progress.busy { color: var(--bs-primary); }
+    .studio-spinner { width: 11px; height: 11px; flex: none; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: studio-spin .8s linear infinite; }
+    @@keyframes studio-spin { to { transform: rotate(360deg); } }
     .studio-service-info { display: flex; flex-direction: column; flex: 1; line-height: 1.25; }
     .studio-service-info .text-muted { font-size: 11px; }
     .studio-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bs-secondary-color); flex: none; }
@@ -315,6 +340,10 @@
     private bool _uploading;
     private bool _serviceBusy;
     private string? _serviceBusyKey;
+    private bool _serviceStarting;
+    private int _serviceElapsed;
+    private bool _serviceFailed;
+    private string? _serviceProgress;
 
     protected override async Task OnInitializedAsync()
     {
@@ -442,45 +471,98 @@
     private async Task ToggleServiceAsync(StudioServiceStatusDto svc)
     {
         if (_serviceBusy) return;
+
+        var starting = !svc.Ready;
         _serviceBusy = true;
         _serviceBusyKey = svc.Key;
+        _serviceStarting = starting;
+        _serviceElapsed = 0;
+        _serviceFailed = false;
         _error = null;
-        var starting = !svc.Ready;
+        _serviceProgress = starting
+            ? $"正在启动 {svc.Label}（:{svc.Port}）…"
+            : $"正在停止 {svc.Label}（:{svc.Port}）…";
+
+        var startedAt = DateTimeOffset.UtcNow;
         try
         {
             var result = await Api.StudioServiceActionAsync(svc.Key, starting ? "start" : "stop");
-            _note = result?.Message ?? (starting ? $"{svc.Label} 启动中" : $"{svc.Label} 已停止");
+            if (starting && !string.IsNullOrWhiteSpace(result?.Message))
+            {
+                _serviceProgress = $"{svc.Label}：{result.Message}（冷加载通常 1–3 分钟，页面每 3 秒自动刷新）";
+            }
 
             if (starting)
             {
-                // 启动是冷加载（ComfyUI 需 1-4 分钟）：轮询状态直到就绪，期间按钮保持忙碌。
-                for (var i = 0; i < 90; i++)
+                // 启动是冷加载（ComfyUI 需 1-4 分钟）：持续刷新状态并把已等待秒数显示出来，
+                // 让用户知道"在动"，而不是一个只会转的按钮（之前只有底部一行提示，几乎看不到）。
+                var ready = false;
+                for (var i = 0; i < 100 && !ready; i++)
                 {
-                    await Task.Delay(3000);
+                    await Task.Delay(TimeSpan.FromSeconds(3));
+                    _serviceElapsed = (int)(DateTimeOffset.UtcNow - startedAt).TotalSeconds;
+                    _serviceProgress = $"正在启动 {svc.Label}（:{svc.Port}）… 已等待 {_serviceElapsed} 秒（冷加载通常 1–3 分钟）";
                     await RefreshStatusAsync();
-                    var current = _status?.Services.TryGetValue(svc.Key, out var s) == true ? s : null;
-                    if (current?.Ready == true)
-                    {
-                        _note = $"{svc.Label} 已就绪";
-                        break;
-                    }
+                    await InvokeAsync(StateHasChanged);
+
+                    ready = _status?.Services.TryGetValue(svc.Key, out var current) == true && current.Ready;
                 }
+
+                _serviceFailed = !ready;
+                _serviceProgress = ready
+                    ? $"{svc.Label} 已就绪（用时 {_serviceElapsed} 秒）"
+                    : $"{svc.Label} 启动超时：{Math.Round((DateTimeOffset.UtcNow - startedAt).TotalSeconds)} 秒内仍未就绪。" +
+                      "可查看 bh logs server 与 ComfyUI 启动窗口排查（模型首次加载或显存不足都会卡住）。";
             }
             else
             {
-                await Task.Delay(1200);
+                // 停止也要给进度：真正停掉进程需要几秒，期间沿用"正在停止…"并显示已等待秒数。
+                var stopped = false;
+                for (var i = 0; i < 30 && !stopped; i++)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(1));
+                    await RefreshStatusAsync();
+                    stopped = _status?.Services.TryGetValue(svc.Key, out var current) == true && !current.Ready;
+                    _serviceProgress = stopped
+                        ? $"{svc.Label} 已停止"
+                        : $"正在停止 {svc.Label}（:{svc.Port}）… 已等待 {i + 1} 秒";
+                    await InvokeAsync(StateHasChanged);
+                }
+
+                _serviceFailed = !stopped;
+                if (!stopped)
+                {
+                    _serviceProgress = $"{svc.Label} 仍然显示就绪：停止命令可能没生效，请点「刷新」再试，" +
+                                      "或用 bh logs server 查看是否有权限/端口占用问题。";
+                }
             }
+
             await RefreshStatusAsync();
         }
         catch (Exception ex)
         {
+            _serviceFailed = true;
+            _serviceProgress = $"{svc.Label} 操作失败：{ex.Message}";
             _error = ex.Message;
         }
         finally
         {
             _serviceBusy = false;
             _serviceBusyKey = null;
+            _serviceStarting = false;
         }
+    }
+
+    private bool IsServiceBusy(string key) =>
+        _serviceBusy && string.Equals(_serviceBusyKey, key, StringComparison.Ordinal);
+
+    private string ServiceButtonLabel(StudioServiceStatusDto svc)
+    {
+        if (IsServiceBusy(svc.Key))
+        {
+            return _serviceStarting ? $"启动中 {_serviceElapsed}s" : "停止中…";
+        }
+        return svc.Ready ? "停止" : "启动";
     }
 
     private async Task LoadGalleryAsync()

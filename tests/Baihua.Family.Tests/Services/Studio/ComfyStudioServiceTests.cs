@@ -626,7 +626,7 @@ public sealed class ComfyStudioServiceTests
     {
         await using var comfy = new FakeComfyServer
         {
-            HistoryBody = FakeComfyServer.ErrorHistory("pid-1", "CUDA out of memory")
+            HistoryBody = FakeComfyServer.ErrorHistory("pid-1", "workflow validation failed")
         };
         using var host = new StudioHost(o => o.ComfyOvUrl = comfy.BaseUrl);
         var svc = host.CreateService();
@@ -638,12 +638,65 @@ public sealed class ComfyStudioServiceTests
 
             Assert.Equal("error", task.Status);
             Assert.Contains("生成失败", task.Error);
-            Assert.Contains("out of memory", task.Error);
+            Assert.Contains("workflow validation failed", task.Error);
         }
         finally
         {
             await svc.StopAsync(CancellationToken.None);
         }
+    }
+
+    /// <summary>
+    /// GPU OOM 是本机最常见失败（OVMS + 两个 ComfyUI 同开时显存不够，2026-11-30 实机 edit 任务即如此）。
+    /// ComfyUI 的原始报错是一大段 JSON，直接把 JSON 丢给用户既看不懂也不知道下一步做什么。
+    /// </summary>
+    [Fact]
+    public async Task Worker_OutOfMemory_ShowsActionableHint_AndKeepsRawDetail()
+    {
+        await using var comfy = new FakeComfyServer
+        {
+            HistoryBody = FakeComfyServer.ErrorHistory("pid-1", "XPU out of memory. Tried to allocate 2.00 GiB")
+        };
+        using var host = new StudioHost(o => o.ComfyOvUrl = comfy.BaseUrl);
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var submit = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "x" });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("error", task.Status);
+            Assert.Contains("显存不足", task.Error);
+            Assert.Contains("停止", task.Error);             // 给出可执行建议
+            Assert.Contains("out of memory", task.Error);     // 原始错误保留，便于排查
+            Assert.True(task.Error!.Length < 600, $"错误信息过长，不应把整段 ComfyUI JSON 丢给用户：{task.Error.Length} 字符");
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Theory]
+    [InlineData("XPU out of memory. Tried to allocate 2.00 GiB", true)]
+    [InlineData("CUDA out of memory", true)]
+    [InlineData("Allocation Failed", true)]
+    [InlineData("workflow validation failed", false)]
+    [InlineData("Connection refused", false)]
+    public void IsOutOfMemory_DetectsGpuOom(string message, bool expected)
+    {
+        Assert.Equal(expected, ComfyStudioService.IsOutOfMemory(message));
+    }
+
+    [Fact]
+    public void DescribeTaskError_TruncatesLongUpstreamDump()
+    {
+        var huge = "生成失败: " + new string('x', 5000);
+
+        var described = ComfyStudioService.DescribeTaskError(new InvalidOperationException(huge));
+
+        Assert.True(described.Length < 700, $"长错误应被截断，实际 {described.Length} 字符");
+        Assert.Contains("完整内容见服务日志", described);
     }
 
     [Fact]
@@ -809,6 +862,26 @@ public sealed class ComfyStudioServiceTests
 
         var ex = await Assert.ThrowsAsync<FileNotFoundException>(() => svc.StartServiceAsync("text2image"));
         Assert.Contains("找不到启动脚本", ex.Message);
+    }
+
+    /// <summary>
+    /// 启动脚本秒退时，必须马上把退出码和输出回给页面；旧实现把脚本输出丢掉、
+    /// 还回报"服务启动中"，页面只能干等 5 分钟（实机：视觉服务 stop→start 撞车时就是这样）。
+    /// </summary>
+    [Fact]
+    public async Task StartService_ScriptFailsImmediately_ReportsExitCodeAndOutput()
+    {
+        using var host = new StudioHost();
+        var scriptPath = Path.Combine(host.DataDir, "failing-start.ps1");
+        File.WriteAllText(scriptPath, "Write-Output 'boom from start script'\nexit 3\n");
+        host.Options.StartOvScript = scriptPath;
+        var svc = host.CreateService();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => svc.StartServiceAsync("text2image"));
+
+        Assert.Contains("启动脚本异常退出", ex.Message);
+        Assert.Contains("exit 3", ex.Message);
+        Assert.Contains("boom from start script", ex.Message);
     }
 
     /// <summary>StopServiceAsync("text2image") 会真的去停宿主机 8188，测试里只验证非法名与脚本缺失两条安全路径。</summary>

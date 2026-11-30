@@ -193,28 +193,27 @@ public sealed class StudioControllerTests
         }
     }
 
-    [Theory]
-    [InlineData("gpu2", "start")]
-    [InlineData("text2image", "explode")]
-    public async Task Service_UnknownServiceOrAction_ReturnsBadRequest(string name, string action)
+    [Fact]
+    public async Task StartStop_UnknownService_ReturnsBadRequest()
     {
         var (controller, host) = Create();
         using (host)
         {
-            var result = await controller.Service(name, action, CancellationToken.None);
+            var start = await controller.StartService("gpu2", CancellationToken.None);
+            Assert.Contains("未知服务", BodyString(Assert.IsType<BadRequestObjectResult>(start.Result).Value));
 
-            var bad = Assert.IsType<BadRequestObjectResult>(result.Result);
-            Assert.Contains("未知", BodyString(bad.Value));
+            var stop = await controller.StopService("gpu2", CancellationToken.None);
+            Assert.Contains("未知服务", BodyString(Assert.IsType<BadRequestObjectResult>(stop.Result).Value));
         }
     }
 
     [Fact]
-    public async Task Service_StartWithoutConfiguredScript_ReturnsServerErrorWithReason()
+    public async Task Start_WithoutConfiguredScript_ReturnsServerErrorWithReason()
     {
         var (controller, host) = Create(o => o.StartOvScript = "");
         using (host)
         {
-            var result = await controller.Service("text2image", "start", CancellationToken.None);
+            var result = await controller.StartService("text2image", CancellationToken.None);
 
             var objectResult = Assert.IsType<ObjectResult>(result.Result);
             Assert.Equal(StatusCodes.Status500InternalServerError, objectResult.StatusCode);

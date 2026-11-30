@@ -257,7 +257,7 @@ OVMS 保持 wslc 容器运行。既有 A/B 测试显示它与 Windows native 的
 
 配置在 `appsettings.json` 的 `ComfyStudio` 节：两个 ComfyUI 地址、OVMS 地址与模型名、启动脚本路径、资源/数据目录、任务超时。工作流与灵感库资源位于 `services/Baihua.Core/ComfyStudio/`，模型文件名变动时通过 `ModelOverrides` 覆盖，不改工作流 JSON。
 
-**服务启停不再互斥**：启动 :8188 或 :8189 时不会停止另一个实例（本机实测可以同开）。但任务队列保持单 worker 串行，避免同时提交多个 GPU 重任务。服务页面的「启动 / 停止」按钮调用 `start-comfy-*.ps1` 与 `bh ovms`，未配置脚本路径时按钮会提示不可用，需按第 3 节手动启动。
+**服务启停不再互斥**：启动 :8188 或 :8189 时不会停止另一个实例（本机实测可以同开）。但任务队列保持单 worker 串行，避免同时提交多个 GPU 重任务。服务页面的「启动 / 停止」按钮调用 `start-comfy-*.ps1` 与 `bh ovms`；未配置脚本时按钮会立即报错（不再"假装启动"），启动脚本秒退时会把退出码与输出回给页面，脚本输出同时落到 `comfy-studio/logs/studio-service-*.log` 便于排查。
 
 数据与历史：上传图片、生成结果和 `manifest.json` 历史清单默认落在 `%BAIHUA_HOME%\comfy-studio\`（未设置 `BAIHUA_HOME` 时在系统临时目录），与 open-webui 的数据卷相互独立。
 
@@ -303,6 +303,7 @@ comfy-studio\
 ComfyStudio 把三个后端服务（文生图 :8188、图生图/视频 :8189、视觉 OVMS :8000）当作可按需拉起的资源：
 
 - **按需自动启动**（`ComfyStudio:AutoStartServices`，默认 true）：任务执行前探测目标服务，未就绪则自动拉起并轮询等待就绪（`AutoStartWaitSeconds`，默认 240 秒）。探测→启动在 `_serviceLock` 内串行，多个任务同时到来不会重复启动同一个服务。
-- **手动启停**：生成工作室页顶部的服务面板对每个服务提供「启动 / 停止」按钮与实时就绪状态；点启动后按钮保持忙碌并轮询至就绪（ComfyUI 冷加载需 1-4 分钟）。也可通过 MCP `baihua_studio_service` 或 API `POST /api/studio/service/{name}/{action}` 操作。
+- **手动启停**：生成工作室页顶部的服务面板对每个服务提供「启动 / 停止」按钮与实时就绪状态；点启动后按钮显示"启动中 Ns"、面板下方出现进度条（已等待秒数 / 就绪耗时 / 失败原因），并每 3 秒刷新状态（ComfyUI 冷加载需 1-4 分钟）。也可通过 MCP `baihua_studio_service` 或 API `POST /api/studio/service/{name}/start` / `POST /api/studio/service/{name}/stop` 操作。
+  > 路由注意：属性路由里 `{action}` 是保留 token（按动作名匹配），**不要**写成 `service/{name}/{action}`，否则 /start /stop 一律 404（`StudioRoutesTests` 有回归锁）。
 - **同开不互斥**：启动 :8188 不会停止 :8189（本机实测可共存），任务队列仍单 worker 串行，避免同时提交多个 GPU 重任务。共享 :8189 的 edit 与 video 停其一会同时停止该端口的服务。
 - **配置**：`StartOvScript` / `StartMainScript` 指向 `~\.baihua\comfyui-integration\start-comfy-*.ps1`（已按本机路径写入 appsettings）；`BhScript` 留空时自动查找 `%BAIHUA_HOME%\bin\bh.ps1` 或从程序集目录向上找仓库 `tools\bh\bh.ps1`，用于 `bh ovms start/stop`。脚本缺失时按需启动会失败并在任务错误中提示，不会静默挂起。
