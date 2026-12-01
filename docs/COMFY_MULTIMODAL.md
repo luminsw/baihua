@@ -300,7 +300,9 @@ comfy-studio\
 
 - **图生图支持多参考图**：可上传 1–3 张参考图（Qwen-Image-Edit 的 `TextEncodeQwenImageEditPlus` 原生接受 image1/image2/image3），第一张决定输出构图；超过 3 张会被拒。图生视频（Wan2.2 TI2V）只有 `start_image` 一个输入，**仍是单张**；多图首尾帧需要 FLF2V 模型（本机未安装）。
 - **图生图原生中文**（2026-12-01 切换）：图生图已从 FLUX.1 Kontext（T5-XXL 只认英文，中文会原图直出）改为 **Qwen-Image-Edit 2509 fp8**，文本编码器 `qwen_2.5_vl_7b_fp8_scaled` 原生理解中文指令，中文提示词直接提交（`PromptTranslateEnabled` 默认关）。
-  工作流 `qwen-image-edit.json`：UNETLoader(qwen_image_edit_2509_fp8_e4m3fn) → CLIPLoader(qwen_image, qwen_2.5_vl_7b) → VAEEncode(参考图) + TextEncodeQwenImageEditPlus(中文 prompt + 参考图) → KSampler(cfg=1, euler/simple) → VAEDecode。默认 8 步（官方推荐 4 步需 Lightning LoRA，本机未装）。
+  工作流 `qwen-image-edit.json`：UNETLoader(qwen_image_edit_2509_fp8_e4m3fn) → **LoraLoaderModelOnly(Qwen-Image-Edit-2509-Lightning-8steps-V1.0-bf16，强度 1.0)** → CLIPLoader(qwen_image, qwen_2.5_vl_7b) → VAEEncode(参考图) + TextEncodeQwenImageEditPlus(中文 prompt + 参考图) → KSampler(cfg=1, euler/simple, **8 步**) → VAEDecode。
+  **必须用 Lightning LoRA**：原版 2509 官方模板是 20 步 / cfg 2.5，本机 16GB XPU 上每步约 100 秒、20 步要半小时；早期 4 步 cfg 1 无 LoRA 时虽能改图但面部走形、手臂融化、海面条纹伪影（欠采样＋无引导所致，不是模型能力问题）。8 步 + Lightning LoRA 实测画质恢复正常。步数范围钳制 4–16。
+  LoRA 850MB 从 ModelScope `Jiangdi/Qwen-Image-Edit-2509-Lightning-8steps-V1.0-bf16` 下载，硬链接到 `models/loras/`，与缓存共用一份。
   英译能力（`PromptTranslateEnabled` 手动开启）与页面「英译」按钮保留作兼容；旧的 `flux-kontext-edit.json` 也保留作参考，但当前不再使用。文生图（Qwen）与视频（umt5）本身懂中文，不翻译。
 - **最近生成**：每条记录有「查看」（弹窗看大图/视频/文本 + 提示词 + 下载）与「删除」（二次确认，结果文件一并删除）；列表标题右侧有「打开文件夹」——在**宿主机**的文件管理器里打开结果目录（`GET /api/studio/folder` 返回路径、`POST /api/studio/folder/open` 打开；只接受根目录或 `yyyy-MM-dd` 子目录，拒绝任意路径；服务端无图形界面时会把路径显示出来）。删除不会动上传的原图。
 - **失败分类**：任务错误带 `error_code`（`oom` / `timeout` / `bad_image`），页面据此给可执行提示（停服务释放显存、降低尺寸、换一张图）。

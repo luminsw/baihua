@@ -77,7 +77,8 @@ public sealed class ComfyStudioWorkflows
     /// 取代原来的 FLUX.1 Kontext（T5/CLIP 只认英文，必须英译且偶发半截导致原图直出）。
     ///
     /// 节点约定见 qwen-image-edit.json：4/5=主图加载与降采样，6=VAEEncode（从参考图得到 latent），
-    /// 7=TextEncodeQwenImageEditPlus（中文 prompt + 最多 3 张参考图），9=KSampler，10=VAEDecode。
+    /// 7=TextEncodeQwenImageEditPlus（中文 prompt + 最多 3 张参考图），9=KSampler，10=VAEDecode，
+    /// 12=LoraLoaderModelOnly（Lightning 8 步蒸馏 LoRA，模型从节点 1 接入）。
     /// 参考图控制张数由 Controller 限制（最多 3 张），这里多出来的按 1-3 塞进 image1/2/3。
     /// </summary>
     private Dictionary<string, object> BuildEdit(StudioGenerateParams p)
@@ -94,8 +95,9 @@ public sealed class ComfyStudioWorkflows
         // 中文 prompt 直接进 Qwen-VL 编码器，无需英译
         SetInput(wf, "7", "prompt", p.Prompt);
         SetInput(wf, "9", "seed", p.Seed ?? 0);
-        // Qwen-Image-Edit 官方推荐 4 步 + Lightning LoRA；不装 LoRA 时用 8 步折中
-        SetInput(wf, "9", "steps", Clamp(p.Steps, 1, 40, 8));
+        // Lightning 8 步蒸馏 LoRA（节点 12）配 8 步 / cfg 1.0；原版 2509 官方要 20 步 / cfg 2.5，
+        // 本机 16GB 显存分块换入太慢，故用蒸馏版。步数仍允许 4-16 由用户微调。
+        SetInput(wf, "9", "steps", Clamp(p.Steps, 4, 16, 8));
 
         // 多参考图：TextEncodeQwenImageEditPlus 原生接受 image1/image2/image3。
         for (var i = 1; i < p.ImageNames.Count && i <= 2; i++)

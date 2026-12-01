@@ -232,11 +232,26 @@ public sealed class ComfyStudioWorkflowsTests
         Assert.Equal(1.0, Inputs(wf, "9").GetProperty("cfg").GetDouble(), 3);
     }
 
+    [Fact]
+    public void BuildEdit_AppliesLightningLora()
+    {
+        var wf = Workflow(CreateWorkflows()
+            .Build("edit", Params(imageNames: ["in.png"])).Workflow);
+
+        Assert.Equal("LoraLoaderModelOnly", wf.GetProperty("12").GetProperty("class_type").GetString());
+        Assert.Equal("Qwen-Image-Edit-2509-Lightning-8steps-V1.0-bf16.safetensors",
+            Inputs(wf, "12").GetProperty("lora_name").GetString());
+        Assert.Equal(1.0, Inputs(wf, "12").GetProperty("strength_model").GetDouble(), 3);
+        // KSampler 的模型来自 LoRA 节点，LoRA 的模型来自 UNETLoader
+        Assert.Equal("12", Inputs(wf, "9").GetProperty("model")[0].GetString());
+        Assert.Equal("1", Inputs(wf, "12").GetProperty("model")[0].GetString());
+    }
+
     [Theory]
     [InlineData(null, 8)]
-    [InlineData(0, 1)]
+    [InlineData(0, 4)]
     [InlineData(12, 12)]
-    [InlineData(100, 40)]
+    [InlineData(100, 16)]
     public void BuildEdit_ClampsSteps(int? steps, int expected)
     {
         var workflows = CreateWorkflows();
