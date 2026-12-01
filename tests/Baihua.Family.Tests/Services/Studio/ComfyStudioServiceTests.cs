@@ -747,6 +747,20 @@ public sealed class ComfyStudioServiceTests
         Assert.Equal(expected, ComfyStudioService.IsOutOfMemory(message));
     }
 
+    /// <summary>ComfyUI 的 LoadImage 解码失败（损坏图片/不支持格式）——用户该换一张图，而不是调显存。</summary>
+    [Fact]
+    public void DescribeTaskError_DetectsImageDecodeFailure()
+    {
+        var raw = "生成失败: [\"execution_error\", {\"node_id\": \"110\", \"node_type\": \"LoadImage\", " +
+                  "\"exception_message\": \"[Errno 542398533] avcodec_receive_frame()\"}]";
+
+        var (message, code) = ComfyStudioService.DescribeTaskError(new InvalidOperationException(raw));
+
+        Assert.Equal("bad_image", code);
+        Assert.Contains("无法解码", message);
+        Assert.Contains("JPG/PNG", message);
+    }
+
     [Fact]
     public void DescribeTaskError_TruncatesLongUpstreamDump()
     {
@@ -882,6 +896,134 @@ public sealed class ComfyStudioServiceTests
     public void ServicePort_MapsServicesToPorts(string name, int expected)
     {
         Assert.Equal(expected, ComfyStudioService.ServicePort(name));
+    }
+
+    /// <summary>图生图支持 1-3 张参考图（FLUX Kontext 多参考图）。</summary>
+    [Fact]
+    public void Submit_Edit_AllowsOneToThreeImages()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        Assert.False(string.IsNullOrWhiteSpace(svc.Submit(new StudioGenerateRequest
+        {
+            Kind = "edit", Prompt = "改成油画", Images = { "1.png" }
+        }).TaskId));
+
+        Assert.False(string.IsNullOrWhiteSpace(svc.Submit(new StudioGenerateRequest
+        {
+            Kind = "edit", Prompt = "合成这两张", Images = { "1.png", "2.png", "3.png" }
+        }).TaskId));
+
+        var ex = Assert.Throws<ArgumentException>(() => svc.Submit(new StudioGenerateRequest
+        {
+            Kind = "edit", Prompt = "四张", Images = { "1.png", "2.png", "3.png", "4.png" }
+        }));
+        Assert.Contains("最多上传 3 张", ex.Message);
+    }
+
+    /// <summary>图生视频只有一个起始帧（Wan2.2 TI2V 的 start_image），不能多传。</summary>
+    [Fact]
+    public void Submit_I2v_AcceptsOnlyOneImage()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        var ex = Assert.Throws<ArgumentException>(() => svc.Submit(new StudioGenerateRequest
+        {
+            Kind = "i2v", Prompt = "动起来", Images = { "1.png", "2.png" }
+        }));
+        Assert.Contains("最多上传 1 张", ex.Message);
+    }
+
+    /// <summary>图生图多参考图：两张图都要上传到 ComfyUI，工作流里出现第二个 ReferenceLatent。</summary>
+    [Fact]
+    public async Task Worker_EditWithTwoImages_UploadsBothAndChainsReferences()
+    {
+        await using var comfy = new FakeComfyServer
+        {
+            UploadedName = "ref.png",
+            HistoryBody = FakeComfyServer.CompletedHistory("pid-1", "merged.png")
+        };
+        using var host = new StudioHost(o => o.ComfyMainUrl = comfy.BaseUrl);
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var first = svc.SaveUpload("a.png", $"data:image/png;base64,{Convert.ToBase64String(StudioHost.TinyPng())}");
+            var second = svc.SaveUpload("b.png", $"data:image/png;base64,{Convert.ToBase64String(StudioHost.TinyPng())}");
+
+            var submit = svc.Submit(new StudioGenerateRequest
+            {
+                Kind = "edit", Prompt = "把两个人合成一张合影", Images = { first.Id, second.Id }
+            });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("done", task.Status);
+            Assert.Equal(2, comfy.UploadCount);
+
+            using var doc = JsonDocument.Parse(comfy.LastSubmittedWorkflow!);
+            var wf = doc.RootElement.GetProperty("prompt");
+            Assert.Equal("ReferenceLatent", wf.GetProperty("113").GetProperty("class_type").GetString());
+            Assert.Equal("113", wf.GetProperty("9").GetProperty("inputs").GetProperty("conditioning")[0].GetString());
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    // ---------------- 历史删除 ----------------
+
+    [Fact]
+    public void DeleteGalleryItem_RemovesEntryAndResultFile()
+    {
+        using var host = new StudioHost();
+
+        // 造一条历史 + 一个结果文件（日期目录布局）
+        var day = StudioHost.TodayDir();
+        var dayDir = Path.Combine(host.ResultsDir, day);
+        Directory.CreateDirectory(dayDir);
+        var fileName = "abc123.png";
+        var filePath = Path.Combine(dayDir, fileName);
+        File.WriteAllBytes(filePath, StudioHost.TinyPng());
+
+        var item = new StudioGalleryItemDto
+        {
+            Id = "task-1", Kind = "edit", Label = "图生图", Prompt = "改成油画", Created = "2026-11-30 22:00:00",
+            Result = new StudioResultDto
+            {
+                Type = "image",
+                Url = $"/api/studio/results/{day}/{fileName}",
+                Files = { new StudioResultFileDto { Name = fileName, Type = "image", Url = $"/api/studio/results/{day}/{fileName}" } }
+            }
+        };
+        File.WriteAllText(Path.Combine(host.DataDir, "manifest.json"),
+            JsonSerializer.Serialize(new List<StudioGalleryItemDto> { item }, JsonSerializerOptions.Web));
+
+        var svc = host.CreateService();
+        Assert.Single(svc.GetGallery());
+
+        Assert.True(svc.DeleteGalleryItem("task-1"));
+
+        Assert.Empty(svc.GetGallery());
+        Assert.False(File.Exists(filePath));
+        // manifest 也要同步清掉（重启后不会复活）
+        var manifest = File.ReadAllText(Path.Combine(host.DataDir, "manifest.json"));
+        Assert.DoesNotContain("task-1", manifest);
+
+        // 再删一次返回 false
+        Assert.False(svc.DeleteGalleryItem("task-1"));
+    }
+
+    [Fact]
+    public void DeleteGalleryItem_UnknownId_ReturnsFalse()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        Assert.False(svc.DeleteGalleryItem("nope"));
+        Assert.False(svc.DeleteGalleryItem(""));
     }
 
     // ---------------- 状态 ----------------

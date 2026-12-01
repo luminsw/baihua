@@ -82,7 +82,7 @@ public sealed class ComfyStudioService : BackgroundService
     public IReadOnlyList<StudioCapabilityDto> Capabilities { get; } = new[]
     {
         new StudioCapabilityDto { Kind = "text2image", Label = "文生图", Service = "text2image", Hint = "用一句话描述画面。Qwen-Image 2.1 Turbo · OpenVINO，512–768 像素。", Result = "image", Icon = "image" },
-        new StudioCapabilityDto { Kind = "edit", Label = "图生图", Service = "edit", Hint = "上传原图并描述要改成什么。FLUX.1 Kontext 会尽量保留人物与构图。", NeedsImage = true, Result = "image", Icon = "pencil" },
+        new StudioCapabilityDto { Kind = "edit", Label = "图生图", Service = "edit", Hint = "上传 1-3 张参考图并描述要改成什么。FLUX.1 Kontext 会尽量保留人物与构图（多图时按上传顺序作为参考）。", NeedsImage = true, MaxImages = 3, Result = "image", Icon = "pencil" },
         new StudioCapabilityDto { Kind = "t2v", Label = "文生视频", Service = "video", Hint = "描述主体与动作。固定 480×320、3 秒、16 fps。", Result = "video", Icon = "film" },
         new StudioCapabilityDto { Kind = "i2v", Label = "图生视频", Service = "video", Hint = "上传起始画面并描述运动。固定 480×320、3 秒。", NeedsImage = true, Result = "video", Icon = "camera" },
         new StudioCapabilityDto { Kind = "vision", Label = "图生文", Service = "vision", Hint = "上传图片后提问，Qwen3-VL 会描述画面内容。", NeedsImage = true, Result = "text", Icon = "eye" },
@@ -196,19 +196,22 @@ public sealed class ComfyStudioService : BackgroundService
             : _options.ComfyMainUrl;
         var baseUrl = await _comfy.ResolveAsync(configured, ct);
 
-        string? imageName = null;
-        if (task.ImageIds.Count > 0)
+        // 图生图支持多参考图：把上传的图片全部送到 ComfyUI（i2v 等仍然只有 1 张，Submit 已限制）
+        var imageNames = new List<string>();
+        foreach (var id in task.ImageIds)
         {
-            var imageFile = FindUpload(task.ImageIds[0])
-                ?? throw new FileNotFoundException("上传图片已失效", task.ImageIds[0]);
-            task.Message = "正在上传图片…";
+            var imageFile = FindUpload(id)
+                ?? throw new FileNotFoundException("上传图片已失效", id);
+            task.Message = task.ImageIds.Count > 1
+                ? $"正在上传参考图（{imageNames.Count + 1}/{task.ImageIds.Count}）…"
+                : "正在上传图片…";
             var bytes = await File.ReadAllBytesAsync(imageFile.FullName, ct);
-            imageName = await _comfy.UploadImageAsync(baseUrl, bytes, imageFile.Name, ct);
+            imageNames.Add(await _comfy.UploadImageAsync(baseUrl, bytes, imageFile.Name, ct));
         }
 
         var p = new StudioGenerateParams(
             task.Request.Prompt, task.Request.Negative, task.Request.Size, task.Request.Seconds,
-            task.Request.Guidance, task.Request.Steps, task.Request.Seed, imageName);
+            task.Request.Guidance, task.Request.Steps, task.Request.Seed, imageNames);
         var (workflow, _) = _workflows.Build(task.Kind, p);
 
         var promptId = await _comfy.SubmitAsync(baseUrl, workflow, ct);
@@ -329,6 +332,15 @@ public sealed class ComfyStudioService : BackgroundService
         if (ex is TimeoutException)
             return (Truncate(raw, 600), "timeout");
 
+        // ComfyUI 的 LoadImage 解码失败（损坏图片 / 不支持的格式，例如某些 HEIC、CMYK JPEG）
+        if (raw.Contains("LoadImage", StringComparison.OrdinalIgnoreCase) ||
+            raw.Contains("avcodec_receive_frame", StringComparison.OrdinalIgnoreCase) ||
+            raw.Contains("image file is truncated", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("上传的图片无法解码（文件可能损坏或格式不受支持）。" +
+                    "请换成常见的 JPG/PNG 后重试。原始错误：" + Truncate(raw, 300), "bad_image");
+        }
+
         return (Truncate(raw, 600), null);
     }
 
@@ -433,11 +445,16 @@ public sealed class ComfyStudioService : BackgroundService
         if (cap.Kind is not ("vision" or "video2text") && string.IsNullOrWhiteSpace(request.Prompt))
             throw new ArgumentException("请填写提示词");
 
-        var expected = cap.MultiImage > 0 ? cap.MultiImage : (cap.NeedsImage ? 1 : 0);
-        if (expected > 0 && request.Images.Count == 0)
+        // 图片张数：固定张数（MultiImage，如视频生文 6 帧）> 可选多图上限（MaxImages，如图生图 1..3）> NeedsImage 的 1 张
+        var minImages = cap.NeedsImage ? 1 : 0;
+        var maxImages = cap.MultiImage > 0
+            ? cap.MultiImage
+            : cap.MaxImages > 0 ? cap.MaxImages : minImages;
+
+        if (minImages > 0 && request.Images.Count == 0)
             throw new ArgumentException("请先上传图片");
-        if (request.Images.Count > expected)
-            throw new ArgumentException($"最多上传 {expected} 张图片");
+        if (request.Images.Count > maxImages)
+            throw new ArgumentException($"最多上传 {maxImages} 张图片");
         if (cap.MultiImage > 0 && request.Images.Count != cap.MultiImage)
             throw new ArgumentException($"请上传 {cap.MultiImage} 张图片");
 
@@ -521,6 +538,48 @@ public sealed class ComfyStudioService : BackgroundService
     public List<StudioGalleryItemDto> GetGallery()
     {
         lock (_galleryLock) return _gallery.ToList();
+    }
+
+    /// <summary>
+    /// 删除一条工作台历史：从清单移除并删掉它落盘的结果文件（不删上传的原图，可能还被其它记录引用）。
+    /// 返回是否真的删到了记录。
+    /// </summary>
+    public bool DeleteGalleryItem(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return false;
+
+        StudioGalleryItemDto? removed;
+        lock (_galleryLock)
+        {
+            removed = _gallery.FirstOrDefault(g => string.Equals(g.Id, id, StringComparison.Ordinal));
+            if (removed == null) return false;
+            _gallery.Remove(removed);
+        }
+
+        foreach (var file in removed.Result?.Files ?? new List<StudioResultFileDto>())
+        {
+            var relative = RelativeResultPath(file);
+            if (relative == null) continue;
+            var info = GetResultFile(relative);
+            if (info == null) continue;
+            try { info.Delete(); }
+            catch (Exception ex) { _logger.LogWarning(ex, "删除工作台结果文件失败: {File}", info.FullName); }
+        }
+
+        // 顺带清理被删空的日期目录
+        CleanExpiredFiles();
+        SaveManifest();
+        _logger.LogInformation("已删除工作台历史: {Id}（{Kind}）", removed.Id, removed.Kind);
+        return true;
+    }
+
+    /// <summary>从结果 URL（/api/studio/results/yyyy-MM-dd/name）取出可交给 SafeFile 的相对路径。</summary>
+    private static string? RelativeResultPath(StudioResultFileDto file)
+    {
+        const string prefix = "/api/studio/results/";
+        return file.Url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            ? file.Url[prefix.Length..]
+            : null;
     }
 
     /// <summary>服务名是否合法。</summary>
@@ -890,9 +949,17 @@ public sealed class ComfyStudioService : BackgroundService
             _gallery.Insert(0, entry);
             if (_gallery.Count > GalleryLimit) _gallery.RemoveRange(GalleryLimit, _gallery.Count - GalleryLimit);
         }
+        SaveManifest();
+    }
+
+    /// <summary>把当前内存里的历史清单写回 manifest.json（写入失败只告警）。</summary>
+    private void SaveManifest()
+    {
         try
         {
-            File.WriteAllText(_manifestPath, JsonSerializer.Serialize(_gallery, JsonSerializerOptions.Web));
+            List<StudioGalleryItemDto> snapshot;
+            lock (_galleryLock) snapshot = _gallery.ToList();
+            File.WriteAllText(_manifestPath, JsonSerializer.Serialize(snapshot, JsonSerializerOptions.Web));
         }
         catch (Exception ex)
         {

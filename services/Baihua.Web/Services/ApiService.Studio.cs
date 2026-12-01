@@ -83,6 +83,23 @@ public partial class ApiService
         }
     }
 
+    /// <summary>删除一条工作台历史（结果文件一并删除）。</summary>
+    public async Task<bool> DeleteStudioGalleryItemAsync(string id, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await _httpClient.DeleteAsync($"/api/studio/gallery/{Uri.EscapeDataString(id)}", ct);
+            if (response.IsSuccessStatusCode) return true;
+            _logger.LogWarning("删除工作台历史失败: {Id} HTTP {Status}", id, (int)response.StatusCode);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "删除工作台历史失败: {Id}", id);
+            return false;
+        }
+    }
+
     public async Task<Dictionary<string, StudioPresetCapabilityDto>> GetStudioPresetsAsync(CancellationToken ct = default)
     {
         try

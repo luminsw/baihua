@@ -93,6 +93,13 @@ public class StudioController : ControllerBase
     [HttpGet("gallery")]
     public ActionResult<object> Gallery() => Ok(new { items = _studio.GetGallery() });
 
+    /// <summary>删除一条工作台历史（结果文件一并删除）。</summary>
+    [HttpDelete("gallery/{id}")]
+    public ActionResult DeleteGalleryItem(string id)
+        => _studio.DeleteGalleryItem(id)
+            ? Ok(new { ok = true })
+            : NotFound(new { error = "记录不存在或已被删除" });
+
     [HttpGet("presets")]
     public ActionResult<object> Presets() => Ok(_studio.GetPresets());
 

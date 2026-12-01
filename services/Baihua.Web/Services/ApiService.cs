@@ -252,6 +252,7 @@ namespace Baihua.Web.Services
         Task<Baihua.Contracts.Draw.StudioTaskDto?> GetStudioTaskAsync(string id, CancellationToken cancellationToken = default);
         Task<Baihua.Contracts.Draw.StudioUploadDto?> UploadStudioImageAsync(byte[] bytes, string name, CancellationToken cancellationToken = default);
         Task<List<Baihua.Contracts.Draw.StudioGalleryItemDto>> GetStudioGalleryAsync(CancellationToken cancellationToken = default);
+        Task<bool> DeleteStudioGalleryItemAsync(string id, CancellationToken cancellationToken = default);
         Task<Dictionary<string, Baihua.Contracts.Draw.StudioPresetCapabilityDto>> GetStudioPresetsAsync(CancellationToken cancellationToken = default);
         Task<Baihua.Contracts.Draw.StudioServiceActionDto?> StudioServiceActionAsync(string name, string action, CancellationToken cancellationToken = default);
 

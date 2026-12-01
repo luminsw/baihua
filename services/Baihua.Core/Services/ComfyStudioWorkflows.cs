@@ -74,13 +74,60 @@ public sealed class ComfyStudioWorkflows
 
     private Dictionary<string, object> BuildEdit(StudioGenerateParams p)
     {
-        if (p.ImageName is null) throw new InvalidOperationException("图生图需要上传图片");
+        if (p.ImageNames.Count == 0) throw new InvalidOperationException("图生图需要上传图片");
         var wf = Load("edit");
-        SetInput(wf, "4", "image", p.ImageName);
+        SetInput(wf, "4", "image", p.ImageNames[0]);
         SetInput(wf, "7", "text", p.Prompt);
         SetInput(wf, "9", "guidance", ClampDouble(p.Guidance, 1.0, 5.0, 2.5));
         SetInput(wf, "11", "seed", p.Seed ?? 0);
         SetInput(wf, "11", "steps", Clamp(p.Steps, 1, 40, 20));
+
+        // FLUX.1 Kontext 支持多参考图（ComfyUI 的 ReferenceLatent 可串联：官方节点说明
+        // "If the model supports it you can chain multiple to set multiple reference images"）。
+        // 模板里 ref1 已是节点 4/5/6 + ReferenceLatent(8)；ref2/ref3 动态加 LoadImage→Scale→VAEEncode→ReferenceLatent，
+        // 并把 FluxGuidance 的 conditioning 逐个接到最新一节。
+        var previousRef = "8";
+        for (var i = 1; i < p.ImageNames.Count; i++)
+        {
+            var n = 100 + i * 10; // 110, 120 ... 与模板节点号（1-13）不冲突
+            var load = n.ToString();
+            var scale = (n + 1).ToString();
+            var encode = (n + 2).ToString();
+            var reference = (n + 3).ToString();
+
+            wf[load] = new Dictionary<string, object>
+            {
+                ["class_type"] = "LoadImage",
+                ["inputs"] = new Dictionary<string, object> { ["image"] = p.ImageNames[i] }
+            };
+            wf[scale] = new Dictionary<string, object>
+            {
+                ["class_type"] = "FluxKontextImageScale",
+                ["inputs"] = new Dictionary<string, object> { ["image"] = new object[] { load, 0 } }
+            };
+            wf[encode] = new Dictionary<string, object>
+            {
+                ["class_type"] = "VAEEncode",
+                ["inputs"] = new Dictionary<string, object>
+                {
+                    ["pixels"] = new object[] { scale, 0 },
+                    ["vae"] = new object[] { "3", 0 }
+                }
+            };
+            wf[reference] = new Dictionary<string, object>
+            {
+                ["class_type"] = "ReferenceLatent",
+                ["inputs"] = new Dictionary<string, object>
+                {
+                    ["conditioning"] = new object[] { previousRef, 0 },
+                    ["latent"] = new object[] { encode, 0 }
+                }
+            };
+            previousRef = reference;
+        }
+
+        // FluxGuidance 接最后一个 ReferenceLatent；KSampler 的 latent_image 仍用第一张（输出构图跟第一张）
+        SetInput(wf, "9", "conditioning", new object[] { previousRef, 0 });
         return wf;
     }
 
@@ -100,12 +147,12 @@ public sealed class ComfyStudioWorkflows
 
     private Dictionary<string, object> BuildI2v(StudioGenerateParams p)
     {
-        if (p.ImageName is null) throw new InvalidOperationException("图生视频需要上传起始图片");
+        if (p.ImageNames.Count == 0) throw new InvalidOperationException("图生视频需要上传起始图片");
         var wf = Load("i2v");
         var length = Clamp(p.Seconds, 2, 3, 3) * 16 + 1;
         SetInput(wf, "5", "text", p.Prompt);
         SetInput(wf, "6", "text", string.IsNullOrWhiteSpace(p.Negative) ? DefaultNegative : p.Negative!);
-        SetInput(wf, "8", "image", p.ImageName);
+        SetInput(wf, "8", "image", p.ImageNames[0]);
         SetInput(wf, "7", "width", 480);
         SetInput(wf, "7", "height", 320);
         SetInput(wf, "7", "length", length);
@@ -220,7 +267,10 @@ public sealed class ComfyStudioWorkflows
     }
 }
 
-/// <summary>一次生成请求的可选参数（由 Controller DTO 转换而来）。</summary>
+/// <summary>
+/// 一次生成请求的可选参数（由 Controller DTO 转换而来）。
+/// ImageNames 为已上传到 ComfyUI 的图片名：图生图可多张参考图（最多 3 张），其余能力只用第 1 张。
+/// </summary>
 public sealed record StudioGenerateParams(
     string Prompt,
     string? Negative,
@@ -229,4 +279,4 @@ public sealed record StudioGenerateParams(
     double? Guidance,
     int? Steps,
     int? Seed,
-    string? ImageName);
+    IReadOnlyList<string> ImageNames);

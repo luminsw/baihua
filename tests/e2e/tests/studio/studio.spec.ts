@@ -194,6 +194,54 @@ test.describe('生成工作室', () => {
     expect(submitted).toEqual([]);
   });
 
+  test('最近生成：可查看（弹窗）与删除（二次确认）', async ({ page }) => {
+    await openStudio(page);
+
+    const first = page.locator('.studio-gallery-item').first();
+    await expect(first).toBeVisible({ timeout: 20000 });
+
+    // 查看：打开预览弹窗（含媒体/文本、关闭、删除按钮）
+    await first.hover();
+    await first.locator('[data-preview]').click();
+    const modal = page.locator('.studio-modal');
+    await expect(modal).toBeVisible();
+    await expect(page.getByTestId('preview-delete')).toBeVisible();
+    await expect(page.getByTestId('preview-close')).toBeVisible();
+    await page.getByTestId('preview-close').click();
+    await expect(modal).toHaveCount(0);
+
+    // 删除：必须二次确认；取消后条目数不变（不真的删用户数据）
+    const countBefore = await page.locator('.studio-gallery-item').count();
+    await first.hover();
+    await first.locator('[data-delete]').click();
+    await expect(page.getByTestId('confirm-delete')).toBeVisible();
+    await expect(page.getByTestId('cancel-delete')).toBeVisible();
+    await page.getByTestId('cancel-delete').click();
+    await expect(page.locator('.studio-gallery-item')).toHaveCount(countBefore);
+  });
+
+  test('图生图支持上传多张参考图', async ({ page }) => {
+    await openStudio(page);
+    await capabilityTab(page, '图生图').click();
+
+    // 上传控件与说明都要表明"1-3 张"
+    await expect(page.locator('label', { hasText: '1–3 张' })).toBeVisible();
+
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    await page.locator('input[type=file]').setInputFiles([
+      { name: 'ref1.png', mimeType: 'image/png', buffer: png },
+      { name: 'ref2.png', mimeType: 'image/png', buffer: png },
+    ]);
+
+    await expect(page.locator('.studio-thumb')).toHaveCount(2);
+    // 有图后本地校验不应再拦（不真正提交，避免占用 GPU）
+    await page.locator('textarea').first().fill('把两张图合成一张合影');
+    await expect(page.locator('.text-warning')).toHaveText('');
+  });
+
   test('/api/studio/* 接口契约冒烟', async ({ page, baseURL }) => {
     await openStudio(page); // 先完成登录
     const apiBase = process.env.API_PORT ? `http://127.0.0.1:${process.env.API_PORT}` : 'http://127.0.0.1:8788';
@@ -358,6 +406,35 @@ test.describe('生成工作室 · 真实后端操作', () => {
       await expect(editCard).toContainText('就绪', { timeout: 900000 });
     }
 
+    const result = page.locator('.studio-result-media').first();
+    await expect(result).toBeVisible({ timeout: 900000 });
+    await expect
+      .poll(async () => await result.evaluate((el: HTMLImageElement) => el.naturalWidth), { timeout: 60000 })
+      .toBeGreaterThan(0);
+    await expect(page.locator('.alert-danger')).toHaveCount(0);
+  });
+
+  test('图生图多参考图：两张图合成一张（真实生成）', async ({ page }) => {
+    test.skip(process.env.STUDIO_E2E_GENERATE !== '1', '设置 STUDIO_E2E_GENERATE=1 才跑真实生成');
+    // 多参考图在 1MP 输出上每步约 45s，20 步 + 冷加载可能 10-20 分钟
+    test.setTimeout(1800000);
+    await openStudio(page);
+    await capabilityTab(page, '图生图').click();
+
+    // 两张 1×1 PNG（用同一份合法 PNG，避免测试数据本身解码失败）
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64'
+    );
+    await page.locator('input[type=file]').setInputFiles([
+      { name: 'ref1.png', mimeType: 'image/png', buffer: png },
+      { name: 'ref2.png', mimeType: 'image/png', buffer: png },
+    ]);
+    await expect(page.locator('.studio-thumb')).toHaveCount(2);
+    await page.locator('textarea').first().fill('把这两张图的颜色合成一张水彩画，保留方形构图');
+    await page.getByRole('button', { name: '开始生成' }).click();
+
+    await expect(page.locator('.progress')).toBeVisible({ timeout: 30000 });
     const result = page.locator('.studio-result-media').first();
     await expect(result).toBeVisible({ timeout: 900000 });
     await expect

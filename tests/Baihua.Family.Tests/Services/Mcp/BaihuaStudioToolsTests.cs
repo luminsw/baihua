@@ -182,6 +182,19 @@ public sealed class BaihuaStudioToolsTests : IDisposable
         Assert.Single(uploads);
     }
 
+    [Fact]
+    public void Generate_Edit_AcceptsTwoImagePaths()
+    {
+        var a = WriteTempImage("a.png", StudioHost.TinyPng());
+        var b = WriteTempImage("b.png", StudioHost.TinyPng());
+
+        var json = _tools.Generate("edit", "把两张图合成一张合影", image_paths: $"{a},{b}");
+        using var doc = JsonDocument.Parse(json);
+        var ok = doc.RootElement.GetProperty("ok").GetBoolean();
+        var error = doc.RootElement.TryGetProperty("error", out var e) ? e.GetString() : null;
+        Assert.True(ok, error);
+    }
+
     private string WriteTempImage(string name, byte[] bytes)
     {
         var dir = Path.Combine(_dataDir, "inputs");

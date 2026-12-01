@@ -33,8 +33,8 @@ public sealed class ComfyStudioWorkflowsTests
         double? guidance = null,
         int? steps = null,
         int? seed = null,
-        string? imageName = null)
-        => new(prompt, negative, size, seconds, guidance, steps, seed, imageName);
+        IReadOnlyList<string>? imageNames = null)
+        => new(prompt, negative, size, seconds, guidance, steps, seed, imageNames ?? Array.Empty<string>());
 
     private static JsonElement Workflow(Dictionary<string, object> workflow) =>
         JsonDocument.Parse(JsonSerializer.Serialize(workflow, JsonSerializerOptions.Web)).RootElement;
@@ -72,16 +72,57 @@ public sealed class ComfyStudioWorkflowsTests
     }
 
     [Fact]
+    public void BuildEdit_WithMultipleImages_ChainsReferenceLatents()
+    {
+        var workflows = CreateWorkflows();
+
+        var wf = Workflow(workflows.Build("edit",
+            Params(imageNames: ["ref1.png", "ref2.png", "ref3.png"])).Workflow);
+
+        // 第一张沿用模板节点：4 LoadImage → 5 Scale → 6 VAEEncode → 8 ReferenceLatent
+        Assert.Equal("ref1.png", Inputs(wf, "4").GetProperty("image").GetString());
+        Assert.Equal("6", Inputs(wf, "8").GetProperty("latent")[0].GetString());
+
+        // 第二张：110 LoadImage / 111 Scale / 112 VAEEncode / 113 ReferenceLatent（接在第 8 节之后）
+        Assert.Equal("ref2.png", Inputs(wf, "110").GetProperty("image").GetString());
+        Assert.Equal("110", Inputs(wf, "111").GetProperty("image")[0].GetString());
+        Assert.Equal("111", Inputs(wf, "112").GetProperty("pixels")[0].GetString());
+        Assert.Equal("8", Inputs(wf, "113").GetProperty("conditioning")[0].GetString());
+
+        // 第三张：120/121/122/123，接在 113 之后
+        Assert.Equal("ref3.png", Inputs(wf, "120").GetProperty("image").GetString());
+        Assert.Equal("113", Inputs(wf, "123").GetProperty("conditioning")[0].GetString());
+
+        // FluxGuidance 的 conditioning 指向最后一节；KSampler 的 latent 仍是第一张
+        Assert.Equal("123", Inputs(wf, "9").GetProperty("conditioning")[0].GetString());
+        Assert.Equal("6", Inputs(wf, "11").GetProperty("latent_image")[0].GetString());
+        Assert.Equal("9", Inputs(wf, "11").GetProperty("positive")[0].GetString());
+    }
+
+    [Fact]
+    public void BuildEdit_WithSingleImage_KeepsTemplateTopology()
+    {
+        var workflows = CreateWorkflows();
+
+        var wf = Workflow(workflows.Build("edit", Params(imageNames: ["only.png"])).Workflow);
+
+        Assert.Equal("only.png", Inputs(wf, "4").GetProperty("image").GetString());
+        Assert.Equal("8", Inputs(wf, "9").GetProperty("conditioning")[0].GetString());
+        // 没有多余的多参考图节点
+        Assert.False(wf.TryGetProperty("110", out _));
+    }
+
+    [Fact]
     public void Build_ReturnsSameEndpointAsEndpointFor()
     {
         var workflows = CreateWorkflows();
 
         foreach (var kind in new[] { "text2image", "t2v", "i2v" })
         {
-            var (_, endpoint) = workflows.Build(kind, Params(imageName: "in.png"));
+            var (_, endpoint) = workflows.Build(kind, Params(imageNames: ["in.png"]));
             Assert.Equal(ComfyStudioWorkflows.EndpointFor(kind), endpoint);
         }
-        var (_, editEndpoint) = workflows.Build("edit", Params(imageName: "in.png"));
+        var (_, editEndpoint) = workflows.Build("edit", Params(imageNames: ["in.png"]));
         Assert.Equal(ComfyStudioWorkflows.MainEndpoint, editEndpoint);
     }
 
@@ -161,7 +202,7 @@ public sealed class ComfyStudioWorkflowsTests
     {
         var workflows = CreateWorkflows();
 
-        var wf = Workflow(workflows.Build("edit", Params(imageName: "in.png", guidance: guidance)).Workflow);
+        var wf = Workflow(workflows.Build("edit", Params(imageNames: ["in.png"], guidance: guidance)).Workflow);
 
         Assert.Equal(expected, Inputs(wf, "9").GetProperty("guidance").GetDouble(), 3);
     }
@@ -175,7 +216,7 @@ public sealed class ComfyStudioWorkflowsTests
     {
         var workflows = CreateWorkflows();
 
-        var wf = Workflow(workflows.Build("edit", Params(imageName: "in.png", steps: steps)).Workflow);
+        var wf = Workflow(workflows.Build("edit", Params(imageNames: ["in.png"], steps: steps)).Workflow);
 
         Assert.Equal(expected, Inputs(wf, "11").GetProperty("steps").GetInt32());
     }
@@ -215,7 +256,7 @@ public sealed class ComfyStudioWorkflowsTests
     {
         var workflows = CreateWorkflows();
 
-        var wf = Workflow(workflows.Build("i2v", Params(imageName: "start.png", seed: 7, seconds: 2)).Workflow);
+        var wf = Workflow(workflows.Build("i2v", Params(imageNames: ["start.png"], seed: 7, seconds: 2)).Workflow);
 
         // 固定 seed=42：规避随机种子造成的块状伪影（见 docs/COMFY_MULTIMODAL.md）
         Assert.Equal(42, Inputs(wf, "9").GetProperty("seed").GetInt32());
@@ -241,7 +282,7 @@ public sealed class ComfyStudioWorkflowsTests
             ["flux1-dev-kontext_fp8_scaled.safetensors"] = "my-kontext.safetensors"
         });
 
-        var wf = Workflow(workflows.Build("edit", Params(imageName: "cat.png")).Workflow);
+        var wf = Workflow(workflows.Build("edit", Params(imageNames: ["cat.png"])).Workflow);
 
         Assert.Equal("my-kontext.safetensors", Inputs(wf, "1").GetProperty("unet_name").GetString());
         // 替换表只针对模型文件；用户上传的图片名必须原样保留（不能被替换表改写）

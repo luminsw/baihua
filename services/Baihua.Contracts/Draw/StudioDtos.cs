@@ -10,7 +10,15 @@ public class StudioCapabilityDto
     public string Service { get; set; } = string.Empty;
     public string Hint { get; set; } = string.Empty;
     public bool NeedsImage { get; set; }
+
+    /// <summary>固定张数（&gt;0 时表示"必须正好这么多张"，如视频生文的 6 帧）。</summary>
     public int MultiImage { get; set; }
+
+    /// <summary>
+    /// 可选多图上限（&gt;0 表示"1..N 张都行"）。图生图用 FLUX Kontext 的多参考图，最多 3 张。
+    /// 与 <see cref="MultiImage"/> 互斥：固定张数用 MultiImage，可选多图用 MaxImages。
+    /// </summary>
+    public int MaxImages { get; set; }
     public string Result { get; set; } = "image";
     public string Icon { get; set; } = string.Empty;
 }

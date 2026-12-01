@@ -194,6 +194,28 @@ public sealed class StudioControllerTests
     }
 
     [Fact]
+    public void DeleteGalleryItem_ExistingAndMissing_ReturnsOkAndNotFound()
+    {
+        var (controller, host) = Create();
+        using (host)
+        {
+            var item = new StudioGalleryItemDto
+            {
+                Id = "t1", Kind = "vision", Label = "图生文", Prompt = "看图", Created = "2026-11-30 22:00:00",
+                Result = new StudioResultDto { Type = "text", Text = "一只猫" }
+            };
+            File.WriteAllText(Path.Combine(host.DataDir, "manifest.json"),
+                System.Text.Json.JsonSerializer.Serialize(new List<StudioGalleryItemDto> { item },
+                    System.Text.Json.JsonSerializerOptions.Web));
+            var svc = host.CreateService();
+            var controller2 = new StudioController(svc, NullLogger<StudioController>.Instance);
+
+            Assert.IsType<OkObjectResult>(controller2.DeleteGalleryItem("t1"));
+            Assert.IsType<NotFoundObjectResult>(controller2.DeleteGalleryItem("t1"));
+        }
+    }
+
+    [Fact]
     public async Task StartStop_UnknownService_ReturnsBadRequest()
     {
         var (controller, host) = Create();
