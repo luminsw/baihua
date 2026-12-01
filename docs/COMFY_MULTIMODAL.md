@@ -101,7 +101,7 @@ bh ovms start
 
 打开 <http://127.0.0.1:8080>，在对应的图像、图像编辑或视频生成入口选择第 1 节列出的模型。
 
-- **文生图**：选择 `comfyui-ov-local:`，输入提示词。已验证默认尺寸为 512×512。
+- **文生图**：选择 `comfyui-ov-local:`，输入提示词。已验证默认尺寸为 768×768（2026-12-01 从 512 提升）。注：这里直连 open-webui 不会走百花工作室的短提示词画质增强，短句建议自行写全主体与风格。
 - **图生图**：选择 `comfyui-main-local:`，上传原图并描述修改要求。例如：`Turn the photo into a watercolor painting, keeping the same composition`。
 - **文生视频**：选择 `comfyui-wan-t2v:`，输入主体、动作和场景提示词。
 - **图生视频**：选择 `comfyui-wan-i2v:`，上传起始图片并描述运动。尺寸和时长保持默认值。
@@ -249,7 +249,11 @@ OVMS 保持 wslc 容器运行。既有 A/B 测试显示它与 Windows native 的
 | 能力 | 工作流模板 | 后端 |
 |---|---|---|
 | 文生图 | `qwen21-turbo-ov.json` | ComfyUI :8188 |
-| 图生图 | `flux-kontext-edit.json` | ComfyUI :8189 |
+| 图生图 | `qwen-image-edit.json`（默认）/ `flux-kontext-edit.json` | ComfyUI :8189 |
+
+- **文生图画质参数**（2026-12-01 实测）：默认尺寸从 512 提到 **768**（512 下山寺建筑/衣纹细节明显不足）；**8 步固定**——`OVQwen21TurboSampling.steps` 的可选值只有 `[8]`（官方 Turbo sigma schedule），传别的值 ComfyUI 直接校验失败，故不再让用户改写步数，WebUI 高级区对文生图隐藏步数输入。
+  - **短提示词自动画质增强**：`EnhancePrompt`（默认 true，API/MCP/WebUI 均可关）对 <60 字且未自带画质词的提示词追加"主体清晰突出，电影级构图与光影，细腻纹理，超高清细节，8K，杰作，氛围感强"。实测提示词"道祖老子登临老君山，仙气飘飘"直接提交只出普通山景（**老子人物缺席**）；补后缀后 768 出图人物/云海/金顶齐全。实际提交词回填任务 `effective_prompt`，页面任务卡片可见。
+  - **负面词作用有限**：Turbo 节点 `cfg=1.0` 时不做负向预测（tooltip: "Higher CFG enables a second, negative prediction each step and is an experiment"），画质主要靠正向描述+分辨率，负面词只作兜底（已从模板里清掉残留的蜘蛛侠专用负面词）。
 | 文生视频 | `wan21-t2v.json` | ComfyUI :8189 |
 | 图生视频 | `wan22-i2v.json` | ComfyUI :8189（seed=42） |
 | 图生文 / 视频生文 | OVMS `/v1/chat/completions` | OVMS :8000（`qwen3-vl-4b`） |

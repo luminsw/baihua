@@ -392,7 +392,7 @@ public sealed class ComfyStudioServiceTests
         await svc.StartAsync(CancellationToken.None);
         try
         {
-            var submit = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "一只戴墨镜的柴犬", Size = "512" });
+            var submit = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "一只戴墨镜的柴犬", Size = "512", EnhancePrompt = false });
             var task = await WaitForTerminalAsync(svc, submit.TaskId);
 
             Assert.Equal("done", task.Status);
@@ -431,6 +431,42 @@ public sealed class ComfyStudioServiceTests
             Assert.Equal(512, wf.GetProperty("1").GetProperty("inputs").GetProperty("width").GetInt32());
 
             Assert.Equal(0, (await svc.GetStatusAsync()).Queue);
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Theory]
+    [InlineData(null, true)]   // 默认增强
+    [InlineData(true, true)]
+    [InlineData(false, false)] // 显式关闭：原文直传
+    public async Task Worker_Text2Image_EnhancesShortPromptByDefault(bool? enhance, bool shouldEnhance)
+    {
+        await using var comfy = new FakeComfyServer
+        {
+            HistoryBody = FakeComfyServer.CompletedHistory("pid-1", "out_enhanced_.png")
+        };
+        using var host = new StudioHost(o => o.ComfyOvUrl = comfy.BaseUrl);
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var submit = svc.Submit(new StudioGenerateRequest
+            {
+                Kind = "text2image", Prompt = "道祖老子登临老君山，仙气飘飘", EnhancePrompt = enhance
+            });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("done", task.Status);
+            using var doc = JsonDocument.Parse(comfy.LastSubmittedWorkflow!);
+            var wf = doc.RootElement.GetProperty("prompt");
+            var submitted = wf.GetProperty("2").GetProperty("inputs").GetProperty("text").GetString();
+            Assert.Equal(shouldEnhance,
+                submitted!.Contains(ComfyStudioWorkflows.Text2ImageQualitySuffix, StringComparison.Ordinal));
+            Assert.Equal(submitted, task.EffectivePrompt);
+            Assert.Equal("道祖老子登临老君山，仙气飘飘", task.Prompt); // 原始提示词保持不动
         }
         finally
         {
@@ -1629,6 +1665,137 @@ public sealed class ComfyStudioServiceTests
 
         Assert.Equal(25, task.Progress);
         Assert.Equal(5, task.ProgressStep);
+    }
+
+    // ---------------- 完整步骤清单 ----------------
+
+    [Fact]
+    public void BuildSteps_ComfyWithImages_IncludesUploadInExecutionOrder()
+    {
+        var steps = ComfyStudioService.StudioTask.BuildSteps("edit", imageCount: 2);
+
+        Assert.Equal(
+            new[] { "service", "prompt", "upload", "submit", "sample", "save" },
+            steps.Select(s => s.Key).ToArray());
+        Assert.All(steps, s => Assert.Equal("pending", s.State));
+    }
+
+    [Fact]
+    public void BuildSteps_Text2Image_OmitsUploadStep()
+    {
+        var steps = ComfyStudioService.StudioTask.BuildSteps("text2image", imageCount: 0);
+
+        Assert.Equal(
+            new[] { "service", "prompt", "submit", "sample", "save" },
+            steps.Select(s => s.Key).ToArray());
+    }
+
+    [Fact]
+    public void BuildSteps_Vision_UsesInferInsteadOfComfyStages()
+    {
+        var steps = ComfyStudioService.StudioTask.BuildSteps("vision", imageCount: 1);
+
+        Assert.Equal(
+            new[] { "service", "upload", "infer", "save" },
+            steps.Select(s => s.Key).ToArray());
+    }
+
+    [Fact]
+    public void StepTransitions_TrackDoneCurrentAndError()
+    {
+        var task = NewTask();
+        task.Steps.AddRange(ComfyStudioService.StudioTask.BuildSteps("edit", 1));
+
+        task.BeginStep("service");
+        task.DoneStep("service", "服务已就绪");
+        task.BeginStep("prompt");
+
+        Assert.Equal("done", task.Steps[0].State);
+        Assert.Equal("服务已就绪", task.Steps[0].Detail);
+        Assert.Equal("running", task.Steps[1].State);
+        Assert.Equal("pending", task.Steps[2].State);
+
+        // 失败时只把「当前」步骤标错，后续仍为待办（用户看得到还差哪几步）
+        task.FailRunningStep("timeout");
+        Assert.Equal("error", task.Steps[1].State);
+        Assert.Equal("timeout", task.Steps[1].Detail);
+        Assert.Equal("pending", task.Steps[2].State);
+
+        // 成功收尾把残留的 pending/running 标完成，但已失败的步骤保持 error（不掩盖失败）
+        task.FinishAllSteps();
+        Assert.Equal("error", task.Steps[1].State);
+        Assert.All(task.Steps.Where(s => s.Key != "prompt"), s => Assert.Equal("done", s.State));
+    }
+
+    [Fact]
+    public void ApplyProgress_UpdatesSampleStepDetail()
+    {
+        var task = NewTask();
+        task.Steps.AddRange(ComfyStudioService.StudioTask.BuildSteps("edit", 1));
+        task.BeginStep("sample");
+
+        ComfyStudioService.ApplyProgress(task, new ComfyProgressSnapshot(9, 20, "pid-1", "11"), "pid-1");
+
+        Assert.Equal("采样 9/20 步", task.Steps.First(s => s.Key == "sample").Detail);
+        Assert.Equal(45, task.ToDto().Progress);
+    }
+
+    [Fact]
+    public async Task Worker_Success_MarksEveryStepDone()
+    {
+        await using var comfy = new FakeComfyServer
+        {
+            HistoryBody = FakeComfyServer.CompletedHistory("pid-1", "steps.png")
+        };
+        using var host = new StudioHost(o => o.ComfyOvUrl = comfy.BaseUrl);
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var submit = svc.Submit(new StudioGenerateRequest
+            {
+                Kind = "text2image", Prompt = "x", Images = new List<string>()
+            });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("done", task.Status);
+            Assert.NotEmpty(task.Steps);
+            Assert.All(task.Steps, s => Assert.Equal("done", s.State));
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Worker_ExecutionError_MarksCurrentStepError_LeavesRestPending()
+    {
+        await using var comfy = new FakeComfyServer
+        {
+            HistoryBody = FakeComfyServer.ErrorHistory("pid-1", "workflow validation failed")
+        };
+        using var host = new StudioHost(o => o.ComfyOvUrl = comfy.BaseUrl);
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var submit = svc.Submit(new StudioGenerateRequest
+            {
+                Kind = "text2image", Prompt = "x", Images = new List<string>()
+            });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("error", task.Status);
+            var sample = Assert.Single(task.Steps, s => s.Key == "sample");
+            Assert.Equal("error", sample.State);
+            var save = Assert.Single(task.Steps, s => s.Key == "save");
+            Assert.Equal("pending", save.State);
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
     }
 
     private static int CountOccurrences(string haystack, string needle)

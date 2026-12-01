@@ -54,8 +54,15 @@ public class StudioGenerateRequest
     /// <summary>负面提示词（可选）。</summary>
     public string? Negative { get; set; }
 
-    /// <summary>尺寸档位（文生图 384-768）。</summary>
+    /// <summary>尺寸档位（文生图 384-768，默认 768）。</summary>
     public string? Size { get; set; }
+
+    /// <summary>
+    /// 文生图短提示词自动补充画质描述（默认开启；传 false 关闭）。
+    /// 实测"道祖老子登临老君山，仙气飘飘"这类短句直接提交会退化成普通风景照，
+    /// 补一句通用画质后缀后主体人物、云海霞光都能正确出现。
+    /// </summary>
+    public bool? EnhancePrompt { get; set; }
 
     /// <summary>视频秒数，2-3。</summary>
     public int? Seconds { get; set; }
@@ -106,6 +113,12 @@ public class StudioTaskDto
     /// <summary>图生图提示词被自动翻译成英文后的文本（未翻译为 null）。</summary>
     public string? TranslatedPrompt { get; set; }
 
+    /// <summary>
+    /// 实际提交给模型的提示词（自动画质增强/英译后）。与用户原始 Prompt 不同时供页面展示，
+    /// 让用户知道模型到底收到了什么，增强效果不好时也方便据此微调原提示词。
+    /// </summary>
+    public string? EffectivePrompt { get; set; }
+
     /// <summary>实际使用的图生图模型：qwen / flux（仅 kind=edit 有值）。</summary>
     public string? Model { get; set; }
 
@@ -123,6 +136,25 @@ public class StudioTaskDto
 
     /// <summary>生成阶段标签（如"采样 12/20 步"）；与 Progress 同步更新。</summary>
     public string ProgressLabel { get; set; } = string.Empty;
+
+    /// <summary>
+    /// 完整流水线步骤（含已完成 / 当前 / 待办状态），让页面能显示「做到哪一步、还差哪几步」。
+    /// 顺序即执行顺序；vision/video2text 走简化模板。
+    /// </summary>
+    public List<StudioStepDto> Steps { get; set; } = new();
+}
+
+/// <summary>
+/// 任务流水线中的一个步骤。state：pending（待办）/ running（当前）/ done（已完成）/ error（失败）/ skipped（不适用）。
+/// </summary>
+public class StudioStepDto
+{
+    /// <summary>稳定标识：service / prompt / upload / submit / sample / save / infer。</summary>
+    public string Key { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public string State { get; set; } = "pending";
+    /// <summary>补充说明，例如「已英译」「3 张参考图」「采样 12/20 步」。</summary>
+    public string Detail { get; set; } = string.Empty;
 }
 
 /// <summary>生成结果（图片/视频/文本）。</summary>

@@ -45,7 +45,7 @@ public sealed class BaihuaStudioTools
         catch (Exception ex) { return Fail(ex); }
     }
 
-    [McpServerTool(Name = "baihua_studio_generate"), Description("提交生成任务，立即返回 task_id（不等待完成），再用 baihua_studio_task 轮询结果。kind 必填：text2image(文生图)/edit(图生图)/t2v(文生视频)/i2v(图生视频)/vision(图生文)/video2text(视频生文)。prompt 为提示词或视觉问题。image_paths 为图片本地绝对路径，多张用英文逗号分隔（vision 需1张、video2text 按顺序需6张、edit/i2v 需1张）；路径须为百花服务所在机器可读的文件。size 为文生图尺寸档位(384-768)，seconds 为视频秒数(2-3)，guidance 为图生图强度，steps/seed 为高级参数。图生图可用 model 选模型：qwen（默认，原生中文、质量高但约16分钟/张且占内存大）或 flux（只认英文会自动英译、约3分钟/张省资源）。生成约需数十秒到十几分钟。")]
+    [McpServerTool(Name = "baihua_studio_generate"), Description("提交生成任务，立即返回 task_id（不等待完成），再用 baihua_studio_task 轮询结果。kind 必填：text2image(文生图)/edit(图生图)/t2v(文生视频)/i2v(图生视频)/vision(图生文)/video2text(视频生文)。prompt 为提示词或视觉问题。image_paths 为图片本地绝对路径，多张用英文逗号分隔（vision 需1张、video2text 按顺序需6张、edit/i2v 需1张）；路径须为百花服务所在机器可读的文件。size 为文生图尺寸档位(384-768)，seconds 为视频秒数(2-3)，guidance 为图生图强度，steps/seed 为高级参数。文生图默认尺寸 768、固定 8 步（Turbo 官方 schedule），短提示词会自动补画质后缀（enhance_prompt=false 可关闭，长提示词不重复追加）。图生图可用 model 选模型：qwen（默认，原生中文、质量高但约16分钟/张且占内存大）或 flux（只认英文会自动英译、约3分钟/张省资源）。生成约需数十秒到十几分钟。")]
     public string Generate(
         string kind,
         string prompt,
@@ -56,7 +56,8 @@ public sealed class BaihuaStudioTools
         int? steps = null,
         int? seed = null,
         string? image_paths = null,
-        string? model = null)
+        string? model = null,
+        bool? enhance_prompt = null)
     {
         try
         {
@@ -75,6 +76,7 @@ public sealed class BaihuaStudioTools
                 Steps = steps,
                 Seed = seed,
                 Model = model,
+                EnhancePrompt = enhance_prompt,
                 Images = images.ToList()
             };
             var sub = _studio.Submit(request);
@@ -114,9 +116,11 @@ public sealed class BaihuaStudioTools
                 id = task.Id, kind = task.Kind, label = task.Label, status = task.Status,
                 message = task.Message, elapsed = task.Elapsed, created = task.Created,
                 prompt = task.Prompt, error = task.Error, error_code = task.ErrorCode,
-                translated_prompt = task.TranslatedPrompt, model = task.Model, result,
+                translated_prompt = task.TranslatedPrompt, effective_prompt = task.EffectivePrompt,
+                model = task.Model, result,
                 progress = task.Progress, progress_step = task.ProgressStep,
-                progress_total = task.ProgressTotal, progress_label = task.ProgressLabel
+                progress_total = task.ProgressTotal, progress_label = task.ProgressLabel,
+                steps = task.Steps.Select(s => new { key = s.Key, label = s.Label, state = s.State, detail = s.Detail }).ToList()
             };
             return JsonSerializer.Serialize(new { ok = true, task = payload }, JsonOpts);
         }

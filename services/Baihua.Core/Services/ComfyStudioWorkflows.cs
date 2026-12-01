@@ -17,7 +17,32 @@ public sealed class ComfyStudioWorkflows
     private readonly Dictionary<string, JsonDocument> _cache = new();
     private readonly object _cacheLock = new();
 
-    public const string DefaultNegative = "低清晰度，模糊，过曝，噪点，畸形，多余肢体，文字，水印，签名，边框";
+    /// <summary>
+    /// 通用负面提示词。注意：文生图 Turbo 在 cfg=1 下不做负向预测，负面词实际影响很小，
+    /// 画质主要靠正向描述+分辨率（见 <see cref="Text2ImageQualitySuffix"/>）；此词表只作兜底。
+    /// </summary>
+    public const string DefaultNegative = "低清晰度，模糊，失焦，噪点，过曝，暗部死黑，色彩溢出，塑料质感，人体比例失衡，肢体扭曲，多余肢体，手指畸形，多指，缺指，文字，水印，签名，边框";
+
+    /// <summary>
+    /// 文生图短提示词的通用画质后缀。2026-12-01 A/B 实测："道祖老子登临老君山，仙气飘飘"
+    /// 直接提交只出普通山景（人物缺席），补这一句后老子、云海、霞光都能正确出现。
+    /// </summary>
+    public const string Text2ImageQualitySuffix =
+        "，主体清晰突出，电影级构图与光影，细腻纹理，超高清细节，8K，杰作，氛围感强";
+
+    /// <summary>
+    /// 对短提示词补充画质描述。已写足细节（≥60 字）或自带画质词的不重复追加，
+    /// 避免覆盖用户自己指定的画风（例如水墨/油画）。
+    /// </summary>
+    public static string EnhanceText2ImagePrompt(string prompt)
+    {
+        if (string.IsNullOrWhiteSpace(prompt)) return prompt;
+        if (prompt.Length >= 60) return prompt;
+        if (prompt.Contains("8K", StringComparison.OrdinalIgnoreCase) ||
+            prompt.Contains("杰作", StringComparison.Ordinal) ||
+            prompt.Contains("电影级", StringComparison.Ordinal)) return prompt;
+        return prompt.TrimEnd('，', '。', ',', '.') + Text2ImageQualitySuffix;
+    }
 
     public ComfyStudioWorkflows(ILogger<ComfyStudioWorkflows> logger, IOptions<ComfyStudioOptions> options)
     {
@@ -67,13 +92,16 @@ public sealed class ComfyStudioWorkflows
     private Dictionary<string, object> BuildText2Image(StudioGenerateParams p)
     {
         var wf = Load("text2image");
-        var dim = Clamp(int.TryParse(p.Size, out var parsed) ? parsed : null, 384, 768, 512);
+        // 默认 768：512 下细节明显不足（2026-12-01 实测同一提示词 512→768 建筑/纹理显著改善）。
+        var dim = AlignTo16(Clamp(int.TryParse(p.Size, out var parsed) ? parsed : null, 384, 768, 768));
         SetInput(wf, "1", "width", dim);
         SetInput(wf, "1", "height", dim);
         SetInput(wf, "2", "text", p.Prompt);
         SetInput(wf, "3", "text", string.IsNullOrWhiteSpace(p.Negative) ? DefaultNegative : p.Negative!);
         SetInput(wf, "4", "seed", p.Seed ?? 0);
-        SetInput(wf, "4", "steps", Clamp(p.Steps, 1, 16, 8));
+        // Turbo 节点只接受官方固定的 8 步 sigma schedule（object_info 的 steps 选项只有 [8]），
+        // 传别的值 ComfyUI 会直接校验失败，所以这里不再让用户参数改写。
+        SetInput(wf, "4", "steps", 8);
         return wf;
     }
 

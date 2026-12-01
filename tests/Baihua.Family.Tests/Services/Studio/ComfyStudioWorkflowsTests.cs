@@ -163,13 +163,13 @@ public sealed class ComfyStudioWorkflowsTests
     // ---------------- 文生图 ----------------
 
     [Theory]
-    [InlineData(null, 512)]
+    [InlineData(null, 768)]    // 默认 768（512 下细节不足）
     [InlineData("384", 384)]
     [InlineData("640", 640)]
     [InlineData("768", 768)]
     [InlineData("1024", 768)]  // 超过上限夹到 768
     [InlineData("100", 384)]   // 低于下限夹到 384
-    [InlineData("abc", 512)]   // 非法档位回落默认
+    [InlineData("abc", 768)]   // 非法档位回落默认
     public void BuildText2Image_ClampsSize(string? size, int expected)
     {
         var workflows = CreateWorkflows();
@@ -181,17 +181,40 @@ public sealed class ComfyStudioWorkflowsTests
     }
 
     [Theory]
-    [InlineData(null, 8)]
-    [InlineData(0, 1)]
-    [InlineData(4, 4)]
-    [InlineData(99, 16)]
-    public void BuildText2Image_ClampsSteps(int? steps, int expected)
+    [InlineData(null)]
+    [InlineData(0)]
+    [InlineData(4)]
+    [InlineData(99)]
+    public void BuildText2Image_AlwaysUsesOfficialEightSteps(int? steps)
     {
         var workflows = CreateWorkflows();
 
         var wf = Workflow(workflows.Build("text2image", Params(steps: steps)).Workflow);
 
-        Assert.Equal(expected, Inputs(wf, "4").GetProperty("steps").GetInt32());
+        // OVQwen21TurboSampling 的 steps 选项只有 [8]，传别的值 ComfyUI 会校验失败
+        Assert.Equal(8, Inputs(wf, "4").GetProperty("steps").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("道祖老子登临老君山，仙气飘飘", true)]
+    [InlineData("一只猫", true)]
+    [InlineData("风景，8K 超清", false)]  // 已自带画质词，不重复追加
+    public void EnhanceText2ImagePrompt_AppendsSuffixToShortPrompts(string prompt, bool enhanced)
+    {
+        var result = ComfyStudioWorkflows.EnhanceText2ImagePrompt(prompt);
+
+        Assert.Equal(enhanced, result.Contains(ComfyStudioWorkflows.Text2ImageQualitySuffix, StringComparison.Ordinal));
+        Assert.StartsWith(prompt.TrimEnd('，', '。'), result);
+    }
+
+    [Fact]
+    public void EnhanceText2ImagePrompt_SkipsLongOrAlreadyEnhancedPrompts()
+    {
+        var longPrompt = new string('山', 70);
+        Assert.Equal(longPrompt, ComfyStudioWorkflows.EnhanceText2ImagePrompt(longPrompt));
+        Assert.Equal("风景，8K 超清", ComfyStudioWorkflows.EnhanceText2ImagePrompt("风景，8K 超清"));
+        Assert.Equal("电影级画面", ComfyStudioWorkflows.EnhanceText2ImagePrompt("电影级画面"));
+        Assert.Equal("", ComfyStudioWorkflows.EnhanceText2ImagePrompt(""));
     }
 
     [Fact]

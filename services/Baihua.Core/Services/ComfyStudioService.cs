@@ -134,6 +134,7 @@ public sealed class ComfyStudioService : BackgroundService
         var started = DateTimeOffset.UtcNow;
         task.Status = "running";
         task.Message = "正在准备模型与工作流…";
+        task.BeginStep("service");
         try
         {
             // 按需启动：目标服务未就绪时自动拉起并等待（可在配置里关闭）
@@ -157,6 +158,7 @@ public sealed class ComfyStudioService : BackgroundService
                     "或检查 ComfyStudio:AutoStartServices / 启动脚本配置（自动启动最多等待 " +
                     $"{Math.Max(10, _options.AutoStartWaitSeconds)} 秒）。");
             }
+            task.DoneStep("service", "服务已就绪");
 
             task.Message = "正在准备模型与工作流…";
             StudioResultDto result;
@@ -164,13 +166,20 @@ public sealed class ComfyStudioService : BackgroundService
                 result = await RunVisionAsync(task, ct);
             else
                 result = await RunComfyAsync(task, ct);
+            task.DoneStep("save");
 
             task.Status = "done";
             task.Message = "已完成";
             task.Result = result;
             task.Elapsed = (int)(DateTimeOffset.UtcNow - started).TotalSeconds;
+            task.FinishAllSteps();
             AppendGallery(task);
             await SaveArtworkRecordAsync(task, started);
+            _logger.LogInformation(
+                "ComfyStudio 任务完成: {TaskId} {Kind} | 模型={Model} | ComfyPrompt={PromptId} | " +
+                "耗时={Elapsed}s | 文件={FileCount}",
+                task.Id, task.Kind, task.Model ?? "-", task.PromptId ?? "-",
+                task.Elapsed, task.Result?.Files.Count ?? 0);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -179,16 +188,26 @@ public sealed class ComfyStudioService : BackgroundService
                 ? "服务停止，任务已取消"
                 : "任务已中断：服务被手工停止（页面右上角的「停止」）";
             task.Message = "已取消";
+            task.FailRunningStep("已取消");
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "ComfyStudio 任务失败: {TaskId} {Kind}", task.Id, task.Kind);
             var (message, code) = DescribeTaskError(ex);
+            // 结构化字段一次打全：taskId/kind 之外还有模型、ComfyUI prompt_id、错误码、采样步数、
+            // 参考图数量、提示词。旧版只记 taskId+kind+堆栈，日志里看不出当时在用哪个模型/参数。
+            _logger.LogError(ex,
+                "ComfyStudio 任务失败: {TaskId} {Kind} | 模型={Model} | promptId={PromptId} | " +
+                "错误码={ErrorCode} | 采样={Step}/{Total} | 耗时={Elapsed}s | 图片数={ImageCount} | " +
+                "提示词={Prompt} | 用户提示={UserMessage}",
+                task.Id, task.Kind, task.Model ?? "-", task.PromptId ?? "-", code ?? "-",
+                task.ProgressStep?.ToString() ?? "-", task.ProgressTotal?.ToString() ?? "-",
+                task.Elapsed, task.ImageIds.Count, Truncate(task.Request.Prompt, 200), message);
             task.Status = "error";
             task.Error = message;
             task.ErrorCode = code;
             task.Message = "失败";
             task.Elapsed = (int)(DateTimeOffset.UtcNow - started).TotalSeconds;
+            task.FailRunningStep(code ?? "error");
         }
         finally
         {
@@ -204,6 +223,7 @@ public sealed class ComfyStudioService : BackgroundService
             ? _options.ComfyOvUrl
             : _options.ComfyMainUrl;
         var baseUrl = await _comfy.ResolveAsync(configured, ct);
+        task.BeginStep("prompt");
 
         // 图生图模型可按任务选择：qwen（原生中文，无需英译）/ flux（T5 只认英文，必须英译）。
         // FLUX 路径无论全局开关如何都强制英译——否则中文提示词等于"无指令"，会原图直出（2026-12-01 实机确认）。
@@ -211,6 +231,20 @@ public sealed class ComfyStudioService : BackgroundService
         var useFlux = task.Kind == "edit" && ComfyStudioWorkflows.IsFluxModel(task.Request.Model);
         var needTranslate = task.Kind == "edit" && (useFlux || _options.PromptTranslateEnabled);
         var prompt = task.Request.Prompt;
+
+        // 文生图短提示词自动补画质后缀（默认开，可显式关掉）。实测短句直提容易退化成
+        // "有景无人"的普通照片，补足主体/光影/细节描述后语义与画质都明显改善。
+        if (task.Kind == "text2image" && task.Request.EnhancePrompt != false)
+        {
+            var enhanced = ComfyStudioWorkflows.EnhanceText2ImagePrompt(prompt);
+            if (!string.Equals(enhanced, prompt, StringComparison.Ordinal))
+            {
+                prompt = enhanced;
+                _logger.LogInformation("ComfyStudio 文生图提示词已画质增强: {Original} → {Enhanced}",
+                    task.Request.Prompt, prompt);
+            }
+        }
+
         if (needTranslate && ContainsCjk(prompt))
         {
             task.Message = "提示词含中文，正在翻译成英文（图生图模型只懂英文指令）…";
@@ -234,8 +268,14 @@ public sealed class ComfyStudioService : BackgroundService
                 _logger.LogWarning(ex, "ComfyStudio 提示词翻译失败，改用原文提交");
             }
         }
+        // 记录实际提交的提示词，任务详情里展示给用户（增强/翻译后与原文不同时尤其有用）
+        task.EffectivePrompt = prompt;
+        task.DoneStep("prompt", needTranslate && !string.IsNullOrEmpty(task.TranslatedPrompt)
+            ? "已英译" : !string.Equals(prompt, task.Request.Prompt, StringComparison.Ordinal)
+                ? "已画质增强" : "提示词已就绪");
 
         // 图生图支持多参考图：把上传的图片全部送到 ComfyUI（i2v 等仍然只有 1 张，Submit 已限制）
+        task.BeginStep("upload");
         var imageNames = new List<string>();
         foreach (var id in task.ImageIds)
         {
@@ -247,6 +287,7 @@ public sealed class ComfyStudioService : BackgroundService
             var bytes = await File.ReadAllBytesAsync(imageFile.FullName, ct);
             imageNames.Add(await _comfy.UploadImageAsync(baseUrl, bytes, imageFile.Name, ct));
         }
+        task.DoneStep("upload", imageNames.Count > 0 ? $"{imageNames.Count} 张参考图" : "无参考图");
 
         var p = new StudioGenerateParams(
             prompt, task.Request.Negative, task.Request.Size, task.Request.Seconds,
@@ -256,11 +297,14 @@ public sealed class ComfyStudioService : BackgroundService
         // 进度监听必须在提交前建立：ComfyUI 用 client_id 把 progress 事件定向推给该 WebSocket 会话。
         // 连不上就降级为无进度（轮询照常工作），不让可选的展示能力拖垮生成。
         await using var progress = await ComfyProgressListener.ConnectAsync(baseUrl, _logger, ct: ct);
+        task.BeginStep("submit");
         var promptId = await _comfy.SubmitAsync(baseUrl, workflow, ct, progress?.ClientId);
         task.PromptId = promptId;
+        task.DoneStep("submit", $"prompt {promptId[..Math.Min(8, promptId.Length)]}");
         task.Message = $"已提交到 ComfyUI（{promptId[..Math.Min(8, promptId.Length)]}），等待生成…";
 
         var started = DateTimeOffset.UtcNow;
+        task.BeginStep("sample");
         var polled = await AwaitComfyResultAsync(
             token => _comfy.PollAsync(baseUrl, promptId, token),
             TimeSpan.FromMinutes(Math.Max(0.01, _options.TaskTimeoutMinutes)),
@@ -281,6 +325,8 @@ public sealed class ComfyStudioService : BackgroundService
         if (polled.Files.Count == 0)
             throw new InvalidOperationException("生成完成但未找到输出文件");
 
+        task.DoneStep("sample", task.ProgressLabel.Length > 0 ? task.ProgressLabel : "采样完成");
+        task.BeginStep("save");
         var files = new List<StudioResultFileDto>();
         var dayDir = DayDirectory(_resultsDir);
         task.ResultDay = Path.GetFileName(dayDir);
@@ -391,6 +437,9 @@ public sealed class ComfyStudioService : BackgroundService
         task.ProgressStep = step;
         task.ProgressTotal = snapshot.Max;
         task.ProgressLabel = $"采样 {step}/{snapshot.Max} 步";
+        // 步骤清单与进度条共用同一份快照，避免两处显示互相矛盾
+        var sampling = task.Steps.FirstOrDefault(s => s.Key == "sample");
+        if (sampling != null) sampling.Detail = task.ProgressLabel;
     }
 
     /// <summary>提示词里是否含中文（含常见中文字符区间，够用即可）。</summary>
@@ -458,13 +507,16 @@ public sealed class ComfyStudioService : BackgroundService
 
     private async Task<StudioResultDto> RunVisionAsync(StudioTask task, CancellationToken ct)
     {
+        task.BeginStep("upload");
         var images = new List<byte[]>();
         foreach (var id in task.ImageIds)
         {
             var imageFile = FindUpload(id) ?? throw new FileNotFoundException("上传图片已失效", id);
             images.Add(await File.ReadAllBytesAsync(imageFile.FullName, ct));
         }
+        task.DoneStep("upload", $"{images.Count} 张图片");
         task.Message = "正在调用视觉模型…";
+        task.BeginStep("infer");
 
         var started = DateTimeOffset.UtcNow;
         var visionTimeout = TimeSpan.FromMinutes(Math.Max(0.01, _options.VisionTimeoutMinutes));
@@ -480,6 +532,8 @@ public sealed class ComfyStudioService : BackgroundService
             throw new TimeoutException(DescribeTimeout(visionTimeout));
         }
 
+        task.DoneStep("infer");
+        task.BeginStep("save");
         // 视觉理解也是几十秒级任务：同样要把耗时回填，否则页面上一直显示 0 秒（历史里也是 0）
         var elapsed = (int)(DateTimeOffset.UtcNow - started).TotalSeconds;
         task.Elapsed = elapsed;
@@ -575,6 +629,13 @@ public sealed class ComfyStudioService : BackgroundService
             Message = "排队中",
             CreatedAt = DateTimeOffset.UtcNow
         };
+        task.Steps.AddRange(StudioTask.BuildSteps(cap.Kind, task.ImageIds.Count));
+
+        _logger.LogInformation(
+            "ComfyStudio 任务接收: {TaskId} {Kind} | 模型={Model} | 图片数={ImageCount} | " +
+            "提示词={Prompt}",
+            task.Id, task.Kind, task.Model ?? "-", task.ImageIds.Count,
+            Truncate(task.Request.Prompt, 200));
 
         if (_tasks.Count > 200)
         {
@@ -1334,6 +1395,8 @@ public sealed class ComfyStudioService : BackgroundService
         public string? Error { get; set; }
         /// <summary>图生图自动英译后的提示词（未翻译为 null）。</summary>
         public string? TranslatedPrompt { get; set; }
+        /// <summary>实际提交给模型的提示词（画质增强/翻译后）。</summary>
+        public string? EffectivePrompt { get; set; }
         /// <summary>实际图生图模型：qwen / flux（仅 kind=edit）。</summary>
         public string? Model { get; set; }
         /// <summary>错误类别：oom / timeout / null（见 <see cref="ComfyStudioService.DescribeTaskError"/>）。</summary>
@@ -1342,7 +1405,66 @@ public sealed class ComfyStudioService : BackgroundService
         public int? ProgressStep { get; set; }
         public int? ProgressTotal { get; set; }
         public string ProgressLabel { get; set; } = string.Empty;
+        /// <summary>完整流水线步骤（含状态），供页面显示「已完成 / 当前 / 待办」。</summary>
+        public List<StudioStepDto> Steps { get; } = new();
         public DateTimeOffset CreatedAt { get; init; }
+
+        /// <summary>任务流水线模板。vision/video2text 没有 ComfyUI 的提交/采样阶段。</summary>
+        internal static List<StudioStepDto> BuildSteps(string kind, int imageCount)
+        {
+            if (kind is "vision" or "video2text")
+                return new List<StudioStepDto>
+                {
+                    new() { Key = "service", Label = "检查视觉服务" },
+                    new() { Key = "upload", Label = "准备图片" },
+                    new() { Key = "infer", Label = "视觉模型推理" },
+                    new() { Key = "save", Label = "整理结果" }
+                };
+
+            var steps = new List<StudioStepDto>
+            {
+                new() { Key = "service", Label = "检查并准备生成服务" },
+                new() { Key = "prompt", Label = "准备提示词" }
+            };
+            if (imageCount > 0)
+                steps.Add(new StudioStepDto { Key = "upload", Label = "上传参考图" });
+            steps.Add(new StudioStepDto { Key = "submit", Label = "提交生成工作流" });
+            steps.Add(new StudioStepDto { Key = "sample", Label = "模型采样生成" });
+            steps.Add(new StudioStepDto { Key = "save", Label = "保存生成结果" });
+            return steps;
+        }
+
+        /// <summary>把某步骤切到 running（找不到 key 时静默跳过，兼容 vision 等简化模板）。</summary>
+        internal void BeginStep(string key, string? detail = null)
+        {
+            var step = Steps.FirstOrDefault(s => s.Key == key);
+            if (step == null) return;
+            step.State = "running";
+            if (detail != null) step.Detail = detail;
+        }
+
+        internal void DoneStep(string key, string? detail = null)
+        {
+            var step = Steps.FirstOrDefault(s => s.Key == key);
+            if (step == null) return;
+            step.State = "done";
+            if (detail != null) step.Detail = detail;
+        }
+
+        internal void FailRunningStep(string? detail = null)
+        {
+            var step = Steps.FirstOrDefault(s => s.State == "running");
+            if (step == null) return;
+            step.State = "error";
+            if (detail != null) step.Detail = detail;
+        }
+
+        /// <summary>成功收尾时把残留的 pending/running 步骤全部标完成（如监听未连上没走到 sample）。</summary>
+        internal void FinishAllSteps()
+        {
+            foreach (var step in Steps.Where(s => s.State is "pending" or "running"))
+                step.State = "done";
+        }
 
         public StudioTaskDto ToDto()
         {
@@ -1352,9 +1474,13 @@ public sealed class ComfyStudioService : BackgroundService
                 Id = Id, Kind = Kind, Label = label, Status = Status, Message = Message,
                 Elapsed = Elapsed, Created = CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
                 Prompt = Request.Prompt, Result = Result, Error = Error, ErrorCode = ErrorCode,
-                TranslatedPrompt = TranslatedPrompt, Model = Model,
+                TranslatedPrompt = TranslatedPrompt, EffectivePrompt = EffectivePrompt, Model = Model,
                 Progress = Progress, ProgressStep = ProgressStep, ProgressTotal = ProgressTotal,
-                ProgressLabel = ProgressLabel
+                ProgressLabel = ProgressLabel,
+                Steps = Steps.Select(s => new StudioStepDto
+                {
+                    Key = s.Key, Label = s.Label, State = s.State, Detail = s.Detail
+                }).ToList()
             };
         }
     }

@@ -236,7 +236,22 @@
                             <label class="form-label small">负面提示词</label>
                             <textarea class="form-control form-control-sm" rows="2" @bind="_negative"></textarea>
                         </div>
-                        <div class="col-md-2"><label class="form-label small">步数</label><input class="form-control form-control-sm" type="number" @bind="_steps" /></div>
+                        @if (_kind == "text2image")
+                        {
+                            <div class="col-md-3">
+                                <label class="form-label small">画质增强</label>
+                                <div class="form-check form-switch">
+                                    <input class="form-check-input" type="checkbox" role="switch" id="enhancePrompt"
+                                           @bind="_enhancePrompt" />
+                                    <label class="form-check-label small" for="enhancePrompt">短提示词自动补细节</label>
+                                </div>
+                            </div>
+                            <div class="col-md-1"></div>
+                        }
+                        else
+                        {
+                            <div class="col-md-2"><label class="form-label small">步数</label><input class="form-control form-control-sm" type="number" @bind="_steps" /></div>
+                        }
                         <div class="col-md-2"><label class="form-label small">种子</label><input class="form-control form-control-sm" type="number" @bind="_seed" /></div>
                         @if (_kind == "edit")
                         {
@@ -270,25 +285,49 @@
                             提示词已英译：@_task.TranslatedPrompt
                         </div>
                     }
+                    @if (!string.IsNullOrEmpty(_task.EffectivePrompt) && _task.EffectivePrompt != _task.Prompt)
+                    {
+                        <div class="small text-muted mt-1" data-testid="effective-prompt" title="@_task.EffectivePrompt">
+                            实际提交提示词：@_task.EffectivePrompt
+                        </div>
+                    }
                     @if (_task.Status == "running" && _task.Progress is int percent)
                     {
                         <div class="d-flex justify-content-between small mt-2" data-testid="task-progress-label">
                             <span class="text-muted">@(string.IsNullOrEmpty(_task.ProgressLabel) ? "正在采样" : _task.ProgressLabel)</span>
                             <strong>@percent%</strong>
                         </div>
-                        <div class="progress mt-1" style="height: 8px;" role="progressbar"
+                        @* 使用独立类名，避免被 app.css 的全局 .progress-bar 覆盖成灰色轨道 *@
+                        <div class="progress studio-progress mt-1" role="progressbar"
                              aria-valuenow="@percent" aria-valuemin="0" aria-valuemax="100">
-                            <div class="progress-bar progress-bar-striped progress-bar-animated"
-                                 style="width: @percent%"></div>
+                            <div class="studio-progress-fill" style="width: @percent%"></div>
                         </div>
                     }
                     else
                     {
                         @* 无实时进度（排队 / 非 ComfyUI 任务 / 监听未连上）：沿用原来的不确定进度条 *@
-                        <div class="progress mt-2" style="height: 4px;">
-                            <div class="progress-bar @(_task.Status == "error" ? "bg-danger" : "")"
+                        <div class="progress studio-progress studio-progress-slim mt-2">
+                            <div class="studio-progress-fill @(_task.Status == "error" ? "danger" : (_task.Status == "done" ? "" : "indeterminate"))"
                                  style="width: @(_task.Status == "done" || _task.Status == "error" ? 100 : 15)%"></div>
                         </div>
+                    }
+                    @* 完整流水线：已完成 / 当前 / 待办一目了然；老任务没有 steps 时不显示 *@
+                    @if (_task.Steps?.Count > 0)
+                    {
+                        <ol class="studio-steps mt-3 mb-0" data-testid="task-steps">
+                            @foreach (var step in _task.Steps)
+                            {
+                                <li class="studio-step @StepStateClass(step.State)" data-testid="task-step-@step.Key"
+                                    data-state="@step.State">
+                                    <span class="studio-step-mark" aria-hidden="true">@StepStateIcon(step.State)</span>
+                                    <span class="studio-step-label">@step.Label</span>
+                                    @if (!string.IsNullOrEmpty(step.Detail))
+                                    {
+                                        <span class="studio-step-detail">@step.Detail</span>
+                                    }
+                                </li>
+                            }
+                        </ol>
                     }
                     @* 失败详情（含 OOM 的停服务建议）统一显示在页面上方，这里只留状态，避免重复 *@
                 </section>
@@ -468,6 +507,26 @@
     .studio-service-info .text-muted { font-size: 11px; }
     .studio-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bs-secondary-color); flex: none; }
     .studio-service.ready .studio-dot { background: var(--bs-success); }
+    /* 任务进度条：独立类名，绕开 app.css 中全局 .progress-bar 的灰色轨道样式 */
+    .studio-progress { height: 8px; border-radius: 4px; background: var(--bs-tertiary-bg); overflow: hidden; }
+    .studio-progress-slim { height: 4px; }
+    .studio-progress-fill { height: 100%; border-radius: 4px; background: var(--bs-primary); transition: width .3s ease; }
+    .studio-progress-fill.danger { background: var(--bs-danger); }
+    .studio-progress-fill.indeterminate { animation: studio-progress-slide 1.4s ease-in-out infinite; }
+    @@keyframes studio-progress-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(700%); } }
+    /* 完整步骤清单 */
+    .studio-steps { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; }
+    .studio-step { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 1.5; color: var(--bs-secondary-color); }
+    .studio-step-mark { width: 16px; height: 16px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-size: 10px; font-weight: 700; border: 1px solid var(--bs-border-color); background: var(--bs-tertiary-bg); }
+    .studio-step-label { white-space: nowrap; }
+    .studio-step-detail { color: var(--bs-secondary-color); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .studio-step.done { color: var(--bs-body-color); }
+    .studio-step.done .studio-step-mark { background: var(--bs-success); border-color: var(--bs-success); color: #fff; }
+    .studio-step.running { color: var(--bs-primary); font-weight: 600; }
+    .studio-step.running .studio-step-mark { background: var(--bs-primary); border-color: var(--bs-primary); color: #fff; animation: studio-step-pulse 1.2s ease-in-out infinite; }
+    .studio-step.error { color: var(--bs-danger); }
+    .studio-step.error .studio-step-mark { background: var(--bs-danger); border-color: var(--bs-danger); color: #fff; }
+    @@keyframes studio-step-pulse { 50% { opacity: .45; } }
     .studio-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; border-bottom: 1px solid var(--bs-border-color); padding-bottom: 8px; }
     .studio-tab { background: none; border: none; padding: 8px 14px; border-radius: 8px; cursor: pointer; color: var(--bs-body-color); font-size: 14px; }
     .studio-tab.active { background: var(--bs-primary); color: #fff; }
@@ -519,7 +578,7 @@
 
     private static readonly List<CapVm> Defaults = new()
     {
-        new() { Kind = "text2image", Label = "文生图", Hint = "用一句话描述画面。Qwen-Image 2.1 Turbo · OpenVINO，512–768 像素。" },
+        new() { Kind = "text2image", Label = "文生图", Hint = "用一句话描述画面。Qwen-Image 2.1 Turbo · OpenVINO，默认 768 像素；短提示词会自动补画质细节。" },
         new() { Kind = "edit", Label = "图生图", Hint = "上传 1-3 张参考图并描述要改成什么。下方选模型：Qwen 原生中文、质量高但慢；FLUX 自动英译、省资源、快。", NeedUpload = true, MaxImages = 3 },
         new() { Kind = "t2v", Label = "文生视频", Hint = "描述主体与动作。固定 480×320、3 秒、16 fps。" },
         new() { Kind = "i2v", Label = "图生视频", Hint = "上传起始画面并描述运动。固定 480×320、3 秒。", NeedUpload = true },
@@ -533,7 +592,8 @@
     private string _currentHint => _currentCap?.Hint ?? "";
     private string _prompt = "";
     private string _negative = "";
-    private string _size = "512";
+    private string _size = "768";
+    private bool _enhancePrompt = true;
     private int _seconds = 3;
     private int _steps = 0;
     private int? _seed;
@@ -569,6 +629,22 @@
             _elapsedBaseAt = DateTimeOffset.UtcNow;
         }
     }
+
+    private static string StepStateClass(string state) => state switch
+    {
+        "done" => "done",
+        "running" => "running",
+        "error" => "error",
+        _ => "pending"
+    };
+
+    private static string StepStateIcon(string state) => state switch
+    {
+        "done" => "✓",
+        "running" => "●",
+        "error" => "!",
+        _ => "○"
+    };
     private string? _error;
     private string? _note;
     private StudioStatusDto? _status;
@@ -817,6 +893,7 @@
                 Prompt = _prompt,
                 Negative = string.IsNullOrWhiteSpace(_negative) ? null : _negative,
                 Size = _size,
+                EnhancePrompt = _kind == "text2image" ? _enhancePrompt : null,
                 Seconds = _seconds,
                 Steps = _steps > 0 ? _steps : null,
                 Seed = _seed,

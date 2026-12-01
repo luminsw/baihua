@@ -294,3 +294,17 @@ bh ovms start  # 生成后恢复
 - C# 单测：全量 **1382 例通过**（新增模型分派、FLUX 自动英译、多参考图串联、大小写不敏感等 10 例）。
 - `bh build-restart` 部署成功；FLUX 路径 `fe2e8b4185bb`（中文「把背景改成海边日落」）自动英译为 "Change the background to a seaside sunset."、4 步 255 秒出图、进度 25→50→75→100 贯通、model=flux；Qwen 路径 `bb6770dc8bdc` 画质判据通过（§10.7）。
 - OVMS 已恢复。本轮（§10.8）改动已提交推送。
+
+### 10.9 文生图画质提升（768 + 短提示词增强）
+
+用户反馈文生图质量不高（提示词"道祖老子登临老君山，仙气飘飘"只出普通山景、无人物、512×512）。A/B 实测定位：
+
+- **不是模型能力问题**：同一提示词补一句画质后缀后，768 出图老子人物/云海/金顶齐全（任务 `d5e9e62a87fd`，78 秒）。欠的是"主体描述 + 分辨率"，不是 Turbo 模型不行。
+- **步数不是画质旋钮**：查 `object_info/OVQwen21TurboSampling`，`steps` 选项只有 `[8]`（官方固定 sigma schedule），`sampler` 只有 `flow_match_euler_turbo`；原代码允许 1–16 是 bug，用户改步数会直接被 ComfyUI 校验拒绝。已改为固定 8，WebUI 高级区对文生图隐藏步数输入。
+- **负面词收益极低**：节点 tooltip 明确 cfg=1 不做负向预测（"Higher CFG enables a second, negative prediction… and is an experiment"）；模板里残留的蜘蛛侠专用负面词已清掉，通用负面词只作兜底。
+
+改动：
+- `BuildText2Image` 默认尺寸 512 → 768（保留 384/512/640/768 档位）。
+- `ComfyStudioWorkflows.EnhanceText2ImagePrompt` 对 <60 字且无"8K/杰作/电影级"的提示词追加通用画质后缀；Service 在 `text2image` 且 `EnhancePrompt != false` 时应用，记录到 `EffectivePrompt`（页面任务卡片与 MCP `effective_prompt` 可见）；原始 Prompt 不变。
+- WebUI 高级区加「画质增强」开关（默认开）、MCP `baihua_studio_generate` 加 `enhance_prompt` 参数。
+- 测试：全量 **1396 例通过**；`bh build-restart` 已部署，端到端实测 `d5e9e62a87fd` 出图确认人物/光影/纹理达标。
