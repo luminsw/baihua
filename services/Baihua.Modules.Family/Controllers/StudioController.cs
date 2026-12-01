@@ -70,6 +70,11 @@ public class StudioController : ControllerBase
     public IActionResult GetUpload(string id)
         => Serve(_studio.GetUploadFile(id));
 
+    /// <summary>删除一个上传图片（页面移除缩略图时调用）。已被任务引用的不删。</summary>
+    [HttpDelete("uploads/{**id}")]
+    public ActionResult DeleteUpload(string id)
+        => Ok(new { ok = _studio.DeleteUpload(id) });
+
     [HttpGet("results/{**id}")]
     public IActionResult GetResult(string id)
         => Serve(_studio.GetResultFile(id));

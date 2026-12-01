@@ -186,6 +186,23 @@ public partial class ApiService
         }
     }
 
+    /// <summary>删除一个上传图片（移除缩略图时调用）。被任务引用的后端会拒绝（返回 false）。</summary>
+    public async Task<bool> DeleteStudioUploadAsync(string id, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await _httpClient.DeleteAsync($"/api/studio/uploads/{Uri.EscapeDataString(id)}", ct);
+            if (!response.IsSuccessStatusCode) return false;
+            var body = await response.Content.ReadAsStringAsync(ct);
+            return body.Contains("\"ok\":true", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "删除工作台上传图片失败: {Id}", id);
+            return false;
+        }
+    }
+
     private static string ExtractError(string body, System.Net.HttpStatusCode status)
     {
         try

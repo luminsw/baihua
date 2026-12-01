@@ -253,9 +253,17 @@ test.describe('生成工作室', () => {
     await expect(page.locator('.studio-thumb')).toHaveCount(3);
     await expect(page.locator('.text-warning')).toContainText('最多 3 张');
 
-    // 单张移除 / 全部清空
+    // 单张移除 / 全部清空（同时会删服务器上的上传文件，避免"选了又删"留下垃圾）
+    const firstId = await page.locator('[data-remove-image]').first().getAttribute('data-remove-image');
+    expect(firstId).toBeTruthy();
     await page.locator('[data-remove-image]').first().click();
     await expect(page.locator('.studio-thumb')).toHaveCount(2);
+
+    const apiBase = process.env.API_PORT ? `http://127.0.0.1:${process.env.API_PORT}` : 'http://127.0.0.1:8788';
+    await expect
+      .poll(async () => (await page.request.get(`${apiBase}/api/studio/uploads/${encodeURIComponent(firstId!)}`)).status(), { timeout: 15000 })
+      .toBe(404); // 服务器上的上传文件已被删除
+
     await page.locator('[data-clear-images]').click();
     await expect(page.locator('.studio-thumb')).toHaveCount(0);
     await expect(page.locator('.text-warning')).toContainText('请上传 1 张以上图片');

@@ -139,13 +139,13 @@
                                 <div class="studio-thumb-wrap">
                                     <img src="@img.Url" class="studio-thumb" alt="upload" />
                                     <button type="button" class="studio-thumb-remove" data-remove-image="@img.Id"
-                                            aria-label="移除这张图片" @onclick="@(() => RemoveImage(img))">×</button>
+                                            aria-label="移除这张图片" @onclick="@(() => RemoveImageAsync(img))">×</button>
                                 </div>
                             }
                             @if (_images.Count > 0)
                             {
                                 <button type="button" class="btn btn-link btn-sm" data-clear-images
-                                        @onclick="ClearImages">清空</button>
+                                        @onclick="ClearImagesAsync">清空</button>
                             }
                         </div>
                     </div>
@@ -629,16 +629,28 @@
         }
     }
 
-    private void RemoveImage(StudioUploadDto image)
+    private async Task RemoveImageAsync(StudioUploadDto image)
     {
         _images.Remove(image);
+        var deleted = await Api.DeleteStudioUploadAsync(image.Id);
         RefreshImageNote();
+        if (!deleted)
+            _note = "该图已被任务引用，服务器文件会保留到过期清理";
     }
 
-    private void ClearImages()
+    private async Task ClearImagesAsync()
     {
+        var removed = _images.ToList();
         _images.Clear();
+        var kept = 0;
+        foreach (var image in removed)
+        {
+            if (!await Api.DeleteStudioUploadAsync(image.Id)) kept++;
+        }
+
         RefreshImageNote();
+        if (kept > 0)
+            _note = $"{kept} 张已被任务引用，服务器文件会保留到过期清理";
     }
 
     /// <summary>图片增删后刷新提示：张数不够/刚好时给出对应文案。</summary>

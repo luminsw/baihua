@@ -302,6 +302,17 @@ comfy-studio\
 - **最近生成**：每条记录有「查看」（弹窗看大图/视频/文本 + 提示词 + 下载）与「删除」（二次确认，结果文件一并删除）；列表标题右侧有「打开文件夹」——在**宿主机**的文件管理器里打开结果目录（`GET /api/studio/folder` 返回路径、`POST /api/studio/folder/open` 打开；只接受根目录或 `yyyy-MM-dd` 子目录，拒绝任意路径；服务端无图形界面时会把路径显示出来）。删除不会动上传的原图。
 - **失败分类**：任务错误带 `error_code`（`oom` / `timeout` / `bad_image`），页面据此给可执行提示（停服务释放显存、降低尺寸、换一张图）。
 
+## 14. 存储位置与垃圾清理
+
+- **我们的数据**（`ComfyStudio:DataDirectory`，留空 = `%BAIHUA_HOME%\comfy-studio`，再兜底系统临时目录）：
+  - `uploads/yyyy-MM-dd/<32位hex>.<ext>`：上传的原图（按 data URL 的 MIME 定后缀）；
+  - `results/yyyy-MM-dd/<32位hex>.<ext>`：生成结果（从 ComfyUI 取回后另存一份）；
+  - `manifest.json`：画廊清单（最多 `MaxResults` 条，默认 60）。
+- **保留期**：`RetentionDays`（默认 30，0 = 永久）。清理在**服务启动时**、**每次生成成功后**、**删除历史后**触发，删除 `uploads/`、`results/` 下超期文件并移除空日期目录。
+- **页面移除缩略图会立即删服务器文件**（`DELETE /api/studio/uploads/{id}`）：被排队/运行中任务引用的不删（会提示"该图已被任务引用"），其余立刻回收，避免"选了又删"留垃圾。
+- **ComfyUI 侧的副本**：每次上传都会在 ComfyUI 的 `input/` 里留一份（文件名就是我们的 32 位 hex 名）。配置 `ComfyInputDirectory`（本机为 `C:/Users/lumin/Documents/comfy/ComfyUI/input`）后，上面同样的清理时机会按 `ComfyArtifactRetentionDays`（默认 3 天）删除**只匹配 32 位 hex 命名**的文件——用户自己放进 input 的图片（`cat.png`、`example.png`）和其它工具（open-webui 的带横线 uuid）不动。
+- **ComfyUI 的 `output/` 不由我们清理**：那是 ComfyUI 自己的历史；我们把结果取回并另存到 `results/`，需要时可在 ComfyUI 界面里自行清理。
+
 ## 13. 服务启停策略（按需启动）
 
 ComfyStudio 把三个后端服务（文生图 :8188、图生图/视频 :8189、视觉 OVMS :8000）当作可按需拉起的资源：

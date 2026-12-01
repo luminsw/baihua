@@ -261,6 +261,28 @@ public sealed class StudioControllerTests
         }
     }
 
+    [Fact]
+    public void DeleteUpload_ExistingAndMissing_ReturnsOk()
+    {
+        var (controller, host) = Create();
+        using (host)
+        {
+            var svc = host.CreateService();
+            var controller2 = new StudioController(svc, NullLogger<StudioController>.Instance);
+            var upload = svc.SaveUpload("a.png", $"data:image/png;base64,{Convert.ToBase64String(StudioHost.TinyPng())}");
+
+            static bool OkOf(object? value) =>
+                value?.GetType().GetProperty("ok")?.GetValue(value) is bool b && b;
+
+            var ok = Assert.IsType<OkObjectResult>(controller2.DeleteUpload(upload.Id));
+            Assert.True(OkOf(ok.Value));
+
+            // 再删一次：文件已不存在，返回 ok=false 而不是报错
+            var again = Assert.IsType<OkObjectResult>(controller2.DeleteUpload(upload.Id));
+            Assert.False(OkOf(again.Value));
+        }
+    }
+
     private static string BodyString(object? value)
     {
         if (value == null) return "";

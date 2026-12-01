@@ -65,6 +65,16 @@ public class ComfyStudioOptions
     /// <summary>结果/上传文件保留天数（0 = 永久保留）。启动时与每次生成后清理过期文件。</summary>
     public int RetentionDays { get; set; } = 30;
 
+    /// <summary>
+    /// ComfyUI 的 input 目录（可选）。每次上传都会在那边留一份副本，配置后按
+    /// <see cref="ComfyArtifactRetentionDays"/> 清理我们自己的副本（仅 32 位 hex 命名的文件）。
+    /// 留空则不清理。
+    /// </summary>
+    public string ComfyInputDirectory { get; set; } = "";
+
+    /// <summary>ComfyUI input 上传副本保留天数（0 = 不清理；默认 3 天）。</summary>
+    public int ComfyArtifactRetentionDays { get; set; } = 3;
+
     /// <summary>画廊清单最多保留条数（同时限制数据库 artwork 历史读取上限）。</summary>
     public int MaxResults { get; set; } = 60;
 

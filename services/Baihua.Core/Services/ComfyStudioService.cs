@@ -501,6 +501,31 @@ public sealed class ComfyStudioService : BackgroundService
     public FileInfo? GetUploadFile(string id) => SafeFile(_uploadsDir, id);
     public FileInfo? GetResultFile(string id) => SafeFile(_resultsDir, id);
 
+    /// <summary>
+    /// 删除一个上传图片（页面把缩略图移除时调用，避免"选了又删"留下垃圾文件）。
+    /// 已被任务引用的不删（排队/运行中的任务还要读它），返回 false。
+    /// </summary>
+    public bool DeleteUpload(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return false;
+        if (_tasks.Values.Any(t => t.ImageIds.Contains(id, StringComparer.Ordinal))) return false;
+
+        var file = SafeFile(_uploadsDir, id);
+        if (file == null) return false;
+
+        try
+        {
+            file.Delete();
+            CleanExpiredFiles(); // 顺带清掉被删空的日期目录
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "删除上传图片失败: {Id}", id);
+            return false;
+        }
+    }
+
     /// <summary>生成结果根目录（绝对路径）。</summary>
     public string ResultsDirectory => _resultsDir;
 
@@ -1143,6 +1168,43 @@ public sealed class ComfyStudioService : BackgroundService
             }
             catch (Exception ex) { _logger.LogWarning(ex, "扫描 ComfyStudio 目录失败: {Root}", root); }
         }
+
+        CleanComfyInputCopies();
+    }
+
+    /// <summary>
+    /// 清理 ComfyUI 侧的上传副本：我们每次上传都会在 ComfyUI 的 input/ 里留一份
+    /// （文件名就是我们的上传 ID：32 位 hex + 扩展名）。超过 <c>ComfyArtifactRetentionDays</c>
+    /// 就删掉，避免长期堆积；**只删这个命名模式**，用户自己放进去的图片（cat.png 等）不动。
+    /// </summary>
+    private void CleanComfyInputCopies()
+    {
+        var dir = _options.ComfyInputDirectory;
+        var keepDays = _options.ComfyArtifactRetentionDays;
+        if (string.IsNullOrWhiteSpace(dir) || keepDays <= 0 || !Directory.Exists(dir)) return;
+
+        var cutoff = DateTime.UtcNow.AddDays(-keepDays);
+        var pattern = new Regex(@"^[0-9a-f]{32}\.(png|jpg|jpeg|webp|gif)$", RegexOptions.IgnoreCase);
+        var deleted = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(dir))
+            {
+                if (!pattern.IsMatch(Path.GetFileName(file))) continue;
+                try
+                {
+                    if (File.GetLastWriteTimeUtc(file) < cutoff)
+                    {
+                        File.Delete(file);
+                        deleted++;
+                    }
+                }
+                catch (Exception ex) { _logger.LogWarning(ex, "清理 ComfyUI 上传副本失败: {File}", file); }
+            }
+        }
+        catch (Exception ex) { _logger.LogWarning(ex, "扫描 ComfyUI input 目录失败: {Dir}", dir); }
+
+        if (deleted > 0) _logger.LogInformation("已清理 {Count} 个 ComfyUI 上传副本（{Dir}）", deleted, dir);
     }
 
     internal sealed class StudioTask

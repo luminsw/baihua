@@ -973,6 +973,86 @@ public sealed class ComfyStudioServiceTests
         }
     }
 
+    // ---------------- 上传文件回收 ----------------
+
+    [Fact]
+    public void DeleteUpload_RemovesFileFromDisk()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+        var upload = svc.SaveUpload("a.png", $"data:image/png;base64,{Convert.ToBase64String(StudioHost.TinyPng())}");
+        var file = svc.GetUploadFile(upload.Id);
+        Assert.NotNull(file);
+        Assert.True(file!.Exists);
+
+        Assert.True(svc.DeleteUpload(upload.Id));
+
+        Assert.False(File.Exists(file.FullName));
+        Assert.Null(svc.GetUploadFile(upload.Id));
+    }
+
+    /// <summary>被排队/运行中任务引用的上传图不能删，否则任务执行时读不到图。</summary>
+    [Fact]
+    public void DeleteUpload_KeepsFileReferencedByTask()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+        var upload = svc.SaveUpload("a.png", $"data:image/png;base64,{Convert.ToBase64String(StudioHost.TinyPng())}");
+
+        var submit = svc.Submit(new StudioGenerateRequest
+        {
+            Kind = "edit", Prompt = "改成油画", Images = { upload.Id }
+        });
+        Assert.False(string.IsNullOrWhiteSpace(submit.TaskId));
+
+        Assert.False(svc.DeleteUpload(upload.Id));
+        Assert.NotNull(svc.GetUploadFile(upload.Id));
+    }
+
+    [Fact]
+    public void DeleteUpload_UnknownId_ReturnsFalse()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        Assert.False(svc.DeleteUpload("nope"));
+        Assert.False(svc.DeleteUpload(""));
+    }
+
+    /// <summary>
+    /// ComfyUI 侧的上传副本按命名（32 位 hex）与保留期清理；用户自己放进 input 的图片不动。
+    /// </summary>
+    [Fact]
+    public void Retention_CleansComfyInputCopies_ButKeepsUserFiles()
+    {
+        var comfyInput = Path.Combine(Path.GetTempPath(), "ComfyInput_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(comfyInput);
+        try
+        {
+            var ourOld = Path.Combine(comfyInput, new string('a', 32) + ".png");
+            var ourNew = Path.Combine(comfyInput, new string('b', 32) + ".png");
+            var userFile = Path.Combine(comfyInput, "cat.png");
+            foreach (var p in new[] { ourOld, ourNew, userFile }) File.WriteAllBytes(p, [1, 2, 3]);
+            File.SetLastWriteTimeUtc(ourOld, DateTime.UtcNow.AddDays(-10));
+            File.SetLastWriteTimeUtc(userFile, DateTime.UtcNow.AddDays(-10));
+
+            using var host = new StudioHost(o =>
+            {
+                o.ComfyInputDirectory = comfyInput;
+                o.ComfyArtifactRetentionDays = 3;
+            });
+            host.CreateService(); // 构造时清理一次
+
+            Assert.False(File.Exists(ourOld));   // 我们的过期副本被删
+            Assert.True(File.Exists(ourNew));    // 未过期保留
+            Assert.True(File.Exists(userFile));  // 用户自己的图片不动
+        }
+        finally
+        {
+            try { Directory.Delete(comfyInput, recursive: true); } catch { }
+        }
+    }
+
     // ---------------- 打开结果文件夹 ----------------
 
     [Fact]
