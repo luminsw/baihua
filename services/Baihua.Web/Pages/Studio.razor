@@ -125,18 +125,27 @@
                             上传图片
                             @if (_currentCap.MultiImage > 0)
                             {
-                                <span>（@_currentCap.MultiImage 张，按顺序）</span>
+                                <span>（@_currentCap.MultiImage 张，按顺序；可多次选择逐张添加）</span>
                             }
                             else if (_currentCap.MaxImages > 0)
                             {
-                                <span>（1–@_currentCap.MaxImages 张，按顺序作为参考图）</span>
+                                <span>（1–@_currentCap.MaxImages 张，按顺序作为参考图；可多次选择逐张添加）</span>
                             }
                         </label>
-                        <InputFile OnChange="OnFilesSelectedAsync" multiple accept="image/*" class="form-control form-control-sm" />
+                        <InputFile @key="_uploadVersion" OnChange="OnFilesSelectedAsync" multiple accept="image/*" class="form-control form-control-sm" />
                         <div class="studio-thumbs mt-2">
                             @foreach (var img in _images)
                             {
-                                <img src="@img.Url" class="studio-thumb" alt="upload" />
+                                <div class="studio-thumb-wrap">
+                                    <img src="@img.Url" class="studio-thumb" alt="upload" />
+                                    <button type="button" class="studio-thumb-remove" data-remove-image="@img.Id"
+                                            aria-label="移除这张图片" @onclick="@(() => RemoveImage(img))">×</button>
+                                </div>
+                            }
+                            @if (_images.Count > 0)
+                            {
+                                <button type="button" class="btn btn-link btn-sm" data-clear-images
+                                        @onclick="ClearImages">清空</button>
                             }
                         </div>
                     </div>
@@ -411,7 +420,9 @@
     .studio-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; border-bottom: 1px solid var(--bs-border-color); padding-bottom: 8px; }
     .studio-tab { background: none; border: none; padding: 8px 14px; border-radius: 8px; cursor: pointer; color: var(--bs-body-color); font-size: 14px; }
     .studio-tab.active { background: var(--bs-primary); color: #fff; }
-    .studio-thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .studio-thumbs { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .studio-thumb-wrap { position: relative; display: inline-block; }
+    .studio-thumb-remove { position: absolute; top: -7px; right: -7px; width: 18px; height: 18px; line-height: 1; padding: 0; border: 0; border-radius: 50%; background: var(--bs-danger); color: #fff; font-size: 13px; cursor: pointer; }
     .studio-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; border: 1px solid var(--bs-border-color); }
     .studio-preset-cats { display: flex; gap: 4px; flex-wrap: wrap; }
     .studio-preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; max-height: 220px; overflow-y: auto; }
@@ -487,6 +498,7 @@
     private Dictionary<string, StudioPresetCapabilityDto> _presets = new();
     private CancellationTokenSource? _pollCts;
     private bool _uploading;
+    private int _uploadVersion;
     private bool _serviceBusy;
     private string? _serviceBusyKey;
     private string? _serviceBusyGroup;
@@ -566,23 +578,35 @@
 
     private async Task OnFilesSelectedAsync(InputFileChangeEventArgs e)
     {
-        _images.Clear();
         _note = null;
         _uploading = true;
         try
         {
-            // 视频生文固定 6 帧；图生图可选 1..3 张参考图；其余能力最多 1 张
+            // 图生图 1..3 张、视频生文固定 6 帧、其余 1 张；
+            // 追加而不是清空——支持"一张一张加"，已添加的可以单独移除。
             var max = _currentCap?.MaxImages > 0
                 ? _currentCap.MaxImages
                 : Math.Max(1, _currentCap?.RequiredImages ?? 1);
-            foreach (var file in e.GetMultipleFiles(max))
+
+            var skipped = 0;
+            foreach (var file in e.GetMultipleFiles(Math.Max(1, e.FileCount)))
             {
+                if (_images.Count >= max)
+                {
+                    skipped++;
+                    continue;
+                }
+
                 using var stream = file.OpenReadStream(25 * 1024 * 1024);
                 using var ms = new MemoryStream();
                 await stream.CopyToAsync(ms);
                 var uploaded = await Api.UploadStudioImageAsync(ms.ToArray(), file.Name);
                 if (uploaded != null) _images.Add(uploaded);
             }
+
+            if (skipped > 0)
+                _note = $"最多 {max} 张，已忽略超出的 {skipped} 张";
+
             var required = _currentCap?.RequiredImages ?? 0;
             if (_currentCap?.MaxImages > 0)
             {
@@ -600,6 +624,38 @@
         finally
         {
             _uploading = false;
+            // 换一个 InputFile 实例：否则再次选择同一张图片不会触发 change
+            _uploadVersion++;
+        }
+    }
+
+    private void RemoveImage(StudioUploadDto image)
+    {
+        _images.Remove(image);
+        RefreshImageNote();
+    }
+
+    private void ClearImages()
+    {
+        _images.Clear();
+        RefreshImageNote();
+    }
+
+    /// <summary>图片增删后刷新提示：张数不够/刚好时给出对应文案。</summary>
+    private void RefreshImageNote()
+    {
+        var maxImages = _currentCap?.MaxImages ?? 0;
+        var required = _currentCap?.RequiredImages ?? 0;
+
+        if (maxImages > 0)
+        {
+            _note = _images.Count == 0 ? "请上传 1 张以上图片" : null;
+        }
+        else if (required > 0)
+        {
+            _note = _images.Count == required
+                ? null
+                : required == 1 ? "请先上传图片" : $"请上传 {required} 张图片（当前 {_images.Count} 张）";
         }
     }
 

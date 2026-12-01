@@ -226,25 +226,44 @@ test.describe('生成工作室', () => {
     await expect(page.locator('.studio-gallery-item')).toHaveCount(countBefore);
   });
 
-  test('图生图支持上传多张参考图', async ({ page }) => {
+  test('图生图支持一张一张添加参考图', async ({ page }) => {
     await openStudio(page);
     await capabilityTab(page, '图生图').click();
 
-    // 上传控件与说明都要表明"1-3 张"
+    // 上传控件与说明都要表明"1-3 张，可多次添加"
     await expect(page.locator('label', { hasText: '1–3 张' })).toBeVisible();
+    await expect(page.locator('label', { hasText: '逐张添加' })).toBeVisible();
 
     const png = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
       'base64'
     );
-    await page.locator('input[type=file]').setInputFiles([
-      { name: 'ref1.png', mimeType: 'image/png', buffer: png },
-      { name: 'ref2.png', mimeType: 'image/png', buffer: png },
-    ]);
+    const picker = page.locator('input[type=file]');
 
+    // 关键：一张一张选，必须累加而不是替换
+    await picker.setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: png });
+    await expect(page.locator('.studio-thumb')).toHaveCount(1);
+    await picker.setInputFiles({ name: 'b.png', mimeType: 'image/png', buffer: png });
     await expect(page.locator('.studio-thumb')).toHaveCount(2);
+    await picker.setInputFiles({ name: 'c.png', mimeType: 'image/png', buffer: png });
+    await expect(page.locator('.studio-thumb')).toHaveCount(3);
+
+    // 超出上限：忽略多余并提示
+    await picker.setInputFiles({ name: 'd.png', mimeType: 'image/png', buffer: png });
+    await expect(page.locator('.studio-thumb')).toHaveCount(3);
+    await expect(page.locator('.text-warning')).toContainText('最多 3 张');
+
+    // 单张移除 / 全部清空
+    await page.locator('[data-remove-image]').first().click();
+    await expect(page.locator('.studio-thumb')).toHaveCount(2);
+    await page.locator('[data-clear-images]').click();
+    await expect(page.locator('.studio-thumb')).toHaveCount(0);
+    await expect(page.locator('.text-warning')).toContainText('请上传 1 张以上图片');
+
     // 有图后本地校验不应再拦（不真正提交，避免占用 GPU）
-    await page.locator('textarea').first().fill('把两张图合成一张合影');
+    await picker.setInputFiles({ name: 'e.png', mimeType: 'image/png', buffer: png });
+    await expect(page.locator('.studio-thumb')).toHaveCount(1);
+    await page.locator('textarea').first().fill('把图改成水彩画');
     await expect(page.locator('.text-warning')).toHaveText('');
   });
 
