@@ -299,6 +299,9 @@ comfy-studio\
 - **注意**：`bh stop` 不会清理这些文件；需要立即释放磁盘时，调大清理频率或手动删除对应日期目录（服务会在下次生成时重建）。
 
 - **图生图支持多参考图**：可上传 1–3 张参考图（ComfyUI 的 `ReferenceLatent` 串联，官方说明支持多参考图），第一张决定输出构图；超过 3 张会被拒。图生视频（Wan2.2 TI2V）只有 `start_image` 一个输入，**仍是单张**；多图首尾帧需要 FLF2V 模型（本机未安装）。
+- **图生图提示词必须英文**（2026-12-01 实机确认）：FLUX.1 Kontext 的文本编码器（T5-XXL）对中文基本无响应，中文提示词等于"无指令"，模型会把参考图原样重建（看起来"生成失败、和原图一样"；英文提示词能正确改图）。
+  提交前会**自动英译**（`PromptTranslateEnabled`，默认开）：① 已配置的线上 AI 提供商（`IAiConfigService` 的主 provider，本机为 DeepSeek `deepseek-flash`，不占显存，约 1-2 秒）→ ② 本机 OVMS 文本模型（`PromptTranslateModel`，qwen3 需在消息末尾加 `/no_think`，否则思考就把 token 花光、content 为空）→ ③ 都失败则原文提交并告警。译文回填任务卡片与 `translated_prompt`。
+  页面「画面描述」旁还有手动 **「英译」** 按钮（`POST /api/studio/translate`，不可用时返回 502 并提示），可先翻好再自己微调。文生图（Qwen）与视频（umt5）本身懂中文，不翻译。
 - **最近生成**：每条记录有「查看」（弹窗看大图/视频/文本 + 提示词 + 下载）与「删除」（二次确认，结果文件一并删除）；列表标题右侧有「打开文件夹」——在**宿主机**的文件管理器里打开结果目录（`GET /api/studio/folder` 返回路径、`POST /api/studio/folder/open` 打开；只接受根目录或 `yyyy-MM-dd` 子目录，拒绝任意路径；服务端无图形界面时会把路径显示出来）。删除不会动上传的原图。
 - **失败分类**：任务错误带 `error_code`（`oom` / `timeout` / `bad_image`），页面据此给可执行提示（停服务释放显存、降低尺寸、换一张图）。
 

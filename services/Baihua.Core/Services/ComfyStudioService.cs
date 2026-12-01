@@ -23,6 +23,7 @@ public sealed class ComfyStudioService : BackgroundService
     private readonly ILogger<ComfyStudioService> _logger;
     private readonly ComfyStudioComfyClient _comfy;
     private readonly ComfyStudioVisionClient _vision;
+    private readonly ComfyStudioPromptTranslator _translator;
     private readonly ComfyStudioWorkflows _workflows;
     private readonly IComfyArtworkStore _artworks;
     private readonly Channel<StudioTask> _queue = Channel.CreateUnbounded<StudioTask>(new UnboundedChannelOptions
@@ -53,12 +54,14 @@ public sealed class ComfyStudioService : BackgroundService
         ComfyStudioComfyClient comfy,
         ComfyStudioVisionClient vision,
         ComfyStudioWorkflows workflows,
-        IComfyArtworkStore artworks)
+        IComfyArtworkStore artworks,
+        ComfyStudioPromptTranslator translator)
     {
         _options = options.Value;
         _logger = logger;
         _comfy = comfy;
         _vision = vision;
+        _translator = translator;
         _workflows = workflows;
         _artworks = artworks;
 
@@ -82,7 +85,7 @@ public sealed class ComfyStudioService : BackgroundService
     public IReadOnlyList<StudioCapabilityDto> Capabilities { get; } = new[]
     {
         new StudioCapabilityDto { Kind = "text2image", Label = "文生图", Service = "text2image", Hint = "用一句话描述画面。Qwen-Image 2.1 Turbo · OpenVINO，512–768 像素。", Result = "image", Icon = "image" },
-        new StudioCapabilityDto { Kind = "edit", Label = "图生图", Service = "edit", Hint = "上传 1-3 张参考图并描述要改成什么。FLUX.1 Kontext 会尽量保留人物与构图（多图时按上传顺序作为参考）。", NeedsImage = true, MaxImages = 3, Result = "image", Icon = "pencil" },
+        new StudioCapabilityDto { Kind = "edit", Label = "图生图", Service = "edit", Hint = "上传 1-3 张参考图并描述要改成什么。FLUX.1 Kontext 只认英文指令，中文会自动英译后再提交。", NeedsImage = true, MaxImages = 3, Result = "image", Icon = "pencil" },
         new StudioCapabilityDto { Kind = "t2v", Label = "文生视频", Service = "video", Hint = "描述主体与动作。固定 480×320、3 秒、16 fps。", Result = "video", Icon = "film" },
         new StudioCapabilityDto { Kind = "i2v", Label = "图生视频", Service = "video", Hint = "上传起始画面并描述运动。固定 480×320、3 秒。", NeedsImage = true, Result = "video", Icon = "camera" },
         new StudioCapabilityDto { Kind = "vision", Label = "图生文", Service = "vision", Hint = "上传图片后提问，Qwen3-VL 会描述画面内容。", NeedsImage = true, Result = "text", Icon = "eye" },
@@ -196,6 +199,33 @@ public sealed class ComfyStudioService : BackgroundService
             : _options.ComfyMainUrl;
         var baseUrl = await _comfy.ResolveAsync(configured, ct);
 
+        // FLUX Kontext 只认英文指令：中文提示词会被模型当作"无指令"，输出就是原图（实机 2026-12-01 确认）。
+        // 提交前用 OVMS 文本模型把含中文的提示词翻成英文；翻译失败就退回原文，不阻塞任务。
+        var prompt = task.Request.Prompt;
+        if (task.Kind == "edit" && _options.PromptTranslateEnabled && ContainsCjk(prompt))
+        {
+            task.Message = "提示词含中文，正在翻译成英文（图生图模型只懂英文指令）…";
+            try
+            {
+                var translated = await _translator.TranslateAsync(prompt, ct);
+                if (!string.IsNullOrWhiteSpace(translated))
+                {
+                    prompt = translated;
+                    task.TranslatedPrompt = translated;
+                    _logger.LogInformation("ComfyStudio 提示词已英译（{Kind}）：{Original} → {Translated}",
+                        task.Kind, task.Request.Prompt, translated);
+                }
+                else
+                {
+                    _logger.LogWarning("ComfyStudio 提示词英译返回为空，改用原文提交（图生图可能忽略中文）");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "ComfyStudio 提示词翻译失败，改用原文提交");
+            }
+        }
+
         // 图生图支持多参考图：把上传的图片全部送到 ComfyUI（i2v 等仍然只有 1 张，Submit 已限制）
         var imageNames = new List<string>();
         foreach (var id in task.ImageIds)
@@ -210,7 +240,7 @@ public sealed class ComfyStudioService : BackgroundService
         }
 
         var p = new StudioGenerateParams(
-            task.Request.Prompt, task.Request.Negative, task.Request.Size, task.Request.Seconds,
+            prompt, task.Request.Negative, task.Request.Size, task.Request.Seconds,
             task.Request.Guidance, task.Request.Steps, task.Request.Seed, imageNames);
         var (workflow, _) = _workflows.Build(task.Kind, p);
 
@@ -226,7 +256,7 @@ public sealed class ComfyStudioService : BackgroundService
             elapsed =>
             {
                 task.Elapsed = elapsed;
-                task.Message = $"生成中… 已等待 {elapsed} 秒";
+                task.Message = "生成中…"; // 秒数由页面本地计时展示，避免与右侧 elapsed 重复
             },
             ct);
 
@@ -303,6 +333,18 @@ public sealed class ComfyStudioService : BackgroundService
         }
 
         throw new TimeoutException(DescribeTimeout(timeout));
+    }
+
+    /// <summary>提示词里是否含中文（含常见中文字符区间，够用即可）。</summary>
+    internal static bool ContainsCjk(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        foreach (var ch in text)
+        {
+            if (ch is >= '\u4e00' and <= '\u9fff' or >= '\u3400' and <= '\u4dbf' or >= '\uf900' and <= '\ufaff')
+                return true;
+        }
+        return false;
     }
 
     private static string DescribeTimeout(TimeSpan timeout) => timeout.TotalMinutes >= 1
@@ -501,6 +543,9 @@ public sealed class ComfyStudioService : BackgroundService
     public FileInfo? GetUploadFile(string id) => SafeFile(_uploadsDir, id);
     public FileInfo? GetResultFile(string id) => SafeFile(_resultsDir, id);
 
+    /// <summary>把提示词翻成英文（图生图只认英文；供自动翻译与页面「英译」按钮复用）。失败返回 null。</summary>
+    public Task<string?> TranslatePromptAsync(string prompt, CancellationToken ct = default)
+        => _translator.TranslateAsync(prompt, ct);
     /// <summary>
     /// 删除一个上传图片（页面把缩略图移除时调用，避免"选了又删"留下垃圾文件）。
     /// 已被任务引用的不删（排队/运行中的任务还要读它），返回 false。
@@ -695,8 +740,7 @@ public sealed class ComfyStudioService : BackgroundService
                     return true;
                 }
 
-                var waited = (int)(DateTimeOffset.UtcNow - started).TotalSeconds;
-                onProgress?.Invoke($"正在自动启动 {label} 服务… 已等待 {waited} 秒（最多 {Math.Round(waitTimeout.TotalSeconds)} 秒）");
+                onProgress?.Invoke($"正在自动启动 {label} 服务（冷加载 1–4 分钟，最多等 {Math.Round(waitTimeout.TotalSeconds)} 秒）…");
                 await Task.Delay(TimeSpan.FromSeconds(3), wait.Token);
             }
             return await ProbeServiceAsync(name, CancellationToken.None);
@@ -1222,6 +1266,8 @@ public sealed class ComfyStudioService : BackgroundService
         public string? ResultDay { get; set; }
         public StudioResultDto? Result { get; set; }
         public string? Error { get; set; }
+        /// <summary>图生图自动英译后的提示词（未翻译为 null）。</summary>
+        public string? TranslatedPrompt { get; set; }
         /// <summary>错误类别：oom / timeout / null（见 <see cref="ComfyStudioService.DescribeTaskError"/>）。</summary>
         public string? ErrorCode { get; set; }
         public DateTimeOffset CreatedAt { get; init; }
@@ -1233,7 +1279,8 @@ public sealed class ComfyStudioService : BackgroundService
             {
                 Id = Id, Kind = Kind, Label = label, Status = Status, Message = Message,
                 Elapsed = Elapsed, Created = CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
-                Prompt = Request.Prompt, Result = Result, Error = Error, ErrorCode = ErrorCode
+                Prompt = Request.Prompt, Result = Result, Error = Error, ErrorCode = ErrorCode,
+                TranslatedPrompt = TranslatedPrompt
             };
         }
     }

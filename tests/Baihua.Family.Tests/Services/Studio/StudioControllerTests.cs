@@ -283,6 +283,23 @@ public sealed class StudioControllerTests
         }
     }
 
+    [Fact]
+    public async Task Translate_EmptyPrompt_Returns400_AndUnavailableReturns502()
+    {
+        var (controller, host) = Create();
+        using (host)
+        {
+            Assert.IsType<BadRequestObjectResult>(
+                await controller.Translate(new StudioTranslateRequest { Prompt = "  " }, CancellationToken.None));
+
+            // 测试环境没有线上 AI、也没有 OVMS：翻译不可用要明确 502，而不是静默返回空
+            var unavailable = await controller.Translate(
+                new StudioTranslateRequest { Prompt = "改成水彩画" }, CancellationToken.None);
+            Assert.IsType<ObjectResult>(unavailable);
+            Assert.Equal(502, ((ObjectResult)unavailable).StatusCode);
+        }
+    }
+
     private static string BodyString(object? value)
     {
         if (value == null) return "";

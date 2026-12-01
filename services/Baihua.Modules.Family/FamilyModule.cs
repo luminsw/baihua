@@ -19,6 +19,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Hosting;
 
 namespace Baihua.Modules.Family;
@@ -56,6 +57,11 @@ public sealed class FamilyModule : IBaihuaModule
 
         // === 六模态生成工作台（studio 移植）===
         services.Configure<ComfyStudioOptions>(configuration.GetSection(ComfyStudioOptions.SectionName));
+        services.AddSingleton<ComfyStudioPromptTranslator>(sp => new ComfyStudioPromptTranslator(
+            sp.GetRequiredService<IHttpClientFactory>(),
+            sp.GetRequiredService<ILogger<ComfyStudioPromptTranslator>>(),
+            sp.GetRequiredService<IOptions<ComfyStudioOptions>>(),
+            sp.GetService<IAiConfigService>()));
         services.AddSingleton<ComfyStudioComfyClient>();
         services.AddSingleton<ComfyStudioVisionClient>();
         services.AddSingleton<ComfyStudioWorkflows>();

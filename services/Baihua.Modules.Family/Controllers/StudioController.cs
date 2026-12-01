@@ -105,6 +105,20 @@ public class StudioController : ControllerBase
             ? Ok(new { ok = true })
             : NotFound(new { error = "记录不存在或已被删除" });
 
+    /// <summary>把中文提示词翻成英文（图生图模型只认英文；页面上的「英译」按钮用）。</summary>
+    [HttpPost("translate")]
+    public async Task<ActionResult> Translate([FromBody] StudioTranslateRequest? request, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(request?.Prompt))
+            return BadRequest(new { error = "提示词不能为空" });
+
+        var text = await _studio.TranslatePromptAsync(request.Prompt, ct);
+        return text == null
+            ? StatusCode(StatusCodes.Status502BadGateway,
+                new { error = "翻译服务不可用（未配置线上 AI，且本机 OVMS 未启动）" })
+            : Ok(new { text });
+    }
+
     /// <summary>结果目录路径（可用于"打开文件夹"；path 可传日期子目录）。</summary>
     [HttpGet("folder")]
     public ActionResult Folder([FromQuery] string? path)

@@ -423,7 +423,9 @@ internal sealed class StudioHost : IDisposable
         var comfy = new ComfyStudioComfyClient(factory, NullLogger<ComfyStudioComfyClient>.Instance, OptionsRef);
         var vision = new ComfyStudioVisionClient(factory, NullLogger<ComfyStudioVisionClient>.Instance, OptionsRef);
         var workflows = new ComfyStudioWorkflows(NullLogger<ComfyStudioWorkflows>.Instance, OptionsRef);
-        var service = new ComfyStudioService(OptionsRef, NullLogger<ComfyStudioService>.Instance, comfy, vision, workflows, Artworks);
+        var translator = new ComfyStudioPromptTranslator(factory,
+            NullLogger<ComfyStudioPromptTranslator>.Instance, OptionsRef, aiConfig: null);
+        var service = new ComfyStudioService(OptionsRef, NullLogger<ComfyStudioService>.Instance, comfy, vision, workflows, Artworks, translator);
         _disposables.Add(service);
         return service;
     }

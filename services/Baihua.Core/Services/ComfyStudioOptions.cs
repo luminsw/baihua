@@ -26,6 +26,18 @@ public class ComfyStudioOptions
     /// <summary>OVMS 视觉模型 ID。</summary>
     public string VisionModel { get; set; } = "qwen3-vl-4b";
 
+    /// <summary>
+    /// 图生图（FLUX Kontext）只认英文指令：中文提示词会被当成"无指令"而导致原图直出。
+    /// 开启后先用 OVMS 的文本模型把中文提示词翻成英文再提交（默认开启）。
+    /// </summary>
+    public bool PromptTranslateEnabled { get; set; } = true;
+
+    /// <summary>英译超时（秒）。线上 AI 优先，失败再走本机 OVMS。</summary>
+    public int PromptTranslateTimeoutSeconds { get; set; } = 20;
+
+    /// <summary>翻译提示词用的 OVMS 文本模型。</summary>
+    public string PromptTranslateModel { get; set; } = "qwen3-4b";
+
     /// <summary>启动 :8188 的脚本（留空则不支持页面内启动）。</summary>
     public string StartOvScript { get; set; } = "";
 

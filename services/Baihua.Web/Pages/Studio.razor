@@ -177,7 +177,22 @@
                     </div>
                 }
 
-                <label class="form-label">@(_kind is "vision" or "video2text" ? "你的问题（可留空）" : "画面描述")</label>
+                <label class="form-label">
+                    @(_kind is "vision" or "video2text" ? "你的问题（可留空）" : "画面描述")
+                    @if (_kind == "edit")
+                    {
+                        <button type="button" class="btn btn-link btn-sm p-0 ms-2 align-baseline"
+                                data-testid="translate-prompt" disabled="@_translatingPrompt"
+                                title="图生图模型只认英文：把上面的中文描述翻成英文再生成"
+                                @onclick="TranslatePromptAsync">
+                            @(_translatingPrompt ? "翻译中…" : "英译")
+                        </button>
+                        @if (_translatedNote != null)
+                        {
+                            <span class="small text-muted ms-1" data-testid="translate-note">@_translatedNote</span>
+                        }
+                    }
+                </label>
                 <textarea class="form-control" rows="4" @bind="_prompt" placeholder="@(_currentCap?.PromptOptional == true ? "想问这张图/这段视频什么？留空则让模型直接描述…" : "用一句话描述你想生成的画面…")"></textarea>
 
                 <div class="studio-chips mt-3">
@@ -233,8 +248,14 @@
                 <section class="bh-card p-3 mt-3" data-testid="task-progress">
                     <div class="d-flex justify-content-between small">
                         <strong>@_task.Label · @_task.Message</strong>
-                        <span class="text-muted">@_task.Elapsed 秒</span>
+                        <span class="text-muted">已等待 @ElapsedText</span>
                     </div>
+                    @if (_task.TranslatedPrompt != null)
+                    {
+                        <div class="small text-muted mt-1" data-testid="translated-prompt" title="@_task.TranslatedPrompt">
+                            已自动英译提示词（图生图模型只认英文）：@_task.TranslatedPrompt
+                        </div>
+                    }
                     <div class="progress mt-2" style="height: 4px;">
                         <div class="progress-bar @(_task.Status == "error" ? "bg-danger" : "")"
                              style="width: @(_task.Status == "done" ? 100 : (_task.Status == "error" ? 100 : 15))%"></div>
@@ -489,6 +510,34 @@
     private double? _guidance;
     private string? _presetGroup;
     private bool _busy;
+    private DateTimeOffset _elapsedBaseAt = DateTimeOffset.UtcNow;
+    private int _elapsedBaseSeconds;
+    /// <summary>本地平滑计时：以最近一次服务端 elapsed 为基准，每秒自增，避免"几秒才跳一下"的卡顿感。</summary>
+    private string ElapsedText
+    {
+        get
+        {
+            var seconds = CurrentElapsedSeconds;
+            return seconds < 60 ? $"{seconds} 秒" : $"{seconds / 60} 分 {seconds % 60} 秒";
+        }
+    }
+
+    /// <summary>本地已计时秒数（单调不回退：基准只在服务端更超前时才重置）。</summary>
+    private int CurrentElapsedSeconds =>
+        _elapsedBaseSeconds + (int)Math.Max(0, (DateTimeOffset.UtcNow - _elapsedBaseAt).TotalSeconds);
+
+    /// <summary>
+    /// 用服务端 elapsed 校准本地计时：只在服务端更"超前"时才重置基准。
+    /// 排队阶段服务端 elapsed 可能一直是 0，若无条件重置，页面计数每秒被打回 0，看起来就是"卡住不动"。
+    /// </summary>
+    private void SyncElapsed(int serverSeconds)
+    {
+        if (serverSeconds > CurrentElapsedSeconds)
+        {
+            _elapsedBaseSeconds = serverSeconds;
+            _elapsedBaseAt = DateTimeOffset.UtcNow;
+        }
+    }
     private string? _error;
     private string? _note;
     private StudioStatusDto? _status;
@@ -499,6 +548,8 @@
     private CancellationTokenSource? _pollCts;
     private bool _uploading;
     private int _uploadVersion;
+    private bool _translatingPrompt;
+    private string? _translatedNote;
     private bool _serviceBusy;
     private string? _serviceBusyKey;
     private string? _serviceBusyGroup;
@@ -516,11 +567,21 @@
     private StudioGalleryItemDto? _preview;
     private StudioGalleryItemDto? _deleteCandidate;
 
-    protected override async Task OnInitializedAsync()
+    protected override void OnInitialized()
     {
-        await RefreshStatusAsync();
+        // 不要在这里 await 任何探测：服务状态要打 3 个后端，ComfyUI 忙时单次可能卡 2-3 秒，
+        // 会拖住首屏渲染（用户体感就是"页面卡顿"）。先渲染，再把慢请求放后台。
+        _statusUpdatedText = "正在读取服务状态…";
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+
         _presets = await Api.GetStudioPresetsAsync();
         await LoadGalleryAsync();
+        await InvokeAsync(StateHasChanged);
+        _ = RefreshStatusAsync(force: true); // 慢：后台跑，完成后自己重绘
     }
 
     private async Task RefreshStatusAsync(bool force = false)
@@ -564,6 +625,8 @@
         {
             _statusBusy = false;
         }
+
+        await InvokeAsync(StateHasChanged);
     }
 
     private void SelectCapability(string kind)
@@ -626,6 +689,31 @@
             _uploading = false;
             // 换一个 InputFile 实例：否则再次选择同一张图片不会触发 change
             _uploadVersion++;
+        }
+    }
+
+    /// <summary>手动把中文描述翻成英文（图生图模型只认英文），替换输入框内容。</summary>
+    private async Task TranslatePromptAsync()
+    {
+        if (_translatingPrompt || string.IsNullOrWhiteSpace(_prompt)) return;
+        _translatingPrompt = true;
+        _translatedNote = null;
+        try
+        {
+            var (ok, text, error) = await Api.TranslateStudioPromptAsync(_prompt);
+            if (ok && !string.IsNullOrWhiteSpace(text))
+            {
+                _prompt = text;
+                _translatedNote = "已替换为英文";
+            }
+            else
+            {
+                _note = $"英译失败：{error}";
+            }
+        }
+        finally
+        {
+            _translatingPrompt = false;
         }
     }
 
@@ -707,8 +795,13 @@
             var submitted = await Api.SubmitStudioJobAsync(request);
             if (submitted == null) throw new InvalidOperationException("提交失败");
             _note = $"已排队，位置 {submitted.Position}";
+            
+            _elapsedBaseSeconds = 0;
+            _elapsedBaseAt = DateTimeOffset.UtcNow;
             await PollAsync(submitted.TaskId);
             await LoadGalleryAsync();
+            // 任务结束后统一刷一次服务状态（生成期间不刷，避免探测阻塞页面）
+            await RefreshStatusAsync(force: true);
         }
         catch (Exception ex)
         {
@@ -725,23 +818,37 @@
         _pollCts?.Cancel();
         _pollCts = new CancellationTokenSource();
         var ct = _pollCts.Token;
+        _ = TickElapsedAsync(ct); // 每秒重绘一次本地计时，避免"几秒才跳一下"
         try
         {
-            var tick = 0;
             while (!ct.IsCancellationRequested)
             {
                 await Task.Delay(2000, ct);
                 _task = await Api.GetStudioTaskAsync(taskId, ct);
+                if (_task != null)
+                {
+                    // 服务端的 elapsed 只用来校准基准（单调），页面自己按秒推进
+                    SyncElapsed(_task.Elapsed);
+                }
                 await InvokeAsync(StateHasChanged);
                 if (_task is { Status: "done" or "error" }) break;
 
-                // 任务可能在"自动启动服务"阶段停留几分钟：顺便刷新服务状态，
-                // 否则卡片上一直显示"未启动"，让人误以为必须手动点启动。
-                if (++tick % 7 == 0)
-                {
-                    await RefreshStatusAsync();
-                    await InvokeAsync(StateHasChanged);
-                }
+                // 生成期间不再顺手刷服务状态：ComfyUI 满载时 /api/studio/status 要探测 3 个后端，
+                // 单次可能卡 2-3 秒，正是页面"顿一下"的来源。任务结束后统一刷新一次即可。
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    /// <summary>页面本地的 1 秒计时器（只重绘，不发请求）。</summary>
+    private async Task TickElapsedAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested && _busy)
+            {
+                await Task.Delay(1000, ct);
+                await InvokeAsync(StateHasChanged);
             }
         }
         catch (OperationCanceledException) { }

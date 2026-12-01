@@ -48,9 +48,12 @@ public sealed class BaihuaStudioToolsTests : IDisposable
         var noopArtworks = new Moq.Mock<Baihua.Core.Modules.IComfyArtworkStore>();
         noopArtworks.Setup(x => x.CreateAsync(It.IsAny<Baihua.Contracts.Ai.SaveAiComfyArtworkRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Baihua.Contracts.Ai.AiComfyArtworkDto());
-        _studio = new ComfyStudioService(options, NullLogger<ComfyStudioService>.Instance, comfy, vision, workflows, noopArtworks.Object);
+        var translator = new ComfyStudioPromptTranslator(factory.Object, NullLogger<ComfyStudioPromptTranslator>.Instance, options, aiConfig: null);
+        _studio = new ComfyStudioService(options, NullLogger<ComfyStudioService>.Instance, comfy, vision, workflows, noopArtworks.Object, translator);
         _tools = new BaihuaStudioTools(_studio, options);
     }
+
+
 
     [Fact]
     public void Generate_UnknownKind_ReturnsOkFalse()

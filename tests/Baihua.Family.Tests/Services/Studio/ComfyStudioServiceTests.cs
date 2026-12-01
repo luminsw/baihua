@@ -1053,6 +1053,128 @@ public sealed class ComfyStudioServiceTests
         }
     }
 
+    /// <summary>
+    /// FLUX Kontext 只认英文：中文提示词会被当成"无指令"，输出就是原图（2026-12-01 实机确认）。
+    /// 提交前必须先英译，工作流里的 text 应该是译文。
+    /// </summary>
+    [Fact]
+    public async Task Worker_EditWithChinesePrompt_TranslatesToEnglishBeforeSubmit()
+    {
+        await using var comfy = new FakeComfyServer
+        {
+            HistoryBody = FakeComfyServer.CompletedHistory("pid-1", "edited.png")
+        };
+        await using var ovms = new FakeOvmsServer { Reply = "A couple in wedding dress on a sunrise beach, laughing" };
+        using var host = new StudioHost(o =>
+        {
+            o.ComfyMainUrl = comfy.BaseUrl;
+            o.OvmsUrl = ovms.BaseUrl;
+            o.PromptTranslateEnabled = true;
+        });
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var upload = svc.SaveUpload("a.png", $"data:image/png;base64,{Convert.ToBase64String(StudioHost.TinyPng())}");
+            var submit = svc.Submit(new StudioGenerateRequest
+            {
+                Kind = "edit", Prompt = "合影，服装用婚纱照，背景海边日出，表情大笑", Images = { upload.Id }
+            });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("done", task.Status);
+            Assert.Equal(1, ovms.ChatCount);
+            Assert.Contains("qwen3-4b", ovms.LastChatRequest); // 用文本模型翻译
+            Assert.Equal("A couple in wedding dress on a sunrise beach, laughing", task.TranslatedPrompt);
+
+            using var doc = JsonDocument.Parse(comfy.LastSubmittedWorkflow!);
+            var wf = doc.RootElement.GetProperty("prompt");
+            Assert.Equal("A couple in wedding dress on a sunrise beach, laughing",
+                wf.GetProperty("7").GetProperty("inputs").GetProperty("text").GetString());
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Worker_TranslationFailure_FallsBackToOriginalPrompt()
+    {
+        await using var comfy = new FakeComfyServer
+        {
+            HistoryBody = FakeComfyServer.CompletedHistory("pid-1", "edited.png")
+        };
+        await using var ovms = new FakeOvmsServer { FailStatus = 500 };
+        using var host = new StudioHost(o =>
+        {
+            o.ComfyMainUrl = comfy.BaseUrl;
+            o.OvmsUrl = ovms.BaseUrl;
+            o.PromptTranslateEnabled = true;
+        });
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var upload = svc.SaveUpload("a.png", $"data:image/png;base64,{Convert.ToBase64String(StudioHost.TinyPng())}");
+            var submit = svc.Submit(new StudioGenerateRequest
+            {
+                Kind = "edit", Prompt = "改成水彩画", Images = { upload.Id }
+            });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("done", task.Status); // 翻译失败不阻塞
+            Assert.Null(task.TranslatedPrompt);
+
+            using var doc = JsonDocument.Parse(comfy.LastSubmittedWorkflow!);
+            var wf = doc.RootElement.GetProperty("prompt");
+            Assert.Equal("改成水彩画", wf.GetProperty("7").GetProperty("inputs").GetProperty("text").GetString());
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Worker_NonEditKinds_DoNotCallTranslator()
+    {
+        await using var comfy = new FakeComfyServer { HistoryBody = FakeComfyServer.CompletedHistory("pid-1", "out.png") };
+        await using var ovms = new FakeOvmsServer();
+        using var host = new StudioHost(o =>
+        {
+            o.ComfyOvUrl = comfy.BaseUrl;
+            o.OvmsUrl = ovms.BaseUrl;
+            o.PromptTranslateEnabled = true;
+        });
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var submit = svc.Submit(new StudioGenerateRequest { Kind = "text2image", Prompt = "一只戴墨镜的柴犬" });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("done", task.Status);
+            Assert.Equal(0, ovms.ChatCount); // 文生图用 Qwen 文本编码器，不需要翻译
+            Assert.Null(task.TranslatedPrompt);
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Theory]
+    [InlineData("合影，服装用婚纱照", true)]
+    [InlineData("水彩画", true)]
+    [InlineData("watercolor painting", false)]
+    [InlineData("把 turn into 油画", true)]
+    [InlineData("", false)]
+    public void ContainsCjk_DetectsChinese(string text, bool expected)
+    {
+        Assert.Equal(expected, ComfyStudioService.ContainsCjk(text));
+    }
+
     // ---------------- 打开结果文件夹 ----------------
 
     [Fact]

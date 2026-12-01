@@ -203,6 +203,28 @@ public partial class ApiService
         }
     }
 
+    /// <summary>把中文提示词翻成英文（图生图只认英文）。</summary>
+    public async Task<(bool Ok, string Text, string Error)> TranslateStudioPromptAsync(string prompt, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await _httpClient.PostAsJsonAsync("/api/studio/translate",
+                new StudioTranslateRequest { Prompt = prompt }, StudioJsonOptions, ct);
+            var body = await response.Content.ReadAsStringAsync(ct);
+            if (!response.IsSuccessStatusCode) return (false, "", ExtractError(body, response.StatusCode));
+
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.TryGetProperty("text", out var text)
+                ? (true, text.GetString() ?? "", "")
+                : (false, "", "翻译返回为空");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "翻译提示词失败");
+            return (false, "", ex.Message);
+        }
+    }
+
     private static string ExtractError(string body, System.Net.HttpStatusCode status)
     {
         try

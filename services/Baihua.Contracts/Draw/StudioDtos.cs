@@ -96,6 +96,9 @@ public class StudioTaskDto
     /// <c>oom</c> = 显存不足（应提示停服务/降参数）、<c>timeout</c> = 生成超时、null = 其它（看 Error 文本）。
     /// </summary>
     public string? ErrorCode { get; set; }
+
+    /// <summary>图生图提示词被自动翻译成英文后的文本（未翻译为 null）。</summary>
+    public string? TranslatedPrompt { get; set; }
 }
 
 /// <summary>生成结果（图片/视频/文本）。</summary>
@@ -182,4 +185,10 @@ public class StudioServiceActionDto
 public class StudioOpenFolderRequest
 {
     public string? Path { get; set; }
+}
+
+/// <summary>把提示词翻成英文的请求（图生图只认英文指令）。</summary>
+public class StudioTranslateRequest
+{
+    public string? Prompt { get; set; }
 }
