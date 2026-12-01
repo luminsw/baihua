@@ -107,16 +107,20 @@
 
 ## 5. 正在进行的那次生成（接手第一件事）
 
-- 任务 id：`5cdc1e5b0cc4`（进程重启会丢失，先查）
-- 查询：`curl http://127.0.0.1:8788/api/studio/task/5cdc1e5b0cc4`
-  - 期望：`status=done`、`translatedPrompt="Group photo, wearing wedding attire, seaside sunrise background, big laughing expressions."`、
+> 状态更新（11:52）：任务 `5cdc1e5b0cc4` **已因 OVMS 同时占显存 OOM**（`errorCode=oom`，提示词英译正常）。
+> 已 `bh ovms stop` 并重跑：**当前任务 id `2b3815a453a1`**（如果进程重启过，先查它，可能已丢失）。
+
+- 任务 id：`2b3815a453a1`（上一条失败的是 `5cdc1e5b0cc4`）
+- 查询：`curl http://127.0.0.1:8788/api/studio/task/2b3815a453a1`
+  - 期望：`status=done`、`translatedPrompt` 为英文、
     `result.url=/api/studio/results/2026-12-01/xxxx.png`
 - 判据：把该结果图与输入图 `C:\Users\lumin\.baihua\comfy-studio\uploads\2026-12-01\c00569ae6515476e82025d7bce018203.png`
   对比 —— **应当明显不同**（婚纱/海边/笑脸，而不是原样的红衣单人照）。
-- 若 `status=error` 且 `errorCode=oom`：说明 OVMS(:8000) 与 ComfyUI(:8189) 同时占显存。
-  处理：`bh ovms stop` → 重跑 → 出图后再 `bh ovms start`。
+- 若又 `status=error` 且 `errorCode=oom`：确认 `bh ovms status` 是停的、`:8188` 没开，再重跑；
+  仍 OOM 就把步数/尺寸调小（见 §7.3）。
 - 结果文件：`C:\Users\lumin\.baihua\comfy-studio\results\2026-12-01\`；ComfyUI 原始输出在
   `C:\Users\lumin\Documents\comfy\ComfyUI\outputs\flux-kontext_000NN_.png`。
+- **出图后记得 `bh ovms start` 恢复本地 AI 服务**（视觉理解/小任务要用）。
 
 ---
 
@@ -128,7 +132,7 @@
 | Baihua.Web | :5177 LISTEN |
 | ComfyUI main | :8189 LISTEN（图生图/视频共用，`--lowvram --cpu-vae`） |
 | ComfyUI ov | :8188 未启动（按需） |
-| OVMS | :8000 LISTEN（**与 8189 同时占用显存，图生图容易 OOM**） |
+| OVMS | :8000 **已停**（为图生图腾显存；验证完记得 `bh ovms start`） |
 
 注意事项（都踩过）：
 - **重启服务会丢掉内存里的任务**（`bh build` / `bh start` 会先停服务），正在生成的任务结果会丢，
