@@ -199,15 +199,16 @@ test.describe('生成工作室', () => {
     expect(submitted).toEqual([]);
   });
 
-  test('最近生成：可查看（弹窗）与删除（二次确认）', async ({ page }) => {
+  test('最近生成：点图片即查看（弹窗），删除需二次确认', async ({ page }) => {
     await openStudio(page);
 
     const first = page.locator('.studio-gallery-item').first();
     await expect(first).toBeVisible({ timeout: 20000 });
 
-    // 查看：打开预览弹窗（含媒体/文本、关闭、删除按钮）
-    await first.hover();
-    await first.locator('[data-preview]').click();
+    // 不再有独立的「查看」按钮：直接点缩略图/文字就是查看
+    await expect(page.locator('[data-preview]')).toHaveCount(0);
+
+    await first.locator('[data-open]').click();
     const modal = page.locator('.studio-modal');
     await expect(modal).toBeVisible();
     await expect(page.getByTestId('preview-delete')).toBeVisible();

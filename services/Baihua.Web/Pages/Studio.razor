@@ -291,24 +291,26 @@
                     {
                         <div class="studio-gallery-item" title="@item.Prompt" data-gallery-id="@item.Id">
                             <div class="studio-gallery-thumb-wrap">
-                                @if (item.Result?.Url != null)
-                                {
-                                    @if (item.Result.Type == "video")
+                                @* 点图片/文字本身就是查看，不再单独放「查看」按钮 *@
+                                <button type="button" class="studio-gallery-open" data-open="@item.Id"
+                                        aria-label="查看 @item.Label" @onclick="@(() => _preview = item)">
+                                    @if (item.Result?.Url != null)
                                     {
-                                        <video src="@item.Result.Url" muted class="studio-gallery-thumb"></video>
+                                        @if (item.Result.Type == "video")
+                                        {
+                                            <video src="@item.Result.Url" muted class="studio-gallery-thumb"></video>
+                                        }
+                                        else
+                                        {
+                                            <img src="@item.Result.Url" class="studio-gallery-thumb" alt="@item.Label" />
+                                        }
                                     }
                                     else
                                     {
-                                        <img src="@item.Result.Url" class="studio-gallery-thumb" alt="@item.Label" />
+                                        <span class="studio-gallery-text">@item.Label</span>
                                     }
-                                }
-                                else
-                                {
-                                    <span class="studio-gallery-text">@item.Label</span>
-                                }
+                                </button>
                                 <div class="studio-gallery-actions">
-                                    <button class="btn btn-sm btn-light" data-preview="@item.Id"
-                                            @onclick="@(() => _preview = item)">查看</button>
                                     <button class="btn btn-sm btn-outline-danger" data-delete="@item.Id"
                                             @onclick="@(() => _deleteCandidate = item)">删除</button>
                                 </div>
@@ -424,6 +426,7 @@
     .studio-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; }
     .studio-gallery-item { border: 1px solid var(--bs-border-color); border-radius: 8px; overflow: hidden; }
     .studio-gallery-thumb-wrap { position: relative; }
+    .studio-gallery-open { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; color: inherit; }
     .studio-gallery-actions { position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 4px; justify-content: center; padding: 4px; background: linear-gradient(to top, rgba(0, 0, 0, .55), rgba(0, 0, 0, 0)); opacity: 0; transition: opacity .15s; }
     .studio-gallery-thumb-wrap:hover .studio-gallery-actions,
     .studio-gallery-thumb-wrap:focus-within .studio-gallery-actions { opacity: 1; }
