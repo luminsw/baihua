@@ -100,6 +100,32 @@ public class StudioController : ControllerBase
             ? Ok(new { ok = true })
             : NotFound(new { error = "记录不存在或已被删除" });
 
+    /// <summary>结果目录路径（可用于"打开文件夹"；path 可传日期子目录）。</summary>
+    [HttpGet("folder")]
+    public ActionResult Folder([FromQuery] string? path)
+    {
+        var dir = _studio.ResolveResultsFolder(path);
+        return dir == null
+            ? NotFound(new { error = "目录不存在" })
+            : Ok(new { path = dir });
+    }
+
+    /// <summary>在宿主机文件管理器里打开结果目录（页面上的「打开文件夹」）。</summary>
+    [HttpPost("folder/open")]
+    public ActionResult OpenFolder([FromBody] StudioOpenFolderRequest? request)
+    {
+        var dir = _studio.ResolveResultsFolder(request?.Path);
+        if (dir == null) return NotFound(new { error = "目录不存在" });
+
+        var opened = ComfyStudioService.OpenInFileManager(dir);
+        return Ok(new
+        {
+            ok = opened,
+            path = dir,
+            message = opened ? "已在文件管理器中打开" : "打开失败（服务器可能没有图形界面），路径见下"
+        });
+    }
+
     [HttpGet("presets")]
     public ActionResult<object> Presets() => Ok(_studio.GetPresets());
 

@@ -247,6 +247,29 @@ test.describe('生成工作室', () => {
     await expect(page.locator('.text-warning')).toHaveText('');
   });
 
+  test('最近生成有「打开文件夹」入口，且接口能返回结果目录', async ({ page }) => {
+    await openStudio(page);
+
+    // 按钮存在（只校验入口；不真的点，避免自动化跑的时候弹出文件管理器）
+    await expect(page.getByTestId('open-results-folder')).toBeVisible();
+
+    const apiBase = process.env.API_PORT ? `http://127.0.0.1:${process.env.API_PORT}` : 'http://127.0.0.1:8788';
+    const folder = await page.request.get(`${apiBase}/api/studio/folder`);
+    expect(folder.status()).toBe(200);
+    const body = await folder.json();
+    expect(body.path).toContain('comfy-studio');
+    expect(body.path).toContain('results');
+
+    // 非法/不存在的日期目录必须 404（不能变成任意路径打开）
+    const bad = await page.request.get(`${apiBase}/api/studio/folder?path=..`);
+    expect(bad.status()).toBe(404);
+    const badOpen = await page.request.post(`${apiBase}/api/studio/folder/open`, {
+      data: { path: '1999-01-01' },
+      headers: { 'Content-Type': 'application/json' },
+    });
+    expect(badOpen.status()).toBe(404);
+  });
+
   test('/api/studio/* 接口契约冒烟', async ({ page, baseURL }) => {
     await openStudio(page); // 先完成登录
     const apiBase = process.env.API_PORT ? `http://127.0.0.1:${process.env.API_PORT}` : 'http://127.0.0.1:8788';

@@ -267,16 +267,25 @@
             <section class="bh-card p-3">
                 <div class="d-flex justify-content-between align-items-center">
                     <h2 class="h6 mb-0">最近生成</h2>
-                    <button class="btn btn-link btn-sm" data-testid="refresh-gallery"
-                            @onclick="@(() => LoadGalleryAsync(manual: true))" disabled="@_galleryBusy">
-                        @if (_galleryBusy)
-                        {
-                            <span class="studio-spinner me-1"></span>
-                        }
-                        @(_galleryBusy ? "刷新中…" : "刷新")
-                    </button>
+                    <span class="d-flex align-items-center gap-1">
+                        <button class="btn btn-link btn-sm" data-testid="open-results-folder"
+                                title="在电脑的文件管理器里打开图片所在文件夹"
+                                @onclick="@(() => OpenResultsFolderAsync(null))">打开文件夹</button>
+                        <button class="btn btn-link btn-sm" data-testid="refresh-gallery"
+                                @onclick="@(() => LoadGalleryAsync(manual: true))" disabled="@_galleryBusy">
+                            @if (_galleryBusy)
+                            {
+                                <span class="studio-spinner me-1"></span>
+                            }
+                            @(_galleryBusy ? "刷新中…" : "刷新")
+                        </button>
+                    </span>
                 </div>
                 <div class="small text-muted" data-testid="gallery-updated">@_galleryUpdatedText</div>
+                @if (_folderNote != null)
+                {
+                    <div class="small mt-1" data-testid="folder-note">@_folderNote</div>
+                }
                 <div class="studio-gallery mt-2">
                     @foreach (var item in _gallery.Take(30))
                     {
@@ -351,7 +360,9 @@
                     }
                 </div>
             }
-            <div class="d-flex justify-content-end mt-3">
+            <div class="d-flex justify-content-between align-items-center mt-3 gap-2">
+                <button class="btn btn-sm btn-outline-secondary" data-testid="preview-open-folder"
+                        @onclick="@(() => OpenResultsFolderAsync(ResultDate(_preview)))">打开所在文件夹</button>
                 <button class="btn btn-sm btn-outline-danger" data-testid="preview-delete"
                         @onclick="DeleteFromPreview">删除这条记录</button>
             </div>
@@ -486,6 +497,7 @@
     private bool _galleryBusy;
     private int _galleryRefreshCount;
     private string _galleryUpdatedText = "尚未刷新";
+    private string? _folderNote;
     private StudioGalleryItemDto? _preview;
     private StudioGalleryItemDto? _deleteCandidate;
 
@@ -808,6 +820,25 @@
         {
             _error = $"删除失败：{ex.Message}";
         }
+    }
+
+    /// <summary>从结果 URL（/api/studio/results/yyyy-MM-dd/name）取出日期段，用于打开对应文件夹。</summary>
+    private static string? ResultDate(StudioGalleryItemDto? item)
+    {
+        var url = item?.Result?.Url;
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        var parts = url.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var index = Array.IndexOf(parts, "results");
+        return index >= 0 && index + 1 < parts.Length ? parts[index + 1] : null;
+    }
+
+    /// <summary>在宿主机文件管理器里打开结果文件夹（date 为空 = 根目录）。</summary>
+    private async Task OpenResultsFolderAsync(string? date)
+    {
+        var (ok, message, path) = await Api.OpenStudioResultsFolderAsync(date);
+        _folderNote = string.IsNullOrEmpty(path) ? message : $"{message}：{path}";
+        if (!ok && !string.IsNullOrEmpty(path))
+            _folderNote = $"服务器未能弹出文件管理器（可能是服务态/无图形界面），路径：{path}";
     }
 
     private async Task LoadGalleryAsync(bool manual = false)

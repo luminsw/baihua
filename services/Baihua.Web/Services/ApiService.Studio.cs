@@ -161,6 +161,31 @@ public partial class ApiService
         }
     }
 
+    /// <summary>打开结果文件夹（在宿主机文件管理器里）。path 为空 = 根目录，否则为日期子目录。</summary>
+    public async Task<(bool Ok, string Message, string Path)> OpenStudioResultsFolderAsync(string? path = null, CancellationToken ct = default)
+    {
+        try
+        {
+            using var response = await _httpClient.PostAsJsonAsync("/api/studio/folder/open",
+                new StudioOpenFolderRequest { Path = path }, StudioJsonOptions, ct);
+            var body = await response.Content.ReadAsStringAsync(ct);
+            if (!response.IsSuccessStatusCode)
+                return (false, ExtractError(body, response.StatusCode), "");
+
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            var ok = root.TryGetProperty("ok", out var okEl) && okEl.ValueKind == JsonValueKind.True;
+            var message = root.TryGetProperty("message", out var msg) ? msg.GetString() ?? "" : "";
+            var dir = root.TryGetProperty("path", out var p) ? p.GetString() ?? "" : "";
+            return (ok, message, dir);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "打开结果文件夹失败");
+            return (false, ex.Message, "");
+        }
+    }
+
     private static string ExtractError(string body, System.Net.HttpStatusCode status)
     {
         try

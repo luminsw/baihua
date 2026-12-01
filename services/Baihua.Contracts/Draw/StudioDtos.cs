@@ -177,3 +177,9 @@ public class StudioServiceActionDto
     public bool Ok { get; set; }
     public string Message { get; set; } = string.Empty;
 }
+
+/// <summary>打开结果文件夹请求（path 可为空的日期子目录，如 2026-12-01）。</summary>
+public class StudioOpenFolderRequest
+{
+    public string? Path { get; set; }
+}

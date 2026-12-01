@@ -243,6 +243,24 @@ public sealed class StudioControllerTests
         }
     }
 
+    [Fact]
+    public void Folder_ReturnsExistingPath_AndRejectsMissing()
+    {
+        var (controller, host) = Create();
+        using (host)
+        {
+            var ok = Assert.IsType<OkObjectResult>(controller.Folder(null));
+            var path = ok.Value!.GetType().GetProperty("path")?.GetValue(ok.Value) as string;
+            Assert.False(string.IsNullOrWhiteSpace(path));
+            Assert.True(Directory.Exists(path), $"返回的目录应存在：{path}");
+
+            // 不存在的目录：404（不会真的去弹文件管理器）
+            Assert.IsType<NotFoundObjectResult>(controller.Folder("1999-01-01"));
+            var open = controller.OpenFolder(new StudioOpenFolderRequest { Path = "1999-01-01" });
+            Assert.IsType<NotFoundObjectResult>(open);
+        }
+    }
+
     private static string BodyString(object? value)
     {
         if (value == null) return "";

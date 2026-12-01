@@ -973,6 +973,38 @@ public sealed class ComfyStudioServiceTests
         }
     }
 
+    // ---------------- 打开结果文件夹 ----------------
+
+    [Fact]
+    public void ResolveResultsFolder_ReturnsRootAndDatedSubdirectory()
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+        var day = StudioHost.TodayDir();
+        Directory.CreateDirectory(Path.Combine(host.ResultsDir, day));
+
+        Assert.Equal(Path.GetFullPath(host.ResultsDir), Path.GetFullPath(svc.ResolveResultsFolder()!));
+        Assert.Equal(Path.GetFullPath(Path.Combine(host.ResultsDir, day)),
+            Path.GetFullPath(svc.ResolveResultsFolder(day)!));
+        // 前后带斜杠也能识别
+        Assert.NotNull(svc.ResolveResultsFolder($"/{day}/"));
+    }
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData("../..")]
+    [InlineData("2026-01-01")]          // 合法格式但目录不存在
+    [InlineData("not-a-date")]
+    [InlineData("2026-01-01/../x")]
+    [InlineData("C:\\Windows")]
+    public void ResolveResultsFolder_RejectsInvalidOrMissing(string relative)
+    {
+        using var host = new StudioHost();
+        var svc = host.CreateService();
+
+        Assert.Null(svc.ResolveResultsFolder(relative));
+    }
+
     // ---------------- 历史删除 ----------------
 
     [Fact]

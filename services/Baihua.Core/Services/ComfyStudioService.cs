@@ -501,6 +501,44 @@ public sealed class ComfyStudioService : BackgroundService
     public FileInfo? GetUploadFile(string id) => SafeFile(_uploadsDir, id);
     public FileInfo? GetResultFile(string id) => SafeFile(_resultsDir, id);
 
+    /// <summary>生成结果根目录（绝对路径）。</summary>
+    public string ResultsDirectory => _resultsDir;
+
+    /// <summary>
+    /// 把请求里的相对路径解析为 results 目录下的真实文件夹：空 = 根目录，"yyyy-MM-dd" = 当天子目录。
+    /// 只允许这两种形态（拒绝穿越/任意路径），不存在返回 null。
+    /// </summary>
+    public string? ResolveResultsFolder(string? relative = null)
+    {
+        if (!Directory.Exists(_resultsDir)) return null;
+
+        var clean = (relative ?? string.Empty).Replace('\\', '/').Trim().Trim('/');
+        if (clean.Length == 0) return _resultsDir;
+
+        if (!Regex.IsMatch(clean, @"^\d{4}-\d{2}-\d{2}$")) return null;
+        var dir = Path.Combine(_resultsDir, clean);
+        return Directory.Exists(dir) ? dir : null;
+    }
+
+    /// <summary>在宿主机文件管理器里打开目录（Windows: explorer，Linux: xdg-open）。</summary>
+    public static bool OpenInFileManager(string path)
+    {
+        try
+        {
+            var psi = OperatingSystem.IsWindows()
+                ? new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true }
+                : new ProcessStartInfo("xdg-open", $"\"{path}\"") { UseShellExecute = true };
+            using var proc = Process.Start(psi);
+            return proc != null;
+        }
+        catch (Exception ex)
+        {
+            // 服务端可能没有图形界面（容器/服务态），失败时由调用方提示路径
+            Console.Error.WriteLine($"打开文件夹失败({path}): {ex.Message}");
+            return false;
+        }
+    }
+
     /// <summary>
     /// 在根目录或 yyyy-MM-dd 子目录里查找文件。兼容新布局（日期子目录）与旧布局（扁平）。
     /// 严格校验 name 为纯文件名，拒绝路径穿越。
