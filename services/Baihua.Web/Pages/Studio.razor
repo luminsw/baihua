@@ -268,7 +268,11 @@
                 <div class="d-flex justify-content-between align-items-center">
                     <h2 class="h6 mb-0">最近生成</h2>
                     <button class="btn btn-link btn-sm" data-testid="refresh-gallery"
-                            @onclick="LoadGalleryAsync" disabled="@_galleryBusy">
+                            @onclick="@(() => LoadGalleryAsync(manual: true))" disabled="@_galleryBusy">
+                        @if (_galleryBusy)
+                        {
+                            <span class="studio-spinner me-1"></span>
+                        }
                         @(_galleryBusy ? "刷新中…" : "刷新")
                     </button>
                 </div>
@@ -477,8 +481,10 @@
     private bool _serviceFailed;
     private string? _serviceProgress;
     private bool _statusBusy;
+    private int _statusRefreshCount;
     private string _statusUpdatedText = "尚未刷新";
     private bool _galleryBusy;
+    private int _galleryRefreshCount;
     private string _galleryUpdatedText = "尚未刷新";
     private StudioGalleryItemDto? _preview;
     private StudioGalleryItemDto? _deleteCandidate;
@@ -494,11 +500,19 @@
     {
         if (_statusBusy) return;
         _statusBusy = true;
+        if (force) await InvokeAsync(StateHasChanged); // 手动刷新先渲染"刷新中…"
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
+            var startedAt = DateTime.Now;
             var status = await Api.GetStudioStatusAsync(force);
             sw.Stop();
+            if (force)
+            {
+                var wait = TimeSpan.FromMilliseconds(350) - sw.Elapsed;
+                if (wait > TimeSpan.Zero) await Task.Delay(wait);
+            }
+
             if (status == null)
             {
                 _statusUpdatedText = $"刷新失败 · {DateTime.Now:HH:mm:ss}（后台不可达？）";
@@ -506,7 +520,9 @@
             else
             {
                 _status = status;
-                _statusUpdatedText = $"状态更新于 {DateTime.Now:HH:mm:ss} · 用时 {sw.Elapsed.TotalSeconds:0.0} 秒";
+                _statusRefreshCount++;
+                _statusUpdatedText = $"状态更新于 {startedAt:HH:mm:ss.fff} · 第 {_statusRefreshCount} 次 · " +
+                                     $"用时 {sw.Elapsed.TotalMilliseconds:0} ms";
                 if (_status.Capabilities.Count > 0)
                 {
                     _capabilities = _status.Capabilities.Select(c => new CapVm
@@ -794,16 +810,28 @@
         }
     }
 
-    private async Task LoadGalleryAsync()
+    private async Task LoadGalleryAsync(bool manual = false)
     {
         if (_galleryBusy) return;
         _galleryBusy = true;
+        // 先渲染"刷新中…"，否则服务端毫秒级返回时这个状态永远显示不出来（用户只看到"没反应"）
+        await InvokeAsync(StateHasChanged);
         var sw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
+            var startedAt = DateTime.Now;
             _gallery = await Api.GetStudioGalleryAsync();
             sw.Stop();
-            _galleryUpdatedText = $"共 {_gallery.Count} 条 · 更新于 {DateTime.Now:HH:mm:ss} · 用时 {sw.Elapsed.TotalSeconds:0.0} 秒";
+            if (manual)
+            {
+                // 手动刷新至少让忙碌态可见 350ms，并把次数/毫秒级时间写出来，保证"每次都看得出变化"
+                var wait = TimeSpan.FromMilliseconds(350) - sw.Elapsed;
+                if (wait > TimeSpan.Zero) await Task.Delay(wait);
+            }
+
+            _galleryRefreshCount++;
+            _galleryUpdatedText = $"共 {_gallery.Count} 条 · 第 {_galleryRefreshCount} 次刷新 · " +
+                                  $"{startedAt:HH:mm:ss.fff} · 用时 {sw.Elapsed.TotalMilliseconds:0} ms";
         }
         finally
         {

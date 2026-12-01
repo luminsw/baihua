@@ -108,8 +108,13 @@ test.describe('生成工作室', () => {
     await page.waitForTimeout(1100);
     await page.getByTestId('refresh-gallery').click();
 
+    // 忙碌态必须肉眼可见（曾因接口毫秒级返回而永远看不到"刷新中…"，用户以为没反应）
+    await expect(page.getByTestId('refresh-gallery')).toHaveText('刷新中…', { timeout: 5000 });
+
     await expect.poll(async () => await updated.innerText(), { timeout: 20000 }).not.toBe(before);
     await expect(updated).toContainText('共');
+    await expect(updated).toContainText('次刷新'); // 第 N 次刷新：每次点击都有可见变化
+    await expect(updated).toContainText('ms');
     await expect(page.getByTestId('refresh-gallery')).toHaveText('刷新');
   });
 
