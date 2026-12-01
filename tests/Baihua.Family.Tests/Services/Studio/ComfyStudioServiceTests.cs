@@ -470,9 +470,10 @@ public sealed class ComfyStudioServiceTests
             using var doc = JsonDocument.Parse(comfy.LastSubmittedWorkflow!);
             var wf = doc.RootElement.GetProperty("prompt");
             Assert.Equal("server-side-input.png", wf.GetProperty("4").GetProperty("inputs").GetProperty("image").GetString());
-            Assert.Equal("改成水彩画", wf.GetProperty("7").GetProperty("inputs").GetProperty("text").GetString());
-            Assert.Equal(4.2, wf.GetProperty("9").GetProperty("inputs").GetProperty("guidance").GetDouble());
-            Assert.Equal(7, wf.GetProperty("11").GetProperty("inputs").GetProperty("seed").GetInt32());
+            // Qwen-Image-Edit：中文 prompt 原样进 EditPlus 节点 7；KSampler 是节点 9，cfg 固定 1
+            Assert.Equal("改成水彩画", wf.GetProperty("7").GetProperty("inputs").GetProperty("prompt").GetString());
+            Assert.Equal(1.0, wf.GetProperty("9").GetProperty("inputs").GetProperty("cfg").GetDouble());
+            Assert.Equal(7, wf.GetProperty("9").GetProperty("inputs").GetProperty("seed").GetInt32());
         }
         finally
         {
@@ -964,8 +965,9 @@ public sealed class ComfyStudioServiceTests
 
             using var doc = JsonDocument.Parse(comfy.LastSubmittedWorkflow!);
             var wf = doc.RootElement.GetProperty("prompt");
-            Assert.Equal("ReferenceLatent", wf.GetProperty("113").GetProperty("class_type").GetString());
-            Assert.Equal("113", wf.GetProperty("9").GetProperty("inputs").GetProperty("conditioning")[0].GetString());
+            // 两张图分别进 EditPlus 的 image1 / image2
+            Assert.Equal("110", wf.GetProperty("111").GetProperty("inputs").GetProperty("image")[0].GetString());
+            Assert.Equal("111", wf.GetProperty("7").GetProperty("inputs").GetProperty("image2")[0].GetString());
         }
         finally
         {
@@ -1054,22 +1056,20 @@ public sealed class ComfyStudioServiceTests
     }
 
     /// <summary>
-    /// FLUX Kontext 只认英文：中文提示词会被当成"无指令"，输出就是原图（2026-12-01 实机确认）。
-    /// 提交前必须先英译，工作流里的 text 应该是译文。
+    /// Qwen-Image-Edit 原生理解中文：中文提示词原样进 EditPlus 节点，不经过英译。
     /// </summary>
     [Fact]
-    public async Task Worker_EditWithChinesePrompt_TranslatesToEnglishBeforeSubmit()
+    public async Task Worker_EditWithChinesePrompt_SubmitsChineseDirectly()
     {
         await using var comfy = new FakeComfyServer
         {
             HistoryBody = FakeComfyServer.CompletedHistory("pid-1", "edited.png")
         };
-        await using var ovms = new FakeOvmsServer { Reply = "A couple in wedding dress on a sunrise beach, laughing" };
+        await using var ovms = new FakeOvmsServer { Reply = "should not be used" };
         using var host = new StudioHost(o =>
         {
             o.ComfyMainUrl = comfy.BaseUrl;
             o.OvmsUrl = ovms.BaseUrl;
-            o.PromptTranslateEnabled = true;
         });
         var svc = host.CreateService();
         await svc.StartAsync(CancellationToken.None);
@@ -1083,14 +1083,51 @@ public sealed class ComfyStudioServiceTests
             var task = await WaitForTerminalAsync(svc, submit.TaskId);
 
             Assert.Equal("done", task.Status);
-            Assert.Equal(1, ovms.ChatCount);
-            Assert.Contains("qwen3-4b", ovms.LastChatRequest); // 用文本模型翻译
-            Assert.Equal("A couple in wedding dress on a sunrise beach, laughing", task.TranslatedPrompt);
+            Assert.Equal(0, ovms.ChatCount); // 中文原生模型不需要翻译
+            Assert.Null(task.TranslatedPrompt);
 
             using var doc = JsonDocument.Parse(comfy.LastSubmittedWorkflow!);
             var wf = doc.RootElement.GetProperty("prompt");
-            Assert.Equal("A couple in wedding dress on a sunrise beach, laughing",
-                wf.GetProperty("7").GetProperty("inputs").GetProperty("text").GetString());
+            Assert.Equal("合影，服装用婚纱照，背景海边日出，表情大笑",
+                wf.GetProperty("7").GetProperty("inputs").GetProperty("prompt").GetString());
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    /// <summary>兼容：显式开启英译时仍能翻译（手工切回 FLUX 工作流的场景）。</summary>
+    [Fact]
+    public async Task Worker_EditWithTranslationEnabled_StillTranslates()
+    {
+        await using var comfy = new FakeComfyServer
+        {
+            HistoryBody = FakeComfyServer.CompletedHistory("pid-1", "edited.png")
+        };
+        await using var ovms = new FakeOvmsServer { Reply = "Group photo in wedding dress at seaside sunrise" };
+        using var host = new StudioHost(o =>
+        {
+            o.ComfyMainUrl = comfy.BaseUrl;
+            o.OvmsUrl = ovms.BaseUrl;
+            o.PromptTranslateEnabled = true;
+        });
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var upload = svc.SaveUpload("a.png", $"data:image/png;base64,{Convert.ToBase64String(StudioHost.TinyPng())}");
+            var submit = svc.Submit(new StudioGenerateRequest
+            {
+                Kind = "edit", Prompt = "合影，服装用婚纱照，背景海边日出", Images = { upload.Id }
+            });
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+
+            Assert.Equal("done", task.Status);
+            Assert.Equal("Group photo in wedding dress at seaside sunrise", task.TranslatedPrompt);
+            using var doc = JsonDocument.Parse(comfy.LastSubmittedWorkflow!);
+            Assert.Equal("Group photo in wedding dress at seaside sunrise",
+                doc.RootElement.GetProperty("prompt").GetProperty("7").GetProperty("inputs").GetProperty("prompt").GetString());
         }
         finally
         {
@@ -1128,7 +1165,7 @@ public sealed class ComfyStudioServiceTests
 
             using var doc = JsonDocument.Parse(comfy.LastSubmittedWorkflow!);
             var wf = doc.RootElement.GetProperty("prompt");
-            Assert.Equal("改成水彩画", wf.GetProperty("7").GetProperty("inputs").GetProperty("text").GetString());
+            Assert.Equal("改成水彩画", wf.GetProperty("7").GetProperty("inputs").GetProperty("prompt").GetString());
         }
         finally
         {
@@ -1467,6 +1504,43 @@ public sealed class ComfyStudioServiceTests
             await Task.Delay(50);
         }
         Assert.Fail($"条件在 {timeoutMs}ms 内未满足");
+    }
+
+    // ---------------- 上游存活看门狗 ----------------
+
+    [Fact]
+    public async Task AwaitComfyResult_UpstreamLost_ThrowsFast()
+    {
+        // poll 永远返回"未完成"，探活连续 2 次失败 ⇒ 判上游崩溃，不等到整体超时
+        var ex = await Assert.ThrowsAsync<ComfyUpstreamLostException>(() =>
+            ComfyStudioService.AwaitComfyResultAsync(
+                _ => Task.FromResult<StudioComfyResult?>(null),
+                TimeSpan.FromMinutes(5), TimeSpan.FromMilliseconds(1), null,
+                CancellationToken.None,
+                isAlive: _ => Task.FromResult(false),
+                aliveCheckInterval: TimeSpan.Zero,
+                deadCheckLimit: 2));
+
+        Assert.Contains("ComfyUI 服务无响应", ex.Message);
+        var (_, code) = ComfyStudioService.DescribeTaskError(ex);
+        Assert.Equal("upstream_lost", code);
+    }
+
+    [Fact]
+    public async Task AwaitComfyResult_AliveProbeRecovers_DoesNotThrow()
+    {
+        // 探活偶尔失败但随后恢复 ⇒ 不误判；最终 poll 返回结果
+        var checks = 0;
+        var result = await ComfyStudioService.AwaitComfyResultAsync(
+            _ => Task.FromResult<StudioComfyResult?>(checks >= 3
+                ? new StudioComfyResult(false, new List<StudioComfyFile>(), null) : null),
+            TimeSpan.FromMinutes(1), TimeSpan.FromMilliseconds(1), null,
+            CancellationToken.None,
+            isAlive: _ => Task.FromResult(++checks != 2),
+            aliveCheckInterval: TimeSpan.Zero,
+            deadCheckLimit: 3);
+
+        Assert.False(result.IsError);
     }
 
     // ---------------- 实时进度 ----------------

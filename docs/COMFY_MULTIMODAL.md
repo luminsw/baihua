@@ -9,7 +9,7 @@
 | 能力 | open-webui 模型 ID | 实际模型 | 所需服务 |
 |---|---|---|---|
 | 文生图 | `comfyui-ov-local:` | OpenVINO Qwen-Image 2.1 Turbo int8 | ComfyUI :8188 |
-| 图生图 | `comfyui-main-local:` | FLUX.1 Kontext Dev fp8 | ComfyUI :8189 |
+| 图生图 | `comfyui-main-local:` | Qwen-Image-Edit 2509 fp8（原生中文） | ComfyUI :8189 |
 | 文生视频 | `comfyui-wan-t2v:` | Wan2.1 T2V 1.3B | ComfyUI :8189 |
 | 图生视频 | `comfyui-wan-i2v:` | Wan2.2 TI2V 5B | ComfyUI :8189 |
 | 图生文 | `qwen3-vl-4b` | Qwen3-VL-4B-Instruct int4 OV | OVMS :8000 |
@@ -22,7 +22,7 @@ open-webui 地址：<http://127.0.0.1:8080>。
 ## 2. 最重要的使用约束
 
 1. **GPU 重任务默认串行；:8188 与 :8189 可以同开，OVMS 也可与任一个并发。** 2026-11-30 实测：:8188 文生图、:8189 文生视频、:8189 图生视频均可在 OVMS 保持运行时完成，:8188 与 :8189 同时运行也未 OOM。但峰值系统可用内存分别约 1 MB、1.6 GB、252 MB，图生视频中间帧仍有轻微伪影，因此只建议单任务、短时验证运行；不要同时提交多个生成或理解任务（百花工作室的任务队列为单 worker 串行，手工操作时也请一次只跑一个任务）。
-2. 图生图、文生视频、图生视频共用 :8189。**切换 FLUX / Wan2.1 / Wan2.2 模型族时重启 :8189**，避免旧模型继续占用显存。
+2. 图生图、文生视频、图生视频共用 :8189。**切换 Qwen-Image-Edit / Wan2.1 / Wan2.2 模型族时重启 :8189**，避免旧模型继续占用显存。
 3. 视频保持 **480×320、3 秒、16 fps、49 帧**。不要直接提高到 832×480 或 5 秒，本机已验证会 OOM。
 4. 图生视频当前固定 **seed=42**，用于规避 Arc XPU 上部分随机种子造成的块状伪影；2026-11-30 并发测试仍出现轻微色块/伪影，因此 seed=42 不等于画质保证。
 5. HTTP 200 只代表生成完成，不代表结果合格。图片要看画面，视频要抽帧检查，理解任务要核对语义。
@@ -298,10 +298,10 @@ comfy-studio\
 - **统一历史**：每次生成成功后同时写入 `ComfyArtworks` 数据库表（`IComfyArtworkStore`），与 `/api/comfy/*` 绘图共用一套历史；`manifest.json` 只作 Studio 画廊的快速缓存（最多 `MaxResults` 条，默认 60）。`bh backup` 会连同 `comfy-studio` 一起备份。
 - **注意**：`bh stop` 不会清理这些文件；需要立即释放磁盘时，调大清理频率或手动删除对应日期目录（服务会在下次生成时重建）。
 
-- **图生图支持多参考图**：可上传 1–3 张参考图（ComfyUI 的 `ReferenceLatent` 串联，官方说明支持多参考图），第一张决定输出构图；超过 3 张会被拒。图生视频（Wan2.2 TI2V）只有 `start_image` 一个输入，**仍是单张**；多图首尾帧需要 FLF2V 模型（本机未安装）。
-- **图生图提示词必须英文**（2026-12-01 实机确认）：FLUX.1 Kontext 的文本编码器（T5-XXL）对中文基本无响应，中文提示词等于"无指令"，模型会把参考图原样重建（看起来"生成失败、和原图一样"；英文提示词能正确改图）。
-  提交前会**自动英译**（`PromptTranslateEnabled`，默认开）：① 已配置的线上 AI 提供商（`IAiConfigService` 的主 provider，本机为 DeepSeek `deepseek-flash`，不占显存，约 1-2 秒）→ ② 本机 OVMS 文本模型（`PromptTranslateModel`，qwen3 需在消息末尾加 `/no_think`，否则思考就把 token 花光、content 为空）→ ③ 都失败则原文提交并告警。译文回填任务卡片与 `translated_prompt`。
-  页面「画面描述」旁还有手动 **「英译」** 按钮（`POST /api/studio/translate`，不可用时返回 502 并提示），可先翻好再自己微调。文生图（Qwen）与视频（umt5）本身懂中文，不翻译。
+- **图生图支持多参考图**：可上传 1–3 张参考图（Qwen-Image-Edit 的 `TextEncodeQwenImageEditPlus` 原生接受 image1/image2/image3），第一张决定输出构图；超过 3 张会被拒。图生视频（Wan2.2 TI2V）只有 `start_image` 一个输入，**仍是单张**；多图首尾帧需要 FLF2V 模型（本机未安装）。
+- **图生图原生中文**（2026-12-01 切换）：图生图已从 FLUX.1 Kontext（T5-XXL 只认英文，中文会原图直出）改为 **Qwen-Image-Edit 2509 fp8**，文本编码器 `qwen_2.5_vl_7b_fp8_scaled` 原生理解中文指令，中文提示词直接提交（`PromptTranslateEnabled` 默认关）。
+  工作流 `qwen-image-edit.json`：UNETLoader(qwen_image_edit_2509_fp8_e4m3fn) → CLIPLoader(qwen_image, qwen_2.5_vl_7b) → VAEEncode(参考图) + TextEncodeQwenImageEditPlus(中文 prompt + 参考图) → KSampler(cfg=1, euler/simple) → VAEDecode。默认 8 步（官方推荐 4 步需 Lightning LoRA，本机未装）。
+  英译能力（`PromptTranslateEnabled` 手动开启）与页面「英译」按钮保留作兼容；旧的 `flux-kontext-edit.json` 也保留作参考，但当前不再使用。文生图（Qwen）与视频（umt5）本身懂中文，不翻译。
 - **最近生成**：每条记录有「查看」（弹窗看大图/视频/文本 + 提示词 + 下载）与「删除」（二次确认，结果文件一并删除）；列表标题右侧有「打开文件夹」——在**宿主机**的文件管理器里打开结果目录（`GET /api/studio/folder` 返回路径、`POST /api/studio/folder/open` 打开；只接受根目录或 `yyyy-MM-dd` 子目录，拒绝任意路径；服务端无图形界面时会把路径显示出来）。删除不会动上传的原图。
 - **失败分类**：任务错误带 `error_code`（`oom` / `timeout` / `bad_image`），页面据此给可执行提示（停服务释放显存、降低尺寸、换一张图）。
 

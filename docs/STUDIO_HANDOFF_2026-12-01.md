@@ -249,8 +249,29 @@ bh ovms start  # 生成后恢复
   WebUI 进度条改为确定百分比，`baihua_studio_task` 输出 `progress*`。连不上 WebSocket 时降级为无进度，不影响生成。
 - 实测：任务 `0a754e2ff6bc`（4 步图生图）进度 25→50→75→100 逐级推送到 API，最终 done/100%/221s。
 
+### 10.6 进度卡死的真正根因 + 中文图生图（2026-12-01 17:50）
+- **进度停在 1/20 的真因不是进度功能**：ComfyUI main 进程在采样中崩溃（日志 17:08 后断、
+  `0/20→1/20` 就没了、端口拒绝连接），但 API 侧无上游检测，任务永远 running/5%。
+  已重启 :8189 恢复；僵死任务 `ba253374f8de` 由新部署的看门狗在 17:37 判失败（`error_code=upstream_lost`）。
+- **看门狗**：`AwaitComfyResultAsync` 新增可选 `isAlive`，每 30s 探一次 `/system_stats`，
+  连续 3 次连不上就抛 `ComfyUpstreamLostException` → 任务 error（`upstream_lost`），不再假装在跑。
+  探活与"推理忙导致 /history 超时"分开，只把明确连不上的算数。
+- **图生图改原生中文 Qwen-Image-Edit 2509 fp8**（用户要求）：FLUX Kontext 的 T5 只认英文，
+  中文必须英译且偶发半截。本机已有 `qwen_2.5_vl_7b_fp8_scaled` 文本编码器 + `qwen_image_vae`，
+  只缺扩散模型 → 从 ModelScope `Comfy-Org/Qwen-Image-Edit_ComfyUI` 下载
+  `qwen_image_edit_2509_fp8_e4m3fn.safetensors`（20.4 GB，11 分钟），硬链接到
+  `models/diffusion_models/`（缓存与 ComfyUI 共用一份，不额外占磁盘）。
+- 新工作流 `qwen-image-edit.json`：UNETLoader → CLIPLoader(qwen_image) → VAEEncode(参考图) +
+  TextEncodeQwenImageEditPlus(中文 prompt + image1/2/3) → KSampler(cfg=1, euler/simple, 8 步) → VAEDecode。
+  `PromptTranslateEnabled` 默认改为 **false**，中文直接提交；英译按钮/逻辑保留作兼容。
+- 实测任务 `be0ad04ef816`："把背景改成海边日落，人物开怀大笑，穿白色婚纱" 中文直提，
+  501 秒出图（4 步，每步约 90s，20GB 模型分块换入换出比 FLUX 慢），`translatedPrompt` 为空；
+  ViewImage 确认结果图正是海边日落+白婚纱+开怀大笑，中文提示词原生生效。
+- 速度权衡：Qwen-Edit 20GB 模型在 16GB XPU 上每步约 90s（FLUX 12GB 约 35-50s），但省掉英译且中文语义更准。
+  默认 8 步会约 12-15 分钟/张；装 Lightning 4 步 LoRA 可降到约 6 分钟（本机未装）。
+
 ### 验证与状态
-- C# 单测：全量 **1371 例通过**（含本轮进度 10 例）。
-- `bh build-restart` 部署成功；双参考图任务 `34cdd8a403f8` 430 秒出图判据通过（§5）；
-  进度任务 `0a754e2ff6bc` 实时百分比贯通（§10.5）。
-- OVMS 已恢复。本轮（§10.5）改动已提交推送。
+- C# 单测：全量 **1371 例通过**（含进度、看门狗、中文直传测试）。
+- `bh build-restart` 部署成功；中文图生图 `be0ad04ef816` 出图判据通过（§10.6）；
+  进度任务 `0a754e2ff6bc` 实时百分比贯通（§10.5）；双参考图 `34cdd8a403f8` 判据通过（§5）。
+- OVMS 已恢复。本轮（§10.6）改动已提交推送。

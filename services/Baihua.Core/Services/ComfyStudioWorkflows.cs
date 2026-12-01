@@ -29,7 +29,7 @@ public sealed class ComfyStudioWorkflows
     public IReadOnlyDictionary<string, string> WorkflowFiles { get; } = new Dictionary<string, string>
     {
         ["text2image"] = "qwen21-turbo-ov.json",
-        ["edit"] = "flux-kontext-edit.json",
+        ["edit"] = "qwen-image-edit.json",
         ["t2v"] = "wan21-t2v.json",
         ["i2v"] = "wan22-i2v.json"
     };
@@ -72,34 +72,37 @@ public sealed class ComfyStudioWorkflows
         return wf;
     }
 
+    /// <summary>
+    /// 图生图：Qwen-Image-Edit 2509（原生中文，文本编码器 qwen_2.5_vl_7b 直接理解中文指令）。
+    /// 取代原来的 FLUX.1 Kontext（T5/CLIP 只认英文，必须英译且偶发半截导致原图直出）。
+    ///
+    /// 节点约定见 qwen-image-edit.json：4/5=主图加载与降采样，6=VAEEncode（从参考图得到 latent），
+    /// 7=TextEncodeQwenImageEditPlus（中文 prompt + 最多 3 张参考图），9=KSampler，10=VAEDecode。
+    /// 参考图控制张数由 Controller 限制（最多 3 张），这里多出来的按 1-3 塞进 image1/2/3。
+    /// </summary>
     private Dictionary<string, object> BuildEdit(StudioGenerateParams p)
     {
         if (p.ImageNames.Count == 0) throw new InvalidOperationException("图生图需要上传图片");
         var wf = Load("edit");
-        // 参考图降采样：FluxKontextImageScale 会把图放大到 ~1MP（最长边可达 1568），
-        // 双参考图时 conditioning latent 翻倍，16GB XPU 采样必 OOM。这里改成按最长边等比缩小，
-        // 输入与输出一起降（VAEEncode 的 pixels 来自缩放节点）。对齐到 16 的倍数保证 VAE 整除。
-        var maxSide = AlignTo16(Clamp(_options.EditImageMaxSide, 384, 1280, 768));
-        SetInput(wf, "5", "largest_size", maxSide);
-        SetInput(wf, "4", "image", p.ImageNames[0]);
-        SetInput(wf, "7", "text", p.Prompt);
-        SetInput(wf, "9", "guidance", ClampDouble(p.Guidance, 1.0, 5.0, 2.5));
-        SetInput(wf, "11", "seed", p.Seed ?? 0);
-        SetInput(wf, "11", "steps", Clamp(p.Steps, 1, 40, 20));
 
-        // FLUX.1 Kontext 支持多参考图（ComfyUI 的 ReferenceLatent 可串联：官方节点说明
-        // "If the model supports it you can chain multiple to set multiple reference images"）。
-        // 模板里 ref1 已是节点 4/5/6 + ReferenceLatent(8)；ref2/ref3 动态加 LoadImage→Scale→VAEEncode→ReferenceLatent，
-        // 并把 FluxGuidance 的 conditioning 逐个接到最新一节。
-        var previousRef = "8";
-        for (var i = 1; i < p.ImageNames.Count; i++)
+        // 输出尺寸：降采样与显存平衡。对齐到 8 的倍数保证 VAE 整除（节点 5 缩放参考图，
+        // 节点 6 VAEEncode 从缩放后的图得到 latent，输出尺寸自然跟随参考图）。
+        var side = AlignTo16(Clamp(_options.EditImageMaxSide, 384, 1280, 768));
+        SetInput(wf, "5", "largest_size", side);
+
+        SetInput(wf, "4", "image", p.ImageNames[0]);
+        // 中文 prompt 直接进 Qwen-VL 编码器，无需英译
+        SetInput(wf, "7", "prompt", p.Prompt);
+        SetInput(wf, "9", "seed", p.Seed ?? 0);
+        // Qwen-Image-Edit 官方推荐 4 步 + Lightning LoRA；不装 LoRA 时用 8 步折中
+        SetInput(wf, "9", "steps", Clamp(p.Steps, 1, 40, 8));
+
+        // 多参考图：TextEncodeQwenImageEditPlus 原生接受 image1/image2/image3。
+        for (var i = 1; i < p.ImageNames.Count && i <= 2; i++)
         {
-            var n = 100 + i * 10; // 110, 120 ... 与模板节点号（1-13）不冲突
+            var n = 100 + i * 10; // 110, 120 ... 与模板节点号（1-11）不冲突
             var load = n.ToString();
             var scale = (n + 1).ToString();
-            var encode = (n + 2).ToString();
-            var reference = (n + 3).ToString();
-
             wf[load] = new Dictionary<string, object>
             {
                 ["class_type"] = "LoadImage",
@@ -112,32 +115,11 @@ public sealed class ComfyStudioWorkflows
                 {
                     ["image"] = new object[] { load, 0 },
                     ["upscale_method"] = "area",
-                    ["largest_size"] = maxSide
+                    ["largest_size"] = side
                 }
             };
-            wf[encode] = new Dictionary<string, object>
-            {
-                ["class_type"] = "VAEEncode",
-                ["inputs"] = new Dictionary<string, object>
-                {
-                    ["pixels"] = new object[] { scale, 0 },
-                    ["vae"] = new object[] { "3", 0 }
-                }
-            };
-            wf[reference] = new Dictionary<string, object>
-            {
-                ["class_type"] = "ReferenceLatent",
-                ["inputs"] = new Dictionary<string, object>
-                {
-                    ["conditioning"] = new object[] { previousRef, 0 },
-                    ["latent"] = new object[] { encode, 0 }
-                }
-            };
-            previousRef = reference;
+            SetInput(wf, "7", $"image{i + 1}", new object[] { scale, 0 });
         }
-
-        // FluxGuidance 接最后一个 ReferenceLatent；KSampler 的 latent_image 仍用第一张（输出构图跟第一张）
-        SetInput(wf, "9", "conditioning", new object[] { previousRef, 0 });
         return wf;
     }
 

@@ -13,6 +13,12 @@ using Microsoft.Extensions.Options;
 
 namespace Baihua.Core.Services;
 
+/// <summary>ComfyUI 上游失联（进程崩溃/端口不通），用于把僵死任务及时判失败。</summary>
+public sealed class ComfyUpstreamLostException : Exception
+{
+    public ComfyUpstreamLostException(string message) : base(message) { }
+}
+
 /// <summary>
 /// 六模态生成工作台核心服务：任务队列、串行执行、服务探测与启停、结果落盘。
 /// 参照 ComfyUI-OpenVINO/studio/server.py 的编排逻辑，用 .NET 原生组件重写。
@@ -85,7 +91,7 @@ public sealed class ComfyStudioService : BackgroundService
     public IReadOnlyList<StudioCapabilityDto> Capabilities { get; } = new[]
     {
         new StudioCapabilityDto { Kind = "text2image", Label = "文生图", Service = "text2image", Hint = "用一句话描述画面。Qwen-Image 2.1 Turbo · OpenVINO，512–768 像素。", Result = "image", Icon = "image" },
-        new StudioCapabilityDto { Kind = "edit", Label = "图生图", Service = "edit", Hint = "上传 1-3 张参考图并描述要改成什么。FLUX.1 Kontext 只认英文指令，中文会自动英译后再提交。", NeedsImage = true, MaxImages = 3, Result = "image", Icon = "pencil" },
+        new StudioCapabilityDto { Kind = "edit", Label = "图生图", Service = "edit", Hint = "上传 1-3 张参考图并用中文描述要改成什么。Qwen-Image-Edit 原生理解中文指令。", NeedsImage = true, MaxImages = 3, Result = "image", Icon = "pencil" },
         new StudioCapabilityDto { Kind = "t2v", Label = "文生视频", Service = "video", Hint = "描述主体与动作。固定 480×320、3 秒、16 fps。", Result = "video", Icon = "film" },
         new StudioCapabilityDto { Kind = "i2v", Label = "图生视频", Service = "video", Hint = "上传起始画面并描述运动。固定 480×320、3 秒。", NeedsImage = true, Result = "video", Icon = "camera" },
         new StudioCapabilityDto { Kind = "vision", Label = "图生文", Service = "vision", Hint = "上传图片后提问，Qwen3-VL 会描述画面内容。", NeedsImage = true, Result = "text", Icon = "eye" },
@@ -199,8 +205,8 @@ public sealed class ComfyStudioService : BackgroundService
             : _options.ComfyMainUrl;
         var baseUrl = await _comfy.ResolveAsync(configured, ct);
 
-        // FLUX Kontext 只认英文指令：中文提示词会被模型当作"无指令"，输出就是原图（实机 2026-12-01 确认）。
-        // 提交前用 OVMS 文本模型把含中文的提示词翻成英文；翻译失败就退回原文，不阻塞任务。
+        // 图生图已改用 Qwen-Image-Edit（qwen_2.5_vl_7b 文本编码器原生理解中文），不再需要英译。
+        // 保留英译开关与逻辑仅为配置兼容（默认已在 appsettings 置 false）：若有人手工切回 FLUX 工作流可再打开。
         var prompt = task.Request.Prompt;
         if (task.Kind == "edit" && _options.PromptTranslateEnabled && ContainsCjk(prompt))
         {
@@ -262,7 +268,8 @@ public sealed class ComfyStudioService : BackgroundService
                 task.Message = "生成中…"; // 秒数由页面本地计时展示，避免与右侧 elapsed 重复
                 ApplyProgress(task, progress?.Current, promptId);
             },
-            ct);
+            ct,
+            token => _comfy.ProbeAsync(baseUrl, token)); // 上游崩溃看门狗：连续 3 次探活失败就判失败
         ApplyProgress(task, progress?.Current, promptId); // 收尾时取最后一次快照（可能刚好在两次轮询之间完成）
 
         if (polled.IsError)
@@ -309,17 +316,26 @@ public sealed class ComfyStudioService : BackgroundService
     /// HttpClient/延时，超时后抛的是 <see cref="OperationCanceledException"/>，最终
     /// 用户看到的是 "The operation was canceled."（而不是"生成超时"），末尾那句
     /// TimeoutException 实际上永远走不到（循环条件先退出了）。
+    ///
+    /// 可选的 isAlive 是上游存活性探测：ComfyUI 进程崩溃时 /history 会一直连接拒绝，若只靠 poll
+    /// 会永远卡在"生成中"（2026-12-01 任务 ba253374f8de 卡在 1/20 十几分钟即此因）。连续失败
+    /// 达到 deadCheckLimit 即抛 <see cref="ComfyUpstreamLostException"/>，让任务及时失败而不是假装在跑。
     /// </summary>
     internal static async Task<StudioComfyResult> AwaitComfyResultAsync(
         Func<CancellationToken, Task<StudioComfyResult?>> poll,
         TimeSpan timeout,
         TimeSpan interval,
         Action<int>? onWaiting,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<CancellationToken, Task<bool>>? isAlive = null,
+        TimeSpan? aliveCheckInterval = null,
+        int deadCheckLimit = 3)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeout);
         var started = DateTimeOffset.UtcNow;
+        var lastAliveCheck = started;
+        var deadChecks = 0;
         try
         {
             while (!timeoutCts.IsCancellationRequested)
@@ -328,6 +344,19 @@ public sealed class ComfyStudioService : BackgroundService
                 if (polled != null) return polled;
 
                 onWaiting?.Invoke((int)(DateTimeOffset.UtcNow - started).TotalSeconds);
+
+                // 默认每 30 秒探一次上游存活；连续 3 次（约 90 秒）连不上就判崩溃。
+                // 探活失败与"推理忙导致 /history 超时"分开：这里只把明确连不上的情况算数。
+                var checkEvery = aliveCheckInterval ?? TimeSpan.FromSeconds(30);
+                if (isAlive != null && DateTimeOffset.UtcNow - lastAliveCheck >= checkEvery)
+                {
+                    lastAliveCheck = DateTimeOffset.UtcNow;
+                    deadChecks = await isAlive(timeoutCts.Token) ? 0 : deadChecks + 1;
+                    if (deadChecks >= deadCheckLimit)
+                        throw new ComfyUpstreamLostException(
+                            "ComfyUI 服务无响应（进程可能已崩溃），生成已中断。请检查 :8189 服务并重新提交任务。");
+                }
+
                 await Task.Delay(interval, timeoutCts.Token);
             }
         }
@@ -399,6 +428,9 @@ public sealed class ComfyStudioService : BackgroundService
 
         if (ex is TimeoutException)
             return (Truncate(raw, 600), "timeout");
+
+        if (ex is ComfyUpstreamLostException)
+            return (Truncate(raw, 600), "upstream_lost");
 
         // ComfyUI 的 LoadImage 解码失败（损坏图片 / 不支持的格式，例如某些 HEIC、CMYK JPEG）
         if (raw.Contains("LoadImage", StringComparison.OrdinalIgnoreCase) ||

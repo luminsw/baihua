@@ -35,10 +35,10 @@ public class ComfyStudioOptions
     public int EditImageMaxSide { get; set; } = 768;
 
     /// <summary>
-    /// 图生图（FLUX Kontext）只认英文指令：中文提示词会被当成"无指令"而导致原图直出。
-    /// 开启后先用 OVMS 的文本模型把中文提示词翻成英文再提交（默认开启）。
+    /// 把中文提示词英译后再提交（FLUX Kontext 时代必需；Qwen-Image-Edit 原生中文，默认关闭）。
+    /// 只有手工切回 FLUX 工作流时才需要打开。线上免费模型偶发半截返回，能不译就不译。
     /// </summary>
-    public bool PromptTranslateEnabled { get; set; } = true;
+    public bool PromptTranslateEnabled { get; set; } = false;
 
     /// <summary>英译超时（秒）。线上 AI 优先，失败再走本机 OVMS。</summary>
     public int PromptTranslateTimeoutSeconds { get; set; } = 20;

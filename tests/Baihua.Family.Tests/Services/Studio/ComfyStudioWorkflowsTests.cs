@@ -72,37 +72,33 @@ public sealed class ComfyStudioWorkflowsTests
     }
 
     [Fact]
-    public void BuildEdit_WithMultipleImages_ChainsReferenceLatents()
+    public void BuildEdit_WithMultipleImages_FeedsEditPlusSlots()
     {
         var workflows = CreateWorkflows();
 
         var wf = Workflow(workflows.Build("edit",
-            Params(imageNames: ["ref1.png", "ref2.png", "ref3.png"])).Workflow);
+            Params(imageNames: ["ref1.png", "ref2.png", "ref3.png"], prompt: "中文指令")).Workflow);
 
-        // 第一张沿用模板节点：4 LoadImage → 5 Scale → 6 VAEEncode → 8 ReferenceLatent
+        // 主图走模板节点 4 LoadImage → 5 Scale；中文 prompt 直接进 EditPlus 节点 7（不英译）
         Assert.Equal("ref1.png", Inputs(wf, "4").GetProperty("image").GetString());
-        Assert.Equal("6", Inputs(wf, "8").GetProperty("latent")[0].GetString());
+        Assert.Equal("中文指令", Inputs(wf, "7").GetProperty("prompt").GetString());
+        Assert.Equal("5", Inputs(wf, "7").GetProperty("image1")[0].GetString());
 
-        // 第二张：110 LoadImage / 111 Scale / 112 VAEEncode / 113 ReferenceLatent（接在第 8 节之后）
+        // 第二、三张：110/111 与 120/121，分别接到 EditPlus 的 image2 / image3
         Assert.Equal("ref2.png", Inputs(wf, "110").GetProperty("image").GetString());
         Assert.Equal("110", Inputs(wf, "111").GetProperty("image")[0].GetString());
-        Assert.Equal("111", Inputs(wf, "112").GetProperty("pixels")[0].GetString());
-        Assert.Equal("8", Inputs(wf, "113").GetProperty("conditioning")[0].GetString());
+        Assert.Equal("111", Inputs(wf, "7").GetProperty("image2")[0].GetString());
+        Assert.Equal("121", Inputs(wf, "7").GetProperty("image3")[0].GetString());
 
-        // 第三张：120/121/122/123，接在 113 之后
-        Assert.Equal("ref3.png", Inputs(wf, "120").GetProperty("image").GetString());
-        Assert.Equal("113", Inputs(wf, "123").GetProperty("conditioning")[0].GetString());
-
-        // FluxGuidance 的 conditioning 指向最后一节；KSampler 的 latent 仍是第一张
-        Assert.Equal("123", Inputs(wf, "9").GetProperty("conditioning")[0].GetString());
-        Assert.Equal("6", Inputs(wf, "11").GetProperty("latent_image")[0].GetString());
-        Assert.Equal("9", Inputs(wf, "11").GetProperty("positive")[0].GetString());
+        // KSampler：latent 来自 VAEEncode(6)，positive 来自 EditPlus(7)
+        Assert.Equal("6", Inputs(wf, "9").GetProperty("latent_image")[0].GetString());
+        Assert.Equal("7", Inputs(wf, "9").GetProperty("positive")[0].GetString());
     }
 
     [Fact]
     public void BuildEdit_DownscalesReferences_ToConfiguredMaxSide()
     {
-        // 默认 768：FluxKontextImageScale 的 ~1MP 缩放会让双参考图在 16GB XPU 上 OOM
+        // 默认 768：控制参考图缩放与 latent 尺寸，避免 16GB XPU 上 OOM
         var wf = Workflow(CreateWorkflows().Build("edit", Params(imageNames: ["a.png", "b.png"])).Workflow);
 
         Assert.Equal("ImageScaleToMaxDimension", wf.GetProperty("5").GetProperty("class_type").GetString());
@@ -140,7 +136,8 @@ public sealed class ComfyStudioWorkflowsTests
         var wf = Workflow(workflows.Build("edit", Params(imageNames: ["only.png"])).Workflow);
 
         Assert.Equal("only.png", Inputs(wf, "4").GetProperty("image").GetString());
-        Assert.Equal("8", Inputs(wf, "9").GetProperty("conditioning")[0].GetString());
+        Assert.Equal("7", Inputs(wf, "9").GetProperty("positive")[0].GetString());
+        Assert.Equal("5", Inputs(wf, "7").GetProperty("image1")[0].GetString());
         // 没有多余的多参考图节点
         Assert.False(wf.TryGetProperty("110", out _));
     }
@@ -226,22 +223,17 @@ public sealed class ComfyStudioWorkflowsTests
         Assert.Contains("图生图需要上传图片", ex.Message);
     }
 
-    [Theory]
-    [InlineData(null, 2.5)]
-    [InlineData(0.1, 1.0)]
-    [InlineData(3.0, 3.0)]
-    [InlineData(9.0, 5.0)]
-    public void BuildEdit_ClampsGuidance(double? guidance, double expected)
+    [Fact]
+    public void BuildEdit_UsesFixedCfgOne()
     {
-        var workflows = CreateWorkflows();
-
-        var wf = Workflow(workflows.Build("edit", Params(imageNames: ["in.png"], guidance: guidance)).Workflow);
-
-        Assert.Equal(expected, Inputs(wf, "9").GetProperty("guidance").GetDouble(), 3);
+        // Qwen-Image-Edit 官方推荐 cfg=1（反向提示词不生效），不再有 FluxGuidance 节点
+        var wf = Workflow(CreateWorkflows()
+            .Build("edit", Params(imageNames: ["in.png"], guidance: 9.0)).Workflow);
+        Assert.Equal(1.0, Inputs(wf, "9").GetProperty("cfg").GetDouble(), 3);
     }
 
     [Theory]
-    [InlineData(null, 20)]
+    [InlineData(null, 8)]
     [InlineData(0, 1)]
     [InlineData(12, 12)]
     [InlineData(100, 40)]
@@ -251,7 +243,7 @@ public sealed class ComfyStudioWorkflowsTests
 
         var wf = Workflow(workflows.Build("edit", Params(imageNames: ["in.png"], steps: steps)).Workflow);
 
-        Assert.Equal(expected, Inputs(wf, "11").GetProperty("steps").GetInt32());
+        Assert.Equal(expected, Inputs(wf, "9").GetProperty("steps").GetInt32());
     }
 
     // ---------------- 文生视频 ----------------
@@ -312,12 +304,12 @@ public sealed class ComfyStudioWorkflowsTests
     {
         var workflows = CreateWorkflows(o => o.ModelOverrides = new Dictionary<string, string>
         {
-            ["flux1-dev-kontext_fp8_scaled.safetensors"] = "my-kontext.safetensors"
+            ["qwen_image_edit_2509_fp8_e4m3fn.safetensors"] = "my-qwen-edit.safetensors"
         });
 
         var wf = Workflow(workflows.Build("edit", Params(imageNames: ["cat.png"])).Workflow);
 
-        Assert.Equal("my-kontext.safetensors", Inputs(wf, "1").GetProperty("unet_name").GetString());
+        Assert.Equal("my-qwen-edit.safetensors", Inputs(wf, "1").GetProperty("unet_name").GetString());
         // 替换表只针对模型文件；用户上传的图片名必须原样保留（不能被替换表改写）
         Assert.Equal("cat.png", Inputs(wf, "4").GetProperty("image").GetString());
     }

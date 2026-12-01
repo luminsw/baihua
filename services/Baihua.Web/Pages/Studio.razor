@@ -183,7 +183,7 @@
                     {
                         <button type="button" class="btn btn-link btn-sm p-0 ms-2 align-baseline"
                                 data-testid="translate-prompt" disabled="@_translatingPrompt"
-                                title="图生图模型只认英文：把上面的中文描述翻成英文再生成"
+                                title="可选：把中文描述翻成英文（当前 Qwen-Image-Edit 原生理解中文，通常无需英译）"
                                 @onclick="TranslatePromptAsync">
                             @(_translatingPrompt ? "翻译中…" : "英译")
                         </button>
@@ -253,7 +253,7 @@
                     @if (_task.TranslatedPrompt != null)
                     {
                         <div class="small text-muted mt-1" data-testid="translated-prompt" title="@_task.TranslatedPrompt">
-                            已自动英译提示词（图生图模型只认英文）：@_task.TranslatedPrompt
+                            提示词已英译：@_task.TranslatedPrompt
                         </div>
                     }
                     @if (_task.Status == "running" && _task.Progress is int percent)
@@ -506,7 +506,7 @@
     private static readonly List<CapVm> Defaults = new()
     {
         new() { Kind = "text2image", Label = "文生图", Hint = "用一句话描述画面。Qwen-Image 2.1 Turbo · OpenVINO，512–768 像素。" },
-        new() { Kind = "edit", Label = "图生图", Hint = "上传 1-3 张参考图并描述要改成什么。FLUX.1 Kontext 会尽量保留人物与构图（多图时按上传顺序作为参考）。", NeedUpload = true, MaxImages = 3 },
+        new() { Kind = "edit", Label = "图生图", Hint = "上传 1-3 张参考图并用中文描述要改成什么。Qwen-Image-Edit 原生理解中文，尽量保留人物与构图。", NeedUpload = true, MaxImages = 3 },
         new() { Kind = "t2v", Label = "文生视频", Hint = "描述主体与动作。固定 480×320、3 秒、16 fps。" },
         new() { Kind = "i2v", Label = "图生视频", Hint = "上传起始画面并描述运动。固定 480×320、3 秒。", NeedUpload = true },
         new() { Kind = "vision", Label = "图生文", Hint = "上传图片后提问，Qwen3-VL 会描述画面内容。", NeedUpload = true },
@@ -708,7 +708,7 @@
         }
     }
 
-    /// <summary>手动把中文描述翻成英文（图生图模型只认英文），替换输入框内容。</summary>
+    /// <summary>可选：手动把中文描述翻成英文，替换输入框内容（当前模型原生中文，一般无需）。</summary>
     private async Task TranslatePromptAsync()
     {
         if (_translatingPrompt || string.IsNullOrWhiteSpace(_prompt)) return;
