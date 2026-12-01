@@ -99,6 +99,21 @@ public class StudioTaskDto
 
     /// <summary>图生图提示词被自动翻译成英文后的文本（未翻译为 null）。</summary>
     public string? TranslatedPrompt { get; set; }
+
+    /// <summary>
+    /// 实时采样进度百分比 0-100；null 表示尚无进度（排队中 / 非 ComfyUI 任务 / 监听未连上）。
+    /// 来自 ComfyUI WebSocket 的 progress 事件 value/max，而非估算。
+    /// </summary>
+    public int? Progress { get; set; }
+
+    /// <summary>当前采样步（ComfyUI progress.value）；无进度时为 null。</summary>
+    public int? ProgressStep { get; set; }
+
+    /// <summary>总采样步数（ComfyUI progress.max）；无进度时为 null。</summary>
+    public int? ProgressTotal { get; set; }
+
+    /// <summary>生成阶段标签（如"采样 12/20 步"）；与 Progress 同步更新。</summary>
+    public string ProgressLabel { get; set; } = string.Empty;
 }
 
 /// <summary>生成结果（图片/视频/文本）。</summary>

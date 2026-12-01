@@ -109,6 +109,43 @@ public sealed class ComfyStudioComfyClientTests
     }
 
     [Fact]
+    public async Task SubmitAsync_IncludesClientId_WhenProvided()
+    {
+        var (client, handler) = CreateClient();
+        handler.Handler = (_, _) => Json(HttpStatusCode.OK, "{\"prompt_id\":\"abc-123\"}");
+
+        await client.SubmitAsync("http://127.0.0.1:8188", new Dictionary<string, object>(),
+            clientId: "session-xyz");
+
+        using var doc = JsonDocument.Parse(handler.RequestBodies[0]!);
+        Assert.Equal("session-xyz", doc.RootElement.GetProperty("client_id").GetString());
+    }
+
+    [Fact]
+    public void ProgressListener_ParsesComfyEvent()
+    {
+        var snapshot = ComfyProgressListener.TryParseProgress(
+            "{\"type\":\"progress\",\"data\":{\"value\":7,\"max\":20,\"prompt_id\":\"pid-1\",\"node\":\"11\"}}");
+
+        Assert.NotNull(snapshot);
+        Assert.Equal(7, snapshot.Step);
+        Assert.Equal(20, snapshot.Max);
+        Assert.Equal("pid-1", snapshot.PromptId);
+        Assert.Equal("11", snapshot.Node);
+        Assert.Equal(35, snapshot.Percent);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("{}")]
+    [InlineData("{\"type\":\"status\",\"data\":{\"value\":3,\"max\":20}}")]
+    [InlineData("{\"type\":\"progress\",\"data\":{\"value\":3}}")] // 缺 max
+    [InlineData("{\"type\":\"progress\",\"data\":{\"value\":3,\"max\":0}}")] // max 非法
+    [InlineData("not json")]
+    public void ProgressListener_IgnoresNonProgressOrMalformedEvents(string json)
+        => Assert.Null(ComfyProgressListener.TryParseProgress(json));
+
+    [Fact]
     public async Task SubmitAsync_Throws_WhenUpstreamRejects()
     {
         var (client, handler) = CreateClient();

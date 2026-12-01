@@ -1469,6 +1469,44 @@ public sealed class ComfyStudioServiceTests
         Assert.Fail($"条件在 {timeoutMs}ms 内未满足");
     }
 
+    // ---------------- 实时进度 ----------------
+
+    private static ComfyStudioService.StudioTask NewTask() => new()
+    {
+        Id = "task-1", Kind = "edit", Request = new StudioGenerateRequest { Prompt = "test" },
+        ImageIds = new List<string>(), ResultType = "image"
+    };
+
+    [Fact]
+    public void ApplyProgress_UpdatesPercentAndStep()
+    {
+        var task = NewTask();
+
+        ComfyStudioService.ApplyProgress(task, new ComfyProgressSnapshot(7, 20, "pid-1", "11"), "pid-1");
+
+        Assert.Equal(35, task.Progress);
+        Assert.Equal(7, task.ProgressStep);
+        Assert.Equal(20, task.ProgressTotal);
+        Assert.Equal("采样 7/20 步", task.ProgressLabel);
+        Assert.Equal(35, task.ToDto().Progress);
+    }
+
+    [Fact]
+    public void ApplyProgress_IgnoresOtherPromptAndNeverRegresses()
+    {
+        var task = NewTask();
+        var snapshot = new ComfyProgressSnapshot(7, 20, "pid-other", "11");
+
+        ComfyStudioService.ApplyProgress(task, snapshot, "pid-1"); // 其他会话的残留事件
+        Assert.Null(task.Progress);
+
+        ComfyStudioService.ApplyProgress(task, new ComfyProgressSnapshot(5, 20, "pid-1", "11"), "pid-1");
+        ComfyStudioService.ApplyProgress(task, new ComfyProgressSnapshot(3, 20, "pid-1", "11"), "pid-1"); // 回退
+
+        Assert.Equal(25, task.Progress);
+        Assert.Equal(5, task.ProgressStep);
+    }
+
     private static int CountOccurrences(string haystack, string needle)
     {
         var count = 0;

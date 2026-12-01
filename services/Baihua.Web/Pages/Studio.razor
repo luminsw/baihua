@@ -256,10 +256,26 @@
                             已自动英译提示词（图生图模型只认英文）：@_task.TranslatedPrompt
                         </div>
                     }
-                    <div class="progress mt-2" style="height: 4px;">
-                        <div class="progress-bar @(_task.Status == "error" ? "bg-danger" : "")"
-                             style="width: @(_task.Status == "done" ? 100 : (_task.Status == "error" ? 100 : 15))%"></div>
-                    </div>
+                    @if (_task.Status == "running" && _task.Progress is int percent)
+                    {
+                        <div class="d-flex justify-content-between small mt-2" data-testid="task-progress-label">
+                            <span class="text-muted">@(string.IsNullOrEmpty(_task.ProgressLabel) ? "正在采样" : _task.ProgressLabel)</span>
+                            <strong>@percent%</strong>
+                        </div>
+                        <div class="progress mt-1" style="height: 8px;" role="progressbar"
+                             aria-valuenow="@percent" aria-valuemin="0" aria-valuemax="100">
+                            <div class="progress-bar progress-bar-striped progress-bar-animated"
+                                 style="width: @percent%"></div>
+                        </div>
+                    }
+                    else
+                    {
+                        @* 无实时进度（排队 / 非 ComfyUI 任务 / 监听未连上）：沿用原来的不确定进度条 *@
+                        <div class="progress mt-2" style="height: 4px;">
+                            <div class="progress-bar @(_task.Status == "error" ? "bg-danger" : "")"
+                                 style="width: @(_task.Status == "done" || _task.Status == "error" ? 100 : 15)%"></div>
+                        </div>
+                    }
                     @* 失败详情（含 OOM 的停服务建议）统一显示在页面上方，这里只留状态，避免重复 *@
                 </section>
             }

@@ -244,7 +244,10 @@ public sealed class ComfyStudioService : BackgroundService
             task.Request.Guidance, task.Request.Steps, task.Request.Seed, imageNames);
         var (workflow, _) = _workflows.Build(task.Kind, p);
 
-        var promptId = await _comfy.SubmitAsync(baseUrl, workflow, ct);
+        // 进度监听必须在提交前建立：ComfyUI 用 client_id 把 progress 事件定向推给该 WebSocket 会话。
+        // 连不上就降级为无进度（轮询照常工作），不让可选的展示能力拖垮生成。
+        await using var progress = await ComfyProgressListener.ConnectAsync(baseUrl, _logger, ct: ct);
+        var promptId = await _comfy.SubmitAsync(baseUrl, workflow, ct, progress?.ClientId);
         task.PromptId = promptId;
         task.Message = $"已提交到 ComfyUI（{promptId[..Math.Min(8, promptId.Length)]}），等待生成…";
 
@@ -257,8 +260,10 @@ public sealed class ComfyStudioService : BackgroundService
             {
                 task.Elapsed = elapsed;
                 task.Message = "生成中…"; // 秒数由页面本地计时展示，避免与右侧 elapsed 重复
+                ApplyProgress(task, progress?.Current, promptId);
             },
             ct);
+        ApplyProgress(task, progress?.Current, promptId); // 收尾时取最后一次快照（可能刚好在两次轮询之间完成）
 
         if (polled.IsError)
             throw new InvalidOperationException("生成失败: " + polled.Error);
@@ -333,6 +338,27 @@ public sealed class ComfyStudioService : BackgroundService
         }
 
         throw new TimeoutException(DescribeTimeout(timeout));
+    }
+
+    /// <summary>
+    /// 把 ComfyUI 的实时进度快照写进任务对象，供 API / WebUI / MCP 读取。
+    /// 只接受本任务的 prompt_id（WebSocket 可能收到其他会话的残留事件）；数值单调不回退，
+    /// 避免多节点采样（如先去噪再 VAE）时进度条往回跳。
+    /// </summary>
+    internal static void ApplyProgress(StudioTask task, ComfyProgressSnapshot? snapshot, string promptId)
+    {
+        if (snapshot == null) return;
+        if (!string.IsNullOrEmpty(snapshot.PromptId) &&
+            !string.Equals(snapshot.PromptId, promptId, StringComparison.Ordinal)) return;
+
+        if (snapshot.Max <= 0) return;
+        var step = Math.Clamp(snapshot.Step, 0, snapshot.Max);
+        if (step < task.ProgressStep.GetValueOrDefault()) return; // 单调不回退
+
+        task.Progress = step * 100 / snapshot.Max;
+        task.ProgressStep = step;
+        task.ProgressTotal = snapshot.Max;
+        task.ProgressLabel = $"采样 {step}/{snapshot.Max} 步";
     }
 
     /// <summary>提示词里是否含中文（含常见中文字符区间，够用即可）。</summary>
@@ -1272,6 +1298,10 @@ public sealed class ComfyStudioService : BackgroundService
         public string? TranslatedPrompt { get; set; }
         /// <summary>错误类别：oom / timeout / null（见 <see cref="ComfyStudioService.DescribeTaskError"/>）。</summary>
         public string? ErrorCode { get; set; }
+        public int? Progress { get; set; }
+        public int? ProgressStep { get; set; }
+        public int? ProgressTotal { get; set; }
+        public string ProgressLabel { get; set; } = string.Empty;
         public DateTimeOffset CreatedAt { get; init; }
 
         public StudioTaskDto ToDto()
@@ -1282,7 +1312,9 @@ public sealed class ComfyStudioService : BackgroundService
                 Id = Id, Kind = Kind, Label = label, Status = Status, Message = Message,
                 Elapsed = Elapsed, Created = CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
                 Prompt = Request.Prompt, Result = Result, Error = Error, ErrorCode = ErrorCode,
-                TranslatedPrompt = TranslatedPrompt
+                TranslatedPrompt = TranslatedPrompt,
+                Progress = Progress, ProgressStep = ProgressStep, ProgressTotal = ProgressTotal,
+                ProgressLabel = ProgressLabel
             };
         }
     }

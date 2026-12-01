@@ -112,7 +112,9 @@ public sealed class BaihuaStudioTools
                 id = task.Id, kind = task.Kind, label = task.Label, status = task.Status,
                 message = task.Message, elapsed = task.Elapsed, created = task.Created,
                 prompt = task.Prompt, error = task.Error, error_code = task.ErrorCode,
-                translated_prompt = task.TranslatedPrompt, result
+                translated_prompt = task.TranslatedPrompt, result,
+                progress = task.Progress, progress_step = task.ProgressStep,
+                progress_total = task.ProgressTotal, progress_label = task.ProgressLabel
             };
             return JsonSerializer.Serialize(new { ok = true, task = payload }, JsonOpts);
         }

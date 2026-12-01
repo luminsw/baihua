@@ -1,4 +1,6 @@
 using System.Net.Http.Json;
+using System.Net.WebSockets;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -70,10 +72,17 @@ public sealed class ComfyStudioComfyClient
         return name;
     }
 
-    public async Task<string> SubmitAsync(string baseUrl, Dictionary<string, object> workflow, CancellationToken ct = default)
+    /// <summary>
+    /// 提交任务。clientId 非空时随 prompt 一起发给 ComfyUI，让 progress 事件只推给该 WebSocket 会话
+    /// （见 server.py post_prompt: extra_data["client_id"]）。必须在提交前连上 /ws?clientId=。
+    /// </summary>
+    public async Task<string> SubmitAsync(string baseUrl, Dictionary<string, object> workflow, CancellationToken ct = default, string? clientId = null)
     {
         using var client = CreateClient(baseUrl, TimeSpan.FromSeconds(60));
-        using var resp = await client.PostAsJsonAsync("/prompt", new { prompt = workflow }, ct);
+        var payload = string.IsNullOrEmpty(clientId)
+            ? (object)new { prompt = workflow }
+            : new { prompt = workflow, client_id = clientId };
+        using var resp = await client.PostAsJsonAsync("/prompt", payload, ct);
         var body = await resp.Content.ReadAsStringAsync(ct);
         if (!resp.IsSuccessStatusCode)
             throw new InvalidOperationException($"ComfyUI 拒绝任务 ({(int)resp.StatusCode}): {Truncate(body, 400)}");
@@ -173,6 +182,148 @@ public sealed class ComfyStudioComfyClient
             : "";
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max] + "...";
+}
+
+/// <summary>
+/// ComfyUI WebSocket 进度监听器。必须在 SubmitAsync 之前建立连接并拿到 ClientId，
+/// 提交时把同一个 id 带过去，ComfyUI 才会把 progress 事件定向推给这个会话。
+///
+/// 只保留一个"当前快照"而不是事件历史：任务串行执行、页面每 2 秒轮询一次，
+/// 读到的永远是最新一步即可。连接失败不抛给调用方——降级为无进度显示，不影响生成。
+/// </summary>
+public sealed class ComfyProgressListener : IAsyncDisposable
+{
+    private readonly ClientWebSocket _ws = new();
+    private readonly CancellationTokenSource _cts;
+    private Task? _reader;
+    private readonly ILogger _logger;
+    private ComfyProgressSnapshot? _current;
+
+    /// <summary>给 SubmitAsync 用的会话标识，也是 /ws?clientId= 的值。</summary>
+    public string ClientId { get; }
+
+    /// <summary>最新进度快照；未收到 progress 事件时为 null。</summary>
+    public ComfyProgressSnapshot? Current => Volatile.Read(ref _current);
+
+    private ComfyProgressListener(string clientId, ILogger logger, CancellationToken ct)
+    {
+        ClientId = clientId;
+        _logger = logger;
+        _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // 注意：读取循环必须等 ConnectAsync 成功后才启动——ClientWebSocket 未连接时 State=None，
+        // 过早启动会立刻退出 while，之后再也不会收到任何 progress 事件。
+    }
+
+    /// <summary>连接失败返回 null（调用方降级为无进度），不阻断生成任务。</summary>
+    public static async Task<ComfyProgressListener?> ConnectAsync(
+        string baseUrl, ILogger logger, TimeSpan? connectTimeout = null, CancellationToken ct = default)
+    {
+        var clientId = Guid.NewGuid().ToString("N");
+        var listener = new ComfyProgressListener(clientId, logger, ct);
+        try
+        {
+            var uri = new Uri($"{WebSocketUrl(baseUrl)}?clientId={clientId}");
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(connectTimeout ?? TimeSpan.FromSeconds(5));
+            await listener._ws.ConnectAsync(uri, timeout.Token);
+            listener._reader = Task.Run(() => listener.ReadLoopAsync(listener._cts.Token));
+            return listener;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            logger.LogDebug("ComfyUI 进度 WebSocket 连接超时，降级为无进度显示");
+            await listener.DisposeAsync();
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogDebug(ex, "ComfyUI 进度 WebSocket 连接失败，降级为无进度显示");
+            await listener.DisposeAsync();
+            return null;
+        }
+    }
+
+    private static string WebSocketUrl(string baseUrl)
+    {
+        var uri = new Uri(baseUrl.TrimEnd('/'));
+        var scheme = uri.Scheme == "https" ? "wss" : "ws";
+        return $"{scheme}://{uri.Authority}/ws";
+    }
+
+    private async Task ReadLoopAsync(CancellationToken ct)
+    {
+        var buffer = new byte[16 * 1024];
+        try
+        {
+            while (!ct.IsCancellationRequested && _ws.State == WebSocketState.Open)
+            {
+                using var ms = new MemoryStream();
+                WebSocketReceiveResult result;
+                do
+                {
+                    result = await _ws.ReceiveAsync(buffer, ct);
+                    if (result.MessageType == WebSocketMessageType.Close) return;
+                    if (result.Count > 0) ms.Write(buffer, 0, result.Count);
+                } while (!result.EndOfMessage);
+
+                if (result.MessageType != WebSocketMessageType.Text) continue;
+                var snapshot = TryParseProgress(Encoding.UTF8.GetString(ms.ToArray()));
+                if (snapshot != null) Volatile.Write(ref _current, snapshot);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (WebSocketException ex)
+        {
+            _logger.LogDebug(ex, "ComfyUI 进度 WebSocket 断开，停止进度更新");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "ComfyUI 进度 WebSocket 读取异常，停止进度更新");
+        }
+    }
+
+    /// <summary>
+    /// 解析 ComfyUI 的 progress 事件：{"type":"progress","data":{"value":3,"max":20,"prompt_id":"...","node":"11"}}。
+    /// 其他类型（status / executing / progress_state）返回 null；字段缺失同样忽略，不抛异常。
+    /// </summary>
+    internal static ComfyProgressSnapshot? TryParseProgress(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            if (!root.TryGetProperty("type", out var type) || type.GetString() != "progress") return null;
+            if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object) return null;
+            if (!data.TryGetProperty("value", out var v) || !v.TryGetInt32(out var value)) return null;
+            if (!data.TryGetProperty("max", out var m) || !m.TryGetInt32(out var max) || max <= 0) return null;
+            var promptId = data.TryGetProperty("prompt_id", out var p) ? p.GetString() ?? "" : "";
+            var node = data.TryGetProperty("node", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
+            return new ComfyProgressSnapshot(value, max, promptId, node);
+        }
+        catch (JsonException) { return null; }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { _cts.Cancel(); } catch (ObjectDisposedException) { }
+        try
+        {
+            if (_ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                await _ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None);
+        }
+        catch { /* 关闭失败不影响任务 */ }
+        try { if (_reader != null) await _reader.WaitAsync(TimeSpan.FromSeconds(2)); } catch { /* 读取循环可能已退出 */ }
+        _ws.Dispose();
+        _cts.Dispose();
+    }
+}
+
+/// <summary>一次 progress 事件的快照；Percent 是钳制到 0-100 的整数百分比。</summary>
+public sealed record ComfyProgressSnapshot(int Step, int Max, string PromptId, string? Node)
+{
+    public int Percent => Max > 0 ? Math.Clamp(Step * 100 / Max, 0, 100) : 0;
 }
 
 public sealed record StudioComfyFile(string Filename, string Subfolder, string Type);

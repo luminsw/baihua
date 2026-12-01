@@ -237,7 +237,20 @@ bh ovms start  # 生成后恢复
 - Studio 的 `stop` 接口只杀 `main.py`，不杀 `loopback-relay.py`，导致 8189 端口仍被 relay 占用；
   本次手工 `Stop-Process` 清掉 relay 才重新启动。下次可考虑在 `StopServiceAsync("edit")` 里一并停 relay。
 
+### 10.5 实时生成进度百分比（2026-12-01 16:55）
+- HTTP `/api/jobs/{job_id}` 只有 status/时间戳，拿不到采样步数；进度唯一来源是 ComfyUI WebSocket `/ws`
+  的 `progress` 事件 `{"value":当前步,"max":总步数,"prompt_id":"...","node":"..."}`（见 server.py `hijack_progress`）。
+- 实现：`ComfyProgressListener` 在提交**前**连接 `/ws?clientId=<guid>`，`SubmitAsync` 带同一个 `client_id`
+  （execution.py 会把它设为 `server.client_id`，事件定向推给该会话）；读取循环解析事件，
+  `ApplyProgress` 按 prompt_id 过滤、数值单调不回退，写入任务对象。
+- **坑**：读取循环必须在 `ConnectAsync` 成功后才启动——`ClientWebSocket` 未连接时 State=None，
+  过早 `Task.Run` 会立刻退出 while，之后再也不收事件（首版实测进度始终为空就是这个原因）。
+- 字段：`StudioTaskDto.Progress`（0-100）、`ProgressStep/ProgressTotal`、`ProgressLabel`（"采样 N/M 步"）；
+  WebUI 进度条改为确定百分比，`baihua_studio_task` 输出 `progress*`。连不上 WebSocket 时降级为无进度，不影响生成。
+- 实测：任务 `0a754e2ff6bc`（4 步图生图）进度 25→50→75→100 逐级推送到 API，最终 done/100%/221s。
+
 ### 验证与状态
-- C# 单测：工作流 44 例 + 翻译 6 例通过（本轮 filter 共 50 例）。
-- `bh build-restart` 部署成功；最终任务 `34cdd8a403f8` 430 秒出图，译文完整，图片判据通过（§5）。
-- OVMS 已恢复。**修复尚未提交推送**——下一步按正常流程 `git add/commit/push`。
+- C# 单测：全量 **1371 例通过**（含本轮进度 10 例）。
+- `bh build-restart` 部署成功；双参考图任务 `34cdd8a403f8` 430 秒出图判据通过（§5）；
+  进度任务 `0a754e2ff6bc` 实时百分比贯通（§10.5）。
+- OVMS 已恢复。本轮（§10.5）改动已提交推送。
