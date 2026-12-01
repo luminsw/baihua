@@ -91,7 +91,7 @@ public sealed class ComfyStudioService : BackgroundService
     public IReadOnlyList<StudioCapabilityDto> Capabilities { get; } = new[]
     {
         new StudioCapabilityDto { Kind = "text2image", Label = "文生图", Service = "text2image", Hint = "用一句话描述画面。Qwen-Image 2.1 Turbo · OpenVINO，512–768 像素。", Result = "image", Icon = "image" },
-        new StudioCapabilityDto { Kind = "edit", Label = "图生图", Service = "edit", Hint = "上传 1-3 张参考图并用中文描述要改成什么。Qwen-Image-Edit 原生理解中文指令。", NeedsImage = true, MaxImages = 3, Result = "image", Icon = "pencil" },
+        new StudioCapabilityDto { Kind = "edit", Label = "图生图", Service = "edit", Hint = "上传 1-3 张参考图并描述要改成什么。可选模型：qwen（原生中文、质量高，20GB 占内存大、约 16 分钟/张）或 flux（只认英文且自动英译，12GB 省资源、约 3 分钟/张）。", NeedsImage = true, MaxImages = 3, Result = "image", Icon = "pencil" },
         new StudioCapabilityDto { Kind = "t2v", Label = "文生视频", Service = "video", Hint = "描述主体与动作。固定 480×320、3 秒、16 fps。", Result = "video", Icon = "film" },
         new StudioCapabilityDto { Kind = "i2v", Label = "图生视频", Service = "video", Hint = "上传起始画面并描述运动。固定 480×320、3 秒。", NeedsImage = true, Result = "video", Icon = "camera" },
         new StudioCapabilityDto { Kind = "vision", Label = "图生文", Service = "vision", Hint = "上传图片后提问，Qwen3-VL 会描述画面内容。", NeedsImage = true, Result = "text", Icon = "eye" },
@@ -205,10 +205,13 @@ public sealed class ComfyStudioService : BackgroundService
             : _options.ComfyMainUrl;
         var baseUrl = await _comfy.ResolveAsync(configured, ct);
 
-        // 图生图已改用 Qwen-Image-Edit（qwen_2.5_vl_7b 文本编码器原生理解中文），不再需要英译。
-        // 保留英译开关与逻辑仅为配置兼容（默认已在 appsettings 置 false）：若有人手工切回 FLUX 工作流可再打开。
+        // 图生图模型可按任务选择：qwen（原生中文，无需英译）/ flux（T5 只认英文，必须英译）。
+        // FLUX 路径无论全局开关如何都强制英译——否则中文提示词等于"无指令"，会原图直出（2026-12-01 实机确认）。
+        // Qwen 路径默认不英译，除非显式打开 PromptTranslateEnabled 兼容旧配置。
+        var useFlux = task.Kind == "edit" && ComfyStudioWorkflows.IsFluxModel(task.Request.Model);
+        var needTranslate = task.Kind == "edit" && (useFlux || _options.PromptTranslateEnabled);
         var prompt = task.Request.Prompt;
-        if (task.Kind == "edit" && _options.PromptTranslateEnabled && ContainsCjk(prompt))
+        if (needTranslate && ContainsCjk(prompt))
         {
             task.Message = "提示词含中文，正在翻译成英文（图生图模型只懂英文指令）…";
             try
@@ -247,7 +250,7 @@ public sealed class ComfyStudioService : BackgroundService
 
         var p = new StudioGenerateParams(
             prompt, task.Request.Negative, task.Request.Size, task.Request.Seconds,
-            task.Request.Guidance, task.Request.Steps, task.Request.Seed, imageNames);
+            task.Request.Guidance, task.Request.Steps, task.Request.Seed, imageNames, task.Request.Model);
         var (workflow, _) = _workflows.Build(task.Kind, p);
 
         // 进度监听必须在提交前建立：ComfyUI 用 client_id 把 progress 事件定向推给该 WebSocket 会话。
@@ -565,6 +568,9 @@ public sealed class ComfyStudioService : BackgroundService
             Request = request,
             ImageIds = request.Images.ToList(),
             ResultType = cap.Result,
+            Model = cap.Kind == "edit"
+                ? (ComfyStudioWorkflows.IsFluxModel(request.Model) ? "flux" : "qwen")
+                : null,
             Status = "queued",
             Message = "排队中",
             CreatedAt = DateTimeOffset.UtcNow
@@ -1328,6 +1334,8 @@ public sealed class ComfyStudioService : BackgroundService
         public string? Error { get; set; }
         /// <summary>图生图自动英译后的提示词（未翻译为 null）。</summary>
         public string? TranslatedPrompt { get; set; }
+        /// <summary>实际图生图模型：qwen / flux（仅 kind=edit）。</summary>
+        public string? Model { get; set; }
         /// <summary>错误类别：oom / timeout / null（见 <see cref="ComfyStudioService.DescribeTaskError"/>）。</summary>
         public string? ErrorCode { get; set; }
         public int? Progress { get; set; }
@@ -1344,7 +1352,7 @@ public sealed class ComfyStudioService : BackgroundService
                 Id = Id, Kind = Kind, Label = label, Status = Status, Message = Message,
                 Elapsed = Elapsed, Created = CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"),
                 Prompt = Request.Prompt, Result = Result, Error = Error, ErrorCode = ErrorCode,
-                TranslatedPrompt = TranslatedPrompt,
+                TranslatedPrompt = TranslatedPrompt, Model = Model,
                 Progress = Progress, ProgressStep = ProgressStep, ProgressTotal = ProgressTotal,
                 ProgressLabel = ProgressLabel
             };

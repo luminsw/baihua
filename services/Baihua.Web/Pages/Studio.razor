@@ -183,7 +183,7 @@
                     {
                         <button type="button" class="btn btn-link btn-sm p-0 ms-2 align-baseline"
                                 data-testid="translate-prompt" disabled="@_translatingPrompt"
-                                title="可选：把中文描述翻成英文（当前 Qwen-Image-Edit 原生理解中文，通常无需英译）"
+                                title="可选：把中文描述翻成英文（FLUX 模型提交时会自动英译；Qwen 原生理解中文通常无需）"
                                 @onclick="TranslatePromptAsync">
                             @(_translatingPrompt ? "翻译中…" : "英译")
                         </button>
@@ -194,6 +194,20 @@
                     }
                 </label>
                 <textarea class="form-control" rows="4" @bind="_prompt" placeholder="@(_currentCap?.PromptOptional == true ? "想问这张图/这段视频什么？留空则让模型直接描述…" : "用一句话描述你想生成的画面…")"></textarea>
+
+                @if (_kind == "edit")
+                {
+                    <div class="studio-chips mt-3" data-testid="edit-model-picker">
+                        <span class="small text-muted">模型</span>
+                        <button class="btn btn-sm @(_editModel != "flux" ? "btn-primary" : "btn-outline-secondary")"
+                                data-testid="model-qwen" title="Qwen-Image-Edit 2509：原生中文、质量高；模型 20GB，占内存大，约 16 分钟/张"
+                                @onclick="@(() => _editModel = "qwen")">Qwen · 中文/精细</button>
+                        <button class="btn btn-sm @(_editModel == "flux" ? "btn-primary" : "btn-outline-secondary")"
+                                data-testid="model-flux" title="FLUX.1 Kontext：只认英文，中文会自动英译；模型 12GB，省资源，约 3 分钟/张"
+                                @onclick="@(() => _editModel = "flux")">FLUX · 英文/快速</button>
+                        <span class="small text-muted ms-1">@(_editModel == "flux" ? "中文提示词自动英译" : "中文提示词直接生效")</span>
+                    </div>
+                }
 
                 <div class="studio-chips mt-3">
                     @if (_kind == "text2image")
@@ -506,7 +520,7 @@
     private static readonly List<CapVm> Defaults = new()
     {
         new() { Kind = "text2image", Label = "文生图", Hint = "用一句话描述画面。Qwen-Image 2.1 Turbo · OpenVINO，512–768 像素。" },
-        new() { Kind = "edit", Label = "图生图", Hint = "上传 1-3 张参考图并用中文描述要改成什么。Qwen-Image-Edit 原生理解中文，尽量保留人物与构图。", NeedUpload = true, MaxImages = 3 },
+        new() { Kind = "edit", Label = "图生图", Hint = "上传 1-3 张参考图并描述要改成什么。下方选模型：Qwen 原生中文、质量高但慢；FLUX 自动英译、省资源、快。", NeedUpload = true, MaxImages = 3 },
         new() { Kind = "t2v", Label = "文生视频", Hint = "描述主体与动作。固定 480×320、3 秒、16 fps。" },
         new() { Kind = "i2v", Label = "图生视频", Hint = "上传起始画面并描述运动。固定 480×320、3 秒。", NeedUpload = true },
         new() { Kind = "vision", Label = "图生文", Hint = "上传图片后提问，Qwen3-VL 会描述画面内容。", NeedUpload = true },
@@ -524,6 +538,7 @@
     private int _steps = 0;
     private int? _seed;
     private double? _guidance;
+    private string _editModel = "qwen";
     private string? _presetGroup;
     private bool _busy;
     private DateTimeOffset _elapsedBaseAt = DateTimeOffset.UtcNow;
@@ -806,6 +821,7 @@
                 Steps = _steps > 0 ? _steps : null,
                 Seed = _seed,
                 Guidance = _guidance,
+                Model = _kind == "edit" ? _editModel : null,
                 Images = _images.Select(i => i.Id).ToList()
             };
             var submitted = await Api.SubmitStudioJobAsync(request);

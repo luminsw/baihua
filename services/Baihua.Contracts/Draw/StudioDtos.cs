@@ -63,6 +63,12 @@ public class StudioGenerateRequest
     /// <summary>图生图引导强度。</summary>
     public double? Guidance { get; set; }
 
+    /// <summary>
+    /// 图生图模型选择：<c>qwen</c>（默认，Qwen-Image-Edit 2509，原生中文、质量高但 20GB 显存/内存占用大、约 16 分钟/张）
+    /// 或 <c>flux</c>（FLUX.1 Kontext，只认英文且自动英译，12GB 更省资源、约 2-4 分钟/张）。仅对 kind=edit 生效。
+    /// </summary>
+    public string? Model { get; set; }
+
     public int? Steps { get; set; }
     public int? Seed { get; set; }
 
@@ -99,6 +105,9 @@ public class StudioTaskDto
 
     /// <summary>图生图提示词被自动翻译成英文后的文本（未翻译为 null）。</summary>
     public string? TranslatedPrompt { get; set; }
+
+    /// <summary>实际使用的图生图模型：qwen / flux（仅 kind=edit 有值）。</summary>
+    public string? Model { get; set; }
 
     /// <summary>
     /// 实时采样进度百分比 0-100；null 表示尚无进度（排队中 / 非 ComfyUI 任务 / 监听未连上）。

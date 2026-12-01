@@ -1085,11 +1085,61 @@ public sealed class ComfyStudioServiceTests
             Assert.Equal("done", task.Status);
             Assert.Equal(0, ovms.ChatCount); // 中文原生模型不需要翻译
             Assert.Null(task.TranslatedPrompt);
+            Assert.Equal("qwen", task.Model);
 
             using var doc = JsonDocument.Parse(comfy.LastSubmittedWorkflow!);
             var wf = doc.RootElement.GetProperty("prompt");
             Assert.Equal("合影，服装用婚纱照，背景海边日出，表情大笑",
                 wf.GetProperty("7").GetProperty("inputs").GetProperty("prompt").GetString());
+        }
+        finally
+        {
+            await svc.StopAsync(CancellationToken.None);
+        }
+    }
+
+    /// <summary>FLUX 只认英文：即使全局英译开关关着，选 flux 模型也必须自动英译并提交 FLUX 工作流。</summary>
+    [Fact]
+    public async Task Worker_EditWithFluxModel_AlwaysTranslatesChinese()
+    {
+        await using var comfy = new FakeComfyServer
+        {
+            HistoryBody = FakeComfyServer.CompletedHistory("pid-1", "edited.png")
+        };
+        await using var ovms = new FakeOvmsServer { Reply = "Wedding dress on a seaside sunrise" };
+        using var host = new StudioHost(o =>
+        {
+            o.ComfyMainUrl = comfy.BaseUrl;
+            o.OvmsUrl = ovms.BaseUrl;
+            o.PromptTranslateEnabled = false; // 默认关闭，FLUX 路径应无视它
+        });
+        var svc = host.CreateService();
+        await svc.StartAsync(CancellationToken.None);
+        try
+        {
+            var upload = svc.SaveUpload("a.png", $"data:image/png;base64,{Convert.ToBase64String(StudioHost.TinyPng())}");
+            var submit = svc.Submit(new StudioGenerateRequest
+            {
+                Kind = "edit", Prompt = "合影，服装用婚纱照，背景海边日出",
+                Images = { upload.Id }, Model = "flux"
+            });
+            var queued = svc.GetTask(submit.TaskId);
+            Assert.NotNull(queued);
+            Assert.Equal("flux", queued!.Model); // 排队时就能看到模型
+
+            var task = await WaitForTerminalAsync(svc, submit.TaskId);
+            Assert.Equal("done", task.Status);
+            Assert.Equal("Wedding dress on a seaside sunrise", task.TranslatedPrompt);
+            Assert.Equal(1, ovms.ChatCount);
+            Assert.Equal("flux", task.Model);
+
+            using var doc = JsonDocument.Parse(comfy.LastSubmittedWorkflow!);
+            var wf = doc.RootElement.GetProperty("prompt");
+            Assert.Equal("Wedding dress on a seaside sunrise",
+                wf.GetProperty("7").GetProperty("inputs").GetProperty("text").GetString());
+            Assert.Equal("DualCLIPLoader", wf.GetProperty("2").GetProperty("class_type").GetString());
+            Assert.DoesNotContain("LoraLoaderModelOnly", doc.RootElement.GetProperty("prompt").EnumerateObject()
+                .Select(p => p.Value.GetProperty("class_type").GetString())); // 无 Qwen 的 Lightning LoRA 节点
         }
         finally
         {

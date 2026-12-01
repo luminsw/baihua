@@ -30,9 +30,14 @@ public sealed class ComfyStudioWorkflows
     {
         ["text2image"] = "qwen21-turbo-ov.json",
         ["edit"] = "qwen-image-edit.json",
+        ["edit-flux"] = "flux-kontext-edit.json",
         ["t2v"] = "wan21-t2v.json",
         ["i2v"] = "wan22-i2v.json"
     };
+
+    /// <summary>图生图模型标识（大小写不敏感）：qwen=原生中文/大内存，flux=英文/省内存。</summary>
+    public static bool IsFluxModel(string? model) =>
+        string.Equals(model, "flux", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>构造工作流；返回工作流与应提交到的 ComfyUI 地址键（ov / main）。</summary>
     public (Dictionary<string, object> Workflow, string Endpoint) Build(string kind, StudioGenerateParams p)
@@ -40,7 +45,7 @@ public sealed class ComfyStudioWorkflows
         var workflow = kind switch
         {
             "text2image" => BuildText2Image(p),
-            "edit" => BuildEdit(p),
+            "edit" => IsFluxModel(p.Model) ? BuildFluxEdit(p) : BuildQwenEdit(p),
             "t2v" => BuildT2v(p),
             "i2v" => BuildI2v(p),
             _ => throw new InvalidOperationException($"不支持的能力: {kind}")
@@ -81,7 +86,7 @@ public sealed class ComfyStudioWorkflows
     /// 12=LoraLoaderModelOnly（Lightning 8 步蒸馏 LoRA，模型从节点 1 接入）。
     /// 参考图控制张数由 Controller 限制（最多 3 张），这里多出来的按 1-3 塞进 image1/2/3。
     /// </summary>
-    private Dictionary<string, object> BuildEdit(StudioGenerateParams p)
+    private Dictionary<string, object> BuildQwenEdit(StudioGenerateParams p)
     {
         if (p.ImageNames.Count == 0) throw new InvalidOperationException("图生图需要上传图片");
         var wf = Load("edit");
@@ -122,6 +127,71 @@ public sealed class ComfyStudioWorkflows
             };
             SetInput(wf, "7", $"image{i + 1}", new object[] { scale, 0 });
         }
+        return wf;
+    }
+
+    /// <summary>
+    /// 图生图 FLUX.1 Kontext 路径（省资源）：12GB fp8，双参考图约 2-4 分钟/张，
+    /// T5/CLIP 文本编码器只认英文，调用方（ComfyStudioService）会先自动英译再传进来。
+    /// 多参考图用 ReferenceLatent 串联，guidance 走 FluxGuidance 节点 9。
+    /// </summary>
+    private Dictionary<string, object> BuildFluxEdit(StudioGenerateParams p)
+    {
+        if (p.ImageNames.Count == 0) throw new InvalidOperationException("图生图需要上传图片");
+        var wf = Load("edit-flux");
+        var maxSide = AlignTo16(Clamp(_options.EditImageMaxSide, 384, 1280, 768));
+        SetInput(wf, "5", "largest_size", maxSide);
+        SetInput(wf, "4", "image", p.ImageNames[0]);
+        SetInput(wf, "7", "text", p.Prompt);
+        SetInput(wf, "9", "guidance", ClampDouble(p.Guidance, 1.0, 5.0, 2.5));
+        SetInput(wf, "11", "seed", p.Seed ?? 0);
+        SetInput(wf, "11", "steps", Clamp(p.Steps, 1, 40, 20));
+
+        // FLUX Kontext 的 ReferenceLatent 可串联多张参考图；第 2/3 张动态加 Load→Scale→Encode→ReferenceLatent。
+        var previousRef = "8";
+        for (var i = 1; i < p.ImageNames.Count; i++)
+        {
+            var n = 100 + i * 10;
+            var load = n.ToString();
+            var scale = (n + 1).ToString();
+            var encode = (n + 2).ToString();
+            var reference = (n + 3).ToString();
+            wf[load] = new Dictionary<string, object>
+            {
+                ["class_type"] = "LoadImage",
+                ["inputs"] = new Dictionary<string, object> { ["image"] = p.ImageNames[i] }
+            };
+            wf[scale] = new Dictionary<string, object>
+            {
+                ["class_type"] = "ImageScaleToMaxDimension",
+                ["inputs"] = new Dictionary<string, object>
+                {
+                    ["image"] = new object[] { load, 0 },
+                    ["upscale_method"] = "area",
+                    ["largest_size"] = maxSide
+                }
+            };
+            wf[encode] = new Dictionary<string, object>
+            {
+                ["class_type"] = "VAEEncode",
+                ["inputs"] = new Dictionary<string, object>
+                {
+                    ["pixels"] = new object[] { scale, 0 },
+                    ["vae"] = new object[] { "3", 0 }
+                }
+            };
+            wf[reference] = new Dictionary<string, object>
+            {
+                ["class_type"] = "ReferenceLatent",
+                ["inputs"] = new Dictionary<string, object>
+                {
+                    ["conditioning"] = new object[] { previousRef, 0 },
+                    ["latent"] = new object[] { encode, 0 }
+                }
+            };
+            previousRef = reference;
+        }
+        SetInput(wf, "9", "conditioning", new object[] { previousRef, 0 });
         return wf;
     }
 
@@ -276,4 +346,5 @@ public sealed record StudioGenerateParams(
     double? Guidance,
     int? Steps,
     int? Seed,
-    IReadOnlyList<string> ImageNames);
+    IReadOnlyList<string> ImageNames,
+    string? Model = null);

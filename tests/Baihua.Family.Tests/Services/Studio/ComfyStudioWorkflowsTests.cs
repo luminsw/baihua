@@ -33,14 +33,18 @@ public sealed class ComfyStudioWorkflowsTests
         double? guidance = null,
         int? steps = null,
         int? seed = null,
-        IReadOnlyList<string>? imageNames = null)
-        => new(prompt, negative, size, seconds, guidance, steps, seed, imageNames ?? Array.Empty<string>());
+        IReadOnlyList<string>? imageNames = null,
+        string? model = null)
+        => new(prompt, negative, size, seconds, guidance, steps, seed, imageNames ?? Array.Empty<string>(), model);
 
     private static JsonElement Workflow(Dictionary<string, object> workflow) =>
         JsonDocument.Parse(JsonSerializer.Serialize(workflow, JsonSerializerOptions.Web)).RootElement;
 
     private static JsonElement Inputs(JsonElement wf, string node) =>
         wf.GetProperty(node).GetProperty("inputs");
+
+    private static bool HasNode(JsonElement wf, string classType) =>
+        wf.EnumerateObject().Any(p => p.Value.GetProperty("class_type").GetString() == classType);
 
     [Fact]
     public void ResourceDirectory_PointsAtShippedTemplates()
@@ -230,6 +234,60 @@ public sealed class ComfyStudioWorkflowsTests
         var wf = Workflow(CreateWorkflows()
             .Build("edit", Params(imageNames: ["in.png"], guidance: 9.0)).Workflow);
         Assert.Equal(1.0, Inputs(wf, "9").GetProperty("cfg").GetDouble(), 3);
+    }
+
+    [Theory]
+    [InlineData(null, "qwen-image-edit.json")]
+    [InlineData("qwen", "qwen-image-edit.json")]
+    [InlineData("QWEN", "qwen-image-edit.json")]
+    [InlineData("flux", "flux-kontext-edit.json")]
+    [InlineData("FLUX", "flux-kontext-edit.json")]
+    [InlineData("未知模型", "qwen-image-edit.json")]
+    public void BuildEdit_SelectsWorkflowByModel(string? model, string expectedName)
+    {
+        var wf = Workflow(CreateWorkflows()
+            .Build("edit", Params(imageNames: ["in.png"], model: model)).Workflow);
+
+        // Qwen 路径有 Lightning LoRA 节点 12 / CLIPLoader(qwen_image)；
+        // FLUX 路径是 DualCLIPLoader(flux) + FluxGuidance，无节点 12。
+        var isFlux = expectedName == "flux-kontext-edit.json";
+        Assert.Equal(!isFlux, HasNode(wf, "LoraLoaderModelOnly"));
+        Assert.Equal(isFlux, HasNode(wf, "DualCLIPLoader"));
+        Assert.Equal(isFlux ? 20 : 8, Inputs(wf, isFlux ? "11" : "9").GetProperty("steps").GetInt32());
+    }
+
+    [Fact]
+    public void BuildEdit_FluxUsesPromptAndGuidance()
+    {
+        var wf = Workflow(CreateWorkflows()
+            .Build("edit", Params(imageNames: ["in.png"], guidance: 3.5, steps: 12, model: "flux")).Workflow);
+
+        Assert.Equal("一只猫", Inputs(wf, "7").GetProperty("text").GetString());
+        Assert.Equal(3.5, Inputs(wf, "9").GetProperty("guidance").GetDouble(), 3);
+        Assert.Equal(12, Inputs(wf, "11").GetProperty("steps").GetInt32());
+        Assert.Equal("in.png", Inputs(wf, "4").GetProperty("image").GetString());
+    }
+
+    [Fact]
+    public void BuildEdit_FluxChainsReferenceLatents()
+    {
+        var wf = Workflow(CreateWorkflows()
+            .Build("edit", Params(imageNames: ["a.png", "b.png", "c.png"], model: "flux")).Workflow);
+
+        Assert.Equal("b.png", Inputs(wf, "110").GetProperty("image").GetString());
+        Assert.Equal("c.png", Inputs(wf, "120").GetProperty("image").GetString());
+        Assert.Equal("113", Inputs(wf, "123").GetProperty("conditioning")[0].GetString());
+        // 三张参考图串联后，FluxGuidance 的 conditioning 指向最后一节 123
+        Assert.Equal("123", Inputs(wf, "9").GetProperty("conditioning")[0].GetString());
+    }
+
+    [Fact]
+    public void IsFluxModel_IsCaseInsensitive()
+    {
+        Assert.True(ComfyStudioWorkflows.IsFluxModel("flux"));
+        Assert.True(ComfyStudioWorkflows.IsFluxModel("FLUX"));
+        Assert.False(ComfyStudioWorkflows.IsFluxModel("qwen"));
+        Assert.False(ComfyStudioWorkflows.IsFluxModel(null));
     }
 
     [Fact]

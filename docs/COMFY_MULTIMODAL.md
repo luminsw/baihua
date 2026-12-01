@@ -9,7 +9,8 @@
 | 能力 | open-webui 模型 ID | 实际模型 | 所需服务 |
 |---|---|---|---|
 | 文生图 | `comfyui-ov-local:` | OpenVINO Qwen-Image 2.1 Turbo int8 | ComfyUI :8188 |
-| 图生图 | `comfyui-main-local:` | Qwen-Image-Edit 2509 fp8（原生中文） | ComfyUI :8189 |
+| 图生图（model=qwen，默认） | `comfyui-main-local:` | Qwen-Image-Edit 2509 fp8 + Lightning 8 步 LoRA（原生中文、质量高、20GB 占内存大） | ComfyUI :8189 |
+| 图生图（model=flux） | `comfyui-main-local:` | FLUX.1 Kontext Dev fp8（自动英译、12GB 省资源、快） | ComfyUI :8189 |
 | 文生视频 | `comfyui-wan-t2v:` | Wan2.1 T2V 1.3B | ComfyUI :8189 |
 | 图生视频 | `comfyui-wan-i2v:` | Wan2.2 TI2V 5B | ComfyUI :8189 |
 | 图生文 | `qwen3-vl-4b` | Qwen3-VL-4B-Instruct int4 OV | OVMS :8000 |
@@ -303,7 +304,11 @@ comfy-studio\
   工作流 `qwen-image-edit.json`：UNETLoader(qwen_image_edit_2509_fp8_e4m3fn) → **LoraLoaderModelOnly(Qwen-Image-Edit-2509-Lightning-8steps-V1.0-bf16，强度 1.0)** → CLIPLoader(qwen_image, qwen_2.5_vl_7b) → VAEEncode(参考图) + TextEncodeQwenImageEditPlus(中文 prompt + 参考图) → KSampler(cfg=1, euler/simple, **8 步**) → VAEDecode。
   **必须用 Lightning LoRA**：原版 2509 官方模板是 20 步 / cfg 2.5，本机 16GB XPU 上每步约 100 秒、20 步要半小时；早期 4 步 cfg 1 无 LoRA 时虽能改图但面部走形、手臂融化、海面条纹伪影（欠采样＋无引导所致，不是模型能力问题）。8 步 + Lightning LoRA 实测画质恢复正常。步数范围钳制 4–16。
   LoRA 850MB 从 ModelScope `Jiangdi/Qwen-Image-Edit-2509-Lightning-8steps-V1.0-bf16` 下载，硬链接到 `models/loras/`，与缓存共用一份。
-  英译能力（`PromptTranslateEnabled` 手动开启）与页面「英译」按钮保留作兼容；旧的 `flux-kontext-edit.json` 也保留作参考，但当前不再使用。文生图（Qwen）与视频（umt5）本身懂中文，不翻译。
+- **图生图可选模型**（2026-12-01，WebUI/API/MCP 均支持）：提交图生图时传 `model`：
+  - `qwen`（默认）：上述原生中文路径，质量高但 20GB 模型占内存大、约 16 分钟/张。
+  - `flux`：走保留的 `flux-kontext-edit.json`（FLUX.1 Kontext fp8 12GB，DualCLIPLoader + FluxGuidance + ReferenceLatent 多参考图），约 3-4 分钟/张省资源。**选 flux 时强制英译**（无视 `PromptTranslateEnabled` 开关），因为 T5/CLIP 只认英文；译文回填任务卡片 `translated_prompt`。
+  - 页面的「Qwen · 中文/精细」/「FLUX · 英文/快速」按钮切换；MCP `baihua_studio_generate` 传 `model="flux"`；任务查询结果带 `model` 字段。其它能力（文生图/视频）传 model 无效。
+  手动「英译」按钮保留作兼容（FLUX 提交会自动英译，Qwen 通常无需）；文生图（Qwen）与视频（umt5）本身懂中文，不翻译。
 - **最近生成**：每条记录有「查看」（弹窗看大图/视频/文本 + 提示词 + 下载）与「删除」（二次确认，结果文件一并删除）；列表标题右侧有「打开文件夹」——在**宿主机**的文件管理器里打开结果目录（`GET /api/studio/folder` 返回路径、`POST /api/studio/folder/open` 打开；只接受根目录或 `yyyy-MM-dd` 子目录，拒绝任意路径；服务端无图形界面时会把路径显示出来）。删除不会动上传的原图。
 - **失败分类**：任务错误带 `error_code`（`oom` / `timeout` / `bad_image`），页面据此给可执行提示（停服务释放显存、降低尺寸、换一张图）。
 

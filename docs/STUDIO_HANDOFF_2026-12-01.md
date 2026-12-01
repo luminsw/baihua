@@ -278,8 +278,19 @@ bh ovms start  # 生成后恢复
 - 实测 `bb6770dc8bdc`：同为「把背景改成海边日落，人物开怀大笑，穿白色婚纱」中文直提，964 秒出图（8 步×~108s）。ViewImage 确认面部保留参考图人物身份且笑容自然、手臂完整、婚纱纹理清晰、背景日落海滩无条纹伪影——画质恢复正常。
 - 代价：8 步约 16 分钟/张（比 4 步翻倍），生成期间 20GB 模型分块换入会把系统内存压到 1GB 可用、API 响应变慢（任务结束后恢复），属本机 31.5GB 内存＋16GB XPU 的硬件限制。
 
+### 10.8 用户自选图生图模型
+
+用户希望按资源/质量权衡自己选模型（中文模型占内存大、英文模型占内存小）。新增 `model` 参数，仅对 kind=edit 生效：
+- **qwen**（默认）：Qwen-Image-Edit 2509 + Lightning 8 步 LoRA，原生中文，质量高；20GB 模型分块换入占内存大，约 16 分钟/张。
+- **flux**：FLUX.1 Kontext fp8（12GB 省资源），T5/CLIP 只认英文——**选 flux 时无论全局 `PromptTranslateEnabled` 开关如何都强制英译**（否则中文等于无指令、原图直出），约 3-4 分钟/张。
+
+贯通链路：
+- `StudioGenerateRequest.Model` → `StudioGenerateParams.Model` → `ComfyStudioWorkflows.Build` 按 `IsFluxModel` 分派到 `BuildQwenEdit` / `BuildFluxEdit`（从 git 历史恢复原 FLUX 拓扑，模板 `flux-kontext-edit.json` 一直在）。
+- `StudioTaskDto.Model` + MCP `baihua_studio_task.model` 让调用方看到实际模型；任务在 Submit 时就确定模型（排队中也能查）。
+- WebUI 图生图表单加「Qwen · 中文/精细 / FLUX · 英文/快速」切换按钮（data-testid=model-qwen / model-flux），带资源与耗时说明；能力 Hint 同步。
+- MCP `baihua_studio_generate` 加可选 `model` 参数。
+
 ### 验证与状态
-- C# 单测：全量 **1372 例通过**（新增 Lightning LoRA 节点测试）。
-- `bh build-restart` 部署成功；Lightning 中文图生图 `bb6770dc8bdc` 画质判据通过（§10.7）；
-  进度任务 `0a754e2ff6bc` 实时百分比贯通（§10.5）；双参考图 `34cdd8a403f8` 判据通过（§5）。
-- OVMS 已恢复。本轮（§10.7）改动已提交推送。
+- C# 单测：全量 **1382 例通过**（新增模型分派、FLUX 自动英译、多参考图串联、大小写不敏感等 10 例）。
+- `bh build-restart` 部署成功；FLUX 路径 `fe2e8b4185bb`（中文「把背景改成海边日落」）自动英译为 "Change the background to a seaside sunset."、4 步 255 秒出图、进度 25→50→75→100 贯通、model=flux；Qwen 路径 `bb6770dc8bdc` 画质判据通过（§10.7）。
+- OVMS 已恢复。本轮（§10.8）改动已提交推送。
