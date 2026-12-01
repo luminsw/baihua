@@ -1,16 +1,18 @@
 # 生成工作室（Studio）交接文档 — 2026-12-01
 
 > 给接手的 AI/开发者：这份文档记录当前进度、根因、已验证/未验证的部分、环境现状与下一步。
-> 仓库分支 `main`，最新提交 `12d26b0`，工作区干净。
+> 仓库分支 `main`；接手修复尚未提交（见 §10）。
 
 ---
 
 ## 1. 一句话现状
 
-用户报的两个问题都已定位并修复、部署、推送（`c10a364`）：
-**① 图生图中文提示词被模型忽略（输出=原图）→ 现在提交前自动英译**；
-**② 任务卡片"已等待 N 秒"重复且不实时 + 页面卡顿 → 改为页面本地 1 秒平滑计时，首屏不再被服务探测拖住**。
-唯一没跑完的是**一次干净的双参考图端到端出图验证**（GPU 约 15 分钟/张，见 §5）。
+用户报的两个问题都已定位并修复（`c10a364`）：
+**① 图生图中文提示词被模型忽略（输出=原图）→ 提交前自动英译**；
+**② 任务卡片"已等待 N 秒"重复且不实时 + 页面卡顿 → 页面本地 1 秒平滑计时**。
+
+**双参考图端到端出图验证已完成（2026-12-01 12:24）**：结果 `b27042f5075a4a1c8567a0fb8e4162a2.png`，
+三人婚纱照 / 海边日出 / 开怀大笑，与原图明显不同。过程中定位并修复了三个新 bug（OOM ×2 + 英译截断），见 §10。
 
 ---
 
@@ -105,34 +107,27 @@
 
 ---
 
-## 5. 正在进行的那次生成（接手第一件事）
+## 5. 双参考图端到端验证（已完成 2026-12-01 12:24）
 
-> 状态更新（11:52）：任务 `5cdc1e5b0cc4` **已因 OVMS 同时占显存 OOM**（`errorCode=oom`，提示词英译正常）。
-> 已 `bh ovms stop` 并重跑：**当前任务 id `2b3815a453a1`**（如果进程重启过，先查它，可能已丢失）。
-
-- 任务 id：`2b3815a453a1`（上一条失败的是 `5cdc1e5b0cc4`）
-- 查询：`curl http://127.0.0.1:8788/api/studio/task/2b3815a453a1`
-  - 期望：`status=done`、`translatedPrompt` 为英文、
-    `result.url=/api/studio/results/2026-12-01/xxxx.png`
-- 判据：把该结果图与输入图 `C:\Users\lumin\.baihua\comfy-studio\uploads\2026-12-01\c00569ae6515476e82025d7bce018203.png`
-  对比 —— **应当明显不同**（婚纱/海边/笑脸，而不是原样的红衣单人照）。
-- 若又 `status=error` 且 `errorCode=oom`：确认 `bh ovms status` 是停的、`:8188` 没开，再重跑；
-  仍 OOM 就把步数/尺寸调小（见 §7.3）。
-- 结果文件：`C:\Users\lumin\.baihua\comfy-studio\results\2026-12-01\`；ComfyUI 原始输出在
-  `C:\Users\lumin\Documents\comfy\ComfyUI\outputs\flux-kontext_000NN_.png`。
-- **出图后记得 `bh ovms start` 恢复本地 AI 服务**（视觉理解/小任务要用）。
+最终成功任务：`34cdd8a403f8`（430 秒），`status=done`，
+`translatedPrompt="Group photo, wearing wedding attire, seaside sunrise background, laughing heartily."`。
+- 结果：`C:\Users\lumin\.baihua\comfy-studio\results\2026-12-01\b27042f5075a4a1c8567a0fb8e4162a2.png`（576×768）
+- 判据**通过**：三人婚纱照 / 海边日出 / 开怀大笑，与原图（红衣超级英雄 + 汉服女子、白背景）明显不同。
+- 参考图：`19b96cb9...png`（1330×1773）与 `b5ced23a...png`（1024×1024），经 `/api/studio/upload` 重新上传。
+- 失败历史：`5cdc1e5b0cc4`、`2b3815a453a1`、`62b2415bbbda` 均 OOM；`42d2da5d0a8c` 出图但译文半截导致原图直出。根因与修复见 §10。
+- OVMS 已于 12:24 恢复（`bh ovms start`，四模型就绪）。
 
 ---
 
-## 6. 环境现状（2026-12-01 11:45）
+## 6. 环境现状（2026-12-01 12:24）
 
 | 项 | 状态 |
 |---|---|
 | Baihua.Server | :8788 LISTEN |
 | Baihua.Web | :5177 LISTEN |
-| ComfyUI main | :8189 LISTEN（图生图/视频共用，`--lowvram --cpu-vae`） |
+| ComfyUI main | :8189 LISTEN（图生图/视频共用，**`--novram --cpu-vae`**，见 §10） |
 | ComfyUI ov | :8188 未启动（按需） |
-| OVMS | :8000 **已停**（为图生图腾显存；验证完记得 `bh ovms start`） |
+| OVMS | :8000 **已恢复**（验证完成后 `bh ovms start`） |
 
 注意事项（都踩过）：
 - **重启服务会丢掉内存里的任务**（`bh build` / `bh start` 会先停服务），正在生成的任务结果会丢，
@@ -202,3 +197,47 @@ bh ovms start  # 生成后恢复
 - `tests/Baihua.Family.Tests/Services/Studio/StudioTestDoubles.cs`（`StudioHost` / `FakeComfyServer` / `FakeOvmsServer`；
   `StudioHost.CreateService()` 里 translator 用 `aiConfig: null`，所以测试只走 OVMS 分支）
 - `tests/e2e/tests/studio/studio.spec.ts`（12 常驻 + 6 门控）
+- `ComfyStudioWorkflowsTests`（本次新增：缩放节点 `ImageScaleToMaxDimension` / 尺寸夹取与 16 对齐）
+- `ComfyStudioPromptTranslatorTests`（本次新增：半截译文判定，3 个不完整样本 + 2 个完整样本）
+
+---
+
+## 10. 接手修复记录（2026-12-01 12:00–12:24）
+
+接手时 §5 的任务 `2b3815a453a1` 正在跑，274 秒后 **再次 OOM**。OVMS 与 :8188 均确认停止，排除外部抢显存。
+连续定位并修复了三个 bug：
+
+### 10.1 OOM 根因一：`--lowvram` 在 XPU 上不生效
+- 日志：`Set vram state to: LOW_VRAM` 但模型 `loaded completely; 11353 MB loaded, full load: True`；
+  ComfyUI 帮助原文 `--lowvram: Doesn't do anything if dynamic vram is enabled` —— XPU 启用了动态显存，lowvram 被忽略。
+- 12GB FP8 模型整块进 16GB XPU，采样时 fp8 反量化申请几十 MB 就 OOM（"1.12 GiB free，申请 34 MiB 失败"）。
+- 修复：`start-comfy-main.ps1` 增加 `-NoVram` 开关，`ComfyStudioService` 启动 :8189 时由 `-LowVram` 改为 `-NoVram`；
+  日志确认 `Set vram state to: NO_VRAM`，模型分块加载。代价：生成变慢（~7 分钟 vs 原预期 15 分钟/张反而更快，因为不再 OOM 重跑）。
+
+### 10.2 OOM 根因二：`FluxKontextImageScale` 强制放大到 ~1MP
+- 模板节点 5 / 动态节点 111 把任意输入放大到 `PREFERRED_KONTEXT_RESOLUTIONS`（最长边可达 1568），
+  双参考图 conditioning latent 翻倍。
+- 修复：换成 `ImageScaleToMaxDimension`（`upscale_method=area`），按最长边等比缩小，输入与输出一起降；
+  尺寸走新配置 `ComfyStudio:EditImageMaxSide`（默认 768，范围 384–1280，对齐到 16 的倍数）。appsettings.json 已加该项。
+
+### 10.3 中文提示词英译偶发半截 → 原图直出
+- 任务 `42d2da5d0a8c` 出图成功但仍是原图：`translatedPrompt="Group photo,"`。
+  线上免费模型 `deepseek-flash` 偶发截断（历史日志还有 `"…, wearing wedding attire"` / `"…, big"`）。
+- 修复：`ComfyStudioPromptTranslator.TranslateAsync` 线上 provider 最多重试 3 次，用 `IsCompleteTranslation`
+  判定完整性（多分句原句要求译文 ≥30 字符且以 `. ! ?` 结尾），取最完整的一版；`max_tokens` 128→256。
+  实测连续两次 translate API 均返回完整句号结尾译文。
+
+### ⚠ 交付注意：`start-comfy-main.ps1` 不在仓库里
+该脚本位于 `C:\Users\lumin\.baihua\comfyui-integration\start-comfy-main.ps1`（本机运行时文件，未纳入版本控制）。
+本次给它加了 `-NoVram` 开关（脚本内 `-NoVram` → `--novram`）。**换机器 / 重装 / 从仓库重新部署时，
+必须手动确保该脚本带此开关**，否则 :8189 又回到 `--lowvram`，FLUX Kontext 双图会再次 OOM。
+代码侧 `ComfyStudioService` 已改为传 `-NoVram`，但脚本不认这个参数就等同于没传。
+
+### 10.4 已知小问题（本次未修）
+- Studio 的 `stop` 接口只杀 `main.py`，不杀 `loopback-relay.py`，导致 8189 端口仍被 relay 占用；
+  本次手工 `Stop-Process` 清掉 relay 才重新启动。下次可考虑在 `StopServiceAsync("edit")` 里一并停 relay。
+
+### 验证与状态
+- C# 单测：工作流 44 例 + 翻译 6 例通过（本轮 filter 共 50 例）。
+- `bh build-restart` 部署成功；最终任务 `34cdd8a403f8` 430 秒出图，译文完整，图片判据通过（§5）。
+- OVMS 已恢复。**修复尚未提交推送**——下一步按正常流程 `git add/commit/push`。

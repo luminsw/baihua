@@ -47,13 +47,35 @@ public sealed class ComfyStudioPromptTranslator
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
 
-        var provider = await TryProviderAsync(text, ct);
-        if (!string.IsNullOrWhiteSpace(provider)) return provider;
+        // 线上免费模型（deepseek-flash）偶发返回半截译文（实测 "Group photo," / "…, big"），
+        // 半截指令约等于无指令，模型会把参考图原样重建。这里最多试 3 次取最完整的一版。
+        string? best = null;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var candidate = await TryProviderAsync(text, ct);
+            if (string.IsNullOrWhiteSpace(candidate)) break;
+            if (IsCompleteTranslation(text, candidate)) return candidate;
+            if (best == null || candidate.Length > best.Length) best = candidate;
+        }
+        if (best != null) return best;
 
         var ovms = await TryOvmsAsync(text, ct);
         if (!string.IsNullOrWhiteSpace(ovms)) return ovms;
 
         return null;
+    }
+
+    /// <summary>
+    /// 译文完整性启发式：中文原句含多个分句（逗号/顿号）时，译文至少应保留相当比例的内容。
+    /// 只判断"明显过短"（如 "Group photo,"），不误伤本来就简短的正常翻译。
+    /// </summary>
+    internal static bool IsCompleteTranslation(string source, string translated)
+    {
+        var clauses = source.Count(c => c is '，' or '、' or '；' or '。' or ',');
+        if (clauses < 2) return true;
+        // 多分句原句：译文应是完整句子（以 . ! ? 结尾）；半截（"Group photo," / "…, big"）判为不完整
+        var trimmed = translated.TrimEnd();
+        return trimmed.Length >= 30 && (trimmed.EndsWith('.') || trimmed.EndsWith('!') || trimmed.EndsWith('?'));
     }
 
     /// <summary>① 线上 AI 提供商（OpenAI 兼容）：不占显存，优先使用。</summary>
@@ -92,7 +114,7 @@ public sealed class ComfyStudioPromptTranslator
                         new { role = "user", content = text }
                     },
                     temperature = 0.2,
-                    max_tokens = 128
+                    max_tokens = 256
                 }, options: Json)
             };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);

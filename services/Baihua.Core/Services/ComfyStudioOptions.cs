@@ -27,6 +27,14 @@ public class ComfyStudioOptions
     public string VisionModel { get; set; } = "qwen3-vl-4b";
 
     /// <summary>
+    /// 图生图参考图最长边（像素）。FLUX Kontext 的 FluxKontextImageScale 会把任意输入放大到
+    /// ~1MP（最长边可达 1568），双参考图 conditioning 翻倍后 16GB XPU 采样必 OOM。
+    /// 本项在缩放节点后追加降采样到该尺寸（输入与输出一起降）；默认 768，约省一半显存。
+    /// 范围 384–1280；调大可能 OOM，调小出图更快但细节变少。
+    /// </summary>
+    public int EditImageMaxSide { get; set; } = 768;
+
+    /// <summary>
     /// 图生图（FLUX Kontext）只认英文指令：中文提示词会被当成"无指令"而导致原图直出。
     /// 开启后先用 OVMS 的文本模型把中文提示词翻成英文再提交（默认开启）。
     /// </summary>

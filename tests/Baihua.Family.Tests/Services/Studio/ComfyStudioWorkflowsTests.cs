@@ -100,6 +100,39 @@ public sealed class ComfyStudioWorkflowsTests
     }
 
     [Fact]
+    public void BuildEdit_DownscalesReferences_ToConfiguredMaxSide()
+    {
+        // 默认 768：FluxKontextImageScale 的 ~1MP 缩放会让双参考图在 16GB XPU 上 OOM
+        var wf = Workflow(CreateWorkflows().Build("edit", Params(imageNames: ["a.png", "b.png"])).Workflow);
+
+        Assert.Equal("ImageScaleToMaxDimension", wf.GetProperty("5").GetProperty("class_type").GetString());
+        Assert.Equal(768, Inputs(wf, "5").GetProperty("largest_size").GetInt32());
+        Assert.Equal("ImageScaleToMaxDimension", wf.GetProperty("111").GetProperty("class_type").GetString());
+        Assert.Equal(768, Inputs(wf, "111").GetProperty("largest_size").GetInt32());
+    }
+
+    [Fact]
+    public void BuildEdit_AlignsMaxSideTo16()
+    {
+        var wf = Workflow(CreateWorkflows(o => o.EditImageMaxSide = 777)
+            .Build("edit", Params(imageNames: ["a.png"])).Workflow);
+
+        Assert.Equal(768, Inputs(wf, "5").GetProperty("largest_size").GetInt32());
+    }
+
+    [Fact]
+    public void BuildEdit_ClampsMaxSide()
+    {
+        var low = Workflow(CreateWorkflows(o => o.EditImageMaxSide = 10)
+            .Build("edit", Params(imageNames: ["a.png"])).Workflow);
+        var high = Workflow(CreateWorkflows(o => o.EditImageMaxSide = 99999)
+            .Build("edit", Params(imageNames: ["a.png"])).Workflow);
+
+        Assert.Equal(384, Inputs(low, "5").GetProperty("largest_size").GetInt32());
+        Assert.Equal(1280, Inputs(high, "5").GetProperty("largest_size").GetInt32());
+    }
+
+    [Fact]
     public void BuildEdit_WithSingleImage_KeepsTemplateTopology()
     {
         var workflows = CreateWorkflows();

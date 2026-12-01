@@ -76,6 +76,11 @@ public sealed class ComfyStudioWorkflows
     {
         if (p.ImageNames.Count == 0) throw new InvalidOperationException("图生图需要上传图片");
         var wf = Load("edit");
+        // 参考图降采样：FluxKontextImageScale 会把图放大到 ~1MP（最长边可达 1568），
+        // 双参考图时 conditioning latent 翻倍，16GB XPU 采样必 OOM。这里改成按最长边等比缩小，
+        // 输入与输出一起降（VAEEncode 的 pixels 来自缩放节点）。对齐到 16 的倍数保证 VAE 整除。
+        var maxSide = AlignTo16(Clamp(_options.EditImageMaxSide, 384, 1280, 768));
+        SetInput(wf, "5", "largest_size", maxSide);
         SetInput(wf, "4", "image", p.ImageNames[0]);
         SetInput(wf, "7", "text", p.Prompt);
         SetInput(wf, "9", "guidance", ClampDouble(p.Guidance, 1.0, 5.0, 2.5));
@@ -102,8 +107,13 @@ public sealed class ComfyStudioWorkflows
             };
             wf[scale] = new Dictionary<string, object>
             {
-                ["class_type"] = "FluxKontextImageScale",
-                ["inputs"] = new Dictionary<string, object> { ["image"] = new object[] { load, 0 } }
+                ["class_type"] = "ImageScaleToMaxDimension",
+                ["inputs"] = new Dictionary<string, object>
+                {
+                    ["image"] = new object[] { load, 0 },
+                    ["upscale_method"] = "area",
+                    ["largest_size"] = maxSide
+                }
             };
             wf[encode] = new Dictionary<string, object>
             {
@@ -235,6 +245,9 @@ public sealed class ComfyStudioWorkflows
         if (value is null) return fallback;
         return Math.Max(low, Math.Min(high, value.Value));
     }
+
+    /// <summary>VAE 8× 下采样 + Flux patchify，尺寸取 16 的倍数避免非整除。</summary>
+    private static int AlignTo16(int size) => Math.Max(16, (size / 16) * 16);
 
     private static double ClampDouble(double? value, double low, double high, double fallback)
     {

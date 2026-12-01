@@ -772,7 +772,9 @@ public sealed class ComfyStudioService : BackgroundService
             case "edit":
             case "video":
                 RequireConfiguredScript(_options.StartMainScript, "ComfyStudio:StartMainScript");
-                await SpawnAsync(_options.StartMainScript, new[] { "-LowVram", "-CpuVae" }, "comfy-main"); break;
+                // XPU 上 --lowvram 因动态显存而不生效（ComfyUI 帮助原文），FLUX Kontext fp8 会整块
+                // full load 占满 16GB，采样时 fp8 反量化必 OOM。改用 --novram 分块加载。
+                await SpawnAsync(_options.StartMainScript, new[] { "-NoVram", "-CpuVae" }, "comfy-main"); break;
             case "vision":
                 await SpawnAsync(_options.BhScript, new[] { "ovms", "start" }, "vision"); break;
             default:
