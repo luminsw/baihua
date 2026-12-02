@@ -263,10 +263,12 @@ public sealed class AiChatEndpointsAuthFixture : IDisposable
         VaultId = existing?.Id ?? vaultSettings.AddVault("测试知识库", VaultPath, "笔记").Id;
     }
 
-    public string Sign(string method, string path, string? body)
+    /// <summary>业务接口必须用设备派生密钥签名（根密钥只用于配对引导）。</summary>
+    public string Sign(string method, string path, string? body, string deviceId = "paired-device-001")
     {
         var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        return $"{ts}:{Signer.ComputeSignature(method, path, body, ts)}";
+        var key = Signer.DeriveDeviceSecret(deviceId);
+        return $"{ts}:{Signer.ComputeSignature(method, path, body, ts, key)}";
     }
 
     public void Dispose()

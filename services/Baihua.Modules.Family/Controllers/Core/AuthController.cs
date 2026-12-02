@@ -1,6 +1,7 @@
 using Baihua.Core;
 using Baihua.Core.Security;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Localization;
 using Baihua.Core.Localization;
 using MobileContract.Pairing;
@@ -37,6 +38,7 @@ public class AuthController : ControllerBase
     /// 仅已授权设备可获取，未授权设备返回 401。
     /// </summary>
     [HttpPost("config")]
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("auth-config")]
     public ActionResult<AuthConfigResponse> GetAuthConfig([FromBody] AuthConfigRequest request)
     {
         if (string.IsNullOrWhiteSpace(request?.DeviceId))
@@ -61,6 +63,17 @@ public class AuthController : ControllerBase
             });
         }
 
+        // 设备令牌校验：堵住"仅凭 deviceId 领取密钥"的路径
+        if (!HasValidDeviceToken(authorizedDevice))
+        {
+            _logger.LogWarning("[AUTH-DIAG] AuthConfig REJECTED: missing/invalid device token for {DeviceId}", request.DeviceId);
+            return Unauthorized(new AuthConfigResponse
+            {
+                Success = false,
+                Message = _loc["AuthConfig_DeviceNotAuthorized"]
+            });
+        }
+
         _logger.LogInformation("[AUTH-DIAG] AuthConfig OK: device={DeviceId}", request.DeviceId);
 
         // 设备心跳：刷真实 IP（nginx 已透传 X-Forwarded-For；直连时退回 socket 地址）。
@@ -74,8 +87,18 @@ public class AuthController : ControllerBase
         return Ok(new AuthConfigResponse
         {
             Success = true,
-            SharedSecret = _signatureService.GetSharedSecret(),
+            // 下发该设备的派生密钥，而不是全服务器共用的根密钥
+            SharedSecret = _signatureService.DeriveDeviceSecret(request.DeviceId),
             Message = _loc["AuthConfig_Success"]
         });
+    }
+
+    /// <summary>
+    /// 校验 X-Device-Token 是否与该设备登记的 AccessToken 一致（常量时间比较）。
+    /// </summary>
+    private bool HasValidDeviceToken(DeviceInfo device)
+    {
+        var provided = Request.Headers[DeviceTokenVerifier.HeaderName].FirstOrDefault();
+        return DeviceTokenVerifier.IsAcceptable(provided, device.AccessToken);
     }
 }

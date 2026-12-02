@@ -35,9 +35,6 @@ namespace Baihua.Modules.Family.Controllers
             _pairingStrategy = pairingStrategy;
             _loc = loc;
         }
-
-        [HttpPost("/vault/pair")]
-        [HttpPost("/pair")]
         [HttpPost("/mg/pair")]
         [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("pair")]
         public ActionResult<PairResponse> Pair([FromBody] PairRequest request)
@@ -70,9 +67,6 @@ namespace Baihua.Modules.Family.Controllers
 
             return _pairingStrategy.Pair(deviceName, ipAddress, request.PairCode);
         }
-
-        [HttpGet("/vault/pair/code")]
-        [HttpGet("/pair/code")]
         [HttpGet("/mg/pair/code")]
         [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("pair")]
         public IActionResult GetPairCode()
@@ -80,9 +74,6 @@ namespace Baihua.Modules.Family.Controllers
             var code = _deviceService.GetPairCode();
             return Ok(new { pairCode = code, deviceId = _serverAddressService.GetServerInstanceId() });
         }
-
-        [HttpPost("/vault/pair/code/refresh")]
-        [HttpPost("/pair/code/refresh")]
         [HttpPost("/mg/pair/code/refresh")]
         [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting("pair")]
         public IActionResult RefreshPairCode()
@@ -130,7 +121,7 @@ namespace Baihua.Modules.Family.Controllers
                         requestId = authorizedDevice.DeviceId,
                         authorized = true,
                         accessToken = authorizedDevice.AccessToken,
-                        sharedSecret = _signatureService.GetSharedSecret()
+                        sharedSecret = _signatureService.DeriveDeviceSecret(request.DeviceId)
                     });
                 }
 
@@ -179,7 +170,7 @@ namespace Baihua.Modules.Family.Controllers
                             requestId = request.DeviceId,
                             authorized = true,
                             accessToken = accessToken,
-                            sharedSecret = _signatureService.GetSharedSecret()
+                            sharedSecret = _signatureService.DeriveDeviceSecret(request.DeviceId)
                         });
                     }
                     _logger.LogWarning("Auto-authorize failed for {DeviceName}: {Error}", deviceName, error);
@@ -206,3 +197,4 @@ namespace Baihua.Modules.Family.Controllers
         }
     }
 }
+

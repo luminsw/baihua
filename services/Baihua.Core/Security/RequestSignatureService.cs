@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Baihua.Core.Services;
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -13,9 +14,20 @@ public class RequestSignatureService
 
     private static readonly TimeSpan TimestampTolerance = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// 防重放开关（MobileAuth:ReplayProtection，默认 true）。
+    /// 签名已绑定 timestamp/method/path/body，同一签名再次出现只可能是重放。
+    /// </summary>
+    private readonly bool _replayProtectionEnabled;
+
+    /// <summary>已放行签名 → 过期时间戳（Unix 秒）。窗口内重复出现即拒绝。</summary>
+    private readonly ConcurrentDictionary<string, long> _seenSignatures = new();
+    private const int SeenSignatureSweepThreshold = 8192;
+
     public RequestSignatureService(ServerAddressService serverAddressService, IConfiguration configuration, ILogger<RequestSignatureService> logger)
     {
         _logger = logger;
+        _replayProtectionEnabled = configuration.GetValue<bool?>("MobileAuth:ReplayProtection") ?? true;
         _sharedSecret = ResolveSharedSecret(serverAddressService, configuration);
         if (!string.IsNullOrEmpty(_sharedSecret))
         {
@@ -59,31 +71,48 @@ public class RequestSignatureService
     }
 
     /// <summary>
-    /// 是否已配置共享密钥
-    /// </summary>
-    public bool IsConfigured => !string.IsNullOrEmpty(_sharedSecret);
-
-    /// <summary>
-    /// 获取共享密钥（仅用于测试/调试，生产环境不要暴露）
+    /// 获取根共享密钥。
+    /// 只用于：二维码/配对引导、给设备派生专属密钥。日常请求签名使用 <see cref="DeriveDeviceSecret"/>。
     /// </summary>
     public string GetSharedSecret() => _sharedSecret;
 
+    /// <summary>派生上下文前缀（改动会让所有设备密钥失效，需要重新配对）</summary>
+    private const string DeviceSecretContext = "baihua-device-v1:";
+
     /// <summary>
-    /// 验证请求签名
+    /// 为单台设备派生专属签名密钥：Base64(HMAC-SHA256(rootSecret, "baihua-device-v1:" + deviceId))。
+    /// 好处：单台设备密钥泄露不影响其他设备；删除设备记录即等于吊销该密钥。
+    /// </summary>
+    public string DeriveDeviceSecret(string deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+            throw new ArgumentException("deviceId 不能为空", nameof(deviceId));
+
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(_sharedSecret));
+        var hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(DeviceSecretContext + deviceId));
+        return Convert.ToBase64String(hash);
+    }
+
+    /// <summary>
+    /// 验证请求签名。
     /// </summary>
     /// <param name="method">HTTP 方法 (GET/POST/...)</param>
     /// <param name="path">请求路径（含查询字符串）</param>
     /// <param name="body">请求体文本</param>
     /// <param name="signatureHeader">X-Mobile-Signature 头值，格式: timestamp:base64_signature</param>
-    /// <returns>验证是否通过</returns>
-    public bool VerifySignature(string method, string path, string? body, string? signatureHeader)
+    /// <param name="deviceId">请求方设备 ID；非空时用该设备的派生密钥校验</param>
+    /// <param name="allowRootSecret">
+    /// 是否允许用根密钥通过校验。仅配对/二维码引导路径为 true；
+    /// 业务接口必须为 false，否则根密钥泄露即可冒充任意设备。
+    /// </param>
+    public bool VerifySignature(
+        string method,
+        string path,
+        string? body,
+        string? signatureHeader,
+        string? deviceId = null,
+        bool allowRootSecret = true)
     {
-        if (!IsConfigured)
-        {
-            _logger.LogWarning("[Signature] MobileAuth secret not configured, rejecting request. Set BAIHUA_MOBILE_AUTH_SECRET env var.");
-            return false;
-        }
-
         if (string.IsNullOrEmpty(signatureHeader))
         {
             _logger.LogWarning("[Signature] Missing X-Mobile-Signature header for {Method} {Path}", method, path);
@@ -108,42 +137,103 @@ public class RequestSignatureService
             return false;
         }
 
-        // 计算期望的签名
-        var expectedSignature = ComputeSignature(method, path, body, timestamp);
+        // 业务路径必须凭设备派生密钥通过；配对引导路径才接受根密钥
+        var keys = new List<string>(2);
+        if (!string.IsNullOrWhiteSpace(deviceId))
+            keys.Add(DeriveDeviceSecret(deviceId));
+        if (allowRootSecret)
+            keys.Add(_sharedSecret);
 
-        // 诊断日志（仅在签名不匹配时输出，帮助调试）
-        var bodyHash = string.IsNullOrEmpty(body)
-            ? string.Empty
-            : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body))).ToLowerInvariant();
-        var signString = $"{timestamp}\n{method.ToUpperInvariant()}\n{path}\n{bodyHash}";
-
-        // 使用固定时间比较防止时序攻击
-        var providedBytes = Convert.FromBase64String(parts[1]);
-        var expectedBytes = Convert.FromBase64String(expectedSignature);
-
-        if (providedBytes.Length != expectedBytes.Length)
+        if (keys.Count == 0)
         {
-            _logger.LogWarning("[Signature] Signature length mismatch for {Method} {Path}: provided={ProvidedLen} expected={ExpectedLen}", method, path, providedBytes.Length, expectedBytes.Length);
+            _logger.LogWarning("[Signature] Missing X-Device-Id for {Method} {Path}; business paths require a device identity", method, path);
             return false;
         }
 
-        var isValid = CryptographicOperations.FixedTimeEquals(providedBytes, expectedBytes);
-        if (!isValid)
+        foreach (var key in keys)
         {
-            _logger.LogWarning("[Signature] Invalid signature for {Method} {Path}. signString={SignString} provided={Provided} expected={Expected}", method, path, signString, parts[1], expectedSignature);
-        }
-        else
-        {
+            var expectedSignature = ComputeSignature(method, path, body, timestamp, key);
+
+            // 使用固定时间比较防止时序攻击
+            byte[] providedBytes;
+            byte[] expectedBytes;
+            try
+            {
+                providedBytes = Convert.FromBase64String(parts[1]);
+                expectedBytes = Convert.FromBase64String(expectedSignature);
+            }
+            catch (FormatException)
+            {
+                // 头格式不合法不应升级为 500（避免畸形请求制造噪声/DoS）
+                _logger.LogWarning("[Signature] Malformed base64 signature for {Method} {Path}, fingerprint={Fingerprint}",
+                    method, path, Fingerprint(parts[1]));
+                return false;
+            }
+
+            if (providedBytes.Length != expectedBytes.Length)
+                continue;
+
+            if (!CryptographicOperations.FixedTimeEquals(providedBytes, expectedBytes))
+                continue;
+
+            // 防重放：timestamp 已通过窗口校验，同一 (timestamp, signature) 只允许出现一次
+            if (_replayProtectionEnabled && !TryRegisterSignature(timestamp, parts[1]))
+            {
+                _logger.LogWarning("[Signature] Replay detected for {Method} {Path}. timestamp={Timestamp}, fingerprint={Fingerprint}",
+                    method, path, timestamp, Fingerprint(parts[1]));
+                return false;
+            }
+
+            return true;
         }
 
-        return isValid;
+        // 不输出 signString / 期望签名：日志外泄时它们等于把"正确答案"交给攻击者。
+        // 仅保留可关联的短指纹，便于同一请求多次失败时对照排查。
+        _logger.LogWarning("[Signature] Invalid signature for {Method} {Path}. timestamp={Timestamp}, fingerprint={Fingerprint}, deviceId={DeviceId}",
+            method, path, timestamp, Fingerprint(parts[1]), deviceId ?? "-");
+        return false;
+    }
+
+    /// <summary>
+    /// 登记已放行签名。返回 false 表示该签名在本窗口内已出现过（重放）。
+    /// </summary>
+    private bool TryRegisterSignature(long timestamp, string signature)
+    {
+        if (_seenSignatures.Count >= SeenSignatureSweepThreshold)
+        {
+            SweepExpiredSignatures(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        }
+
+        var expiresAt = timestamp + (long)TimestampTolerance.TotalSeconds;
+        // TryAdd 保证并发场景下同一签名只有一个请求能通过
+        return _seenSignatures.TryAdd($"{timestamp}:{signature}", expiresAt);
+    }
+
+    private void SweepExpiredSignatures(long now)
+    {
+        foreach (var entry in _seenSignatures)
+        {
+            if (entry.Value < now)
+            {
+                _seenSignatures.TryRemove(entry.Key, out _);
+            }
+        }
+    }
+
+    /// <summary>签名的短指纹（sha256 前 8 位），用于日志关联且不泄露签名本体。</summary>
+    private static string Fingerprint(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return "-";
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(value));
+        return Convert.ToHexString(hash)[..8].ToLowerInvariant();
     }
 
     /// <summary>
     /// 计算 HMAC-SHA256 签名
     /// 签名字符串格式: {timestamp}\n{method}\n{path}\n{sha256(body)}
     /// </summary>
-    public string ComputeSignature(string method, string path, string? body, long timestamp)
+    /// <param name="key">签名密钥；为空时使用根共享密钥（兼容旧调用/测试）</param>
+    public string ComputeSignature(string method, string path, string? body, long timestamp, string? key = null)
     {
         var bodyHash = string.IsNullOrEmpty(body)
             ? string.Empty
@@ -151,7 +241,7 @@ public class RequestSignatureService
 
         var signString = $"{timestamp}\n{method.ToUpperInvariant()}\n{path}\n{bodyHash}";
 
-        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(_sharedSecret));
+        using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(key ?? _sharedSecret));
         var hash = hmac.ComputeHash(Encoding.UTF8.GetBytes(signString));
         return Convert.ToBase64String(hash);
     }

@@ -229,6 +229,18 @@ builder.Services.AddRateLimiter(options =>
                 PermitLimit = 5,
                 Window = TimeSpan.FromHours(1)
             }));
+
+    // /mg/auth/config：按设备分区（无设备头时退回来源 IP）。
+    // 该端点无需签名即可访问，是 deviceId 枚举/密钥探测的唯一入口；
+    // 正常客户端健康检查约 6 次/分钟，这里留 5 倍余量。
+    options.AddPolicy("auth-config", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: ResolvePairPartitionKey(httpContext),
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 30,
+                Window = TimeSpan.FromMinutes(1)
+            }));
 });
 
 static string ResolvePairPartitionKey(HttpContext httpContext)
@@ -372,7 +384,7 @@ app.Use(async (context, next) =>
     var mobileApiPaths = new[]
     {
         "/vault/manifest", "/vault/file", "/vault/file_chunk",
-        "/api/vaults", "/vault/pair", "/pair",
+        "/api/vaults",
         "/api/sync/notes", "/api/sync/system", "/api/sync",
         "/mobile-vaults/push", "/mobile-vaults/unpush",
         "/mg/manifest", "/mg/file", "/mg/cards",
@@ -395,6 +407,9 @@ app.Use(async (context, next) =>
         "/mg/model-store"
     };
 
+    // 配对引导路径：此时设备还没有专属密钥，只能用二维码里的根密钥签名
+    var bootstrapPaths = new[] { "/mg/pair" };
+
     var isWebUiBrowse = path.Contains("/browse");
     var isPublicPath = publicApiPaths.Any(p => path.StartsWith(p));
 
@@ -413,16 +428,22 @@ app.Use(async (context, next) =>
             context.Request.Body.Position = 0;
         }
 
-        if (signatureService.IsConfigured)
+        var signatureHeader = context.Request.Headers["X-Mobile-Signature"].FirstOrDefault();
+        var requestDeviceId = context.Request.Headers["X-Device-Id"].FirstOrDefault();
+        // 只有配对引导路径接受根密钥；业务接口必须用该设备的派生密钥
+        var isBootstrapPath = bootstrapPaths.Any(p => path.StartsWith(p));
+        if (!signatureService.VerifySignature(
+                context.Request.Method,
+                context.Request.Path + context.Request.QueryString,
+                body,
+                signatureHeader,
+                requestDeviceId,
+                allowRootSecret: isBootstrapPath))
         {
-            var signatureHeader = context.Request.Headers["X-Mobile-Signature"].FirstOrDefault();
-            if (!signatureService.VerifySignature(context.Request.Method, context.Request.Path + context.Request.QueryString, body, signatureHeader))
-            {
-                logger.LogWarning("[Signature] 签名校验失败: {Path}", path);
-                context.Response.StatusCode = 401;
-                await context.Response.WriteAsJsonAsync(new { error = "Invalid request signature" });
-                return;
-            }
+            logger.LogWarning("[Signature] 签名校验失败: {Path}", path);
+            context.Response.StatusCode = 401;
+            await context.Response.WriteAsJsonAsync(new { error = "Invalid request signature" });
+            return;
         }
     }
 
@@ -495,7 +516,7 @@ app.Use(async (context, next) =>
         "/health", "/api/health", "/swagger",
         "/ws/devices",
         "/vault/manifest", "/vault/file", "/vault/file_chunk",
-        "/api/vaults", "/vault/pair", "/pair",
+        "/api/vaults",
         "/api/sync/notes", "/api/sync/system", "/api/sync",
         "/api/discovery", "/mg/discovery",
         "/mobile-vaults/push", "/mobile-vaults/unpush",
@@ -767,3 +788,4 @@ static bool IsPrivateIpAddress(string host)
     }
     return false;
 }
+
