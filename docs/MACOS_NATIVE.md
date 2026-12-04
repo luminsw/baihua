@@ -137,6 +137,20 @@ DSH 的 baihua 插件只需要能执行 `bh`：`status --json` 字段与 Linux �
 `name/ready/replicas/image/age/restarts/phase/imageCommit/upToDate/pid/health`），
 `/dsh-bridge/bh/status-ui` 卡片无需按平台分支。
 
+### DSH 插件（已装）
+
+`baihua-dsh-plugin` 已 link 安装到 DSH 桌面版的 `desktop` profile（2026-12-04 实测）：
+
+- `~/.dsh/profiles/desktop/package.json`：`baihua-dsh-plugin: link:~/Developer/baihua-dsh-plugin`，
+  且 `dsh.profile.bundles` 里已追加同名包；
+- `~/.dsh/profiles/desktop/cordis.patch.yml`：按 id `dsh-baihua-bridge` 覆盖
+  `bhCommand: ~/.local/bin/bh`、`gitRepo: ~/Developer/baihua`（GUI 的 PATH 没有 `~/.local/bin`，必须写绝对路径）；
+- 验证：`curl http://127.0.0.1:<DSH端口>/dsh-bridge/bh/status-ui` 返回 `summary.ready = 2/2`、
+  `services[].imageCommit` 与 `git head` 一致；agent 侧 `bh_status` / `bh_logs` 可直接用。
+
+安装/排障的完整步骤（含桌面版自带 CLI、`link:` 安装要单独装 `ws` 等运行时依赖、
+用临时 profile 离线验证插件加载）见 `docs/DSH_INTEGRATION.md` §6「macOS（DSH 桌面版）的安装要点」。
+
 ## 不支持的 Windows 命令
 
 `bh lan` / `bh autostart` 是 Windows native 专有命令，macOS 上**明确报错**（退出码 2）并给替代做法：
@@ -186,4 +200,6 @@ plutil -lint ~/Library/LaunchAgents/com.baihua.server.plist
 - `bh install --no-load`：只写 plist，`launchctl print` 报 not found
 - 自检脚本：`./scripts/verify-bh-macos.sh` **21 项通过 / 0 失败**
 - shellcheck 0.11（`-S warning`）：`bh.sh` / `locator.sh` / `mac/native/bh.sh` / `verify-bh-macos.sh` 无告警
+- DSH 集成：`baihua-dsh-plugin` 装进桌面版 `desktop` profile 后，`/dsh-bridge/status` ok、
+  `/dsh-bridge/bh/status-ui` = `ready 2/2`，agent 工具 `bh_status` / `bh_logs` 返回 launchd 形态状态
 - 未验证：Intel（`osx-x64`）与 macOS 14/15 真机；真实注销登录；`bh proxy install`（本机无 nginx，网络受限）

@@ -257,6 +257,56 @@ macOS 上 GUI/DSH 进程不读 `~/.zprofile`，`bh` 的定位靠 `bh install` �
 
 **DSH 设置页卡片**：DSH Web UI → 设置 → 插件 →「百花服务状态」卡片，只读展示百花各服务状态并自动刷新（`baihua-dsh-plugin` 的浏览器侧客户端模块，数据源 `/dsh-bridge/bh/status-ui`）。
 
+### macOS（DSH 桌面版）的安装要点
+
+Windows 上用 `bh`/`pwsh` 的那一套在 macOS 上要换三处，其余（bundle 层、`/dsh-bridge/*` 接口、卡片）完全一致。
+以下为 2026-12-04 在 macOS 27.2.1 / arm64 + DSH 0.2.2-rc.5 桌面版实测通过的步骤：
+
+```bash
+# 0) 仓库放在 ~/Developer/<repo>（本机约定；插件定位器也认 ~/src/...）
+git clone --depth 1 https://github.com/luminsw/baihua-dsh-plugin.git ~/Developer/baihua-dsh-plugin
+
+# 1) 桌面版没有全局 dsh 命令，用应用自带的 CLI；profile 名是 desktop（不是 web）
+DSH="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
+"$DSH" plugin --profile desktop add link:$HOME/Developer/baihua-dsh-plugin
+#    —— 会自动写入 package.json 的 dependencies 与 dsh.profile.bundles
+
+# 2) link 安装不会装插件自己的运行时依赖，必须在插件仓库里装一次
+#    （宿主包 @deepseek-ai/dsh-* 由 DSH 提供，不用装）
+cd ~/Developer/baihua-dsh-plugin
+NODE="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/bin/node"
+PNPM="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs"
+export DSH_DESKTOP_NODE_EXECUTABLE="/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness"
+"$NODE" "$PNPM" install --config.auto-install-peers=false   # 装 ws / @deepseek-ai/schemastery
+```
+
+3) 在 `~/.dsh/profiles/desktop/cordis.patch.yml` 末尾按 id 覆盖配置——**GUI 进程不读
+`~/.zprofile`，`bh` 不在它的 PATH 里，必须写绝对路径**（`bh install` 装的是 `~/.local/bin/bh`）：
+
+```yaml
+- id: dsh-baihua-bridge
+  config:
+    bhCommand: /Users/<user>/.local/bin/bh
+    gitRepo: /Users/<user>/Developer/baihua
+```
+
+4) 验证（桌面版 webServer 端口见 DSH 日志里的 `127.0.0.1:<port>`）：
+
+```bash
+curl -s http://127.0.0.1:<port>/dsh-bridge/status          # {"service":"dsh-baihua-bridge","ok":true,...}
+curl -s http://127.0.0.1:<port>/dsh-bridge/bh/status-ui    # 卡片数据源：summary.ready 2/2、services[].health
+```
+agent 侧直接调用 `bh_status` / `bh_logs` 应返回 launchd 形态的 `cell: native` 状态。
+
+注意：
+
+- 桌面版的 `desktop` profile 由 Electron 独占，`dsh --profile desktop web` 会报
+  `profile "desktop" is managed exclusively by the Electron application`；要离线验证插件加载，
+  另建一个 profile（`dsh plugin --profile baihua-test add link:...`，bundles 里补
+  `@deepseek-ai/dsh-web-app`）再 `dsh --profile baihua-test --no-open --port 4399`。
+- 插件改动（源码）后刷新页面即可；改了 `package.json` / bundle 列表时 DSH 会自动重载 profile，
+  不需要重启整个应用（必要时手动重启）。
+
 ## 6.5 百花能力 MCP server（标准对外通道，内置 /mcp 端点）
 
 百花在 `Baihua.Server`（单一后端进程，8788）内置了标准 MCP server（`ModelContextProtocol.AspNetCore` 2.2.0，

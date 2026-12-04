@@ -68,14 +68,19 @@
       只读自检；CI 不跑 `bh start`，因为 GitHub runner 无 GUI 会话时 launchd 用户域不可靠）。首次 CI 运行待观察
 - [ ] **macOS 版本**：本机 27.2.1；14/15 未验（需要真机）
 
-### E. DSH 集成（仓库侧完成，插件侧待验）
+### E. DSH 集成 ✅
 
 - [x] 定位器补两条稳定通道：`bh install` 写 `$BAIHUA_HOME/config/repo`（GUI/DSH 不读 `~/.zprofile`），
       候选路径加 `~/Developer/baihua`；已用 `env -i`（无 `BAIHUA_REPO`、最小 PATH）验证 `~/.local/bin/bh status` 可用
 - [x] `bh status --json` 与 Linux 字段形状完全一致（`verify-bh-macos.sh` 断言 cell/updatedAt/git/services[]/
       summary/database/home 与 services[] 的 11 个字段）；已知差异：`restarts` 取 launchd `runs`（累计启动次数）
-- [ ] `/dsh-bridge/bh/status-ui` 卡片：需要装了 `baihua-dsh-plugin` 的 DSH 环境（本机未安装该插件），未验
-- [ ] 插件侧"显式配置 bh 绝对路径"：属于 `baihua-dsh-plugin` 仓库，不在本仓库范围
+- [x] `baihua-dsh-plugin` 已装进 DSH 桌面版 `desktop` profile（`link:` + bundles + `bhCommand` 绝对路径）：
+      `/dsh-bridge/status` ok、`/dsh-bridge/bh/status-ui` 返回 `ready 2/2` / `imageCommit = git head`，
+      agent 侧 `bh_status` / `bh_logs` 实测可用（安装步骤见 `docs/DSH_INTEGRATION.md` §6「macOS 的安装要点」）
+- [x] 显式配置 bh 绝对路径：`~/.dsh/profiles/desktop/cordis.patch.yml` 里
+      `bhCommand: ~/.local/bin/bh` + `gitRepo: ~/Developer/baihua`（GUI 进程 PATH 里没有 `~/.local/bin`）
+- [ ] 可选插件未装：`baihua-local-ai-dsh-plugin`（注册 `baihua-local` provider，本机无 OVMS/算力池，装了也只能降级）、
+      `@deepseek-ai/dsh-mcp-client`（百花 `/mcp` 数据工具）。需要时再装
 
 ### F. 文档补全 ✅
 
@@ -102,7 +107,7 @@
 | 3 | `bh backup`/`restore` 往返后 DB 完整（`integrity_check=ok`，表数 44） | ✅ |
 | 4 | `kill -9` 后自愈，`restarts` 递增 | ✅ |
 | 5 | Intel 与 Apple Silicon 各至少一台跑通 build/start | ⚠️ arm64 ✅；Intel 由 CI 覆盖（未跑 `start`），真机待验 |
-| 6 | DSH 插件在 macOS 上能调 `bh status --json` 并显示状态卡片 | ⚠️ CLI/JSON 侧已验（含最小环境定位）；插件卡片待有插件的环境 |
+| 6 | DSH 插件在 macOS 上能调 `bh status --json` 并显示状态卡片 | ✅ `baihua-dsh-plugin` 已装并实测 `/dsh-bridge/bh/status-ui` = 2/2、agent 侧 `bh_status`/`bh_logs` 可用 |
 
 ## 4. 风险与注意
 
@@ -131,6 +136,6 @@
 ## 6. 下一轮建议（接手时）
 
 1. 在 Intel 机器（或等 CI `macos-15-intel` 首跑）上 `bh build && bh start`，补 DoD #5
-2. 在有 `baihua-dsh-plugin` 的环境确认 `/dsh-bridge/bh/status-ui` 卡片与 `bh status --json` 一致
-3. 真实注销/重启一次，确认两个 LaunchAgent 自动 running（plist `RunAtLoad` 的最终验收）
-4. 网络可用时补 `bh update` 与 `bh proxy install` 的真机演练
+2. 真实注销/重启一次，确认两个 LaunchAgent 自动 running（plist `RunAtLoad` 的最终验收）
+3. 网络可用时补 `bh proxy install` 的真机演练（`bh update` 已跑通）
+4. 需要本机模型/百花数据工具时再装 `baihua-local-ai-dsh-plugin` / `@deepseek-ai/dsh-mcp-client`
