@@ -221,8 +221,12 @@ public class StartupOrchestratorHostedService : IHostedService
             // 3) 只差分隔符写法
             if (keep != null && !string.Equals(keep.Path, normalized, StringComparison.Ordinal))
             {
+                // keep 可能已是脱管实体（前面 group 的 step 2 调过 ChangeTracker.Clear()），
+                // 改属性后 SaveChanges 不会发出 UPDATE，这里统一按 Id 用原生 SQL 改写
+                db.Database.ExecuteSqlRaw(
+                    "UPDATE \"Vaults\" SET \"Path\" = {0} WHERE \"Id\" = {1}",
+                    normalized, keep.Id);
                 keep.Path = normalized;
-                db.SaveChanges();
                 changed++;
             }
         }
