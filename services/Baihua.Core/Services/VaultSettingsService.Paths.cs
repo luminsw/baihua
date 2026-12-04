@@ -50,6 +50,37 @@ public partial class VaultSettingsService
     /// </summary>
     private static readonly object SyncScanLock = new();
 
+    /// <summary>
+    /// 知识库目录的唯一规范写法：绝对路径、统一分隔符、无尾部分隔符。
+    ///
+    /// 必须归一化后再比较：历史数据里同一个目录同时存在
+    /// <c>…\vaults/local/中医/清涕证治</c>（正斜杠）与 <c>…\vaults\local\中医\清涕证治</c>，
+    /// 按字符串精确比较会被当成两个目录 —— 扫描器于是重复登记、生成新的 VaultId，
+    /// 而手机端存的是旧 VaultId，服务器就多出一条同名「未获取」知识库。
+    /// </summary>
+    public static string NormalizeVaultPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return path ?? "";
+        var trimmed = path.Trim();
+        try
+        {
+            var full = Path.GetFullPath(trimmed);
+            var root = Path.GetPathRoot(full) ?? "";
+            return full.Length > root.Length
+                ? full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                : full;
+        }
+        catch
+        {
+            // 非法路径（含未定义盘符等）原样返回，交给调用方按字符串处理
+            return trimmed;
+        }
+    }
+
+    /// <summary>归一化路径的比较器：Windows 不区分大小写，Linux 区分。</summary>
+    public static StringComparer VaultPathComparer { get; } =
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
     public (int added, int removed) SyncVaultsWithFilesystem(string rootPath)
     {
         lock (SyncScanLock)
@@ -65,8 +96,13 @@ public partial class VaultSettingsService
         if (!Directory.Exists(rootPath))
             return (added, removed);
 
-        var dbVaults = GetVaults().ToDictionary(v => v.Path, v => v);
-        var fsVaults = new HashSet<string>();
+        var dbVaults = new Dictionary<string, VaultConfig>(VaultPathComparer);
+        foreach (var existing in GetVaults())
+        {
+            var key = NormalizeVaultPath(existing.Path);
+            if (!dbVaults.ContainsKey(key)) dbVaults[key] = existing;
+        }
+        var fsVaults = new HashSet<string>(VaultPathComparer);
 
         // 递归查找所有包含 notes 或 cards 子目录的知识库
         void ScanDirectory(string currentDir)
@@ -85,15 +121,16 @@ public partial class VaultSettingsService
                 var cardsDir = Path.Combine(dir, "cards");
                 if (Directory.Exists(notesDir) || Directory.Exists(cardsDir))
                 {
-                    fsVaults.Add(dir);
-                    if (!dbVaults.ContainsKey(dir))
+                    var normalizedDir = NormalizeVaultPath(dir);
+                    fsVaults.Add(normalizedDir);
+                    if (!dbVaults.ContainsKey(normalizedDir))
                     {
                         var name = Path.GetFileName(dir);
                         // 从父目录名推断行业：.../vaults/local/{industry}/{name}
                         var industry = InferIndustryFromPath(dir, rootPath);
                         try
                         {
-                            AddVault(name, dir, industry);
+                            AddVault(name, normalizedDir, industry);
                             added++;
                         }
                         catch (Exception ex)
@@ -105,10 +142,10 @@ public partial class VaultSettingsService
                     {
                         // 已有知识库：校正行业（如果路径暗示的行业与数据库不符）
                         var expectedIndustry = InferIndustryFromPath(dir, rootPath);
-                        var existing = dbVaults[dir];
+                        var existing = dbVaults[normalizedDir];
                         if (!string.Equals(existing.Industry, expectedIndustry, StringComparison.Ordinal))
                         {
-                            UpdateVaultIndustryByPath(dir, expectedIndustry);
+                            UpdateVaultIndustryByPath(normalizedDir, expectedIndustry);
                         }
                     }
                 }
@@ -124,7 +161,7 @@ public partial class VaultSettingsService
 
         foreach (var dbVault in dbVaults.Values)
         {
-            if (!fsVaults.Contains(dbVault.Path) && !dbVault.Path.Contains("builtin"))
+            if (!fsVaults.Contains(NormalizeVaultPath(dbVault.Path)) && !dbVault.Path.Contains("builtin"))
             {
                 RemoveVault(dbVault.Id);
                 removed++;
@@ -156,7 +193,11 @@ public partial class VaultSettingsService
         using var dbContext = _dbContextFactory.CreateDbContext();
         lock (_vaultPathLock)
         {
-            var vault = dbContext.Vaults.FirstOrDefault(v => v.Path == vaultPath && !v.IsDeleted);
+            // 库里可能还留着未归一化的历史写法，按归一化值比较
+            var vault = dbContext.Vaults
+                .Where(v => !v.IsDeleted)
+                .ToList()
+                .FirstOrDefault(v => VaultPathComparer.Equals(NormalizeVaultPath(v.Path), vaultPath));
             if (vault == null) return;
 
             if (string.Equals(vault.Industry, newIndustry, StringComparison.Ordinal))

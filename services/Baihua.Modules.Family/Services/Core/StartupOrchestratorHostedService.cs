@@ -95,6 +95,9 @@ public class StartupOrchestratorHostedService : IHostedService
     /// </summary>
     private void EnsureVaultsUniqueAndMigrateLegacy(VaultDbContext db)
     {
+        // 0) 先把路径写法统一、把历史 VaultId 还给有效记录（见方法注释）
+        NormalizeVaultPathsAndReclaimLegacyIds(db);
+
         // 1) 迁移 id 命名 / 旧 mobile-uploads 结构的知识库（改名 + 移动目录）
         MigrateLegacyVaultNames(db);
 
@@ -150,6 +153,128 @@ public class StartupOrchestratorHostedService : IHostedService
         {
             _logger.LogWarning(ex, "Vaults 唯一索引创建失败（存量重复数据），已跳过");
         }
+    }
+
+    /// <summary>
+    /// 知识库路径归一化 + 回收历史 VaultId。
+    ///
+    /// 背景：早期登记知识库时路径混用 `vaults/local/x`（正斜杠）和 `vaults\local\x`，
+    /// 扫描器按字符串精确比较，把同一目录当成两个库：旧的被软删、新的重新登记并拿到新 VaultId。
+    /// 手机端保存的仍是旧 VaultId，服务器只返回新 VaultId，界面上就多出一张同名「未获取」卡片。
+    ///
+    /// 处理（幂等，只做能无损做的）：
+    /// 1. 未删除的重复记录按归一化路径合并，保留 Id 最小的一条；
+    /// 2. 回收站里不带任何数据的空壳，把它的 VaultId 让给该目录的有效记录 ——
+    ///    手机端手里的正是这个旧 VaultId，换回去后无需迁移本地 ID 与下载目录；
+    /// 3. 路径只是写法不同（`/` 与 `\`）的就地改写成规范形式。
+    ///
+    /// 若空壳名下仍有数据（有引用），不动它，留给人工合并，避免覆盖。
+    /// </summary>
+    private void NormalizeVaultPathsAndReclaimLegacyIds(VaultDbContext db)
+    {
+        var all = db.Vaults.IgnoreQueryFilters().OrderBy(v => v.Id).ToList();
+        if (all.Count == 0) return;
+
+        var groups = all
+            .GroupBy(v => VaultSettingsService.NormalizeVaultPath(v.Path), VaultSettingsService.VaultPathComparer)
+            .ToList();
+
+        var changed = 0;
+        using var transaction = db.Database.BeginTransaction();
+
+        foreach (var group in groups)
+        {
+            var normalized = group.Key;
+            var active = group.Where(v => !v.IsDeleted).OrderBy(v => v.Id).ToList();
+            var deleted = group.Where(v => v.IsDeleted).OrderBy(v => v.Id).ToList();
+
+            // 1) 同一目录登记了多次：保留 Id 最小的，其余子表引用改指后物理删除
+            var keep = active.FirstOrDefault();
+            foreach (var dup in active.Skip(1))
+            {
+                ReassignVaultReferences(db, keep!.VaultId, dup.VaultId);
+                db.Vaults.Remove(dup);
+                db.SaveChanges();
+                changed++;
+            }
+
+            // 2) 回收站空壳：把 VaultId 还给有效记录
+            if (keep != null && deleted.Count > 0)
+            {
+                var shell = deleted.FirstOrDefault(a => !HasVaultContent(db, a.VaultId));
+                if (shell != null)
+                {
+                    ReassignVaultReferences(db, shell.VaultId, keep.VaultId);
+                    var shellVaultId = shell.VaultId;
+                    var keepDbId = keep.Id;
+                    db.Vaults.Remove(shell);
+                    db.SaveChanges(); // 先物理删除，释放 VaultId 唯一索引
+                    db.Database.ExecuteSqlRaw(
+                        "UPDATE \"Vaults\" SET \"VaultId\" = {0}, \"Path\" = {1} WHERE \"Id\" = {2}",
+                        shellVaultId, normalized, keepDbId);
+                    db.ChangeTracker.Clear(); // 上面是原生 SQL，丢弃过期跟踪状态
+                    changed++;
+                    continue;
+                }
+            }
+
+            // 3) 只差分隔符写法
+            if (keep != null && !string.Equals(keep.Path, normalized, StringComparison.Ordinal))
+            {
+                keep.Path = normalized;
+                db.SaveChanges();
+                changed++;
+            }
+        }
+
+        transaction.Commit();
+        if (changed > 0)
+        {
+            _logger.LogInformation("知识库路径归一化：修正 {Count} 条记录", changed);
+        }
+    }
+
+    /// <summary>
+    /// 该 VaultId 名下是否还有知识库本体数据（笔记索引 / 向量）。
+    /// 只有「本体为空」才算空壳可以回收 VaultId；其它表里的引用（学习活动、聚焦状态等）
+    /// 属于围绕这个库的附属状态，会随 <see cref="ReassignVaultReferences"/> 一起转到保留记录上。
+    /// </summary>
+    private static bool HasVaultContent(VaultDbContext db, string vaultId)
+    {
+        var connection = db.Database.GetDbConnection();
+        var shouldClose = connection.State != System.Data.ConnectionState.Open;
+        if (shouldClose) connection.Open();
+
+        try
+        {
+            // VaultNoteFts 是 FTS5 虚拟表，列名是 snake_case（vault_id）；NoteEmbeddings 是常规列
+            var probes = new (string Table, string Column)[]
+            {
+                ("VaultNoteFts", "vault_id"),
+                ("NoteEmbeddings", "VaultId"),
+            };
+            foreach (var (table, column) in probes)
+            {
+                using var countCommand = connection.CreateCommand();
+                countCommand.CommandText = $"SELECT COUNT(*) FROM \"{table}\" WHERE \"{column}\" = @vaultId";
+                var parameter = countCommand.CreateParameter();
+                parameter.ParameterName = "@vaultId";
+                parameter.Value = vaultId;
+                countCommand.Parameters.Add(parameter);
+                if (Convert.ToInt64(countCommand.ExecuteScalar() ?? 0L) > 0) return true;
+            }
+        }
+        catch (Exception)
+        {
+            // 表不存在（新库尚未建索引）时按「有内容」处理，宁可不动
+            return true;
+        }
+        finally
+        {
+            if (shouldClose) connection.Close();
+        }
+
+        return false;
     }
 
     private static void ReassignVaultReferences(VaultDbContext db, string keepVaultId, string duplicateVaultId)

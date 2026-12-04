@@ -141,16 +141,20 @@ public partial class VaultSettingsService
                 }
                 normalizedPath = Path.Combine(vaultRoot, "local", trimmedIndustry, trimmedName);
             }
+            // 统一写法再入库：否则同一目录的 `/` 与 `\` 两种拼法会被当成两个知识库
+            normalizedPath = NormalizeVaultPath(normalizedPath);
 
-            var existingByName = dbContext.Vaults
-                .FirstOrDefault(v => v.Name == trimmedName && !v.IsDeleted);
+            var activeVaults = dbContext.Vaults.Where(v => !v.IsDeleted).ToList();
+
+            var existingByName = activeVaults
+                .FirstOrDefault(v => string.Equals(v.Name, trimmedName, StringComparison.Ordinal));
             if (existingByName != null)
             {
                 throw new InvalidOperationException(_loc["Vault_NameExists", trimmedName]);
             }
 
-            var existingByPath = dbContext.Vaults
-                .FirstOrDefault(v => v.Path == normalizedPath && !v.IsDeleted);
+            var existingByPath = activeVaults
+                .FirstOrDefault(v => VaultPathComparer.Equals(NormalizeVaultPath(v.Path), normalizedPath));
             if (existingByPath != null)
             {
                 throw new InvalidOperationException(_loc["Vault_PathOccupied", normalizedPath, existingByPath.Name]);
