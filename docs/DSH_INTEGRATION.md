@@ -368,10 +368,10 @@ git clone --depth 1 https://github.com/luminsw/hysteria-dsh-plugin.git ~/Develop
 - 验证：`curl -s http://127.0.0.1:<DSH端口>/dsh-bridge/proxy/status-ui` 应看到
   `ports {http,socks,auth} 全 true`、`connected:true`，且 `proxyEgressIp` 与直连 `egressIp` 不同；
   `curl -x http://127.0.0.1:7890 https://www.gstatic.com/generate_204` 返回 204。
-- **macOS 已知补丁（未推上游）**：插件原实现用 `ss` / `/proc/net/tcp` 判断端口，macOS 两者都没有 →
-  状态卡片永远报"端口未监听"，连通性检测还会跳过 7891。已在 `src/proxy.js` 的 `portListening()`
-  补 `lsof -nP -iTCP:<port> -sTCP:LISTEN` 分支（本地提交 `ed2f04a`）。重装/升级插件时要带上，
-  否则又回到"进程在跑但状态全 false"。
+- **macOS 端口检测补丁（已推上游 `ed2f04a`，2026-12-04）**：插件原实现用 `ss` / `/proc/net/tcp`
+  判断端口，macOS 两者都没有 → 状态卡片永远报"端口未监听"，连通性检测还会跳过 7891。已在
+  `src/proxy.js` 的 `portListening()` 补 `lsof -nP -iTCP:<port> -sTCP:LISTEN` 分支。
+  现在重新 clone 的版本自带；更早拉下的 checkout 需要 `git pull`，否则会回到"进程在跑但状态全 false"。
 - 可选：未装 `aliyun` CLI 时 `proxy_fix_aliyun` 不可用（出口 IP 变化被安全组拦的场景），
   需要时 `brew install aliyun-cli` + `aliyun configure`。
 
