@@ -176,8 +176,12 @@ public class RequestSignatureService
             if (!CryptographicOperations.FixedTimeEquals(providedBytes, expectedBytes))
                 continue;
 
-            // 防重放：timestamp 已通过窗口校验，同一 (timestamp, signature) 只允许出现一次
-            if (_replayProtectionEnabled && !TryRegisterSignature(timestamp, parts[1]))
+            // 防重放：timestamp 已通过窗口校验，同一 (timestamp, signature) 只允许出现一次。
+            // 只对可能产生副作用的请求生效：签名只绑定 ts/method/path/body，时间戳又是秒级，
+            // 客户端在同一秒内两次请求同一个 GET（并发刷新知识库列表）必然算出相同签名，
+            // 会被误判为重放并返回 401；而客户端普遍把 401 当成「密钥失效」清空凭据，
+            // 于是一次列表刷新就能把设备永久打回未授权态。GET/HEAD/OPTIONS 无副作用，跳过登记。
+            if (_replayProtectionEnabled && !IsIdempotentMethod(method) && !TryRegisterSignature(timestamp, parts[1]))
             {
                 _logger.LogWarning("[Signature] Replay detected for {Method} {Path}. timestamp={Timestamp}, fingerprint={Fingerprint}",
                     method, path, timestamp, Fingerprint(parts[1]));
@@ -193,6 +197,14 @@ public class RequestSignatureService
             method, path, timestamp, Fingerprint(parts[1]), deviceId ?? "-");
         return false;
     }
+
+    /// <summary>
+    /// 幂等方法（无副作用）：重复执行结果一致，不需要重放拦截。
+    /// </summary>
+    private static bool IsIdempotentMethod(string method) =>
+        method.Equals("GET", StringComparison.OrdinalIgnoreCase)
+        || method.Equals("HEAD", StringComparison.OrdinalIgnoreCase)
+        || method.Equals("OPTIONS", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// 登记已放行签名。返回 false 表示该签名在本窗口内已出现过（重放）。

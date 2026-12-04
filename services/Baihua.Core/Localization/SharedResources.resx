@@ -2420,6 +2420,9 @@ TOOL_CALL: {{&quot;tool&quot;:&quot;工具名&quot;,&quot;arguments&quot;:{{{arg
   <data name="AuthConfig_DeviceNotAuthorized" xml:space="preserve">
     <value>设备未授权</value>
   </data>
+  <data name="AuthConfig_DeviceTokenInvalid" xml:space="preserve">
+    <value>设备令牌无效，请重新注册</value>
+  </data>
   <data name="AuthConfig_Success" xml:space="preserve">
     <value>ok</value>
   </data>

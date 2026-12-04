@@ -63,14 +63,19 @@ public class AuthController : ControllerBase
             });
         }
 
-        // 设备令牌校验：堵住"仅凭 deviceId 领取密钥"的路径
+        // 设备令牌校验：堵住"仅凭 deviceId 领取密钥"的路径。
+        //
+        // 这里刻意用 403 而不是 401：401 会被客户端解读为「设备授权已被撤销」并清空
+        // 本地 sharedSecret + deviceToken；而实际上设备仍在授权表里，只是本机令牌缺失
+        // 或过期（重装、换机恢复、旧版本没保存过令牌）。用 401 会造成"一次令牌不匹配
+        // 就永久把设备打成未授权"的死循环，客户端拿到 403 只需重新注册换取新令牌即可自愈。
         if (!HasValidDeviceToken(authorizedDevice))
         {
-            _logger.LogWarning("[AUTH-DIAG] AuthConfig REJECTED: missing/invalid device token for {DeviceId}", request.DeviceId);
-            return Unauthorized(new AuthConfigResponse
+            _logger.LogWarning("[AUTH-DIAG] AuthConfig REJECTED: missing/invalid device token for {DeviceId} (403, device still authorized)", request.DeviceId);
+            return StatusCode(StatusCodes.Status403Forbidden, new AuthConfigResponse
             {
                 Success = false,
-                Message = _loc["AuthConfig_DeviceNotAuthorized"]
+                Message = _loc["AuthConfig_DeviceTokenInvalid"]
             });
         }
 
