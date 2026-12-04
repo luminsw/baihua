@@ -1,0 +1,842 @@
+#!/usr/bin/env bash
+# bh — 百花 CLI（macOS 原生形态：launchd + SQLite）
+#
+# 形态说明：
+#   - 服务：用户级 LaunchAgent com.baihua.server / com.baihua.webui
+#   - 数据：${BAIHUA_HOME}（默认 ~/.baihua）：db/baihua.db、config/*.env、vaults/、logs/
+#   - 部署：bh build = dotnet publish 到 $BAIHUA_HOME/bin/<svc>；bh install = 写 launchd 单元
+#
+# 与 Linux 实现的差别只在"平台层"：systemd → launchd、journald → 日志文件、
+# ss → lsof、stat -c → stat -f、xdg-open → open。命令名与 --json 输出保持一致，
+# 供 DSH 插件直接消费。
+#
+# 用法: bh <command> [args]     （bh help 看全部命令）
+set -uo pipefail
+
+if [ "$(uname -s)" != "Darwin" ]; then
+    printf '[bh] 本脚本只用于 macOS；其他系统请用 tools/bh/bh.sh 的自动分发。\n' >&2
+    exit 2
+fi
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd -P)"
+LOCATOR="$ROOT/tools/bh/locator.sh"
+
+DATA_HOME="${BAIHUA_HOME:-$HOME/.baihua}"
+DB_PATH="${BAIHUA_DATABASE_PATH:-$DATA_HOME/db/baihua.db}"
+BIN_DIR="$DATA_HOME/bin"
+CONFIG_DIR="$DATA_HOME/config"
+LOGS_DIR="$DATA_HOME/logs"
+SERVER_PROJECT="$ROOT/services/Baihua.Server/Baihua.Server.csproj"
+WEBUI_PROJECT="$ROOT/services/Baihua.Web/Baihua.Web.csproj"
+AGENT_DIR="$HOME/Library/LaunchAgents"
+SERVICES="server webui"
+UID_NUM="$(id -u)"
+
+# 非登录 shell（launchd / cron / 脚本）里 ~/.dotnet 通常不在 PATH，兜底补上
+if ! command -v dotnet >/dev/null 2>&1 && [ -x "$HOME/.dotnet/dotnet" ]; then
+    export DOTNET_ROOT="$HOME/.dotnet"
+    export PATH="$HOME/.dotnet:$PATH"
+fi
+DOMAIN="gui/$UID_NUM"
+ROTATE_MB="${BAIHUA_LOG_ROTATE_MB:-64}"
+
+label_for() { printf 'com.baihua.%s\n' "$1"; }
+plist_for() { printf '%s/%s.plist\n' "$AGENT_DIR" "$(label_for "$1")"; }
+runscript_for() { printf '%s/%s.launch.sh\n' "$BIN_DIR" "$1"; }
+bin_for() {
+    case "$1" in
+        server) printf '%s/server/bh-server\n' "$BIN_DIR" ;;
+        webui)  printf '%s/webui/bh-webui\n' "$BIN_DIR" ;;
+        *) return 2 ;;
+    esac
+}
+
+info() { printf '[%s] %s\n' "${TAG:-bh}" "$*" 2>/dev/null; }
+warn() { printf '[%s] %s\n' "${TAG:-bh}" "$*" >&2; }
+die()  { printf '[%s] %s\n' "${TAG:-bh}" "$*" >&2; exit 1; }
+tag()  { TAG="$1"; }
+
+usage() {
+    cat <<'EOF'
+bh — 百花 macOS 原生服务管理（launchd + SQLite）
+
+用法: bh <command> [args]
+
+服务生命周期
+  bh install [--no-load]     安装 CLI 定位器 + launchd 单元（默认立即加载）
+  bh build [server|webui|all] 发布 .NET 产物到 $BAIHUA_HOME/bin（会先停对应服务）
+  bh deploy                  依次 build → install → start
+  bh start|stop|restart [server|webui]   控制服务（省略 = 全部）
+  bh status [--json]         服务状态 / HTTP 健康 / 数据库路径（--json 供 DSH 插件消费）
+  bh logs <server|webui> [n] [-f]   日志文件（-f 跟随）
+
+数据
+  bh backup [目录]           冷备份 $BAIHUA_HOME（要求服务已停止；默认 ./backup/）
+  bh restore <archive> [-y]  从备份恢复（旧目录改名保留；需确认）
+  bh db-migrate [--rewrite-prefix OLD=NEW]  把 PostgreSQL 的 baihua 库迁移到 SQLite
+
+入口 / 升级
+  bh dashboard               取 CLI token 并打开 WebUI
+  bh proxy install           配置 Homebrew nginx（:80 反代 WebUI 5177 + API 8788）
+  bh update                  git pull --ff-only + build + restart
+  bh uninstall [--purge]     停服务、删单元与定位器（--purge 同时删数据，慎用）
+
+环境变量
+  BAIHUA_HOME                数据目录（默认 ~/.baihua）
+  BAIHUA_DATABASE_PATH       SQLite 文件（默认 $BAIHUA_HOME/db/baihua.db）
+  BAIHUA_REPO                仓库根（定位器用；默认自动查找）
+  BAIHUA_PUBLISH_SELF_CONTAINED=1  发布自包含产物（目标机无需装 .NET 运行时）
+EOF
+}
+
+# ---------- 平台基础 ----------
+
+validate_service() {
+    case "$1" in
+        server|webui) ;;
+        "") ;;
+        *) die "未知服务: $1（可用: server / webui）" ;;
+    esac
+}
+
+plist_installed() { [ -f "$(plist_for "$1")" ]; }
+service_loaded() { launchctl print "$DOMAIN/$(label_for "$1")" >/dev/null 2>&1; }
+service_active() { service_loaded "$1" && launchctl print "$DOMAIN/$(label_for "$1")" 2>/dev/null | grep -q 'state = running'; }
+
+git_head() { ( cd "$ROOT" && git rev-parse --short HEAD 2>/dev/null ) || echo unknown; }
+git_branch() { ( cd "$ROOT" && git rev-parse --abbrev-ref HEAD 2>/dev/null ) || echo unknown; }
+git_dirty() {
+    local dirty=false
+    if command -v git >/dev/null 2>&1 && [ -d "$ROOT/.git" ] \
+        && [ -n "$(cd "$ROOT" && git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+        dirty=true
+    fi
+    printf '%s\n' "$dirty"
+}
+
+json_escape() {
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//$'\n'/\\n}"
+    s="${s//$'\r'/}"
+    s="${s//$'\t'/\\t}"
+    printf '%s' "$s"
+}
+
+port_listening() {
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+}
+
+file_bytes() {
+    [ -f "$1" ] || { printf '0\n'; return; }
+    stat -f '%z' "$1" 2>/dev/null || printf '0\n'
+}
+
+human_bytes() {
+    local bytes="${1:-0}"
+    if [ "$bytes" -ge 1073741824 ] 2>/dev/null; then
+        awk -v b="$bytes" 'BEGIN { printf "%.1fG", b/1073741824 }'
+    elif [ "$bytes" -ge 1048576 ] 2>/dev/null; then
+        awk -v b="$bytes" 'BEGIN { printf "%.1fM", b/1048576 }'
+    elif [ "$bytes" -ge 1024 ] 2>/dev/null; then
+        awk -v b="$bytes" 'BEGIN { printf "%.1fK", b/1024 }'
+    else
+        printf '%sB\n' "$bytes"
+    fi
+}
+
+check_http() { curl -fsS --max-time 3 "$1" >/dev/null 2>&1; }
+
+primary_ip() {
+    local iface ip
+    for iface in en0 en1 en2; do
+        ip="$(ipconfig getifaddr "$iface" 2>/dev/null)"
+        [ -n "$ip" ] && { printf '%s\n' "$ip"; return 0; }
+    done
+    return 1
+}
+
+lan_cidr() {
+    local ip; ip="$(primary_ip)" || return 1
+    printf '%s.0/24\n' "${ip%.*}"
+}
+
+require_dotnet() {
+    command -v dotnet >/dev/null 2>&1 || die "需要 .NET SDK 10（dotnet）。可执行: ~/.dotnet/dotnet，或 brew install dotnet"
+    local major
+    major="$(dotnet --version 2>/dev/null | cut -d. -f1)"
+    [ "${major:-0}" -ge 10 ] 2>/dev/null || warn "当前 dotnet 版本 $(dotnet --version 2>/dev/null) 可能低于 10，请确认"
+}
+
+require_built_services() {
+    local target="${1:-all}" svc bin
+    for svc in $SERVICES; do
+        [ "$target" = all ] || [ "$target" = "$svc" ] || continue
+        bin="$(bin_for "$svc")"
+        [ -x "$bin" ] || die "缺少 ${bin}；请先执行 bh build $svc"
+    done
+}
+
+# ---------- launchd 单元 ----------
+
+# launchd 不支持 EnvironmentFile，用一层 wrapper 把 $DATA_HOME/config/<svc>.env 带进进程
+render_runscript() {
+    local svc="$1" out env_file bin
+    out="$(runscript_for "$svc")"; env_file="$CONFIG_DIR/$svc.env"; bin="$(bin_for "$svc")"
+    mkdir -p "$BIN_DIR"
+    {
+        printf '#!/bin/bash\n'
+        printf '# 由 bh install 生成，勿手改；改配置请编辑 %s\n' "$env_file"
+        printf 'set -a\n'
+        printf '[ -f "%s" ] && . "%s"\n' "$env_file" "$env_file"
+        printf 'set +a\n'
+        printf 'if [ -z "${DOTNET_ROOT:-}" ] && [ -x "$HOME/.dotnet/dotnet" ]; then export DOTNET_ROOT="$HOME/.dotnet"; fi\n'
+        printf 'export PATH="${DOTNET_ROOT:-/usr/local/share/dotnet}:$PATH"\n'
+        printf 'export BAIHUA_HOME="%s"\n' "$DATA_HOME"
+        printf 'export DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1\n'
+        if [ "$svc" = server ]; then
+            printf 'export BAIHUA_DATABASE_PATH="%s"\n' "$DB_PATH"
+            printf 'export ASPNETCORE_URLS="${ASPNETCORE_URLS:-http://0.0.0.0:8788}"\n'
+        else
+            printf 'export WEBUI_CONFIG_DIR="%s"\n' "$DATA_HOME"
+            printf 'export ASPNETCORE_URLS="${ASPNETCORE_URLS:-http://0.0.0.0:5177}"\n'
+            printf 'export BaihuaServer__BaseUrl="${BaihuaServer__BaseUrl:-http://127.0.0.1:8788/}"\n'
+        fi
+        printf 'cd "%s" || exit 1\n' "$(dirname "$bin")"
+        printf 'exec "%s"\n' "$bin"
+    } > "$out"
+    chmod 0700 "$out" || die "无法写入 $out"
+}
+
+render_plist() {
+    local svc="$1" plist label runscript
+    plist="$(plist_for "$svc")"; label="$(label_for "$svc")"; runscript="$(runscript_for "$svc")"
+    mkdir -p "$AGENT_DIR"
+    cat > "$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>${label}</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>${runscript}</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>WorkingDirectory</key>
+    <string>$(dirname "$(bin_for "$svc")")</string>
+    <key>StandardOutPath</key>
+    <string>${LOGS_DIR}/${svc}.log</string>
+    <key>StandardErrorPath</key>
+    <string>${LOGS_DIR}/${svc}.log</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>${HOME}</string>
+        <key>PATH</key>
+        <string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:${HOME}/.dotnet</string>
+        <key>LANG</key>
+        <string>en_US.UTF-8</string>
+        <key>DOTNET_ROOT</key>
+        <string>/Users/yanglumin/.dotnet</string>
+    </dict>
+</dict>
+</plist>
+PLIST
+    plutil -lint "$plist" >/dev/null 2>&1 || die "plist 校验失败: $plist"
+}
+
+load_service() {
+    local svc="$1" plist
+    plist="$(plist_for "$svc")"
+    plist_installed "$svc" || die "$svc 单元未安装（bh install）"
+    if service_loaded "$svc"; then
+        return 0
+    fi
+    launchctl bootstrap "$DOMAIN" "$plist" 2>/dev/null \
+        || launchctl load -w "$plist" 2>/dev/null \
+        || die "launchctl 加载 $svc 失败（plist: ${plist}）"
+}
+
+unload_service() {
+    local svc="$1" plist
+    plist="$(plist_for "$svc")"
+    if service_loaded "$svc"; then
+        launchctl bootout "$DOMAIN/$(label_for "$svc")" 2>/dev/null \
+            || launchctl unload -w "$plist" 2>/dev/null \
+            || warn "launchctl 卸载 $svc 未成功"
+    fi
+}
+
+rotate_log() {
+    local svc="$1" log="$LOGS_DIR/$1.log" size limit
+    [ -f "$log" ] || return 0
+    limit=$(( ROTATE_MB * 1024 * 1024 ))
+    size="$(file_bytes "$log")"
+    if [ "${size:-0}" -gt "$limit" ] 2>/dev/null; then
+        mv "$log" "$LOGS_DIR/$svc.$(date +%Y%m%d-%H%M%S).log" 2>/dev/null || true
+        # 只保留最近 5 份
+        ls -1t "$LOGS_DIR/$svc".*.log 2>/dev/null | tail -n +6 | while read -r old; do rm -f "$old"; done
+        info "日志已轮换：${log}（> ${ROTATE_MB}MB）"
+    fi
+}
+
+# ---------- 安装 ----------
+
+install_cli() {
+    local bin_dir="${HOME}/.local/bin"
+    mkdir -p "$bin_dir" || die "无法创建 $bin_dir"
+    install -m 0755 "$LOCATOR" "$bin_dir/bh" || die "安装定位器失败"
+    info "已安装 $bin_dir/bh（自包含定位器，仓库改名/移动后无需重装）"
+    case ":$PATH:" in
+        *":$bin_dir:"*) ;;
+        *)
+            if [ -f "$HOME/.zprofile" ] && grep -q '\.local/bin' "$HOME/.zprofile" 2>/dev/null; then
+                info "$bin_dir 已在 ~/.zprofile，重新打开终端后生效"
+            else
+                printf '\nexport PATH="%s:$PATH"\n' "$bin_dir" >> "$HOME/.zprofile"
+                info "已把 $bin_dir 追加到 ~/.zprofile（重新打开终端或 source ~/.zprofile 后生效）"
+            fi
+            ;;
+    esac
+    # 定位器在仓库外执行时靠 BAIHUA_REPO 找仓库；仓库移动后该项自然失效并回退到其它策略
+    if ! grep -q '^export BAIHUA_REPO=' "$HOME/.zprofile" 2>/dev/null; then
+        printf '\nexport BAIHUA_REPO="%s"\n' "$ROOT" >> "$HOME/.zprofile"
+        info "已写入 BAIHUA_REPO=$ROOT 到 ~/.zprofile"
+    fi
+}
+
+install_services() {
+    local no_load=0
+    [ "${1:-}" = "--no-load" ] && no_load=1
+
+    mkdir -p "$DATA_HOME/db" "$DATA_HOME/config" "$LOGS_DIR" "$BIN_DIR" || die "无法创建 $DATA_HOME 子目录"
+
+    local tmp_dir; tmp_dir="$(mktemp -d)"
+    local svc
+    for svc in $SERVICES; do
+        render_runscript "$svc"
+        render_plist "$svc"
+    done
+    rm -rf "$tmp_dir"
+
+    if [ ! -f "$CONFIG_DIR/server.env" ]; then
+        local admin_nets; admin_nets="$(lan_cidr 2>/dev/null || true)"
+        {
+            cat <<'ENVEOF'
+# 百花后端环境变量（bh 重启后生效）
+# 每行 KEY=VALUE
+# 配对二维码/移动端入口：留空时按本机 IP + 8788 自动探测
+#Baihua__PublicBaseUrl=http://192.168.1.10
+ENVEOF
+            if [ -n "$admin_nets" ]; then
+                printf '\n# 家庭局域网访问管理 API / WebUI 实时推送（/hubs/*）\nBAIHUA_ADMIN_ALLOWED_NETS=%s\n' "$admin_nets"
+            else
+                printf '\n#BAIHUA_ADMIN_ALLOWED_NETS=192.168.1.0/24\n'
+            fi
+        } > "$CONFIG_DIR/server.env"
+        chmod 0600 "$CONFIG_DIR/server.env"
+    fi
+    [ -f "$CONFIG_DIR/webui.env" ] || { printf '# 百花 WebUI 环境变量\n' > "$CONFIG_DIR/webui.env"; chmod 0600 "$CONFIG_DIR/webui.env"; }
+
+    info "launchd 单元已写入 $AGENT_DIR"
+    if [ "$no_load" = 0 ]; then
+        for svc in $SERVICES; do load_service "$svc"; done
+        info "服务已加载（RunAtLoad）"
+    fi
+    info "接下来: bh build && bh start（或 bh deploy）"
+}
+
+uninstall_all() {
+    local purge=0
+    [ "${1:-}" = "--purge" ] && purge=1
+    local svc
+    for svc in $SERVICES; do
+        unload_service "$svc"
+        rm -f "$(plist_for "$svc")" 2>/dev/null || true
+    done
+    rm -f "${HOME}/.local/bin/bh" 2>/dev/null || true
+    info "已移除 launchd 单元与 CLI 定位器"
+    if [ "$purge" = 1 ]; then
+        [ -n "$DATA_HOME" ] && [ "$DATA_HOME" != "/" ] && [ "$DATA_HOME" != "$HOME" ] || die "拒绝删除可疑路径: $DATA_HOME"
+        read -r -p "确认删除全部数据 $DATA_HOME ？输入 yes 继续: " answer
+        [ "$answer" = "yes" ] && rm -rf -- "$DATA_HOME" && info "已删除 $DATA_HOME" || info "已取消删除"
+    else
+        info "数据保留在 ${DATA_HOME}（需要时加 --purge）"
+    fi
+}
+
+# ---------- 构建 ----------
+
+publish_service() {
+    local svc="$1" project out_dir marker
+    case "$svc" in
+        server) project="$SERVER_PROJECT"; out_dir="$BIN_DIR/server" ;;
+        webui)  project="$WEBUI_PROJECT";  out_dir="$BIN_DIR/webui" ;;
+    esac
+
+    mkdir -p "$out_dir" || die "无法创建 $out_dir"
+    # 两个服务项目里 Release 的 RuntimeIdentifier 写死为 linux-x64（为 Linux 部署包服务），
+    # macOS 上必须显式覆盖成 osx-*，否则会产出 linux 可执行文件。
+    local rid="osx-arm64"
+    [ "$(uname -m)" = "x86_64" ] && rid="osx-x64"
+    local args=(-c Release -o "$out_dir" --nologo -r "$rid")
+    if [ "${BAIHUA_PUBLISH_SELF_CONTAINED:-0}" = "1" ]; then
+        args+=(--self-contained true)
+    else
+        args+=(--self-contained false)
+    fi
+
+    tag build
+    info "发布 $svc → $out_dir"
+    if ! dotnet publish "$project" "${args[@]}"; then
+        die "$svc 发布失败"
+    fi
+
+    marker="$out_dir/.build-commit"
+    {
+        printf 'commit=%s\n' "$(git_head)"
+        printf 'branch=%s\n' "$(git_branch)"
+        printf 'builtAt=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    } > "$marker"
+}
+
+build_services() {
+    local target="${1:-all}"
+    case "$target" in all|server|webui) ;; *) die "未知构建目标: ${target}（可用: all / server / webui）" ;; esac
+    require_dotnet
+
+    # 覆盖运行中的可执行文件前先停服务，避免占用与半新半旧产物
+    local svc stopped=0
+    for svc in $SERVICES; do
+        [ "$target" = all ] || [ "$target" = "$svc" ] || continue
+        if service_active "$svc"; then
+            tag build
+            info "停止 ${svc}（发布期间不能覆盖运行中的可执行文件）"
+            unload_service "$svc"
+            stopped=1
+        fi
+    done
+    [ "$stopped" = 1 ] && info "服务已停止；发布完成后执行 bh start 恢复"
+
+    for svc in $SERVICES; do
+        [ "$target" = all ] || [ "$target" = "$svc" ] || continue
+        publish_service "$svc"
+    done
+    tag build
+    info "发布完成（commit $(git_head)）"
+}
+
+# ---------- 服务控制 ----------
+
+service_action() {
+    local action="$1" only="${2:-}"
+    validate_service "$only"
+
+    local targets=() svc
+    if [ -n "$only" ]; then
+        targets=("$only")
+        [ "$action" = stop ] || require_built_services "$only"
+    else
+        for svc in $SERVICES; do targets+=("$svc"); done
+        [ "$action" = stop ] || require_built_services all
+    fi
+
+    tag "$action"
+    case "$action" in
+        start)
+            for svc in "${targets[@]}"; do
+                rotate_log "$svc"
+                load_service "$svc"
+                # 已加载但进程没跑（例如上次异常退出且 KeepAlive 未触发）时手动拉起
+                service_active "$svc" || launchctl kickstart "$DOMAIN/$(label_for "$svc")" 2>/dev/null || true
+            done
+            ;;
+        stop)
+            for svc in "${targets[@]}"; do unload_service "$svc"; done
+            ;;
+        restart)
+            for svc in "${targets[@]}"; do
+                rotate_log "$svc"
+                if service_loaded "$svc"; then
+                    launchctl kickstart -k "$DOMAIN/$(label_for "$svc")" 2>/dev/null \
+                        || { unload_service "$svc"; load_service "$svc"; }
+                else
+                    load_service "$svc"
+                fi
+            done
+            ;;
+    esac
+    info "$action 完成：${targets[*]}"
+}
+
+launchd_field() {
+    local svc="$1" key="$2"
+    launchctl print "$DOMAIN/$(label_for "$svc")" 2>/dev/null \
+        | awk -v k="$key" '$1 == k { sub(/^[^=]*= */, ""); print; exit }'
+}
+
+show_status() {
+    local as_json="${1:-}"
+    local head branch dirty
+    head="$(git_head)"; branch="$(git_branch)"; dirty="$(git_dirty)"
+
+    if [ "$as_json" = "--json" ]; then
+        local entries="" first=1 ready_total=0 total=0 svc phase ready restarts pid image up_to_date health since
+        for svc in $SERVICES; do
+            if plist_installed "$svc"; then replicas=1; else replicas=0; fi
+            if ! plist_installed "$svc"; then
+                phase="not-installed"
+            elif service_active "$svc"; then
+                phase="running"
+            elif service_loaded "$svc"; then
+                phase="loaded"
+            else
+                phase="stopped"
+            fi
+            ready=0; service_active "$svc" && ready=1
+            pid="$(launchd_field "$svc" pid)"; [ -n "$pid" ] || pid=0
+            restarts="$(launchd_field "$svc" runs)"; [ -n "$restarts" ] || restarts=0
+            if [ "$pid" != 0 ] && [ -n "$pid" ]; then
+                since="$(ps -p "$pid" -o lstart= 2>/dev/null | sed -e 's/^ *//' -e 's/ *$//')"
+            else
+                since=""
+            fi
+            case "$svc" in
+                server) health=0; check_http "http://127.0.0.1:8788/health" && health=1 ;;
+                webui)  health=0; check_http "http://127.0.0.1:5177/" && health=1 ;;
+            esac
+            image="unknown"; up_to_date=false
+            if [ -f "$BIN_DIR/$svc/.build-commit" ]; then
+                image="$(sed -n 's/^commit=//p' "$BIN_DIR/$svc/.build-commit" | head -n1)"
+                [ -n "$image" ] || image="unknown"
+                [ "$image" = "$head" ] && up_to_date=true
+            fi
+            ready_total=$((ready_total + ready))
+            total=$((total + replicas))
+            [ "$first" = 0 ] && entries="$entries,"
+            first=0
+            entries="$entries{\"name\":\"$svc\",\"ready\":$ready,\"replicas\":$replicas,\"image\":\"$image\",\"age\":\"$(json_escape "$since")\",\"restarts\":$restarts,\"phase\":\"$phase\",\"imageCommit\":\"$image\",\"upToDate\":$up_to_date,\"pid\":$pid,\"health\":$health}"
+        done
+        printf '{"cell":"native","updatedAt":"%s","git":{"head":"%s","branch":"%s","dirty":%s},"services":[%s],"summary":{"ready":%s,"total":%s},"database":{"path":"%s","bytes":%s,"exists":%s},"home":"%s"}\n' \
+            "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$head" "$branch" "$dirty" "$entries" \
+            "$ready_total" "$total" "$(json_escape "$DB_PATH")" "$(file_bytes "$DB_PATH")" \
+            "$([ -f "$DB_PATH" ] && echo true || echo false)" "$(json_escape "$DATA_HOME")"
+        return 0
+    fi
+
+    for svc in $SERVICES; do
+        if ! plist_installed "$svc"; then
+            info "$svc: 单元未安装（bh install）"
+            continue
+        fi
+        if service_active "$svc"; then
+            phase=running
+        elif service_loaded "$svc"; then
+            phase=loaded
+        else
+            phase=stopped
+        fi
+        pid="$(launchd_field "$svc" pid)"; [ -n "$pid" ] || pid=0
+        info "$svc: $phase pid=${pid} plist=$(plist_for "$svc")"
+    done
+    check_http "http://127.0.0.1:8788/health" && info "health: server OK (8788)" || info "health: server 无响应 (8788)"
+    check_http "http://127.0.0.1:5177/"      && info "health: webui OK (5177)"  || info "health: webui 无响应 (5177)"
+    info "database: $DB_PATH ($(human_bytes "$(file_bytes "$DB_PATH")"))"
+    info "git: $head ($branch) dirty=$dirty"
+}
+
+show_logs() {
+    local svc="${1:-server}" count="${2:-50}" follow="${3:-}"
+    case "$svc" in server|webui) ;; *) die "未知服务: ${svc}（可用: server / webui）" ;; esac
+    [[ "$count" =~ ^[0-9]+$ ]] || die "行数必须是数字: $count"
+    local log="$LOGS_DIR/$svc.log"
+    [ -f "$log" ] || die "日志不存在: ${log}（先 bh start）"
+    if [ "$follow" = "-f" ]; then
+        tail -n "$count" -f "$log"
+    else
+        tail -n "$count" "$log"
+    fi
+}
+
+# ---------- 体检 ----------
+
+doctor() {
+    local failed=0
+    tag doctor
+
+    info "ok   launchd 可用（${DOMAIN}）"
+
+    if command -v dotnet >/dev/null 2>&1; then
+        local sdk; sdk="$(dotnet --version 2>/dev/null)"
+        if [ "$(printf '%s' "${sdk%%.*}" | tr -dc '0-9')" -ge 10 ] 2>/dev/null; then
+            info "ok   dotnet SDK $sdk"
+        else
+            warn "warn dotnet ${sdk}（构建需要 SDK 10）"
+        fi
+        if dotnet --list-runtimes 2>/dev/null | grep -q 'Microsoft.NETCore.App 10\.'; then
+            info "ok   .NET 10 运行时已安装"
+        else
+            warn "warn 未发现 .NET 10 运行时（framework-dependent 产物无法启动）"
+        fi
+    else
+        warn "warn 未安装 dotnet（仅运行已发布产物时可忽略）"
+    fi
+
+    local svc bin
+    for svc in $SERVICES; do
+        bin="$(bin_for "$svc")"
+        if plist_installed "$svc"; then info "ok   $svc 单元已安装"; else warn "warn $svc 单元未安装（bh install）"; fi
+        if [ -x "$bin" ]; then info "ok   $svc 已发布（${bin}）"; else warn "warn $svc 未发布（bh build ${svc}）"; fi
+    done
+
+    local port
+    for port in 8788 5177; do
+        if port_listening "$port"; then info "ok   端口 $port 监听中"; else info "info 端口 $port 未监听"; fi
+    done
+
+    if [ -f "$DB_PATH" ]; then
+        info "ok   SQLite 数据库 $(human_bytes "$(file_bytes "$DB_PATH")")（${DB_PATH}）"
+        if command -v python3 >/dev/null 2>&1; then
+            local result
+            result="$(python3 - "$DB_PATH" <<'PY' 2>/dev/null
+import sqlite3, sys
+try:
+    con = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+    print("|".join([
+        con.execute("pragma integrity_check").fetchone()[0],
+        str(len(con.execute("select name from sqlite_master where type='table'").fetchall())),
+        "ft5" if any("ENABLE_FTS5" in row[0] for row in con.execute("pragma compile_options")) else "nofts5",
+        con.execute("pragma journal_mode").fetchone()[0],
+    ]))
+except Exception as exc:
+    print(f"error|{exc}")
+PY
+)"
+            IFS='|' read -r integrity tables fts journal <<< "$result"
+            if [ "${integrity:-}" = "ok" ]; then
+                info "ok   integrity_check=ok，$tables 张表，journal=${journal}，$fts"
+            else
+                warn "fail 数据库检查失败：${result:-无输出}"; failed=1
+            fi
+        else
+            info "info 未安装 python3，跳过完整性检查"
+        fi
+    else
+        info "info 数据库尚未创建（首次 bh start 时自动建库）：$DB_PATH"
+    fi
+
+    local avail_kb df_target="$DATA_HOME"
+    while [ ! -d "$df_target" ] && [ "$df_target" != "/" ]; do df_target="$(dirname "$df_target")"; done
+    avail_kb="$(df -Pk "$df_target" 2>/dev/null | awk 'NR==2 {print $4}')"
+    if [ -n "${avail_kb:-}" ]; then
+        if [ "$avail_kb" -lt 262144 ] 2>/dev/null; then
+            warn "warn $DATA_HOME 剩余空间不足 256MB（${avail_kb}KB）"
+        else
+            info "ok   磁盘剩余 $(human_bytes $((avail_kb * 1024)))（${DATA_HOME}）"
+        fi
+    fi
+
+    if command -v nginx >/dev/null 2>&1; then
+        info "info 已安装 nginx（可选：bh proxy install 配置 :80 入口）"
+    else
+        info "info 未安装 nginx（可选：brew install nginx 后 bh proxy install）"
+    fi
+
+    [ "$failed" = 0 ] && info "体检完成：没有致命问题" || warn "体检完成：存在致命问题（见上）"
+    return "$failed"
+}
+
+# ---------- 数据 ----------
+
+backup_data() {
+    local out="${1:-$PWD/backup}"
+    tag backup
+    if service_active server || service_active webui; then
+        die "请先停止服务再冷备份：bh stop（SQLite 在运行中复制可能不一致）"
+    fi
+    [ -d "$DATA_HOME" ] || die "数据目录不存在: $DATA_HOME"
+    mkdir -p "$out" || die "无法创建备份目录 $out"
+
+    local stamp archive
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    archive="$out/baihua-backup-$stamp.tar.gz"
+
+    if ! tar -czf "$archive" --exclude='./bin' -C "$DATA_HOME" .; then
+        die "打包失败：$archive"
+    fi
+    tar -tzf "$archive" >/dev/null 2>&1 || die "备份包校验失败：$archive"
+    ( cd "$out" && shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256" )
+    info "备份完成：${archive}（$(human_bytes "$(file_bytes "$archive")")）"
+    info "恢复：bh restore ${archive}（先 bh build 重新发布产物再 bh start）"
+}
+
+restore_data() {
+    local archive="${1:-}" assume_yes="${2:-}"
+    tag restore
+    [ -n "$archive" ] && [ -f "$archive" ] || die "用法: bh restore <archive.tar.gz> [-y]"
+    if service_active server || service_active webui; then
+        die "请先停止服务再恢复：bh stop"
+    fi
+
+    if [ "$assume_yes" != "-y" ]; then
+        read -r -p "将用 $archive 覆盖 ${DATA_HOME}（旧目录会改名保留）。输入 yes 继续: " answer
+        [ "$answer" = "yes" ] || { info "已取消"; return 0; }
+    fi
+
+    local staging old
+    staging="$(mktemp -d "$(dirname "$DATA_HOME")/.baihua-restore.XXXXXX")" || die "无法创建临时目录"
+    tar -xzf "$archive" -C "$staging" || { rm -rf "$staging"; die "解包失败"; }
+
+    if [ -e "$DATA_HOME" ]; then
+        old="$DATA_HOME.pre-restore-$(date +%Y%m%d-%H%M%S)"
+        mv "$DATA_HOME" "$old" || { rm -rf "$staging"; die "无法移走旧数据目录"; }
+        info "旧数据已保留在 $old"
+    fi
+    mv "$staging" "$DATA_HOME" || { rm -rf "$staging"; die "恢复失败"; }
+    mkdir -p "$DATA_HOME/db" "$DATA_HOME/config" "$DATA_HOME/logs"
+    [ -f "$DB_PATH" ] && chmod 0600 "$DB_PATH" 2>/dev/null || true
+    info "恢复完成：$DATA_HOME"
+    info "产物需重新发布：bh build && bh start"
+}
+
+migrate_database() {
+    local extra=("$@")
+    tag db-migrate
+    require_dotnet
+    if [ -e "$DB_PATH" ]; then
+        die "目标已存在，拒绝覆盖：${DB_PATH}（先移走旧库）"
+    fi
+    if [ -z "${BAIHUA_MIGRATION_POSTGRES_CONNECTION:-}" ] && [ -z "${PG_PASSWORD:-}" ]; then
+        cat >&2 <<EOF
+[db-migrate] 需要 PostgreSQL 源库连接：
+  export BAIHUA_MIGRATION_POSTGRES_CONNECTION='Host=127.0.0.1;Port=5432;Database=baihua;Username=baihua;Password=...'
+  或 export PG_PASSWORD=...（配合 PG_HOST/PG_PORT/PG_DATABASE/PG_USER）
+EOF
+        exit 2
+    fi
+    mkdir -p "$(dirname "$DB_PATH")"
+    dotnet run --project "$ROOT/tools/db-migrate/Baihua.DbMigrator.csproj" -c Release -- \
+        --target "$DB_PATH" ${extra[@]+"${extra[@]}"} || die "迁移失败（目标库未写入）"
+    chmod 0600 "$DB_PATH" 2>/dev/null || true
+    info "迁移完成：$DB_PATH"
+    info "下一步：bh build && bh start"
+}
+
+# ---------- 入口 / 升级 ----------
+
+configure_proxy() {
+    tag proxy
+    command -v nginx >/dev/null 2>&1 || die "请先安装 nginx：brew install nginx"
+    local template="$ROOT/docker/nginx/default.conf.template"
+    local headers="$ROOT/docker/nginx/server-proxy-headers.conf"
+    [ -f "$template" ] || die "缺少 nginx 模板: $template"
+
+    local prefix conf_dir servers_dir
+    prefix="$(brew --prefix nginx 2>/dev/null || brew --prefix 2>/dev/null)" || die "无法定位 Homebrew 前缀"
+    conf_dir="$prefix/etc/nginx"
+    servers_dir="$conf_dir/servers"
+    mkdir -p "$servers_dir"
+
+    # macOS 默认没有 envsubst（gettext），用 sed 替换同样的三个变量
+    local temp
+    temp="$(mktemp)"
+    sed -e 's|\${BAIHUA_NGINX_PORT}|80|g' \
+        -e 's|\${BAIHUA_WEBUI_PREFIX}||g' \
+        -e 's|\${BAIHUA_NGINX_CLIENT_MAX_BODY_SIZE}|100M|g' \
+        < "$template" > "$temp" || { rm -f "$temp"; die "渲染 nginx 配置失败"; }
+
+    cp "$temp" "$servers_dir/baihua.conf" || die "无法写入 $servers_dir/baihua.conf"
+    cp "$headers" "$conf_dir/server-proxy-headers.conf" || true
+    rm -f "$temp"
+
+    nginx -t 2>&1 | tail -3
+    if nginx -t >/dev/null 2>&1; then
+        (brew services restart nginx >/dev/null 2>&1 || nginx -s reload 2>/dev/null) || warn "nginx 重载失败，请手动: brew services restart nginx"
+        info "nginx :80 入口已配置（$servers_dir/baihua.conf）"
+    else
+        die "nginx 配置校验失败，未重载"
+    fi
+}
+
+open_dashboard() {
+    tag dashboard
+    local token="" attempt url base
+    for attempt in 1 2 3 4 5; do
+        token="$(curl -fsS -m 5 -X POST "http://127.0.0.1:5177/api/auth/cli-token" 2>/dev/null \
+            | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+        [ -n "$token" ] && break
+        [ "$attempt" = 5 ] || sleep 2
+    done
+
+    if port_listening 80; then
+        base="http://$(primary_ip 2>/dev/null || echo 127.0.0.1)"
+    else
+        base="http://127.0.0.1:5177"
+    fi
+    if [ -n "$token" ]; then
+        url="$base/?cli-token=$token"
+        info "CLI token 获取成功（5 分钟内可重复打开）"
+    else
+        url="$base/"
+        warn "CLI token 获取失败（WebUI 未就绪？先 bh start / bh logs webui）"
+    fi
+    info "URL: $url"
+    if [ "${BAIHUA_DASHBOARD_PRINT_ONLY:-0}" = "1" ]; then
+        printf 'URL=%s\n' "$url"
+        return 0
+    fi
+    open "$url" >/dev/null 2>&1 || true
+}
+
+update_all() {
+    tag update
+    command -v git >/dev/null 2>&1 || die "需要 git"
+    if [ -n "$(cd "$ROOT" && git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+        die "工作区有未提交的已跟踪改动，先处理后再 bh update"
+    fi
+    ( cd "$ROOT" && git pull --ff-only ) || die "git pull 失败（先确认分支与远端）"
+    build_services all
+    service_action start
+}
+
+# ---------- 入口 ----------
+
+case "${1:-help}" in
+    help|-h|--help|"") usage ;;
+    install)   install_cli; install_services "${2:-}" ;;
+    uninstall) uninstall_all "${2:-}" ;;
+    build)     build_services "${2:-all}" ;;
+    deploy)    build_services all; install_cli; install_services ""; service_action start ;;
+    start|stop|restart) service_action "$1" "${2:-}" ;;
+    status)    show_status "${2:-}" ;;
+    logs)      show_logs "${2:-server}" "${3:-50}" "${4:-}" ;;
+    doctor)    doctor ;;
+    backup)    backup_data "${2:-}" ;;
+    restore)   restore_data "${2:-}" "${3:-}" ;;
+    db-migrate) shift; migrate_database "$@" ;;
+    proxy)
+        [ "${2:-}" = "install" ] || die "用法: bh proxy install"
+        configure_proxy
+        ;;
+    dashboard) open_dashboard ;;
+    update)    update_all ;;
+    *)
+        warn "未知命令: $1"
+        usage
+        exit 2
+        ;;
+esac
