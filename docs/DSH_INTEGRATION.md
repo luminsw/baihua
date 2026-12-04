@@ -306,6 +306,10 @@ agent 侧直接调用 `bh_status` / `bh_logs` 应返回 launchd 形态的 `cell:
   `@deepseek-ai/dsh-web-app`）再 `dsh --profile baihua-test --no-open --port 4399`。
 - 插件改动（源码）后刷新页面即可；改了 `package.json` / bundle 列表时 DSH 会自动重载 profile，
   不需要重启整个应用（必要时手动重启）。
+- 两个随包 preset（`baihua-tcm` / `baihua-baishi`）里的 `customSkillDirs` 与「拜师契约」路径
+  写的是 Windows 本机路径（`C:/Users/lumin/...`）。macOS 上要么把这两处改成
+  `~/Developer/baihua/.dsh/skills` 与 `~/.dsh/baishi/BAISHI_MASTER.md`，要么不用这两个 preset；
+  其余功能（桥接接口、状态卡片、bh 工具）不受影响。
 
 ## 6.5 百花能力 MCP server（标准对外通道，内置 /mcp 端点）
 
