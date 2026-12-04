@@ -8,10 +8,12 @@
 #
 # 定位优先级：
 #   1. $BAIHUA_REPO 环境变量（显式指定仓库根，最可靠）
-#   2. $BAIHUA_HOME —— 仅当它确实指向仓库（含 tools/bh/bh.sh）时采用；
+#   2. bh install 写入的 <数据目录>/config/repo —— GUI 应用（DSH 等）不读 ~/.zprofile /
+#      ~/.bashrc，这是它们唯一稳定的定位通道
+#   3. $BAIHUA_HOME —— 仅当它确实指向仓库（含 tools/bh/bh.sh）时采用；
 #      注意 BAIHUA_HOME 的正式含义是**数据目录**（~/.baihua），不能再当仓库根用
-#   3. 常见候选路径（新旧目录名都覆盖，改一次名无需任何操作）
-#   4. 从当前目录向上查找 tools/bh/bh.sh（在仓库内或其子目录执行时必然命中）
+#   4. 常见候选路径（新旧目录名都覆盖，改一次名无需任何操作）
+#   5. 从当前目录向上查找 tools/bh/bh.sh（在仓库内或其子目录执行时必然命中）
 #
 # 仓库目录随便改、随便移动（只要还在常见位置或设置 BAIHUA_REPO），bh 都能用。
 set -u
@@ -23,15 +25,29 @@ find_root() {
         return 0
     fi
 
-    # 2) 兼容旧习惯：BAIHUA_HOME 指到仓库根时仍可用（指到数据目录时自然不命中）
+    # 2) bh install 写入的仓库标记（数据目录下的 config/repo）
+    local marker
+    for marker in "${BAIHUA_HOME:-$HOME/.baihua}/config/repo" "$HOME/.baihua/config/repo"; do
+        [ -r "$marker" ] || continue
+        local marked
+        marked="$(head -n 1 "$marker" 2>/dev/null)"
+        if [ -n "$marked" ] && [ -f "$marked/tools/bh/bh.sh" ]; then
+            printf '%s\n' "$marked"
+            return 0
+        fi
+    done
+
+    # 3) 兼容旧习惯：BAIHUA_HOME 指到仓库根时仍可用（指到数据目录时自然不命中）
     if [ -n "${BAIHUA_HOME:-}" ] && [ -f "$BAIHUA_HOME/tools/bh/bh.sh" ]; then
         printf '%s\n' "$BAIHUA_HOME"
         return 0
     fi
 
-    # 3) 常见候选路径（可按需增删）
+    # 4) 常见候选路径（可按需增删）
     local cand
     for cand in \
+        "$HOME/Developer/baihua" \
+        "$HOME/Developer/baihuagu" \
         "$HOME/src/mdyj/baihua" \
         "$HOME/src/mdyj/baihuagu" \
         "$HOME/src/baihua" \
@@ -45,7 +61,7 @@ find_root() {
         fi
     done
 
-    # 4) 从当前目录向上查找
+    # 5) 从当前目录向上查找
     local dir
     dir="$(pwd)"
     while [ "$dir" != "/" ]; do

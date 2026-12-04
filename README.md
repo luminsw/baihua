@@ -60,6 +60,19 @@ bh status / bh doctor / bh logs server 100
 
 详见 [docs/LINUX_NATIVE.md](docs/LINUX_NATIVE.md)；命令与排障见 `tools/bh/README.md`。
 
+macOS：原生 launchd + SQLite（LaunchAgent `com.baihua.server` / `com.baihua.webui`）：
+
+```bash
+./tools/bh/bh.sh install   # 写 LaunchAgent + 定位器 ~/.local/bin/bh
+bh build                   # 发布到 ~/.baihua/bin（自动 -r osx-arm64 / osx-x64）
+bh start                   # 启动 server → webui，并等到接口可用
+bh status --json / bh doctor --json    # 状态与体检（DSH 卡片同源）
+```
+
+数据目录 `~/.baihua`，日志 `~/.baihua/logs/<svc>.log`；登录自启由 plist `RunAtLoad` 提供，
+局域网入口用 `bh proxy install`（Homebrew nginx）或路由器端口映射（macOS 没有 `bh lan`/`bh autostart`）。
+详见 [docs/MACOS_NATIVE.md](docs/MACOS_NATIVE.md)，自检 `./scripts/verify-bh-macos.sh`。
+
 ## 端口
 
 | 端口 | 服务 |
@@ -104,4 +117,5 @@ Intel OVMS 承载本地推理，OpenAI 兼容（`/v1/chat/completions`、`/v1/em
 - [docs/README.md](docs/README.md) — 文档索引
 - `tools/bh/README.md` — CLI 与排障
 - [docs/LINUX_NATIVE.md](docs/LINUX_NATIVE.md) — Linux 原生部署（systemd + SQLite）与 PostgreSQL 迁移
+- [docs/MACOS_NATIVE.md](docs/MACOS_NATIVE.md) — macOS 原生部署（launchd + SQLite）：差异、bash 3.2 陷阱、备份/恢复演练
 - [AGENTS.md](AGENTS.md) — 开发约定（架构 / 命名 / 测试）

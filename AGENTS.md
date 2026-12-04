@@ -267,7 +267,7 @@ dotnet build services/BaiHua.slnx -c Release
 - **禁止再引入/建议**：把仓库与工具链迁到 WSL 发行版里开发、在 WSL 内跑 k3s、Windows 侧 `bh-k3s` / Docker Desktop 等形态。
 - 新增部署方式前先确认能落进这三格，落不进就不做。
 
-**部署形态**（Windows：native；Linux：原生 systemd + SQLite）：
+**部署形态**（Windows：native；Linux：原生 systemd + SQLite；macOS：原生 launchd + SQLite）：
 - **native（Windows 唯一形态，开发与最终用户同一套）**：`bh-server.exe`（8788）+ `bh-webui.exe`（5177）以 dotnet 进程跑在 Windows，
   不依赖容器；数据库为 SQLite（`%USERPROFILE%\.baihua\db\baihua.db`，`BAIHUA_DATA_HOME` 可覆盖），无需安装 PostgreSQL。
   `bh build`（dotnet publish 到 `out\native`）→ `bh start`（启动经计划任务 + GUI 启动器，无控制台窗口）。
@@ -294,6 +294,16 @@ dotnet build services/BaiHua.slnx -c Release
   **k3s/k8s 形态已退役（2026-11）**：单节点上 PG 崩溃恢复被存活探针反复打断、后端永远等不到数据库；
   改为原生后没有独立数据库进程与编排层。`k8s/` 清单、`bh-k3s` 入口、k3s 备份/恢复已删除；
   旧 PostgreSQL 数据用 `bh db-migrate` 一次性迁入 SQLite（源库只读）。
+- **原生 macOS（macOS 唯一形态，`tools/bh/mac/native/`）**：用户级 LaunchAgent
+  `com.baihua.server`（8788）+ `com.baihua.webui`（5177），plist 在 `~/Library/LaunchAgents`；
+  产物 `bh build` 发布到 `$BAIHUA_HOME/bin/{server,webui}`（默认 `~/.baihua`），数据 `$BAIHUA_HOME/db/baihua.db`，
+  日志 `$BAIHUA_HOME/logs/<svc>.log`（`bh start|restart` 时按 `BAIHUA_LOG_ROTATE_MB` 轮换，保留 5 份）。
+  命令与 Linux 同名：`bh install` / `build` / `start|stop|restart|status|logs` / `doctor [--json]` /
+  `backup|restore` / `proxy install`（Homebrew nginx :80）/ `dashboard` / `update` / `uninstall`。
+  macOS 上**没有** `bh lan` / `bh autostart`：二者会明确指出是 Windows 专有并给出替代做法
+  （登录自启由 plist `RunAtLoad` 提供，局域网入口用 `bh proxy install` 或路由器端口映射）。
+  `bh build` 必须显式 `-r osx-arm64`（Intel 为 `osx-x64`）覆盖项目里为 Linux 部署包写死的 `linux-x64`。
+  自检 `scripts/verify-bh-macos.sh`；实现差异、bash 3.2 的 `${var}` 陷阱、备份/恢复演练见 `docs/MACOS_NATIVE.md`。
 - **compose 对应关系**（可选形态）：`docker/docker-compose.yml`（服务名 `server` / `webui` / `nginx` /
   `openvino`（profile `inference`）/ `openobserve`（profile `observability`）；数据库为数据卷内的 SQLite 文件，无 postgres 服务）。
   Windows 已不走容器栈（native 唯一形态），compose 仅供 Linux 自行部署参考。

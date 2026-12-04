@@ -2,6 +2,7 @@
 
 > 2026-12-04 新增。macOS 与 Linux 只有平台层不同：服务管理由 systemd 换成用户级 launchd，
 > 日志由 journald 换成文件，其余（构建、数据目录、SQLite 单库、备份/恢复）共用同一套约定。
+> 命令名与 `status --json` 输出形状与 Linux 实现保持一致，DSH 插件不需要区分平台。
 
 ## 结构
 
@@ -11,6 +12,7 @@ tools/bh/
   locator.sh             # 自包含定位器（被复制到 ~/.local/bin/bh，仓库移动后仍可用）
   mac/native/bh.sh       # macOS 实现：launchd + SQLite
   linux/native/bh.sh     # Linux 实现：systemd + SQLite
+scripts/verify-bh-macos.sh  # 只读冒烟自检（对标 Windows 的 verify-bh-native.ps1）
 ```
 
 服务为两个用户级 LaunchAgent：
@@ -21,7 +23,7 @@ tools/bh/
 | `com.baihua.webui` | 5177 | `$BAIHUA_HOME/bin/webui/bh-webui` | `$BAIHUA_HOME/logs/webui.log` |
 
 plist 落在 `~/Library/LaunchAgents/`，`RunAtLoad` 即登录自启，`KeepAlive.SuccessfulExit=false`
-让进程异常退出时自动拉起（正常 `bh stop` 不会触发重启）。
+让进程异常退出时自动拉起（正常 `bh stop` 走 `launchctl bootout`，不会触发重启）。
 
 ## 安装与启动
 
@@ -31,11 +33,11 @@ brew install dotnet
 # 或无需 sudo：
 curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 10.0
 
-./tools/bh/bh.sh install    # 写 LaunchAgent + 定位器 ~/.local/bin/bh
-bh build                    # 发布两个服务到 ~/.baihua/bin
-bh start                    # 启动 server → webui
+./tools/bh/bh.sh install    # 写 LaunchAgent + 定位器 ~/.local/bin/bh（--no-load 只写不加载）
+bh build                    # 发布两个服务到 ~/.baihua/bin（自动 -r osx-arm64 / osx-x64）
+bh start                    # 启动 server → webui，并等到接口真的可用
 bh status --json            # DSH 插件消费的状态
-bh doctor                   # 体检
+bh doctor [--json]          # 体检
 ```
 
 数据目录 `~/.baihua`（`BAIHUA_HOME` 可覆盖）：
@@ -44,9 +46,46 @@ bh doctor                   # 体检
 db/baihua.db      SQLite 单库（三模块共用）
 config/server.env 后端环境变量（BAIHUA_ADMIN_ALLOWED_NETS / Baihua__PublicBaseUrl …）
 config/webui.env  WebUI 环境变量
+config/repo       仓库根标记（bh install 写入，供 GUI/DSH 下的定位器使用）
 logs/<svc>.log    服务日志
-bin/<svc>/        发布产物
+bin/<svc>/        发布产物；bin/<svc>.launch.sh 是 launchd 调的 wrapper（bh install 生成）
 ```
+
+## 启动顺序与就绪判定
+
+launchd 在登录时**同时**拉起两个单元，先后顺序没有保证，所以三层各自兜底：
+
+1. **wrapper 层**：`webui.launch.sh` 会先轮询 `http://127.0.0.1:8788/health`（≤30s）再 `exec`；
+   超时也照常启动（页面自身会重试），只在 `webui.log` 留一行 `等待 server:8788 超时`。
+2. **CLI 层**：`bh start` / `bh restart` 拉起后轮询 `/health`（server）与 `/`（webui），
+   默认 60s（`BAIHUA_START_TIMEOUT`），未就绪时**退出码 1** —— 脚本与 DSH 可以据此判断"真的可用"。
+3. **stop 层**：`bh stop` 会等端口释放（≤15s）再返回。bootout 只是"停止请求已下发"，
+   进程还在优雅退出时立刻 start，新进程会 bind 失败并交给 launchd 按 `ThrottleInterval=5` 重试，
+   表现为"启动卡很久才 ready"。
+
+## 备份与恢复
+
+```bash
+bh stop
+bh backup /tmp/bh-bak          # tar.gz + .sha256（排除 bin/，产物可重建）
+( cd /tmp/bh-bak && shasum -a 256 -c *.sha256 )
+bh restore /tmp/bh-bak/*.tar.gz -y   # 旧目录改名 ~/.baihua.pre-restore-<时间> 保留，可回滚
+bh build && bh start           # 产物要重新发布
+```
+
+恢复时 `bh restore` 会**自动重新生成 `bin/<svc>.launch.sh` wrapper**：wrapper 放在 `bin/` 下、
+不在备份包里，不重建的话 launchd 执行一个不存在的脚本会直接失败。产物本身仍需 `bh build`。
+
+实测（2026-12-04，arm64）：`bh stop` → `bh backup /tmp/bh-bak` → `shasum -c` 通过 →
+注入一张 `t_drill_damage` 表并删掉 `config/server.env` → `bh restore -y` → 事故表消失、
+`config/server.env` 回来、43 张用户表（doctor 计 44 张，含 sqlite 内部表）、`integrity_check=ok`、
+`.pre-restore-<时间>` 保留 → `bh build && bh start` 后 `ready 2/2`。
+
+## 日志与轮换
+
+日志由 launchd 的 `StandardOutPath` 追加写同一文件。`bh start` / `bh restart` 前会检查大小：
+超过 `BAIHUA_LOG_ROTATE_MB`（默认 64）就改名成 `<svc>.<时间戳>.log`，**只保留最近 5 份**。
+轮换只在启动时做（launchd 的 fd 指向旧 inode，重启后才会写新文件）。
 
 ## 与 Linux 实现的差异
 
@@ -60,8 +99,11 @@ bin/<svc>/        发布产物
 | 时间戳/大小 | `stat -c` | `stat -f` |
 | 打开浏览器 | `xdg-open` | `open` |
 | 登录自启 | `systemctl enable` | plist `RunAtLoad`（`bh autostart` 不需要） |
+| 启动依赖 | `webui` 单元 `Requires=/After=` | wrapper 轮询 server `/health` |
+| 重启计数（`status --json`） | systemd `NRestarts`（重启次数） | launchd `runs`（累计启动次数） |
+| 自检脚本 | — | `scripts/verify-bh-macos.sh` |
 
-## 两个 macOS 特有的坑
+## 三个 macOS 特有的坑
 
 1. **RID 写死为 linux-x64**：`Baihua.Server.csproj` 在 Release 下把
    `RuntimeIdentifier` 固定成 `linux-x64`（为 Linux 部署包服务）。macOS 上直接
@@ -70,21 +112,58 @@ bin/<svc>/        发布产物
 2. **apphost 找不到运行时**：framework-dependent 产物由 launchd 启动时环境里没有 `DOTNET_ROOT`，
    会报 `You must install .NET to run this application`。wrapper 和 plist 都会补
    `DOTNET_ROOT=$HOME/.dotnet`（若该目录存在），也可以用 `config/server.env` 覆盖。
+3. **bash 3.2 + UTF-8 会吞字节**：macOS 自带 `/bin/bash` 是 3.2，在 UTF-8 locale 下
+   `$var` 紧跟中文时，变量名会把中文首字节吞进去（轻则输出乱码，重则
+   `unbound variable`）。**变量后接非 ASCII 一律写 `${var}`**：
+   ```bash
+   info "${svc}: ready（${url}）"   # 对
+   info "$svc: ready（$url）"       # 3.2 上会出错
+   ```
+   `scripts/verify-bh-macos.sh` 会静态扫描这条规则。
+
+## GUI / DSH 下的定位
+
+GUI 应用（DSH、启动器）**不读** `~/.zprofile`，所以 `PATH` 里的 `~/.local/bin/bh` 与
+`BAIHUA_REPO` 都不一定生效。定位器因此按顺序尝试：
+
+1. `$BAIHUA_REPO`（显式指定）
+2. `$BAIHUA_HOME/config/repo` 与 `~/.baihua/config/repo` 的内容（`bh install` 写入，仓库移动后重跑即可刷新）
+3. `$BAIHUA_HOME`（仅当它本身指向仓库时）
+4. 常见候选路径（含 `~/Developer/baihua`、`~/src/baihua` 等）
+5. 从当前目录向上找 `tools/bh/bh.sh`
+
+DSH 的 baihua 插件只需要能执行 `bh`：`status --json` 字段与 Linux 完全一致
+（`cell/updatedAt/git/services[]/summary/database/home`，`services[]` 含
+`name/ready/replicas/image/age/restarts/phase/imageCommit/upToDate/pid/health`），
+`/dsh-bridge/bh/status-ui` 卡片无需按平台分支。
+
+## 不支持的 Windows 命令
+
+`bh lan` / `bh autostart` 是 Windows native 专有命令，macOS 上**明确报错**（退出码 2）并给替代做法：
+
+- `bh lan on` → `brew install nginx && bh proxy install`，或在路由器做端口映射；
+- `bh autostart on` → 登录自启已是 plist `RunAtLoad`（`bh install` 开启、`bh uninstall` 关闭）。
 
 ## 故障排查
 
 ```bash
-bh doctor                       # 先看体检
+bh doctor                       # 先看体检（--json 给机器读）
 bh logs server 100              # 服务日志
-launchctl print gui/$(id -u)/com.baihua.server   # launchd 视角的状态/退出码
+launchctl print gui/$(id -u)/com.baihua.server   # launchd 视角的状态/退出码/runs
 launchctl kickstart -k gui/$(id -u)/com.baihua.server   # 强制重启
 plutil -lint ~/Library/LaunchAgents/com.baihua.server.plist
+./scripts/verify-bh-macos.sh    # 结构/语法/JSON 契约/定位器 冒烟自检
 ```
 
 日志出现 `You must install .NET` → 确认 `~/.dotnet` 存在，或 `brew install dotnet` 后
 `bh install` 重新生成 wrapper/plist。
+日志出现 `[bh] webui: 等待 server:8788 超时（30s）` → 后端 30s 内没起来，看 `bh logs server`
+（常见：数据库迁移/端口占用），webui 会先启动并由页面重试兜底。
+`bh start` 报 `xxs 内未就绪` → `bh logs <svc>`；若 `launchctl print` 显示反复重启，先看端口占用。
 
 ## 验证记录（2026-12-04，macOS 27.2.1 / arm64）
+
+首轮（build/start/status/doctor 主链路）：
 
 - `bh build`：server、webui 均发布到 `~/.baihua/bin/{server,webui}`（RID `osx-arm64`）
 - `bh start`：两个 LaunchAgent 均 `state = running`，`/health` 200、WebUI `/` 302
@@ -92,3 +171,19 @@ plutil -lint ~/Library/LaunchAgents/com.baihua.server.plist
 - `bh doctor`：dotnet SDK 10.0.404、SQLite `integrity_check=ok`、44 张表、`journal=wal`、FTS5 可用
 - `bh restart server`：pid 变化且重新 ready；`bh stop`/`bh start` 往返正常
 - `bh logs`、`bh dashboard`（CLI token 获取）正常
+
+第二轮（本计划的 B/C/D/E/G 组，2026-12-04 晚）：
+
+- 启动竞态：`bh stop && bh start` 连续 5 次，每次 5–7s 内 `server=200 / webui=302`，
+  两个单元 `runs` 每次都是 1（webui 没有靠崩溃重启才就绪）
+- 登录顺序：bootout 两个单元后**先** bootstrap webui、**再** server（最坏顺序），7s 内 2/2 ready
+- 崩溃自愈：`kill -9` 两个进程，约 2s 后自动拉起，`status --json` 的 `restarts`（launchd `runs`）由 1 → 2
+- 日志轮换：`BAIHUA_LOG_ROTATE_MB=1` + 每次灌 2MB，连续 7 轮全部 `rc=0`，
+  `logs/server.*.log` 稳定保留 5 份
+- 备份/恢复：见上文「备份与恢复」的实测记录；恢复后 `bh build && bh start` 正常
+- 卸载/重装：`bh uninstall` 删 plist 与 `~/.local/bin/bh`、保留 `~/.baihua`；
+  `bh install && bh start` 后数据库 `integrity_check=ok`
+- `bh install --no-load`：只写 plist，`launchctl print` 报 not found
+- 自检脚本：`./scripts/verify-bh-macos.sh` **21 项通过 / 0 失败**
+- shellcheck 0.11（`-S warning`）：`bh.sh` / `locator.sh` / `mac/native/bh.sh` / `verify-bh-macos.sh` 无告警
+- 未验证：Intel（`osx-x64`）与 macOS 14/15 真机；真实注销登录；`bh proxy install`（本机无 nginx，网络受限）

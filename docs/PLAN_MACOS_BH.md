@@ -1,135 +1,136 @@
 # macOS bh 支持 · 后续计划
 
-> 起草于 2026-12-04，基线 commit `781b544`（main）。本文件是**交接计划**，不是已完成记录；
-> 已完成部分见 `docs/MACOS_NATIVE.md` 的「验证记录」。
+> 起草于 2026-12-04，基线 commit `781b544`（main）；第二轮推进于 2026-12-04 晚完成。
+> 本文件是**交接计划 + 进展记录**；平台细节见 `docs/MACOS_NATIVE.md`（含完整验证记录）。
 
 ## 0. 背景
 
 百花原先只有 Windows（`bh.ps1`，native）与 Linux（`systemd`，`linux/native/bh.sh`）两种形态。
 2026-12-04 增加了 macOS 形态：`tools/bh/mac/native/bh.sh`（launchd + SQLite），`tools/bh/bh.sh`
-按 `uname -s` 自动分发。本机（macOS 27.2.1 / arm64）已跑通 build/start/status/doctor 主链路。
+按 `uname -s` 自动分发。本机（macOS 27.2.1 / arm64）build/start/status/doctor 主链路已跑通。
 
 ## 1. 当前状态（已完成）
 
 - [x] `.NET SDK 10.0.404` 装到 `~/.dotnet`，`~/.zprofile` 已导出 `DOTNET_ROOT` / `PATH`
-- [x] `tools/bh/mac/native/bh.sh`：install/build/deploy/start/stop/restart/status(--json)/logs/doctor/
+- [x] `tools/bh/mac/native/bh.sh`：install/build/deploy/start/stop/restart/status(--json)/logs/doctor(--json)/
       backup/restore/dashboard/update/uninstall/db-migrate/proxy
 - [x] `tools/bh/bh.sh` 平台分发（顺带去掉 macOS 不支持的 `readlink -f`）
 - [x] 两个坑已修：Release 写死 `linux-x64` RID → 显式 `-r osx-arm64`；launchd 无 `DOTNET_ROOT` → wrapper/plist 补齐
 - [x] `AGENTS.md` 环境边界改为三种；`tools/bh/README.md` 加 macOS 小节；`docs/MACOS_NATIVE.md` 新增
 - [x] 实测：status `ready 2/2`、health=1、doctor 全绿、restart pid 变更、stop/start 往返、dashboard 取到 cli-token
 
-**未提交**（新工作区第一件事就是提交）：
+**已提交**：`f650e6e feat(bh): macOS 原生 launchd 支持` + `8f38cfc docs(bh): 更新平台边界与 macOS 部署说明`，
+`git status` 干净，提交后 `bh restart` 正常（`dirty=false`）。
 
-```
- M AGENTS.md
- M tools/bh/README.md
- M tools/bh/bh.sh
-?? docs/MACOS_NATIVE.md
-?? tools/bh/mac/
-```
+## 2. 待办（第二轮结果）
 
-建议两笔：`feat(bh): macOS 原生 launchd 支持` + `docs(bh): 更新平台边界与 macOS 部署说明`。
+### A. 提交与基线 ✅
 
-## 2. 待办
+- [x] 两笔提交完成，`git status` 干净
+- [x] 提交后 `bh restart` 正常；`status --json` 的 `dirty` 为 `false`
 
-### A. 提交与基线
+### B. 未验证的命令 ✅（除 `bh update` 见下）
 
-- [ ] 按上面两笔提交，确认 `git status` 干净
-- [ ] 确认 `bh` 服务在这两笔提交后仍能 `bh restart` 正常（重启时 git dirty 会影响 `status --json` 的 `dirty` 字段，属正常）
+- [x] `bh backup` / `bh restore` 真实演练：stop → backup `/tmp/bh-bak` → 注入 `t_drill_damage` 表并删
+      `config/server.env` → `restore -y` → 事故表消失、`integrity_check=ok`、43 张用户表（doctor 计 44）、
+      `.pre-restore-<时间>` 保留、`shasum -a 256 -c` 通过 → `bh build && bh start` → 2/2 ready。
+      **顺手修了一个真 bug**：`bin/<svc>.launch.sh` wrapper 不在备份包里，restore 后必须重建，
+      否则 launchd 执行不存在的脚本直接失败 —— 现在 `bh restore` 会自动重新生成。
+- [x] `bh install --no-load`：只写 plist，`launchctl print` 报 not found；随后 `bh start` 正常
+- [x] `bh uninstall`：删 plist + `~/.local/bin/bh`，数据保留；`bh install && bh start` 后 `integrity_check=ok`
+- [ ] `bh update`：需要连远端 `git pull --ff-only`（本机网络到 GitHub 只有 ~10KB/s）。命令链未在真机上跑完整；
+      `build` / `install` / `start` 三段已分别验证，且 `update` 现在会在 build 后重写 wrapper/plist
+- [ ] `bh proxy install`：本机未装 nginx（`brew install nginx` 会触发 openssl 源码编译，网络原因未完成）；
+      失败回滚路径仍是"删 `$(brew --prefix)/etc/nginx/servers/baihua.conf`"
 
-### B. 未验证的命令（按风险排序）
+### C. 可靠性 ✅
 
-- [ ] `bh backup` / `bh restore` 真实演练：`bh stop` → `bh backup /tmp/bh-bak` → 改坏一个文件 →
-      `bh restore /tmp/bh-bak/*.tar.gz -y` → `bh start` → 验证 DB 行数与 `integrity_check=ok`
-      验收：`*.sha256` 校验通过；旧目录以 `.pre-restore-<时间>` 保留
-- [ ] `bh update`：在干净工作区执行，确认 `git pull --ff-only` + build + start 全链
-- [ ] `bh install --no-load`：确认只写 plist 不启动（`launchctl print` 应报 not found）
-- [ ] `bh uninstall`：确认 `launchctl bootout` + 删 plist + 删 `~/.local/bin/bh`，数据保留；
-      `--purge` 只在一次性测试数据上试（会 `rm -rf ~/.baihua`）
-- [ ] `bh proxy install`：先 `brew install nginx`，确认 `$(brew --prefix)/etc/nginx/servers/baihua.conf`
-      生成、`nginx -t` 通过、`:80` 反代 5177/8788 正常；失败时确认回滚路径（删该 conf 即可）
+- [x] **启动竞态**：webui 的 wrapper 先轮询 `127.0.0.1:8788/health`（≤30s）再 exec；`bh start` 自身也等
+      `/health` 与 `/` 就绪（`BAIHUA_START_TIMEOUT`，默认 60s，未就绪退出码 1）。
+      验收：连续 5 次 `bh stop && bh start` 全部 `server=200 / webui=302`、两单元 `runs` 每次都是 1
+- [x] **崩溃自愈**：`kill -9` 两个进程，约 2s 后自动拉起；`status --json` 的 `restarts`（launchd `runs`）1 → 2
+- [x] **日志轮换**：`BAIHUA_LOG_ROTATE_MB=1` 连灌 7 轮（每轮 2MB），7/7 `rc=0`，`logs/server.*.log` 稳定 5 份
+- [x] **登录自启**：未真实注销；用"bootout 后**先 webui 再 server** 的最坏顺序 bootstrap"模拟登录，
+      7s 内 2/2 ready。plist `RunAtLoad` 已确认，真正注销/重启仍建议亲手验一次
+- [x] **stop 的端口释放**：`bh stop` 现在等端口释放（≤15s）再返回。bootout 只表示"停止请求已下发"，
+      旧进程还在优雅退出时立刻 start 会让新进程 bind 失败、再交给 launchd 5s 节流重试，
+      表现为"启动卡很久"（本轮演练里确实遇到，等待端口释放后消除）
 
-### C. 可靠性
+### D. 兼容性（部分）
 
-- [ ] **启动竞态**：`bh start` 目前 server/webui 同时 bootstrap，webui 可能先就绪却连不上 server。
-      计划：webui 的 wrapper 里轮询 `127.0.0.1:8788/health`（超时 ≤30s）再 exec；或给 webui 加
-      `KeepAlive` 重试并接受首次失败。验收：连续 5 次 `bh stop && bh start`，webui 首轮即 200/302
-- [ ] **崩溃自愈**：`kill -9` 两个进程，确认 launchd（`KeepAlive.SuccessfulExit=false`）在
-      `ThrottleInterval=5` 后拉起；`bh status --json` 的 `restarts` 应递增
-- [ ] **日志轮换**：`BAIHUA_LOG_ROTATE_MB=1 bh start` 后灌日志，确认生成 `<svc>.<时间戳>.log` 且只留 5 份
-- [ ] **登录自启**：注销再登录（或重启），确认两个 LaunchAgent 自动 running，health 正常
+- [x] **bash 3.2**：全部命令都用系统 `/bin/bash` 3.2.57 跑过（help/status/doctor/build/install/logs/dashboard/
+      backup/restore/uninstall/start/stop/restart）
+- [x] **shellcheck 0.11**（`-S warning`）：`bh.sh` / `locator.sh` / `mac/native/bh.sh` / `verify-bh-macos.sh` 零告警；
+      17 条 info 级（`SC2016` 生成脚本文本、`SC2012` 受控文件名）按原样保留，未全局禁用
+- [x] **bash 3.2 多字节陷阱**：发现 `/bin/bash` 3.2 在 UTF-8 locale 下 `$var` 紧跟中文会吞字节
+      （轻则乱码、重则 unbound variable）；已修好并写进 `verify-bh-macos.sh` 静态扫描 + 文档
+- [ ] **Intel Mac**：新增 CI job `bh-macos`（`macos-14` arm64 + `macos-15-intel` x64，含 `bh build` 与
+      只读自检；CI 不跑 `bh start`，因为 GitHub runner 无 GUI 会话时 launchd 用户域不可靠）。首次 CI 运行待观察
+- [ ] **macOS 版本**：本机 27.2.1；14/15 未验（需要真机）
 
-### D. 兼容性
+### E. DSH 集成（仓库侧完成，插件侧待验）
 
-- [ ] **bash 3.2**：本机 `/bin/bash` 是 3.2.57，当前脚本已按 3.2 语法写（无关联数组/无 `${x,,}`），
-      但只跑过 help/status/doctor；补跑 build/install/logs/dashboard 各一次
-- [ ] **Intel Mac**：`osx-x64` 分支未验证。至少在 CI 或一台 Intel 机器上 `bh build` + `bh start`
-- [ ] **macOS 版本**：本机 27.2.1；`launchctl bootstrap` 需要 10.10+，实际最低建议 14（与 `docs/MACOS_NATIVE.md` 一致），
-      在 14/15 上各验一次 `bh install && bh start`
-- [ ] **shellcheck**：`brew install shellcheck` 后 `shellcheck -s bash tools/bh/mac/native/bh.sh`，
-      处理真实告警（`SC2086` 之类噪声可按需 ignore，但不要全局禁用）
+- [x] 定位器补两条稳定通道：`bh install` 写 `$BAIHUA_HOME/config/repo`（GUI/DSH 不读 `~/.zprofile`），
+      候选路径加 `~/Developer/baihua`；已用 `env -i`（无 `BAIHUA_REPO`、最小 PATH）验证 `~/.local/bin/bh status` 可用
+- [x] `bh status --json` 与 Linux 字段形状完全一致（`verify-bh-macos.sh` 断言 cell/updatedAt/git/services[]/
+      summary/database/home 与 services[] 的 11 个字段）；已知差异：`restarts` 取 launchd `runs`（累计启动次数）
+- [ ] `/dsh-bridge/bh/status-ui` 卡片：需要装了 `baihua-dsh-plugin` 的 DSH 环境（本机未安装该插件），未验
+- [ ] 插件侧"显式配置 bh 绝对路径"：属于 `baihua-dsh-plugin` 仓库，不在本仓库范围
 
-### E. DSH 集成（重要）
+### F. 文档补全 ✅
 
-- [ ] DSH 的 baihua 插件通过 `bh status --json` / `bh start|stop|restart <svc>` 运维
-      （见 `docs/DSH_INTEGRATION.md` §6）。确认 macOS 上这个调用链能定位到 `bh`：
-      - DSH 进程的 PATH 是否包含 `~/.local/bin`
-      - 定位器依赖 `BAIHUA_REPO`（`bh install` 已写入 `~/.zprofile`，但 GUI 应用不读 zprofile）
-      - 计划：在插件侧支持显式配置 `bh` 绝对路径，或让定位器补一条 `~/Developer/baihua` 之外的
-        稳定候选路径（例如读 `~/.baihua/config/repo`）
-- [ ] 确认 `/dsh-bridge/bh/status-ui` 卡片在 macOS 下显示正常（它就是 `status --json` 的消费者）
-- [ ] 比对 macOS 与 Linux 的 `status --json` 字段形状是否完全一致（`cell/updatedAt/git/services[]/summary/database/home`；
-      `services[]` 含 `name/ready/replicas/image/age/restarts/phase/imageCommit/upToDate/pid/health`）
+- [x] `AGENTS.md` 部署形态补 macOS 段（与 Linux 段并列）
+- [x] `docs/DSH_INTEGRATION.md` §6 补 macOS 实现路径与 `config/repo` 定位说明
+- [x] 仓库根 `README.md` 加 macOS 启动小节 + `docs/MACOS_NATIVE.md` 链接
+- [x] `tools/bh/README.md` 加 macOS 小节与自检命令
+- [x] `docs/MACOS_NATIVE.md` 补：启动顺序与就绪判定、备份/恢复、日志轮换、第三个坑（bash 3.2）、
+      GUI/DSH 定位、Windows 专有命令、验证记录（两轮）
 
-### F. 文档补全
+### G. 可选增强 ✅
 
-- [ ] `AGENTS.md` 的「部署形态」段（第 270 行起）目前只写 Windows/Linux，补一段 macOS（与 Linux 段并列）
-- [ ] `docs/DSH_INTEGRATION.md` §6 的「Linux 实现见 …」补上 macOS 实现路径
-- [ ] 仓库根 `README.md` 如提到平台支持，同步 `docs/MACOS_NATIVE.md` 链接
+- [x] `bh lan` / `bh autostart`：明确报错（退出码 2）+ 替代做法，不再落入"未知命令"
+- [x] `bh doctor --json`：输出 `{"cell":"native","ok":bool,"checks":[{"name","status","detail"}]}`
+- [x] `scripts/verify-bh-macos.sh`：对标 `verify-bh-native.ps1` 的只读自检，21 项全过
+- [x] 服务依赖：wrapper 等 server `/health`（与 C 的第一条合并做了）
 
-### G. 可选增强
+## 3. 验收标准（DoD）对照
 
-- [ ] `bh audit`：macOS 没有 `bh lan`（portproxy）与 `bh autostart`（Startup 快捷方式）；
-      可以加两个**明确报错**的占位命令，避免用户误以为不支持
-- [ ] `bh doctor --json`：Windows 有 `--json`，mac/linux 都没有；补上更利于 DSH 卡片
-- [ ] `scripts/verify-bh-macos.sh`：对标 `scripts/verify-bh-native.ps1`，把 status/doctor/start/stop
-      做成可重复的自检脚本
-- [ ] 服务依赖：linux 用 `Requires=` 表达 webui→server；macOS 可在 plist 里用
-      `KeepAlive` + wrapper 等待实现同等效果（与 C 的第一条合并做）
-
-## 3. 验收标准（DoD）
-
-1. 干净工作区上 `bh install && bh build && bh start && bh status --json && bh doctor` 全绿
-2. `bh stop` → `bh start` 连续 5 次，`summary.ready` 每次都是 2/2，`health` 都是 1
-3. `bh backup` / `bh restore` 往返后 DB 完整（`integrity_check=ok`，表数 44）
-4. `kill -9` 后服务自愈，`bh status --json` 的 `restarts` 递增
-5. Intel 与 Apple Silicon 各至少一台跑通 build/start
-6. DSH 插件在 macOS 上能调用 `bh status --json` 并显示状态卡片
+| # | 标准 | 状态 |
+|---|---|---|
+| 1 | 干净工作区 `bh install && build && start && status --json && doctor` 全绿 | ✅ |
+| 2 | `bh stop` → `bh start` 连续 5 次，`summary.ready` 每次 2/2、health 1 | ✅ |
+| 3 | `bh backup`/`restore` 往返后 DB 完整（`integrity_check=ok`，表数 44） | ✅ |
+| 4 | `kill -9` 后自愈，`restarts` 递增 | ✅ |
+| 5 | Intel 与 Apple Silicon 各至少一台跑通 build/start | ⚠️ arm64 ✅；Intel 由 CI 覆盖（未跑 `start`），真机待验 |
+| 6 | DSH 插件在 macOS 上能调 `bh status --json` 并显示状态卡片 | ⚠️ CLI/JSON 侧已验（含最小环境定位）；插件卡片待有插件的环境 |
 
 ## 4. 风险与注意
 
 - 项目里 `Baihua.Server.csproj` / `Baihua.Web.csproj` 的 Release RID 是为 Linux 部署包写死的，
   **不要**为了让 macOS 方便就去改它（会破坏 Linux 打包）；继续在 `bh build` 里用 `-r` 覆盖
-- launchd 的 `KeepAlive` 与“手动 stop”是冲突的：`bh stop` 必须走 `launchctl bootout`（当前实现如此），
+- launchd 的 `KeepAlive` 与"手动 stop"是冲突的：`bh stop` 必须走 `launchctl bootout`（当前实现如此），
   别改成 `kill`，否则会被立刻拉起
+- **变量后接中文必须写 `${var}`**（bash 3.2 + UTF-8），否则吞字节；`verify-bh-macos.sh` 会扫这条
+- 备份包不含 `bin/`：restore 后必须 `bh build`（wrapper 已自动重建，产物没有）
 - 数据目录含家庭隐私数据：wrapper/日志/plist 权限保持 0700/0600，备份包不要放进仓库
-- 服务日志是追加写，长时间运行注意轮换阈值（默认 64MB）
+- 服务日志是追加写，长时间运行注意轮换阈值（默认 64MB，只保留 5 份）
 
 ## 5. 环境事实速查
 
 | 项 | 值 |
 |---|---|
 | 仓库 | `/Users/yanglumin/Developer/baihua`（origin: `git@github.com:luminsw/baihua.git`） |
-| 数据目录 | `~/.baihua`（db/config/logs/bin） |
+| 数据目录 | `~/.baihua`（db/config/logs/bin；`config/repo` 是仓库定位标记） |
 | 服务标签 | `com.baihua.server` / `com.baihua.webui`（`~/Library/LaunchAgents`） |
 | 端口 | 8788（API/health）、5177（WebUI） |
 | dotnet | `~/.dotnet` 10.0.404 |
-| 常用命令 | `bh status --json`、`bh doctor`、`bh logs server 100`、`bh restart server` |
+| 常用命令 | `bh status --json`、`bh doctor [--json]`、`bh logs server 100`、`bh restart server` |
+| 自检 | `./scripts/verify-bh-macos.sh`、`shellcheck -s bash -S warning tools/bh/mac/native/bh.sh` |
 | 排障 | `launchctl print gui/$(id -u)/com.baihua.server`、`plutil -lint <plist>` |
 
-## 6. 新工作区第一条指令建议
+## 6. 下一轮建议（接手时）
 
-把 workspace 指向 `/Users/yanglumin/Developer/baihua` 后，可以直接说：
-
-> 按 docs/PLAN_MACOS_BH.md 推进：先提交现有改动（两笔），再做 B 组（backup/restore 演练）和 C 组（启动竞态 + 崩溃自愈）。
+1. 在 Intel 机器（或等 CI `macos-15-intel` 首跑）上 `bh build && bh start`，补 DoD #5
+2. 在有 `baihua-dsh-plugin` 的环境确认 `/dsh-bridge/bh/status-ui` 卡片与 `bh status --json` 一致
+3. 真实注销/重启一次，确认两个 LaunchAgent 自动 running（plist `RunAtLoad` 的最终验收）
+4. 网络可用时补 `bh update` 与 `bh proxy install` 的真机演练

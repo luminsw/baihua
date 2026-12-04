@@ -239,6 +239,11 @@ install_services() {
     rm -rf "$tmp_dir"
     as_root systemctl daemon-reload
 
+    # 定位器（~/.local/bin/bh）在不读 shell profile 的环境（GUI/DSH）里靠这个文件找仓库根；
+    # 仓库移动后重跑 bh install 即可刷新。与 macOS 实现保持同一约定。
+    printf '%s\n' "$ROOT" > "$CONFIG_DIR/repo" 2>/dev/null || warn "无法写入 $CONFIG_DIR/repo"
+    [ -f "$CONFIG_DIR/repo" ] && chmod 0600 "$CONFIG_DIR/repo" 2>/dev/null || true
+
     if [ "$enable" = 1 ]; then
         as_root systemctl enable "baihua-server@${INSTANCE}.service" "baihua-webui@${INSTANCE}.service" >/dev/null 2>&1 \
             || warn "systemctl enable 失败（服务仍可手动 bh start）"

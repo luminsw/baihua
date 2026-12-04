@@ -68,6 +68,7 @@ bh — 百花 macOS 原生服务管理（launchd + SQLite）
   bh deploy                  依次 build → install → start
   bh start|stop|restart [server|webui]   控制服务（省略 = 全部）
   bh status [--json]         服务状态 / HTTP 健康 / 数据库路径（--json 供 DSH 插件消费）
+  bh doctor [--json]         体检（--json 输出 checks[]，供 DSH 卡片）
   bh logs <server|webui> [n] [-f]   日志文件（-f 跟随）
 
 数据
@@ -81,11 +82,17 @@ bh — 百花 macOS 原生服务管理（launchd + SQLite）
   bh update                  git pull --ff-only + build + restart
   bh uninstall [--purge]     停服务、删单元与定位器（--purge 同时删数据，慎用）
 
+Windows 专有（macOS 上明确报错，避免误以为未实现）
+  bh lan on|off              局域网 :80 入口 —— macOS 用 bh proxy install 或路由器端口映射
+  bh autostart on|off        登录自启 —— macOS 由 plist 的 RunAtLoad 提供
+
 环境变量
   BAIHUA_HOME                数据目录（默认 ~/.baihua）
   BAIHUA_DATABASE_PATH       SQLite 文件（默认 $BAIHUA_HOME/db/baihua.db）
   BAIHUA_REPO                仓库根（定位器用；默认自动查找）
   BAIHUA_PUBLISH_SELF_CONTAINED=1  发布自包含产物（目标机无需装 .NET 运行时）
+  BAIHUA_LOG_ROTATE_MB      日志轮换阈值（默认 64；bh start/restart 时检查，保留 5 份）
+  BAIHUA_START_TIMEOUT      bh start/restart 等待接口就绪的秒数（默认 60）
 EOF
 }
 
@@ -148,6 +155,24 @@ human_bytes() {
 
 check_http() { curl -fsS --max-time 3 "$1" >/dev/null 2>&1; }
 
+# 等 <url> 可用（最多 <秒>）；把"启动完成"从"进程已拉起"变成"接口真的能访问"
+wait_http() {
+    local url="$1" secs="${2:-60}" i=0
+    while [ "$i" -lt "$secs" ]; do
+        check_http "$url" && return 0
+        i=$((i + 1))
+        sleep 1
+    done
+    return 1
+}
+
+health_url_for() {
+    case "$1" in
+        server) printf 'http://127.0.0.1:8788/health\n' ;;
+        webui)  printf 'http://127.0.0.1:5177/\n' ;;
+    esac
+}
+
 primary_ip() {
     local iface ip
     for iface in en0 en1 en2; do
@@ -202,6 +227,16 @@ render_runscript() {
             printf 'export WEBUI_CONFIG_DIR="%s"\n' "$DATA_HOME"
             printf 'export ASPNETCORE_URLS="${ASPNETCORE_URLS:-http://0.0.0.0:5177}"\n'
             printf 'export BaihuaServer__BaseUrl="${BaihuaServer__BaseUrl:-http://127.0.0.1:8788/}"\n'
+            # 登录时 launchd 同时拉起两个单元（RunAtLoad），webui 可能先于 server 就绪；
+            # 先等后端 /health 再 exec，避免首屏 502 / 白屏。server 起不来时也照常启动，
+            # 由 plist 的 KeepAlive 与页面自身重试兜底，因此超时只告警。
+            printf 'i=0\n'
+            printf 'while [ "$i" -lt 30 ]; do\n'
+            printf '    /usr/bin/curl -fsS -m 1 "http://127.0.0.1:8788/health" >/dev/null 2>&1 && break\n'
+            printf '    i=$((i + 1))\n'
+            printf '    sleep 1\n'
+            printf 'done\n'
+            printf '[ "$i" -lt 30 ] || echo "[bh] webui: 等待 server:8788 超时（30s），仍然启动"\n'
         fi
         printf 'cd "%s" || exit 1\n' "$(dirname "$bin")"
         printf 'exec "%s"\n' "$bin"
@@ -251,7 +286,7 @@ render_plist() {
         <key>LANG</key>
         <string>en_US.UTF-8</string>
         <key>DOTNET_ROOT</key>
-        <string>/Users/yanglumin/.dotnet</string>
+        <string>${HOME}/.dotnet</string>
     </dict>
 </dict>
 </plist>
@@ -272,13 +307,29 @@ load_service() {
 }
 
 unload_service() {
-    local svc="$1" plist
+    local svc="$1" plist port
     plist="$(plist_for "$svc")"
     if service_loaded "$svc"; then
         launchctl bootout "$DOMAIN/$(label_for "$svc")" 2>/dev/null \
             || launchctl unload -w "$plist" 2>/dev/null \
             || warn "launchctl 卸载 $svc 未成功"
     fi
+
+    # bootout 只表示"停止请求已下发"，进程还要走完优雅退出，端口会短暂仍被占用。
+    # 不等它释放就 start，新进程会 bind 失败退出，再由 launchd 按 ThrottleInterval
+    # 5s 重试 —— 表现为"启动卡很久才 ready"。这里显式等端口释放（最多 15s）。
+    case "$svc" in
+        server) port=8788 ;;
+        webui)  port=5177 ;;
+        *) return 0 ;;
+    esac
+    local waited=0
+    while port_listening "$port" && [ "$waited" -lt 15 ]; do
+        sleep 1
+        waited=$((waited + 1))
+    done
+    [ "$waited" -ge 15 ] && warn "$svc 端口 $port 15s 后仍被占用（旧进程可能卡在退出）"
+    return 0
 }
 
 rotate_log() {
@@ -288,7 +339,8 @@ rotate_log() {
     size="$(file_bytes "$log")"
     if [ "${size:-0}" -gt "$limit" ] 2>/dev/null; then
         mv "$log" "$LOGS_DIR/$svc.$(date +%Y%m%d-%H%M%S).log" 2>/dev/null || true
-        # 只保留最近 5 份
+        # 只保留最近 5 份（文件名由本脚本生成，形如 server.<时间戳>.log，不接受任意输入）
+        # shellcheck disable=SC2012
         ls -1t "$LOGS_DIR/$svc".*.log 2>/dev/null | tail -n +6 | while read -r old; do rm -f "$old"; done
         info "日志已轮换：${log}（> ${ROTATE_MB}MB）"
     fi
@@ -297,6 +349,7 @@ rotate_log() {
 # ---------- 安装 ----------
 
 install_cli() {
+    tag install
     local bin_dir="${HOME}/.local/bin"
     mkdir -p "$bin_dir" || die "无法创建 $bin_dir"
     install -m 0755 "$LOCATOR" "$bin_dir/bh" || die "安装定位器失败"
@@ -322,16 +375,20 @@ install_cli() {
 install_services() {
     local no_load=0
     [ "${1:-}" = "--no-load" ] && no_load=1
+    tag install
 
     mkdir -p "$DATA_HOME/db" "$DATA_HOME/config" "$LOGS_DIR" "$BIN_DIR" || die "无法创建 $DATA_HOME 子目录"
 
-    local tmp_dir; tmp_dir="$(mktemp -d)"
     local svc
     for svc in $SERVICES; do
         render_runscript "$svc"
         render_plist "$svc"
     done
-    rm -rf "$tmp_dir"
+
+    # 定位器（~/.local/bin/bh）在 GUI/DSH 这类不读 ~/.zprofile 的环境里执行时，
+    # 靠这个文件找到仓库根；仓库移动后重跑 bh install 即可刷新。
+    printf '%s\n' "$ROOT" > "$CONFIG_DIR/repo" 2>/dev/null || warn "无法写入 $CONFIG_DIR/repo"
+    [ -f "$CONFIG_DIR/repo" ] && chmod 0600 "$CONFIG_DIR/repo" 2>/dev/null || true
 
     if [ ! -f "$CONFIG_DIR/server.env" ]; then
         local admin_nets; admin_nets="$(lan_cidr 2>/dev/null || true)"
@@ -373,7 +430,12 @@ uninstall_all() {
     if [ "$purge" = 1 ]; then
         [ -n "$DATA_HOME" ] && [ "$DATA_HOME" != "/" ] && [ "$DATA_HOME" != "$HOME" ] || die "拒绝删除可疑路径: $DATA_HOME"
         read -r -p "确认删除全部数据 $DATA_HOME ？输入 yes 继续: " answer
-        [ "$answer" = "yes" ] && rm -rf -- "$DATA_HOME" && info "已删除 $DATA_HOME" || info "已取消删除"
+        if [ "$answer" = "yes" ]; then
+            rm -rf -- "$DATA_HOME"
+            info "已删除 $DATA_HOME"
+        else
+            info "已取消删除"
+        fi
     else
         info "数据保留在 ${DATA_HOME}（需要时加 --purge）"
     fi
@@ -480,6 +542,25 @@ service_action() {
             done
             ;;
     esac
+
+    case "$action" in
+        start|restart)
+            local secs="${BAIHUA_START_TIMEOUT:-60}" url bad=0
+            for svc in "${targets[@]}"; do
+                url="$(health_url_for "$svc")"
+                # 注意：macOS 自带 bash 3.2 在 UTF-8 locale 下，$var 紧跟中文会吞字节，
+                # 变量后接非 ASCII 字符时必须写成 ${var}
+                if wait_http "$url" "$secs"; then
+                    info "${svc}: ready（${url}）"
+                else
+                    warn "${svc}: ${secs}s 内未就绪（${url}）；bh logs ${svc} 查看"
+                    bad=1
+                fi
+            done
+            info "$action 完成：${targets[*]}"
+            return "$bad"
+            ;;
+    esac
     info "$action 完成：${targets[*]}"
 }
 
@@ -495,7 +576,7 @@ show_status() {
     head="$(git_head)"; branch="$(git_branch)"; dirty="$(git_dirty)"
 
     if [ "$as_json" = "--json" ]; then
-        local entries="" first=1 ready_total=0 total=0 svc phase ready restarts pid image up_to_date health since
+        local entries="" first=1 ready_total=0 total=0 svc phase ready replicas restarts pid image up_to_date health since
         for svc in $SERVICES; do
             if plist_installed "$svc"; then replicas=1; else replicas=0; fi
             if ! plist_installed "$svc"; then
@@ -553,8 +634,16 @@ show_status() {
         pid="$(launchd_field "$svc" pid)"; [ -n "$pid" ] || pid=0
         info "$svc: $phase pid=${pid} plist=$(plist_for "$svc")"
     done
-    check_http "http://127.0.0.1:8788/health" && info "health: server OK (8788)" || info "health: server 无响应 (8788)"
-    check_http "http://127.0.0.1:5177/"      && info "health: webui OK (5177)"  || info "health: webui 无响应 (5177)"
+    if check_http "http://127.0.0.1:8788/health"; then
+        info "health: server OK (8788)"
+    else
+        info "health: server 无响应 (8788)"
+    fi
+    if check_http "http://127.0.0.1:5177/"; then
+        info "health: webui OK (5177)"
+    else
+        info "health: webui 无响应 (5177)"
+    fi
     info "database: $DB_PATH ($(human_bytes "$(file_bytes "$DB_PATH")"))"
     info "git: $head ($branch) dirty=$dirty"
 }
@@ -574,42 +663,57 @@ show_logs() {
 
 # ---------- 体检 ----------
 
+# 体检结果同时给人看、给 DSH 卡片用：--json → {"cell":"native","ok":bool,"checks":[...]}
+DOC_JSON=0
+DOC_FAILED=0
+DOC_CHECKS=""
+doc_add() {
+    local status="$1" name="$2" detail="$3"
+    [ "$status" = fail ] && DOC_FAILED=1
+    [ -z "$DOC_CHECKS" ] || DOC_CHECKS="$DOC_CHECKS,"
+    DOC_CHECKS="$DOC_CHECKS{\"name\":\"$(json_escape "$name")\",\"status\":\"$status\",\"detail\":\"$(json_escape "$detail")\"}"
+    [ "$DOC_JSON" = 1 ] || printf '[%s] %-4s %s %s\n' "${TAG:-doctor}" "$status" "$name" "$detail"
+}
+
 doctor() {
-    local failed=0
+    DOC_JSON=0
+    [ "${1:-}" = "--json" ] && DOC_JSON=1
+    DOC_FAILED=0
+    DOC_CHECKS=""
     tag doctor
 
-    info "ok   launchd 可用（${DOMAIN}）"
+    doc_add ok "launchd" "可用（${DOMAIN}）"
 
     if command -v dotnet >/dev/null 2>&1; then
         local sdk; sdk="$(dotnet --version 2>/dev/null)"
         if [ "$(printf '%s' "${sdk%%.*}" | tr -dc '0-9')" -ge 10 ] 2>/dev/null; then
-            info "ok   dotnet SDK $sdk"
+            doc_add ok "dotnet SDK" "$sdk"
         else
-            warn "warn dotnet ${sdk}（构建需要 SDK 10）"
+            doc_add warn "dotnet SDK" "${sdk}（构建需要 SDK 10）"
         fi
         if dotnet --list-runtimes 2>/dev/null | grep -q 'Microsoft.NETCore.App 10\.'; then
-            info "ok   .NET 10 运行时已安装"
+            doc_add ok ".NET 运行时" "10.x 已安装"
         else
-            warn "warn 未发现 .NET 10 运行时（framework-dependent 产物无法启动）"
+            doc_add warn ".NET 运行时" "未发现 10.x（framework-dependent 产物无法启动）"
         fi
     else
-        warn "warn 未安装 dotnet（仅运行已发布产物时可忽略）"
+        doc_add warn "dotnet" "未安装（仅运行已发布产物时可忽略）"
     fi
 
     local svc bin
     for svc in $SERVICES; do
         bin="$(bin_for "$svc")"
-        if plist_installed "$svc"; then info "ok   $svc 单元已安装"; else warn "warn $svc 单元未安装（bh install）"; fi
-        if [ -x "$bin" ]; then info "ok   $svc 已发布（${bin}）"; else warn "warn $svc 未发布（bh build ${svc}）"; fi
+        if plist_installed "$svc"; then doc_add ok "$svc 单元" "已安装"; else doc_add warn "$svc 单元" "未安装（bh install）"; fi
+        if [ -x "$bin" ]; then doc_add ok "$svc 产物" "已发布（${bin}）"; else doc_add warn "$svc 产物" "未发布（bh build ${svc}）"; fi
     done
 
     local port
     for port in 8788 5177; do
-        if port_listening "$port"; then info "ok   端口 $port 监听中"; else info "info 端口 $port 未监听"; fi
+        if port_listening "$port"; then doc_add ok "端口 $port" "监听中"; else doc_add info "端口 $port" "未监听"; fi
     done
 
     if [ -f "$DB_PATH" ]; then
-        info "ok   SQLite 数据库 $(human_bytes "$(file_bytes "$DB_PATH")")（${DB_PATH}）"
+        doc_add ok "SQLite" "$(human_bytes "$(file_bytes "$DB_PATH")")（${DB_PATH}）"
         if command -v python3 >/dev/null 2>&1; then
             local result
             result="$(python3 - "$DB_PATH" <<'PY' 2>/dev/null
@@ -628,15 +732,15 @@ PY
 )"
             IFS='|' read -r integrity tables fts journal <<< "$result"
             if [ "${integrity:-}" = "ok" ]; then
-                info "ok   integrity_check=ok，$tables 张表，journal=${journal}，$fts"
+                doc_add ok "数据库完整性" "integrity_check=ok，${tables} 张表，journal=${journal}，${fts}"
             else
-                warn "fail 数据库检查失败：${result:-无输出}"; failed=1
+                doc_add fail "数据库完整性" "${result:-无输出}"
             fi
         else
-            info "info 未安装 python3，跳过完整性检查"
+            doc_add info "数据库完整性" "未安装 python3，跳过"
         fi
     else
-        info "info 数据库尚未创建（首次 bh start 时自动建库）：$DB_PATH"
+        doc_add info "SQLite" "尚未创建（首次 bh start 时自动建库）：$DB_PATH"
     fi
 
     local avail_kb df_target="$DATA_HOME"
@@ -644,20 +748,30 @@ PY
     avail_kb="$(df -Pk "$df_target" 2>/dev/null | awk 'NR==2 {print $4}')"
     if [ -n "${avail_kb:-}" ]; then
         if [ "$avail_kb" -lt 262144 ] 2>/dev/null; then
-            warn "warn $DATA_HOME 剩余空间不足 256MB（${avail_kb}KB）"
+            doc_add warn "磁盘空间" "$DATA_HOME 剩余不足 256MB（${avail_kb}KB）"
         else
-            info "ok   磁盘剩余 $(human_bytes $((avail_kb * 1024)))（${DATA_HOME}）"
+            doc_add ok "磁盘空间" "剩余 $(human_bytes $((avail_kb * 1024)))（${DATA_HOME}）"
         fi
     fi
 
     if command -v nginx >/dev/null 2>&1; then
-        info "info 已安装 nginx（可选：bh proxy install 配置 :80 入口）"
+        doc_add info "nginx" "已安装（可选：bh proxy install 配置 :80 入口）"
     else
-        info "info 未安装 nginx（可选：brew install nginx 后 bh proxy install）"
+        doc_add info "nginx" "未安装（可选：brew install nginx 后 bh proxy install）"
     fi
 
-    [ "$failed" = 0 ] && info "体检完成：没有致命问题" || warn "体检完成：存在致命问题（见上）"
-    return "$failed"
+    if [ "$DOC_JSON" = 1 ]; then
+        local ok=true
+        [ "$DOC_FAILED" = 0 ] || ok=false
+        printf '{"cell":"native","ok":%s,"checks":[%s]}\n' "$ok" "$DOC_CHECKS"
+    else
+        if [ "$DOC_FAILED" = 0 ]; then
+            info "体检完成：没有致命问题"
+        else
+            warn "体检完成：存在致命问题（见上）"
+        fi
+    fi
+    return "$DOC_FAILED"
 }
 
 # ---------- 数据 ----------
@@ -707,8 +821,12 @@ restore_data() {
         info "旧数据已保留在 $old"
     fi
     mv "$staging" "$DATA_HOME" || { rm -rf "$staging"; die "恢复失败"; }
-    mkdir -p "$DATA_HOME/db" "$DATA_HOME/config" "$DATA_HOME/logs"
+    mkdir -p "$DATA_HOME/db" "$DATA_HOME/config" "$DATA_HOME/logs" "$BIN_DIR"
     [ -f "$DB_PATH" ] && chmod 0600 "$DB_PATH" 2>/dev/null || true
+    # bin/ 不在备份包里（体积大且可重建）：wrapper 也丢在这里，必须重新生成，
+    # 否则 launchd 执行 <bin>/<svc>.launch.sh 会失败（No such file）。
+    local svc
+    for svc in $SERVICES; do render_runscript "$svc"; done
     info "恢复完成：$DATA_HOME"
     info "产物需重新发布：bh build && bh start"
 }
@@ -810,6 +928,8 @@ update_all() {
     fi
     ( cd "$ROOT" && git pull --ff-only ) || die "git pull 失败（先确认分支与远端）"
     build_services all
+    # 更新后 wrapper/plist 可能也变了（例如 webui 等待 server 的启动逻辑），一并重写
+    install_services ""
     service_action start
 }
 
@@ -824,7 +944,7 @@ case "${1:-help}" in
     start|stop|restart) service_action "$1" "${2:-}" ;;
     status)    show_status "${2:-}" ;;
     logs)      show_logs "${2:-server}" "${3:-50}" "${4:-}" ;;
-    doctor)    doctor ;;
+    doctor)    doctor "${2:-}" ;;
     backup)    backup_data "${2:-}" ;;
     restore)   restore_data "${2:-}" "${3:-}" ;;
     db-migrate) shift; migrate_database "$@" ;;
@@ -834,6 +954,20 @@ case "${1:-help}" in
         ;;
     dashboard) open_dashboard ;;
     update)    update_all ;;
+    lan|autostart)
+        # Windows native 有这两个命令；macOS 用 launchd 与 nginx 表达同一能力。
+        # 明确报错而不是走到 "未知命令"，避免被误读成"功能缺失/没做"。
+        warn "bh $1 是 Windows 专有命令，macOS 不适用。"
+        case "$1" in
+            lan)
+                warn "  局域网 :80 入口：brew install nginx && bh proxy install（或在路由器做端口映射）"
+                ;;
+            autostart)
+                warn "  登录自启由 LaunchAgent 的 RunAtLoad 提供：bh install 开启，bh uninstall 关闭"
+                ;;
+        esac
+        exit 2
+        ;;
     *)
         warn "未知命令: $1"
         usage

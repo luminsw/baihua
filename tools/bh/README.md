@@ -106,6 +106,14 @@ pwsh -File scripts/verify-bh-native.ps1     # 入口 / 依赖 / status / doctor 
 
 只读脚本，改了 `tools/bh/*.ps1` 后跑一遍（`dotnet test` 覆盖不到 PowerShell 入口）。
 
+macOS：
+
+```bash
+./scripts/verify-bh-macos.sh            # 结构 / bash 3.2 语法 / JSON 契约 / 定位器（21 项）
+./scripts/verify-bh-macos.sh -q         # 只输出失败与汇总
+shellcheck -s bash -S warning tools/bh/mac/native/bh.sh tools/bh/locator.sh
+```
+
 ## Linux（原生 systemd + SQLite）
 
 ```bash
@@ -125,3 +133,25 @@ bh db-migrate --rewrite-prefix /app/data/vaults=$HOME/.baihua/vaults   # Postgre
 - 端口由 appsettings 的 Kestrel 端点决定，改端口在 `config/server.env` 写
   `Kestrel__Endpoints__Http__Url=http://0.0.0.0:<port>`（`ASPNETCORE_URLS` 对已配置端点的应用不生效）；
 - 更完整的迁移/备份/排障：`docs/LINUX_NATIVE.md`。
+
+## macOS（原生 launchd + SQLite）
+
+命令名与 Linux 完全一致（`tools/bh/bh.sh` 按 `uname -s` 分发到 `mac/native/bh.sh`），
+平台差异只在服务管理（launchd ≠ systemd）与日志（文件 ≠ journald）：
+
+```bash
+./tools/bh/bh.sh install [--no-load]   # 写 ~/Library/LaunchAgents/com.baihua.{server,webui}.plist
+bh build                              # 自动 -r osx-arm64（Intel 为 osx-x64），否则会产出 Linux 可执行文件
+bh start                              # 拉起后等 /health 与 / 真正可用（BAIHUA_START_TIMEOUT，默认 60s）
+bh stop                               # bootout + 等端口释放（≤15s）再返回
+bh status [--json] / bh doctor [--json]
+bh logs server 100 [-f]               # ~/.baihua/logs/server.log
+bh backup ~/backup && bh restore <tar.gz> -y   # 备份排除 bin/；恢复会自动重建 wrapper，产物需 bh build
+```
+
+- 没有 `bh lan` / `bh autostart`：这两个是 Windows 专有，macOS 上明确报错（退出码 2）并给替代做法
+  （登录自启 = plist `RunAtLoad`；:80 入口 = `bh proxy install` 或路由器端口映射）
+- GUI/DSH 不读 shell profile：`bh install` 会写 `~/.baihua/config/repo`，定位器优先读它
+- **变量后接中文必须写 `${var}`**：macOS 自带 bash 3.2 在 UTF-8 locale 下会吞字节
+  （`scripts/verify-bh-macos.sh` 会扫这条）
+- 细节：`docs/MACOS_NATIVE.md`

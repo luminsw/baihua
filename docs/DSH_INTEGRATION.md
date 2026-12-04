@@ -250,7 +250,10 @@ DshApi__Token=<与插件相同的 token>
 ## 6. 运维界面
 
 百花 → DSH 智能体（`/dsh`）→ 右上「🧰 运维」：服务状态表 + 启停/重启/编译并重启/编译/更新/部署/日志（打开后每 10s 自动刷新）。
-底层是 `bh status --json` / `bh start|stop|restart <svc>`（Linux 实现见 `tools/bh/linux/native/bh.sh`）。
+底层是 `bh status --json` / `bh start|stop|restart <svc>`（Linux 实现见 `tools/bh/linux/native/bh.sh`，
+macOS 实现见 `tools/bh/mac/native/bh.sh`；两者 `status --json` 字段一致，插件不需要按平台分支）。
+macOS 上 GUI/DSH 进程不读 `~/.zprofile`，`bh` 的定位靠 `bh install` 写入的 `~/.baihua/config/repo`
+（定位器优先读它，其次才是候选路径）——详见 `docs/MACOS_NATIVE.md` 的「GUI / DSH 下的定位」。
 
 **DSH 设置页卡片**：DSH Web UI → 设置 → 插件 →「百花服务状态」卡片，只读展示百花各服务状态并自动刷新（`baihua-dsh-plugin` 的浏览器侧客户端模块，数据源 `/dsh-bridge/bh/status-ui`）。
 

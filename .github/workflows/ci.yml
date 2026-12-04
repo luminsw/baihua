@@ -167,3 +167,53 @@ jobs:
             tests/e2e/test-results.json
           if-no-files-found: ignore
 
+  # ── macOS 原生形态（bh：launchd + SQLite）──
+  # 目的：覆盖 bh build 的 RID 分支（osx-arm64 / osx-x64）与脚本契约。
+  # GitHub 的 macOS runner 在无 GUI 会话下 launchd 用户域不可靠，所以只做 build + 只读自检，
+  # 不跑 bh start；真机 start/登录自启仍按 docs/MACOS_NATIVE.md 的验证记录人工做。
+  bh-macos:
+    name: bh macOS (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-15-intel' }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14        # arm64 → osx-arm64
+          - os: macos-15-intel  # x64   → osx-x64（runner 未分配时此条镜像置灰，不阻塞）
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install shellcheck
+        run: brew install shellcheck
+
+      - name: Shellcheck（macOS 实现 / 分发 / 定位器 / 自检）
+        run: |
+          shellcheck -s bash -S warning \
+            tools/bh/bh.sh tools/bh/locator.sh tools/bh/mac/native/bh.sh scripts/verify-bh-macos.sh
+
+      - name: Bash 3.2 syntax（macOS 自带 /bin/bash）
+        run: |
+          for f in tools/bh/bh.sh tools/bh/locator.sh tools/bh/mac/native/bh.sh scripts/verify-bh-macos.sh; do
+            /bin/bash -n "$f" || exit 1
+          done
+
+      - name: bh install --no-load
+        run: ./tools/bh/bh.sh install --no-load
+
+      - name: bh build（显式 -r osx-*）
+        run: ./tools/bh/bh.sh build
+
+      - name: Verify（只读）
+        run: ./scripts/verify-bh-macos.sh
+
+      - name: Show RID of published binaries
+        run: |
+          file ~/.baihua/bin/server/bh-server ~/.baihua/bin/webui/bh-webui
+
