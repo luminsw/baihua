@@ -112,6 +112,11 @@ C:\Users\lumin\src\
 ## 助手 / 自动化约定
 
 - **执行任务时先检查当前是 Windows 还是 Linux**，再选用对应平台的命令与路径写法（PowerShell vs bash、反斜杠 vs 正斜杠、bh 的 win 与 linux 版本等），以免用错命令。
+- **不要从会话内重启 DSH（DeepSeek Harness）**：会话进程是桌面应用/服务端的子进程，quit/kill 会当场结束本回合、
+  答案丢失；更不要用 `launchctl submit` 提交"延迟重启"脚本——submit 的任务在脚本退出后会被 launchd 反复拉起，
+  "退出→重开"会变成死循环（2026-12-04 实测每 ~48s 重启一次、连跑 7 轮，靠 `launchctl remove <label>` 才收场）。
+  需要重启时把「⌘Q 再打开」交给用户。插件与配置的加载规则（哪些改动需要重启、哪些刷新即可）见
+  `docs/DSH_INTEGRATION.md` §6「macOS（DSH 桌面版）的安装要点」。
 - **服务运行由用户手动按需启停**，助手不自动拉起/保持后台进程：
   - Baihua.Server **8788**（单一后端）、Baihua.Web **5177**（OpenVINO 推理跑在 Windows `ovms` 容器 / Linux 独立 OVMS 容器（REST :8000））
   - 启停统一用 `bh start` / `bh stop`；开发调试可单独 `dotnet watch run`

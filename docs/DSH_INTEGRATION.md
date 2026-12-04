@@ -259,8 +259,17 @@ macOS 上 GUI/DSH 进程不读 `~/.zprofile`，`bh` 的定位靠 `bh install` �
 
 ### macOS（DSH 桌面版）的安装要点
 
-Windows 上用 `bh`/`pwsh` 的那一套在 macOS 上要换三处，其余（bundle 层、`/dsh-bridge/*` 接口、卡片）完全一致。
-以下为 2026-12-04 在 macOS 27.2.1 / arm64 + DSH 0.2.2-rc.5 桌面版实测通过的步骤：
+Windows 上用 `bh`/`pwsh` 的那一套在 macOS 上要换几个地方，其余（bundle 层、`/dsh-bridge/*` 接口、卡片）一致。
+2026-12-04 在 macOS 27.2.1 / arm64 + DSH 0.2.2-rc.5 桌面版实测（`baihua-dsh-plugin` 与 `hysteria-dsh-plugin` 都走过一遍）。
+
+先记住桌面版的四条事实（后面所有坑都源于它们）：
+
+| 事实 | 后果 |
+|---|---|
+| 没有全局 `dsh`，只有 `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh` | 所有命令写全路径 |
+| profile 名是 `desktop`（不是 `web`） | `dsh plugin --profile desktop …` |
+| `desktop` profile 由 Electron 独占（`dsh --profile desktop web` 会报 managed exclusively by the Electron application） | 想离线验证插件加载只能另建临时 profile |
+| **GUI 进程不读 `~/.zprofile`**，PATH/环境变量都不是登录 shell 那份 | 插件配置必须写绝对路径（`bhCommand`、`hysteriaBin`），或 `launchctl setenv` 把变量投给 GUI 会话（登出失效） |
 
 ```bash
 # 0) 仓库放在 ~/Developer/<repo>（本机约定；插件定位器也认 ~/src/...）
@@ -271,8 +280,10 @@ DSH="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
 "$DSH" plugin --profile desktop add link:$HOME/Developer/baihua-dsh-plugin
 #    —— 会自动写入 package.json 的 dependencies 与 dsh.profile.bundles
 
-# 2) link 安装不会装插件自己的运行时依赖，必须在插件仓库里装一次
-#    （宿主包 @deepseek-ai/dsh-* 由 DSH 提供，不用装）
+# 2) ⚠️ 最容易漏的一步：link: 安装不会装插件自己的 dependencies，必须在插件仓库里装一次
+#    （宿主包 @deepseek-ai/dsh-* 由 DSH 提供，不用装；auto-install-peers=false 同理）
+#    漏了的表现：插件加载失败、路由 404、DSH 日志出现
+#    "failed to import: Cannot find package 'ws'" / "'@deepseek-ai/schemastery'"
 cd ~/Developer/baihua-dsh-plugin
 NODE="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/bin/node"
 PNPM="/Applications/DeepSeek Harness.app/Contents/Resources/runtime/primary-runtime/dependencies/pnpm/bin/pnpm.mjs"
@@ -304,12 +315,65 @@ agent 侧直接调用 `bh_status` / `bh_logs` 应返回 launchd 形态的 `cell:
   `profile "desktop" is managed exclusively by the Electron application`；要离线验证插件加载，
   另建一个 profile（`dsh plugin --profile baihua-test add link:...`，bundles 里补
   `@deepseek-ai/dsh-web-app`）再 `dsh --profile baihua-test --no-open --port 4399`。
-- 插件改动（源码）后刷新页面即可；改了 `package.json` / bundle 列表时 DSH 会自动重载 profile，
-  不需要重启整个应用（必要时手动重启）。
+- **加载时机**（别信热加载，按改动类型分）：
+
+  | 改动 | 生效方式 |
+  |---|---|
+  | 插件客户端代码 `client.js` | 刷新页面 |
+  | 插件宿主代码 `src/*.js` | 重启 DSH（或删掉再重装触发重载） |
+  | `package.json` 依赖、`dsh.profile.bundles`、`cordis.patch.yml` 的 config | **必须重启 DSH** |
+
+  实测（hysteria 插件）：装好 + 配好之后 `/dsh-bridge/proxy/status-ui` 一直 404，重启应用后才 200；
+  期间"改了 bundle 应该会自动重载"的判断是错的。
+- **重启 DSH 只能由用户手动做**：⌘Q 再打开。**不要在 agent 会话里重启**：
+  - 会话进程是桌面应用的子进程，quit/kill 应用 = 当场杀掉本回合，答案会丢；
+  - 也不要图省事用 `launchctl submit -l <label> -- /bin/sh /tmp/restart.sh`：submit 的任务在脚本退出后
+    会被 launchd **再拉起**，"退出 → 重开"于是变成死循环（2026-12-04 实际踩到：每 ~48 秒重启一次、
+    连跑 7 轮，日志写满 `/tmp/dsh-restart.log`；收场靠 `launchctl remove <label>`）。
+  - 确实需要自动化时：用 `at` 或"只跑一次"的锁文件 + 开头检查，并在脚本末尾自删标签。
 - 两个随包 preset（`baihua-tcm` / `baihua-baishi`）里的 `customSkillDirs` 与「拜师契约」路径
   写的是 Windows 本机路径（`C:/Users/lumin/...`）。macOS 上要么把这两处改成
   `~/Developer/baihua/.dsh/skills` 与 `~/.dsh/baishi/BAISHI_MASTER.md`，要么不用这两个 preset；
   其余功能（桥接接口、状态卡片、bh 工具）不受影响。
+
+### hysteria-dsh-plugin（本机 Hysteria 2 代理）
+
+macOS 上这套是给开发任务兜底用的：断网、`git push`/`npm install` 卡住时，先 `proxy_status` 再 `proxy_start`。
+安装流程与 baihua 插件相同，另有三个 macOS 细节。
+
+```bash
+brew install hysteria                        # 2.14.0 有 arm64 bottle，几分钟装完
+hysteria version                             # → ~/homebrew/bin/hysteria
+
+git clone --depth 1 https://github.com/luminsw/hysteria-dsh-plugin.git ~/Developer/hysteria-dsh-plugin
+"$DSH" plugin --profile desktop add link:$HOME/Developer/hysteria-dsh-plugin
+( cd ~/Developer/hysteria-dsh-plugin && "$NODE" "$PNPM" install --config.auto-install-peers=false )
+```
+
+配置（`~/.dsh/profiles/desktop/cordis.patch.yml`，按 id 覆盖）：
+
+```yaml
+- id: dsh-hysteria-proxy
+  config:
+    hysteriaBin: /Users/<user>/homebrew/bin/hysteria   # GUI 的 PATH 里没有 homebrew bin
+    # serverEnv: HYSTERIA_SERVER           # 默认值：从 GUI 进程环境读
+    # serverAuthEnv: HYSTERIA_SERVER_AUTH  # 默认值
+```
+
+- 服务器/密码两种给法：写进 `~/.zprofile` **只对终端生效**；要让 GUI 里的 DSH 读到，要么
+  `launchctl setenv HYSTERIA_SERVER …` 后重启应用（登出即失效），要么在配置里直接写
+  `server` / `serverAuth`（文件 0600）。
+- 首次 `proxy_start` 会按 server/auth 生成 `~/.hysteria/config.yaml`（0600），之后以它为准 ——
+  所以**config.yaml 放好之后就不再依赖环境变量**，省掉 launchctl 那一套。
+- 验证：`curl -s http://127.0.0.1:<DSH端口>/dsh-bridge/proxy/status-ui` 应看到
+  `ports {http,socks,auth} 全 true`、`connected:true`，且 `proxyEgressIp` 与直连 `egressIp` 不同；
+  `curl -x http://127.0.0.1:7890 https://www.gstatic.com/generate_204` 返回 204。
+- **macOS 已知补丁（未推上游）**：插件原实现用 `ss` / `/proc/net/tcp` 判断端口，macOS 两者都没有 →
+  状态卡片永远报"端口未监听"，连通性检测还会跳过 7891。已在 `src/proxy.js` 的 `portListening()`
+  补 `lsof -nP -iTCP:<port> -sTCP:LISTEN` 分支（本地提交 `ed2f04a`）。重装/升级插件时要带上，
+  否则又回到"进程在跑但状态全 false"。
+- 可选：未装 `aliyun` CLI 时 `proxy_fix_aliyun` 不可用（出口 IP 变化被安全组拦的场景），
+  需要时 `brew install aliyun-cli` + `aliyun configure`。
 
 ## 6.5 百花能力 MCP server（标准对外通道，内置 /mcp 端点）
 
