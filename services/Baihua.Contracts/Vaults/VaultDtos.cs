@@ -87,6 +87,12 @@ public class MobileVaultPushRequest
     public List<MobileVaultNoteDto> Notes { get; set; } = new();
     public string DeviceId { get; set; } = "";
     public string DeviceName { get; set; } = "";
+
+    /// <summary>
+    /// 手机端本地使用的 VaultId。新建库时优先沿用它，
+    /// 否则服务器会造一个新 id，手机本地记录就变成「未获取」的重复卡片。
+    /// </summary>
+    public string? VaultId { get; set; }
 }
 
 public class MobileVaultNoteDto

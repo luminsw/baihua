@@ -97,7 +97,13 @@ public partial class VaultController
             }
             else
             {
-                vaultId = Guid.NewGuid().ToString("N");
+                // 优先沿用手机端传上来的 VaultId，让两端指向同一 id；
+                // 否则服务器新造一个 id，手机本地那条记录就永远对不上，界面上表现为「同名 + 未获取」。
+                var proposedId = request.VaultId?.Trim();
+                var canReuseProposedId = !string.IsNullOrEmpty(proposedId)
+                    && proposedId!.Length <= 64
+                    && !dbContext.Vaults.Any(v => v.VaultId == proposedId);
+                vaultId = canReuseProposedId ? proposedId! : Guid.NewGuid().ToString("N");
                 vaultDir = _vaultNameResolver.GetUniqueDirectoryPath(industryDir, safeVaultName);
                 isNewVault = true;
             }
