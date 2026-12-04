@@ -755,7 +755,11 @@ PY
     fi
 
     if command -v nginx >/dev/null 2>&1; then
-        doc_add info "nginx" "已安装（可选：bh proxy install 配置 :80 入口）"
+        if port_listening 80; then
+            doc_add ok "nginx" ":80 入口监听中（WebUI 5177 / API 8788）"
+        else
+            doc_add info "nginx" "已安装，:80 未监听（bh proxy install 配置入口）"
+        fi
     else
         doc_add info "nginx" "未安装（可选：brew install nginx 后 bh proxy install）"
     fi
@@ -863,10 +867,13 @@ configure_proxy() {
     local headers="$ROOT/docker/nginx/server-proxy-headers.conf"
     [ -f "$template" ] || die "缺少 nginx 模板: $template"
 
+    # 用 Homebrew 的**全局**前缀：nginx 真正加载的配置在 $(brew --prefix)/etc/nginx
+    # （brew --prefix nginx 指到 opt/nginx，那里没有 nginx.conf，写进去永远不会被 include）
     local prefix conf_dir servers_dir
-    prefix="$(brew --prefix nginx 2>/dev/null || brew --prefix 2>/dev/null)" || die "无法定位 Homebrew 前缀"
+    prefix="$(brew --prefix 2>/dev/null)" || die "无法定位 Homebrew 前缀"
     conf_dir="$prefix/etc/nginx"
     servers_dir="$conf_dir/servers"
+    [ -f "$conf_dir/nginx.conf" ] || die "未找到 $conf_dir/nginx.conf（先 brew install nginx）"
     mkdir -p "$servers_dir"
 
     # macOS 默认没有 envsubst（gettext），用 sed 替换同样的三个变量
@@ -875,6 +882,7 @@ configure_proxy() {
     sed -e 's|\${BAIHUA_NGINX_PORT}|80|g' \
         -e 's|\${BAIHUA_WEBUI_PREFIX}||g' \
         -e 's|\${BAIHUA_NGINX_CLIENT_MAX_BODY_SIZE}|100M|g' \
+        -e "s|/etc/nginx/server-proxy-headers.conf|$conf_dir/server-proxy-headers.conf|g" \
         < "$template" > "$temp" || { rm -f "$temp"; die "渲染 nginx 配置失败"; }
 
     cp "$temp" "$servers_dir/baihua.conf" || die "无法写入 $servers_dir/baihua.conf"
@@ -882,12 +890,46 @@ configure_proxy() {
     rm -f "$temp"
 
     nginx -t 2>&1 | tail -3
-    if nginx -t >/dev/null 2>&1; then
-        (brew services restart nginx >/dev/null 2>&1 || nginx -s reload 2>/dev/null) || warn "nginx 重载失败，请手动: brew services restart nginx"
-        info "nginx :80 入口已配置（$servers_dir/baihua.conf）"
-    else
+    if ! nginx -t >/dev/null 2>&1; then
         die "nginx 配置校验失败，未重载"
     fi
+    (brew services restart nginx >/dev/null 2>&1 || nginx -s reload 2>/dev/null) || warn "nginx 重载失败，请手动: brew services restart nginx"
+    info "nginx :80 入口已配置（$servers_dir/baihua.conf）"
+
+    # 与 Linux 实现对齐：有 :80 入口后，配对二维码/移动端要指向 http://<局域网IP>（不带端口），
+    # 并确保管理 API 放行局域网网段（否则局域网页面收不到 /hubs/* 实时推送）。
+    local lan_ip env_file="$CONFIG_DIR/server.env"
+    lan_ip="$(primary_ip 2>/dev/null || true)"
+    mkdir -p "$CONFIG_DIR"
+    touch "$env_file"
+    chmod 0600 "$env_file" 2>/dev/null || true
+
+    if ! grep -q '^BAIHUA_ADMIN_ALLOWED_NETS=' "$env_file"; then
+        local cidr; cidr="$(lan_cidr 2>/dev/null || true)"
+        if [ -n "$cidr" ]; then
+            printf '\n# 家庭局域网访问管理 API / WebUI 实时推送（/hubs/*）\nBAIHUA_ADMIN_ALLOWED_NETS=%s\n' "$cidr" >> "$env_file"
+            info "已写入 BAIHUA_ADMIN_ALLOWED_NETS=${cidr}（WebUI 实时推送需要）"
+        else
+            warn "未探测到局域网网段，请手工在 $env_file 设置 BAIHUA_ADMIN_ALLOWED_NETS"
+        fi
+    fi
+
+    if [ -n "$lan_ip" ]; then
+        if grep -q '^Baihua__PublicBaseUrl=' "$env_file"; then
+            info "保留已有 Baihua__PublicBaseUrl（$(sed -n 's/^Baihua__PublicBaseUrl=//p' "$env_file" | tail -n1)）"
+        else
+            printf 'Baihua__PublicBaseUrl=http://%s\n' "$lan_ip" >> "$env_file"
+            info "已写入 Baihua__PublicBaseUrl=http://${lan_ip}（配对二维码/移动端入口走 :80）"
+        fi
+        if service_active server; then
+            info "重启 server 使配置生效"
+            service_action restart server
+            tag proxy
+        fi
+    else
+        warn "未探测到局域网地址，请手工在 $env_file 设置 Baihua__PublicBaseUrl"
+    fi
+    info "nginx :80 入口已就绪（WebUI 5177 / API 8788）"
 }
 
 open_dashboard() {

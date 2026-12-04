@@ -87,6 +87,51 @@ bh build && bh start           # 产物要重新发布
 超过 `BAIHUA_LOG_ROTATE_MB`（默认 64）就改名成 `<svc>.<时间戳>.log`，**只保留最近 5 份**。
 轮换只在启动时做（launchd 的 fd 指向旧 inode，重启后才会写新文件）。
 
+## 局域网 :80 入口（Homebrew nginx）
+
+手机/其它设备默认走 `http://<宿主>/`（80 端口），macOS 上用 Homebrew nginx 做反代：
+
+```bash
+brew install nginx        # 首次装会比想象中久，见下面第 1 条
+bh proxy install          # 写 servers/baihua.conf（:80 → WebUI 5177 / API 8788）
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1/    # 302（WebUI）
+```
+
+装的到底是什么：
+
+| 项 | 值 |
+|---|---|
+| 配置目录 | `$(brew --prefix)/etc/nginx`（**不是** `brew --prefix nginx` 的 opt 路径） |
+| 站点文件 | `$(brew --prefix)/etc/nginx/servers/baihua.conf`（由 `docker/nginx/default.conf.template` 渲染） |
+| 公共头文件 | 模板里写死的是 `/etc/nginx/server-proxy-headers.conf`，macOS 上由 `bh proxy install` 重写到 brew 前缀 |
+| 自启 | `brew services` 注册 `sh.brew.nginx.plist`（登录自启） |
+| 入口地址 | `bh proxy install` 写入 `config/server.env`：`Baihua__PublicBaseUrl=http://<局域网IP>`（配对二维码/移动端用），并重启 server 生效 |
+
+四个坑（都已在 `bh proxy install` 里处理，重装/换机时注意别退回去）：
+
+1. **装 nginx 可能很慢**：macOS 27 上 `openssl@4` 没有 bottle，brew 要下源码再编译；GitHub
+   release-assets 直连只有 ~6KB/s。先 `proxy_start`，再带着
+   `HTTPS_PROXY=http://127.0.0.1:7890` 跑 `brew install nginx`（实测 ~600KB/s，30 秒下完）。
+2. **配置写错目录**：必须用 `brew --prefix`（全局前缀），写成 `brew --prefix nginx` 会把配置丢进
+   `opt/nginx/etc/nginx/`，而 nginx 实际加载的是 `$(brew --prefix)/etc/nginx/nginx.conf`（内含
+   `include servers/*;`）—— 症状是 `nginx -t` 通过、进程在跑，但 `:80` 根本没监听。
+3. **模板里的绝对路径**：`default.conf.template` 是给容器写的，include 的是
+   `/etc/nginx/server-proxy-headers.conf`；macOS 渲染时必须替换成 brew 前缀下的路径，否则
+   `nginx -t` 直接报 `open() "/etc/nginx/server-proxy-headers.conf" failed`。
+4. **:80 是否需要 root**：本机（macOS 27.2.1）普通用户可以直接 bind 80，`brew services`（用户级
+   LaunchAgent）即可；brew 默认把 nginx 配成 8080 是历史习惯。若某天系统拒绝绑定，改用
+   `sudo brew services start nginx` 或 pf 端口转发（都需要一次 sudo）。
+
+验证（本机实测）：
+
+```bash
+lsof -nP -iTCP:80 -sTCP:LISTEN                 # nginx *:80
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1/            # 302
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1/health      # 200
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1/mg/manifest # 401（未签名的移动端请求，符合预期）
+BAIHUA_DASHBOARD_PRINT_ONLY=1 bh dashboard     # URL 变成 http://<局域网IP>/?cli-token=…，打开返回 200
+```
+
 ## 与 Linux 实现的差异
 
 | 能力 | Linux | macOS |
@@ -202,4 +247,8 @@ plutil -lint ~/Library/LaunchAgents/com.baihua.server.plist
 - shellcheck 0.11（`-S warning`）：`bh.sh` / `locator.sh` / `mac/native/bh.sh` / `verify-bh-macos.sh` 无告警
 - DSH 集成：`baihua-dsh-plugin` 装进桌面版 `desktop` profile 后，`/dsh-bridge/status` ok、
   `/dsh-bridge/bh/status-ui` = `ready 2/2`，agent 工具 `bh_status` / `bh_logs` 返回 launchd 形态状态
-- 未验证：Intel（`osx-x64`）与 macOS 14/15 真机；真实注销登录；`bh proxy install`（本机无 nginx，网络受限）
+- 局域网入口：`brew install nginx`（经 hysteria 代理加速：6KB/s → ~600KB/s）+ `bh proxy install` →
+  nginx `:80` 监听，`/` 302、`/health` 200、`/mg/manifest` 401（未签名，预期）、`/api/auth/cli-token` 405（GET，预期）；
+  `config/server.env` 写入 `Baihua__PublicBaseUrl=http://192.168.3.19`，`bh dashboard` 走局域网地址返回 200；
+  `bh doctor` 报 `ok nginx :80 入口监听中`
+- 未验证：Intel（`osx-x64`）与 macOS 14/15 真机；真实注销登录

@@ -40,8 +40,13 @@
 - [x] `bh uninstall`：删 plist + `~/.local/bin/bh`，数据保留；`bh install && bh start` 后 `integrity_check=ok`
 - [ ] `bh update`：需要连远端 `git pull --ff-only`（本机网络到 GitHub 只有 ~10KB/s）。命令链未在真机上跑完整；
       `build` / `install` / `start` 三段已分别验证，且 `update` 现在会在 build 后重写 wrapper/plist
-- [ ] `bh proxy install`：本机未装 nginx（`brew install nginx` 会触发 openssl 源码编译，网络原因未完成）；
-      失败回滚路径仍是"删 `$(brew --prefix)/etc/nginx/servers/baihua.conf`"
+- [x] `bh proxy install`：`brew install nginx`（openssl@4 无 bottle，需源码编译；带 hysteria 代理下载从
+      6KB/s 提到 ~600KB/s）→ `bh proxy install` 生成 `$(brew --prefix)/etc/nginx/servers/baihua.conf`，
+      nginx `:80` 反代 5177/8788 正常（`/` 302、`/health` 200、`/mg/manifest` 401）。
+      **顺带修了两个 macOS 路径 bug**：配置目录要用 `brew --prefix`（不是 `opt/nginx`）、模板里写死的
+      `/etc/nginx/server-proxy-headers.conf` 要重写成 brew 路径；并补了与 Linux 一致的
+      `Baihua__PublicBaseUrl` 写入 + 重启 server。
+      回滚：删 `$(brew --prefix)/etc/nginx/servers/baihua.conf` 后 `brew services restart nginx`
 
 ### C. 可靠性 ✅
 
@@ -129,6 +134,7 @@
 | 服务标签 | `com.baihua.server` / `com.baihua.webui`（`~/Library/LaunchAgents`） |
 | 端口 | 8788（API/health）、5177（WebUI） |
 | dotnet | `~/.dotnet` 10.0.404 |
+| 局域网入口 | Homebrew nginx：`$(brew --prefix)/etc/nginx/servers/baihua.conf`（`:80` → 5177/8788） |
 | 常用命令 | `bh status --json`、`bh doctor [--json]`、`bh logs server 100`、`bh restart server` |
 | 自检 | `./scripts/verify-bh-macos.sh`、`shellcheck -s bash -S warning tools/bh/mac/native/bh.sh` |
 | 排障 | `launchctl print gui/$(id -u)/com.baihua.server`、`plutil -lint <plist>` |
@@ -137,5 +143,4 @@
 
 1. 在 Intel 机器（或等 CI `macos-15-intel` 首跑）上 `bh build && bh start`，补 DoD #5
 2. 真实注销/重启一次，确认两个 LaunchAgent 自动 running（plist `RunAtLoad` 的最终验收）
-3. 网络可用时补 `bh proxy install` 的真机演练（`bh update` 已跑通）
-4. 需要本机模型/百花数据工具时再装 `baihua-local-ai-dsh-plugin` / `@deepseek-ai/dsh-mcp-client`
+3. 需要本机模型/百花数据工具时再装 `baihua-local-ai-dsh-plugin` / `@deepseek-ai/dsh-mcp-client`
