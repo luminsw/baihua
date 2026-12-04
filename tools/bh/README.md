@@ -1,10 +1,31 @@
 # bh — 百花 CLI
 
-> **环境边界（2026-11-22 约定）**：只支持两种开发环境——**纯 Windows** 与 **纯 Linux**，**不考虑 WSL 开发环境**。
+> **环境边界（2026-11-22 约定，2026-12-04 增加 macOS）**：支持三种开发环境——**纯 Windows**、**纯 Linux**、**纯 macOS**，**不考虑 WSL 开发环境**。
 > Windows 只有一种运行形态（2026-11-25 起）：**native**（dotnet 进程 + SQLite）；
-> Linux 只有**原生 systemd + SQLite**一种（`linux/native/bh.sh`，`bh` 即入口，见 `docs/LINUX_NATIVE.md`）。
+> Linux 只有**原生 systemd + SQLite**一种（`linux/native/bh.sh`，`bh` 即入口，见 `docs/LINUX_NATIVE.md`）；
+> macOS 只有**原生 launchd + SQLite**一种（`mac/native/bh.sh`，`bh` 即入口，见 `docs/MACOS_NATIVE.md`）。
+> 三者由 `bh.sh` 按 `uname -s` 自动分发，命令名与 `status --json` 输出保持一致。
 > wslc 容器栈已退役（2026-11）；可选容器组件（ovms-gpu / bh-open-webui）仍走 WSL3 自带 `wslc.exe`，
 > 不需要 Docker Desktop，缺失仅对应功能降级。
+
+## 首次运行（macOS）
+
+```bash
+# .NET SDK 10：brew install dotnet，或用官方脚本装到 ~/.dotnet（无需 sudo）
+curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 10.0
+
+./tools/bh/bh.sh install   # 写 LaunchAgent + 装定位器到 ~/.local/bin
+bh build                   # dotnet publish 到 ~/.baihua/bin/{server,webui}（自动 -r osx-arm64）
+bh start                   # server(8788) → webui(5177)
+bh status --json           # 供 DSH 插件消费的状态
+bh doctor                  # 体检：launchd / dotnet / 产物 / 端口 / SQLite / 磁盘
+bh dashboard               # 取 CLI token 并在浏览器打开 WebUI
+```
+
+数据目录为 `~/.baihua`（`BAIHUA_HOME` 可覆盖），日志在 `~/.baihua/logs/<svc>.log`
+（超过 `BAIHUA_LOG_ROTATE_MB` 默认 64MB 时 `bh start` 轮换，保留 5 份）。
+macOS 上**没有** `bh lan` / `bh autostart`：launchd 的 `RunAtLoad` 就是登录自启，
+局域网入口用 `bh proxy install`（Homebrew nginx）或直接在路由器做端口映射。
 
 ## 首次运行
 

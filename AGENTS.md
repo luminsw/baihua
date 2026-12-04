@@ -83,7 +83,7 @@ C:\Users\lumin\src\
 
 | 项目 | Linux/Mac | Windows |
 |------|-----------|---------|
-| 百花 | `./tools/bh/bh.sh`（Linux 原生 systemd + SQLite） | `bh`（native：dotnet 进程 + SQLite）；cmd 下同名 `.cmd` |
+| 百花 | `./tools/bh/bh.sh`（Linux 原生 systemd + SQLite；macOS 原生 launchd + SQLite，自动分发） | `bh`（native：dotnet 进程 + SQLite）；cmd 下同名 `.cmd` |
 | 花阁 | `./hg` | `.\hg.ps1` |
 
 > 百花 CLI 在 Windows 上只有**一种形态（2026-11-25 起）**：
@@ -255,12 +255,17 @@ dotnet build services/BaiHua.slnx -c Release
 > `FamilyApi:BaseUrl` / `AiApi:BaseUrl` / `VaultApi:BaseUrl` 三个配置键（源码里 `FamilyApi`/`AiApi`/`VaultApi`
 > 仅作为 HttpClient 名字保留兼容别名，实际都指向唯一的 `BaihuaServer:BaseUrl`）。
 
-**开发环境边界（强制约定，2026-11-22）**：只支持 **纯 Windows** 与 **纯 Linux** 两种开发环境，**不提供"在 WSL 里开发"的路径**。
+**开发环境边界（强制约定，2026-11-22；2026-12-04 增加 macOS）**：支持 **纯 Windows**、**纯 Linux** 与 **纯 macOS** 三种开发环境，**不提供"在 WSL 里开发"的路径**。
 - **纯 Windows**：只有 native 一种运行形态（2026-11-25 起）——`bh`（dotnet 进程 + SQLite）。
   可选容器组件（ovms-gpu / bh-open-webui）依赖 WSL 3 自带的 `wslc.exe` 作为运行时，但这属于 Windows 侧的运行实现，**不等于 WSL 开发环境**。
 - **纯 Linux**：只有原生 systemd + SQLite 一种（`tools/bh/linux/native/bh.sh`，`bh` 即入口）。
+- **纯 macOS**：只有原生 launchd + SQLite 一种（`tools/bh/mac/native/bh.sh`，`bh` 即入口，`tools/bh/bh.sh` 按 `uname -s` 分发）。
+  用户级 LaunchAgent `com.baihua.server` / `com.baihua.webui` 写在 `~/Library/LaunchAgents`，产物发布到
+  `$BAIHUA_HOME/bin/{server,webui}`，日志为 `$BAIHUA_HOME/logs/<svc>.log`。macOS 上 `bh build` 必须显式用
+  `-r osx-arm64`（或 `osx-x64`）覆盖项目里为 Linux 部署包写死的 `linux-x64` RID，否则产出的是 Linux 可执行文件。
+  详见 `docs/MACOS_NATIVE.md`。
 - **禁止再引入/建议**：把仓库与工具链迁到 WSL 发行版里开发、在 WSL 内跑 k3s、Windows 侧 `bh-k3s` / Docker Desktop 等形态。
-- 新增部署方式前先确认能落进这两格，落不进就不做。
+- 新增部署方式前先确认能落进这三格，落不进就不做。
 
 **部署形态**（Windows：native；Linux：原生 systemd + SQLite）：
 - **native（Windows 唯一形态，开发与最终用户同一套）**：`bh-server.exe`（8788）+ `bh-webui.exe`（5177）以 dotnet 进程跑在 Windows，
