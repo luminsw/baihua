@@ -158,7 +158,8 @@ public class StockAdvisorService
 
     private async Task<List<StockQuote>> FetchQuotesCoreAsync(IEnumerable<string> codes, CancellationToken ct)
     {
-        var list = codes.ToList();
+        // 与缓存 key 一致去重：避免同代码重复请求、重复进入结果
+        var list = codes.Distinct().ToList();
         var result = new List<StockQuote>();
         // 东财接口单次最多约 100 个 secid
         foreach (var chunk in list.Chunk(80))
