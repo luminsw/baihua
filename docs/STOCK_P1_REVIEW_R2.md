@@ -14,7 +14,7 @@
 | 4 | 导入前探测同代码在其他账户的持仓并给出 `Warnings`；零股提示从 `Errors` 移到 `Warnings`；账户输入加已有账户下拉（`GET /api/stock/portfolio/accounts`） | `ImportAsync`、`StockImportResult.Warnings`、Controller、ApiService、razor |
 | 5 | 推荐/评估缓存 key 追加 provider + model；推荐结果只保留本次筛选池内的代码 | `StockAdvisorService.BuildRecommendationCacheKey`、`ParseRecommendations(text, allowedCodes)` |
 
-> 说明：P0-1 只做了规则侧修正；「现金/总资产」字段属于结构性缺口（要新表 + 录入入口 + 权重口径重算），仍留在 P2。
+> 说明：P0-1 的规则侧修正 + 现金字段都已落地（见下节「追加落地」），权重分母现在是「持仓市值 + 现金」。
 > 测试新增 8 条：单/双持仓不触发、零股卖出、零股清仓、覆盖导入保留建仓日、覆盖只删未出现代码、跨账户导入告警、零股进 Warnings、缓存 key 区分模型。
 
 ## 端到端验证（native release：`bh build` + 重启 8788/5177）
@@ -32,6 +32,30 @@
 | `GET /api/stock/portfolio/accounts` | 200 + 账户列表 | 200，清空后返回 `[]` |
 
 服务端日志中 stock 接口全部 200，无异常（日志里仅 ComfyUI `:5082` 未启动的无关连接拒绝）。
+
+## 追加落地：账户可用现金（原 P2 项提前做）
+
+| 项 | 实现 |
+|---|---|
+| 存储 | 新表 `StockAccountCash`（Account 唯一 + Cash），启动时由 `CreateMissingTablesAsync` 自动补建 |
+| 接口 | `GET /api/stock/portfolio/cash`、`POST /api/stock/portfolio/cash`（Cash=0 即清除该账户记录） |
+| 权重口径 | 录了现金 → `TotalAssets = 持仓市值 + 现金`，权重 = 市值 / 总资产；没录 → 退回「占持仓市值」 |
+| 新增字段 | `TotalCash` / `TotalAssets` / `CashRecorded` / `PositionRatio` / `Cashes` |
+| 规则变化 | `ApplyRules(r, count, cashRecorded)`：录了现金就不再需要「≥3 只」前置，1 只也会按 40% 判；仓位 >90% 时组合级提示「几乎没有回撤缓冲」 |
+| UI | 组合页新增「总资产 / 可用现金 / 仓位」一行 + 现金录入面板（账户下拉复用已有账户、× 清除），有持仓或无持仓都能记 |
+
+### 端到端验证（native 重启后实测，跑完已清理，库恢复 0 行）
+
+| 场景 | 期望 | 实测 |
+|---|---|---|
+| 现金 40000 + 600036 1000 股（市值 42270） | 总资产 82270、权重 51.4% → reduce | `assets=82270`、`weight=0.5138`、`action=reduce`，且 `assets == mv + cash` |
+| 现金加到 200000 | 权重 17.5% → hold | `weight=0.1745`、`action=hold` |
+| 清除现金（Cash=0） | 退回占持仓市值 100%，单只不误报 | `cashRecorded=false`、`weight=1`、`action=hold` |
+| 删空持仓后 | 总资产 = 现金 | `totalAssets=0`（现金已清） |
+| 表结构 | 新表自动补建 | `sqlite_master` 中已出现 `StockAccountCash`，接口 200 |
+
+> UI 层只做了编译与启动验证：页面 `/stock-advisor` 需登录才能看到组合区，未做可视截图核对。
+
 
 
 
@@ -58,7 +82,7 @@
 
 ## P2：结构性缺口（等真要选股/回测再动）
 
-- **现金与总资产缺失**：整个模块没有「本金/可用现金」，所以权重、仓位上限、5 万本金的 3–5 只约束都无法自动核对。
+- **现金与总资产缺失**：✅ 已落地（见「追加落地」）。后续可加「本金/出入金」以算真实收益率、以及按账户的独立总资产口径。
 - **分红/送股未登记**：`StockTrade.Side` 已留 `dividend` 位，但没有录入入口，长期持仓的成本与流水会持续对不上。
 - **无日终快照**：行情 30s 内存缓存不落库，历史净值曲线、规则有效性验证（P2→P4）都无从谈起。建议至少落「每日持仓+收盘价」一张快照表。
 - **持仓与流水的不对称**：`UpdateAsync`/`DeleteAsync` 不改流水，`SellAsync` 改持仓写流水，两套账本随时间必然漂移；建议在 UI 上明确「持仓=券商快照、流水=手工登记」，或加一条期初调整流水。

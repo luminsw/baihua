@@ -68,7 +68,7 @@ public class StockHoldingDto
     /// <summary>当日涨跌幅 %</summary>
     public decimal DayChangePct { get; set; }
 
-    /// <summary>占持仓总市值权重（0-1）</summary>
+    /// <summary>占持仓口径权重（无现金记录时 = 占持仓总市值；有现金时 = 占账户总资产）</summary>
     public decimal Weight { get; set; }
 
     /// <summary>规则结论：hold / review / reduce</summary>
@@ -98,6 +98,21 @@ public class StockPortfolioResponse
 
     public decimal TotalPnl { get; set; }
     public decimal TotalPnlPct { get; set; }
+
+    /// <summary>可用现金合计（未录入账户现金时为 0）</summary>
+    public decimal TotalCash { get; set; }
+
+    /// <summary>账户总资产 = 持仓市值 + 现金</summary>
+    public decimal TotalAssets { get; set; }
+
+    /// <summary>是否录入了现金：决定权重分母和集中度规则走哪个口径</summary>
+    public bool CashRecorded { get; set; }
+
+    /// <summary>仓位占比 = 持仓市值 / 总资产</summary>
+    public decimal PositionRatio { get; set; }
+
+    /// <summary>各账户现金明细</summary>
+    public List<StockCashDto> Cashes { get; set; } = new();
 
     /// <summary>组合级提示（持仓数过多、集中度、最低佣金等）</summary>
     public List<string> Warnings { get; set; } = new();
@@ -171,4 +186,18 @@ public class StockImportResult
 
     /// <summary>导入成功但需要提醒的情况（零股、同代码已在其他账户持有…）</summary>
     public List<string> Warnings { get; set; } = new();
+}
+
+/// <summary>账户可用现金（读）</summary>
+public class StockCashDto
+{
+    public string Account { get; set; } = "";
+    public decimal Cash { get; set; }
+}
+
+/// <summary>账户可用现金（写）；Cash 传 0 表示清除该账户的现金记录</summary>
+public class StockCashRequest
+{
+    public string? Account { get; set; }
+    public decimal Cash { get; set; }
 }

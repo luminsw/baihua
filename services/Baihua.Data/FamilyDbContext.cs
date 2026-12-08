@@ -45,6 +45,7 @@ public class FamilyDbContext : DbContext
     // 股票账本：持仓 + 交易流水
     public DbSet<StockHolding> StockHoldings => Set<StockHolding>();
     public DbSet<StockTrade> StockTrades => Set<StockTrade>();
+    public DbSet<StockAccountCash> StockAccountCashes => Set<StockAccountCash>();
 
     // 家庭病历本：成员档案 + 病历记录 + AI 诊断
     public DbSet<MedicalMember> MedicalMembers => Set<MedicalMember>();
@@ -581,6 +582,16 @@ public class FamilyDbContext : DbContext
             entity.Property(e => e.Side).HasMaxLength(10).IsRequired().HasDefaultValue("buy");
             entity.Property(e => e.Note).HasMaxLength(500).HasDefaultValue("");
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        // 账户可用现金（可选）：权重分母 = 持仓市值 + 现金，未记录时退回「占持仓市值」
+        modelBuilder.Entity<StockAccountCash>(entity =>
+        {
+            entity.ToTable("StockAccountCash");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.Account).IsUnique();
+            entity.Property(e => e.Account).HasMaxLength(50).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });
 
         modelBuilder.Entity<BenchmarkSessionEntity>(entity =>

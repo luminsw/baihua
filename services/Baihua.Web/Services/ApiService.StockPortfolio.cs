@@ -25,6 +25,25 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<List<string>>(linked.Token) ?? new List<string>();
     }
 
+    public async Task<List<StockCashDto>> GetStockCashesAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync("/api/stock/portfolio/cash", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<List<StockCashDto>>(linked.Token) ?? new List<StockCashDto>();
+    }
+
+    public async Task<StockMutationResult> SetStockCashAsync(StockCashRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/portfolio/cash", JsonContent.Create(request), linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockMutationResult>(linked.Token)
+               ?? new StockMutationResult { Success = false, Message = "服务端无响应" };
+    }
+
     public async Task<List<StockTradeDto>> GetStockTradesAsync(string? code = null, CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);

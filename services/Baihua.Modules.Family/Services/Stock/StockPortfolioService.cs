@@ -44,13 +44,26 @@ public class StockPortfolioService
     public async Task<StockPortfolioResponse> GetPortfolioAsync(CancellationToken ct = default)
     {
         List<StockHolding> holdings;
+        List<StockAccountCash> cashes;
         using (var db = await _dbFactory.CreateDbContextAsync(ct))
         {
             holdings = await db.StockHoldings.OrderBy(h => h.Id).ToListAsync(ct);
+            cashes = await db.StockAccountCashes.OrderBy(c => c.Id).ToListAsync(ct);
         }
 
-        var response = new StockPortfolioResponse { GeneratedAt = DateTime.UtcNow };
-        if (holdings.Count == 0) return response;
+        var response = new StockPortfolioResponse { GeneratedAt = DateTime.Now };
+        response.Cashes = cashes
+            .Where(c => c.Cash > 0)
+            .Select(c => new StockCashDto { Account = c.Account, Cash = c.Cash })
+            .ToList();
+        response.TotalCash = response.Cashes.Sum(c => c.Cash);
+        response.CashRecorded = response.TotalCash > 0;
+
+        if (holdings.Count == 0)
+        {
+            response.TotalAssets = response.TotalCash;
+            return response;
+        }
 
         var quotes = new Dictionary<string, StockQuote>(StringComparer.Ordinal);
         try
@@ -95,11 +108,16 @@ public class StockPortfolioService
             });
         }
 
+        // 权重分母：录了现金 → 账户总资产（市值 + 现金）；没录 → 退回「占持仓市值」的老口径。
+        response.TotalAssets = totalMv + response.TotalCash;
+        response.PositionRatio = response.TotalAssets > 0 ? totalMv / response.TotalAssets : 0m;
+        var weightBase = response.CashRecorded ? response.TotalAssets : totalMv;
+
         foreach (var r in rows)
         {
             r.PnlPct = r.CostValue > 0 && r.HasQuote ? (r.Price - r.CostPrice) / r.CostPrice * 100m : 0m;
-            r.Weight = totalMv > 0 ? r.MarketValue / totalMv : 0m;
-            ApplyRules(r, rows.Count);
+            r.Weight = weightBase > 0 ? r.MarketValue / weightBase : 0m;
+            ApplyRules(r, rows.Count, response.CashRecorded);
             response.Holdings.Add(r);
         }
 
@@ -113,6 +131,8 @@ public class StockPortfolioService
         var estimated = rows.Count(r => !r.HasQuote);
         if (estimated > 0)
             response.Warnings.Add($"{estimated} 只标的未取到行情，市值按成本价估算、盈亏记为 0，加权结论仅供参考");
+        if (response.CashRecorded && response.PositionRatio > 0.9m)
+            response.Warnings.Add($"仓位 {response.PositionRatio:P0}，现金仅 {response.TotalCash:N0} 元，几乎没有回撤缓冲");
 
         return response;
     }
@@ -120,10 +140,11 @@ public class StockPortfolioService
     /// <summary>
     /// 单行规则（S1 止损复核 / S5 集中度 / 最低佣金提示）。
     /// 只有 S1/S5 会改变结论；最低佣金只是成本提示，不升级为「复核」。
-    /// holdingCount 为组合内持仓条数：集中度只在 ≥3 只时判（1–2 只时高占比是设计结果，不是超配）。
+    /// holdingCount 为组合内持仓条数：未录现金时集中度只在 ≥3 只时判（1–2 只时高占比是设计结果）；
+    /// 录了现金（cashRecorded）则权重已按总资产算，任何持仓数都按 40% 判。
     /// public static 便于纯函数单测。
     /// </summary>
-    public static void ApplyRules(StockHoldingDto r, int holdingCount)
+    public static void ApplyRules(StockHoldingDto r, int holdingCount, bool cashRecorded)
     {
         if (r.HasQuote && r.CostPrice > 0 && r.Price < r.CostPrice * StopLossRatio)
         {
@@ -131,7 +152,7 @@ public class StockPortfolioService
             r.Action = "review";
         }
 
-        if (holdingCount >= MinHoldingsForConcentration && r.Weight > MaxSingleWeight)
+        if ((cashRecorded || holdingCount >= MinHoldingsForConcentration) && r.Weight > MaxSingleWeight)
         {
             r.Alerts.Add($"单票权重 {r.Weight:P1} 超过 40%，按规则应减回 1/3");
             r.Action = "reduce";
@@ -178,6 +199,55 @@ public class StockPortfolioService
             .Distinct()
             .ToListAsync(ct);
         return fromHoldings.Union(fromTrades).OrderBy(a => a, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>各账户可用现金（Cash > 0 的记录）</summary>
+    public async Task<List<StockCashDto>> GetCashesAsync(CancellationToken ct = default)
+    {
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        return await db.StockAccountCashes
+            .Where(c => c.Cash > 0)
+            .OrderBy(c => c.Id)
+            .Select(c => new StockCashDto { Account = c.Account, Cash = c.Cash })
+            .ToListAsync(ct);
+    }
+
+    /// <summary>设置账户可用现金；传 0 表示清除该账户的现金记录（退回「占持仓市值」口径）</summary>
+    public async Task<StockMutationResult> SetCashAsync(StockCashRequest req, CancellationToken ct = default)
+    {
+        var account = (req.Account ?? "").Trim();
+        if (req.Cash < 0) return Fail("现金不能为负数");
+        if (req.Cash > 1_000_000_000m) return Fail("现金金额过大，请确认单位是元");
+
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var row = await db.StockAccountCashes.FirstOrDefaultAsync(c => c.Account == account, ct);
+        if (req.Cash == 0)
+        {
+            if (row != null)
+            {
+                db.StockAccountCashes.Remove(row);
+                await db.SaveChangesAsync(ct);
+            }
+            return new StockMutationResult { Success = true, Message = account.Length > 0 ? $"已清除账户「{account}」的现金记录" : "已清除现金记录" };
+        }
+
+        if (row == null)
+        {
+            db.StockAccountCashes.Add(new StockAccountCash
+            {
+                Account = account,
+                Cash = req.Cash,
+                UpdatedAt = DateTime.UtcNow
+            });
+        }
+        else
+        {
+            row.Cash = req.Cash;
+            row.UpdatedAt = DateTime.UtcNow;
+        }
+        await db.SaveChangesAsync(ct);
+        var label = account.Length > 0 ? $"账户「{account}」" : "默认账户";
+        return new StockMutationResult { Success = true, Message = $"已记录{label}可用现金 {req.Cash:N0} 元" };
     }
 
     #endregion

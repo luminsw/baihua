@@ -52,6 +52,37 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>各账户可用现金（权重分母需要它才算得出总资产）</summary>
+    [HttpGet("portfolio/cash")]
+    public async Task<IActionResult> GetCashes(CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.GetCashesAsync(ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "读取账户现金失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>设置账户可用现金（传 0 清除）</summary>
+    [HttpPost("portfolio/cash")]
+    [ProducesResponseType(typeof(StockMutationResult), 200)]
+    public async Task<IActionResult> SetCash([FromBody] StockCashRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.SetCashAsync(request, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "设置账户现金失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>交易流水（可按代码过滤）</summary>
     [HttpGet("portfolio/trades")]
     [ProducesResponseType(typeof(List<StockTradeDto>), 200)]

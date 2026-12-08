@@ -225,6 +225,50 @@
             }
         }
 
+        @if (!_portfolioLoading && _portfolio != null)
+        {
+            <div class="d-flex flex-wrap gap-3 small mt-2 border-top pt-2">
+                <span>@L["Stock2_TotalAssets"] <b>@_portfolio.TotalAssets.ToString("N0")</b></span>
+                <span>@L["Stock2_Cash"] @_portfolio.TotalCash.ToString("N0")</span>
+                <span>@L["Stock2_Position"] @_portfolio.PositionRatio.ToString("P1")</span>
+                <button class="btn btn-sm btn-link p-0" @onclick="ToggleCashPanel">@L["Stock2_CashEdit"]</button>
+            </div>
+
+            @if (_showCash)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_CashHint"]</div>
+                    <div class="d-flex flex-wrap align-items-end gap-2">
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_CashAccount"]</label>
+                            <input class="form-control form-control-sm" list="stockAccounts" style="width:130px" @bind="_cashAccount" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_CashAmount"]</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:150px" @bind="_cashAmount" />
+                        </div>
+                        <button class="btn btn-sm btn-success" disabled="@_savingCash" @onclick="SaveCashAsync">@L["Stock2_Save"]</button>
+                    </div>
+                    @if (_portfolio.Cashes.Count > 0)
+                    {
+                        <div class="mt-2 small">
+                            @foreach (var c in _portfolio.Cashes)
+                            {
+                                <div class="d-flex align-items-center gap-2">
+                                    <span>@(string.IsNullOrEmpty(c.Account) ? L["Stock2_CashDefault"].Value : c.Account)：@c.Cash.ToString("N0") 元</span>
+                                    <button class="btn btn-sm btn-link p-0 text-danger" title="@L["Stock2_Delete"]" @onclick="() => ClearCashAsync(c.Account)">×</button>
+                                </div>
+                            }
+                        </div>
+                    }
+                    @if (!string.IsNullOrEmpty(_cashMessage))
+                    {
+                        <div class="small text-muted mt-1">@_cashMessage</div>
+                    }
+                </div>
+            }
+        }
+
         @if (!string.IsNullOrEmpty(_portfolioError))
         {
             <div class="alert alert-warning mt-2 mb-0 py-1 px-2 small">@_portfolioError</div>
@@ -486,6 +530,11 @@ else
     private string _importAccount = "招行";
     private List<string> _importWarnings = new();
     private List<string> _accounts = new();
+    private bool _showCash;
+    private string _cashAccount = "";
+    private decimal? _cashAmount;
+    private bool _savingCash;
+    private string? _cashMessage;
     private bool _importReplace;
     private bool _importConfirming;
     private bool _importing;
@@ -652,6 +701,60 @@ else
         finally
         {
             _portfolioLoading = false;
+        }
+    }
+
+    private void ToggleCashPanel()
+    {
+        _showCash = !_showCash;
+        _cashMessage = null;
+    }
+
+    private async Task SaveCashAsync()
+    {
+        _cashMessage = null;
+        if (_cashAmount is null or < 0)
+        {
+            _cashMessage = L["Stock2_CashInvalid"];
+            return;
+        }
+        _savingCash = true;
+        try
+        {
+            var result = await ApiService.SetStockCashAsync(new StockCashRequest
+            {
+                Account = _cashAccount.Trim(),
+                Cash = _cashAmount.Value
+            });
+            _cashMessage = result.Message;
+            if (result.Success)
+            {
+                _cashAmount = null;
+                await LoadPortfolioAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _cashMessage = ex.Message;
+        }
+        finally
+        {
+            _savingCash = false;
+        }
+    }
+
+    private async Task ClearCashAsync(string account)
+    {
+        _cashMessage = null;
+        try
+        {
+            var result = await ApiService.SetStockCashAsync(new StockCashRequest { Account = account, Cash = 0m });
+            _cashMessage = result.Message;
+            if (result.Success) await LoadPortfolioAsync();
+        }
+        catch (Exception ex)
+        {
+            _cashMessage = ex.Message;
         }
     }
 

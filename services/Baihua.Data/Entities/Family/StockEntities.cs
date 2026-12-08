@@ -72,3 +72,22 @@ public class StockTrade
 
     public DateTime CreatedAt { get; set; }
 }
+
+/// <summary>
+/// 账户可用现金（可选）。有了它，权重分母才是「账户总资产 = 持仓市值 + 现金」，
+/// 5 万本金里只买 1 万股票才不会被误判成 100% 集中度；没记录现金时退回「占持仓市值」的老口径。
+/// </summary>
+public class StockAccountCash
+{
+    [Key]
+    [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
+    public int Id { get; set; }
+
+    /// <summary>账户标识（空串 = 未指定账户，与持仓的 Account 用同一套命名）</summary>
+    public string Account { get; set; } = "";
+
+    /// <summary>可用现金（元）</summary>
+    public decimal Cash { get; set; }
+
+    public DateTime UpdatedAt { get; set; }
+}

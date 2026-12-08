@@ -94,7 +94,7 @@ public class StockLedgerTests
     {
         var row = MakeRow(100m, 84m, 0.2m, marketValue: 8400m);
 
-        StockPortfolioService.ApplyRules(row, 3);
+        StockPortfolioService.ApplyRules(row, 3, false);
 
         Assert.Equal("review", row.Action);
         Assert.Contains(row.Alerts, a => a.Contains("止损线"));
@@ -105,7 +105,7 @@ public class StockLedgerTests
     {
         var row = MakeRow(100m, 100m, 0.45m, marketValue: 45000m);
 
-        StockPortfolioService.ApplyRules(row, 3);
+        StockPortfolioService.ApplyRules(row, 3, false);
 
         Assert.Equal("reduce", row.Action);
     }
@@ -116,7 +116,7 @@ public class StockLedgerTests
         // 只有 1 只持仓时权重必然 100%，这不是超配，不应提示「减回 1/3」
         var row = MakeRow(100m, 100m, 1.0m, marketValue: 50000m);
 
-        StockPortfolioService.ApplyRules(row, 1);
+        StockPortfolioService.ApplyRules(row, 1, false);
 
         Assert.Equal("hold", row.Action);
         Assert.DoesNotContain(row.Alerts, a => a.Contains("超过 40%"));
@@ -127,9 +127,20 @@ public class StockLedgerTests
     {
         var row = MakeRow(100m, 100m, 0.55m, marketValue: 27500m);
 
-        StockPortfolioService.ApplyRules(row, 2);
+        StockPortfolioService.ApplyRules(row, 2, false);
 
         Assert.Equal("hold", row.Action);
+    }
+
+    [Fact]
+    public void Rule_Concentration_WithCashRecorded_SingleHoldingStillJudged()
+    {
+        // 录了现金 → 权重已按总资产算，1 只也该判 40%（5 万本金里 1 只占 45% 就是超配）
+        var row = MakeRow(100m, 100m, 0.45m, marketValue: 45000m);
+
+        StockPortfolioService.ApplyRules(row, 1, true);
+
+        Assert.Equal("reduce", row.Action);
     }
 
     [Fact]
@@ -137,7 +148,7 @@ public class StockLedgerTests
     {
         var row = MakeRow(100m, 100m, 0.1m, marketValue: 8000m);
 
-        StockPortfolioService.ApplyRules(row, 3);
+        StockPortfolioService.ApplyRules(row, 3, false);
 
         Assert.Equal("hold", row.Action);
         Assert.Contains("最低佣金", Assert.Single(row.Alerts));
@@ -148,7 +159,7 @@ public class StockLedgerTests
     {
         var row = MakeRow(100m, 0m, 0.1m, hasQuote: false);
 
-        StockPortfolioService.ApplyRules(row, 3);
+        StockPortfolioService.ApplyRules(row, 3, false);
 
         Assert.Equal("hold", row.Action);
         Assert.Empty(row.Alerts);

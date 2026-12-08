@@ -6672,6 +6672,33 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_SellSharesRequired" xml:space="preserve">
     <value>卖出数量必须大于 0（当前 {0}；卖出允许零股，只要不超过持仓）</value>
   </data>
+  <data name="Stock2_TotalAssets" xml:space="preserve">
+    <value>总资产</value>
+  </data>
+  <data name="Stock2_Cash" xml:space="preserve">
+    <value>可用现金</value>
+  </data>
+  <data name="Stock2_Position" xml:space="preserve">
+    <value>仓位</value>
+  </data>
+  <data name="Stock2_CashEdit" xml:space="preserve">
+    <value>记录现金 →</value>
+  </data>
+  <data name="Stock2_CashHint" xml:space="preserve">
+    <value>记下账户可用现金后，权重与集中度按「总资产＝持仓市值＋现金」判断；不记则按持仓市值算。现金填 0 可清除。</value>
+  </data>
+  <data name="Stock2_CashAccount" xml:space="preserve">
+    <value>账户</value>
+  </data>
+  <data name="Stock2_CashAmount" xml:space="preserve">
+    <value>可用现金（元）</value>
+  </data>
+  <data name="Stock2_CashDefault" xml:space="preserve">
+    <value>默认账户</value>
+  </data>
+  <data name="Stock2_CashInvalid" xml:space="preserve">
+    <value>请输入不小于 0 的现金金额</value>
+  </data>
   <data name="Stock2_Edit" xml:space="preserve">
     <value>编辑</value>
   </data>
