@@ -71,8 +71,23 @@ public class StockHoldingDto
     /// <summary>占持仓口径权重（无现金记录时 = 占持仓总市值；有现金时 = 占账户总资产）</summary>
     public decimal Weight { get; set; }
 
+    /// <summary>同一代码跨所有账户的合计权重（占组合总资产）；只在一个账户持有时等于账户内权重</summary>
+    public decimal CrossAccountWeight { get; set; }
+
+    /// <summary>持有该代码的账户数</summary>
+    public int AccountCount { get; set; }
+
     /// <summary>规则结论：hold / review / reduce</summary>
     public string Action { get; set; } = "hold";
+
+    /// <summary>S5 减仓目标：权重降到 1/3 时应持有的股数（按 100 股向下取整；不触发减仓时为 0）</summary>
+    public decimal TargetShares { get; set; }
+
+    /// <summary>S5 建议卖出股数 = 当前 − 目标（卖出不要求整手，零股也能卖）</summary>
+    public decimal SuggestSellShares { get; set; }
+
+    /// <summary>按建议股数卖出后的预估金额（按现价估算）</summary>
+    public decimal SuggestSellValue { get; set; }
 
     /// <summary>触发的规则提示（S1 止损线 / S5 集中度 / 最低佣金…）</summary>
     public List<string> Alerts { get; set; } = new();
@@ -131,6 +146,9 @@ public class StockPortfolioResponse
 
     /// <summary>按账户汇总（每个账户的权重分母是它自己的「市值 + 现金」）</summary>
     public List<StockAccountSummaryDto> Accounts { get; set; } = new();
+
+    /// <summary>按代码跨账户合并的敞口（同一票分散在多个券商时，这才是真实集中度）</summary>
+    public List<StockCodeExposureDto> CodeExposures { get; set; } = new();
 
     /// <summary>组合级提示（持仓数过多、集中度、最低佣金等）</summary>
     public List<string> Warnings { get; set; } = new();
@@ -211,6 +229,35 @@ public class StockCashDto
 {
     public string Account { get; set; } = "";
     public decimal Cash { get; set; }
+}
+
+/// <summary>
+/// 按代码跨账户合并的敞口：600036 在招行 30% + 华泰 25% 时，账户视角两个都不超配，
+/// 但合计 55% 已远超单票上限——集中度必须按代码看。
+/// </summary>
+public class StockCodeExposureDto
+{
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public decimal MarketValue { get; set; }
+
+    /// <summary>占组合总资产（市值 + 现金）的权重</summary>
+    public decimal Weight { get; set; }
+
+    /// <summary>持有该代码的账户数</summary>
+    public int AccountCount { get; set; }
+
+    /// <summary>各账户分布（"招行 3万 / 华泰 2.5万"）</summary>
+    public List<string> Accounts { get; set; } = new();
+
+    /// <summary>是否超过单票 40% 上限</summary>
+    public bool Overweight { get; set; }
+
+    /// <summary>超配时的目标总市值（权重降到 1/3 对应的市值）；不超配时等于当前市值</summary>
+    public decimal TargetMarketValue { get; set; }
+
+    /// <summary>跨账户合计建议卖出的金额（不超配时为 0）</summary>
+    public decimal SuggestSellValue { get; set; }
 }
 
 /// <summary>单账户汇总：同一个代码分散在不同券商时，各账户各自算仓位、集中度也在账户内判</summary>

@@ -146,7 +146,12 @@
                             <td class="text-end @(h.Pnl >= 0 ? "text-danger" : "text-success")">
                                 @(h.HasQuote ? $"{h.Pnl:N0}（{h.PnlPct:F2}%）" : "—")
                             </td>
-                            <td class="text-end">@h.Weight.ToString("P1")</td>
+                            <td class="text-end">@h.Weight.ToString("P1")
+                                @if (h.AccountCount > 1)
+                                {
+                                    <small class="text-muted d-block">@string.Format(L["Stock2_CrossWeight"], h.CrossAccountWeight.ToString("P1"))</small>
+                                }
+                            </td>
                             <td>
                                 <span class="badge @(h.Action == "hold" ? "bg-secondary" : h.Action == "reduce" ? "bg-warning text-dark" : "bg-danger")">
                                     @(h.Action == "reduce" ? L["Stock2_ActionReduce"].Value
@@ -172,6 +177,34 @@
                     }
                 </tbody>
             </table>
+
+            @if (_portfolio.CodeExposures.Count(e => e.AccountCount > 1 || e.Overweight) > 0)
+            {
+                <div class="mb-2">
+                    <div class="small text-muted mb-1">@L["Stock2_ExposureHeader"]</div>
+                    <table class="table table-sm mb-0">
+                        <thead>
+                            <tr class="small">
+                                <th>@L["Stock2_ColName"]</th>
+                                <th class="text-end">@L["Stock2_ExposureWeight"]</th>
+                                <th>@L["Stock2_ExposureAccounts"]</th>
+                                <th class="text-end">@L["Stock2_ExposureSuggest"]</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var e in _portfolio.CodeExposures.Where(x => x.AccountCount > 1 || x.Overweight))
+                            {
+                                <tr class="small">
+                                    <td>@e.Name <code>@e.Code</code></td>
+                                    <td class="text-end @(e.Overweight ? "text-warning fw-bold" : "")">@e.Weight.ToString("P1")</td>
+                                    <td>@string.Join(" / ", e.Accounts)</td>
+                                    <td class="text-end">@(e.Overweight ? $"卖 {e.SuggestSellValue:N0}" : "—")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
 
             @if (_sellHolding != null)
             {
@@ -935,7 +968,7 @@ else
     {
         _divHolding = null;
         _sellHolding = h;
-        _sellShares = h.Shares;
+        _sellShares = h.SuggestSellShares > 0 && h.SuggestSellShares <= h.Shares ? h.SuggestSellShares : h.Shares;
         _sellPrice = h.HasQuote && h.Price > 0 ? h.Price : h.CostPrice;
         _sellFee = null;
         _sellDate = DateTime.Today;

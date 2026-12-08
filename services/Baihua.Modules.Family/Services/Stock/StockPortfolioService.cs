@@ -167,6 +167,7 @@ public class StockPortfolioService
                 r.PnlPct = r.CostValue > 0 && r.HasQuote ? (r.Price - r.CostPrice) / r.CostPrice * 100m : 0m;
                 r.Weight = weightBase > 0 ? r.MarketValue / weightBase : 0m;
                 ApplyRules(r, group.Count, cashRecorded, fees.MinTicketValue);
+                ApplyReduceTarget(r, weightBase);
             }
 
             response.Accounts.Add(new StockAccountSummaryDto
@@ -192,6 +193,66 @@ public class StockPortfolioService
 
         // 行序仍按录入顺序（Id），账户汇总单独给出
         response.Holdings.AddRange(rows);
+
+        // 按代码跨账户合并：账户内不超配、合计超配才是最容易被漏掉的仓位风险
+        var exposureBase = response.TotalAssets > 0 ? response.TotalAssets : totalMv;
+        foreach (var codeGroup in rows.GroupBy(r => r.Code).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var codeMv = codeGroup.Sum(r => r.MarketValue);
+            var weight = exposureBase > 0 ? codeMv / exposureBase : 0m;
+            var accounts = codeGroup
+                .GroupBy(r => r.Account ?? "")
+                .Select(g => $"{(g.Key.Length > 0 ? g.Key : "未指定")} {g.Sum(x => x.MarketValue):N0}")
+                .ToList();
+            // 按账户数（不是持仓行数）统计，同一账户理论上不会有两行同码，但不依赖这个假设
+            var accountCount = accounts.Count;
+
+            foreach (var r in codeGroup)
+            {
+                r.CrossAccountWeight = weight;
+                r.AccountCount = accountCount;
+            }
+
+            var overweight = weight > MaxSingleWeight;
+            var targetMv = overweight ? exposureBase / 3m : codeMv; // 减回 1/3 的总市值目标
+            var exposure = new StockCodeExposureDto
+            {
+                Code = codeGroup.Key,
+                Name = codeGroup.First().Name,
+                MarketValue = codeMv,
+                Weight = weight,
+                AccountCount = accountCount,
+                Accounts = accounts,
+                Overweight = overweight,
+                TargetMarketValue = targetMv,
+                SuggestSellValue = overweight ? Math.Max(0m, codeMv - targetMv) : 0m
+            };
+            response.CodeExposures.Add(exposure);
+
+            // 只在「多个账户都持有」时补跨账户提示：单账户的集中度已经由账户内规则报过，重复提示会吵
+            if (accountCount > 1 && overweight && (response.CashRecorded || rows.Count >= MinHoldingsForConcentration))
+            {
+                var sellNeeded = Math.Max(0m, codeMv - targetMv);
+                foreach (var r in codeGroup)
+                {
+                    r.Alerts.Add($"跨账户合计 {weight:P1}（{string.Join(" / ", accounts)}），超过单票 40% 上限，按合计口径应减仓约 {sellNeeded:N0} 元");
+                    // 止损（review）优先级更高，不被集中度覆盖
+                    if (r.Action != "review") r.Action = "reduce";
+                }
+
+                // 把合计口径的目标市值按各行市值占比分摊下去，覆盖账户内口径（两者分母不同，合计口径更严）
+                DistributeGroupTarget(codeGroup.ToList(), targetMv);
+
+                // 股数按整手取整后实际能减多少，敞口建议金额跟着对齐，避免表里金额与逐行建议对不上
+                var achievable = codeGroup.Sum(r => r.SuggestSellValue);
+                if (achievable > 0)
+                {
+                    exposure.SuggestSellValue = achievable;
+                    exposure.TargetMarketValue = Math.Max(0m, codeMv - achievable);
+                }
+                response.Warnings.Add($"{codeGroup.Key} 跨 {accountCount} 个账户合计权重 {weight:P1}，超过 40%；合计市值 {codeMv:N0} 元，减回 1/3 需卖出约 {exposure.SuggestSellValue:N0} 元");
+            }
+        }
 
         response.TotalCost = totalCost;
         response.TotalMarketValue = totalMv;
@@ -485,6 +546,82 @@ public class StockPortfolioService
             });
         }
         return result;
+    }
+
+    /// <summary>
+    /// 跨账户同码合计超配时，把「合计口径」的目标市值（约 1/3 总资产）按各行市值占比分摊，
+    /// 覆盖账户内口径算出的建议股数——两者分母不同（账户权益 vs 总资产），以合计口径为准。
+    /// 止损复核（review）的行同样给卖出股数：UI 直接预填，人仍可自行判断。
+    /// </summary>
+    private static void DistributeGroupTarget(List<StockHoldingDto> group, decimal targetMv)
+    {
+        var totalMv = group.Sum(r => r.MarketValue);
+        if (totalMv <= 0 || targetMv <= 0) return;
+
+        var priced = group.Where(r => r.Shares > 0 && (r.Price > 0 || r.CostPrice > 0)).ToList();
+        if (priced.Count == 0) return;
+
+        // 同一个代码同一个价格：优先现价，取不到则用成本价折算
+        var price = priced[0].Price > 0 ? priced[0].Price : priced[0].CostPrice;
+        if (price <= 0) return;
+
+        // 先在合计层面把目标股数取整（整手向下），再按市值占比分摊，避免各行分别取整后合计卖出过量
+        var totalTarget = Math.Clamp(Math.Floor(targetMv / price / 100m) * 100m, 0m, priced.Sum(r => r.Shares));
+
+        var remainders = new List<(StockHoldingDto Row, decimal Frac)>();
+        var assigned = 0m;
+        foreach (var r in priced)
+        {
+            var exact = totalTarget * (r.MarketValue / totalMv);
+            var lot = Math.Min(Math.Floor(exact / 100m) * 100m, r.Shares);
+            r.TargetShares = lot;
+            assigned += lot;
+            remainders.Add((r, exact - lot));
+        }
+
+        // 分摊剩下的整手给小数部分最大的行，保证合计目标不因逐行取整而缩水
+        var leftover = totalTarget - assigned;
+        foreach (var item in remainders.OrderByDescending(x => x.Frac))
+        {
+            if (leftover < 100m) break;
+            if (item.Row.TargetShares + 100m > item.Row.Shares) continue;
+            item.Row.TargetShares += 100m;
+            leftover -= 100m;
+        }
+
+        foreach (var r in priced)
+        {
+            var p = r.Price > 0 ? r.Price : r.CostPrice;
+            var sellShares = Math.Max(0m, r.Shares - r.TargetShares);
+            // 账户内口径已经建议卖得更多时保留原建议
+            if (sellShares <= r.SuggestSellShares) continue;
+
+            r.SuggestSellShares = sellShares;
+            r.SuggestSellValue = sellShares * p;
+            r.Alerts.Add($"建议卖出 {sellShares:N0} 股（约 {r.SuggestSellValue:N0} 元），减到 {r.TargetShares:N0} 股（按合计口径 1/3）");
+        }
+    }
+
+    /// <summary>
+    /// S5 触发减仓时给出「卖多少股」：把权重降到 1/3 对应的目标股数（100 股向下取整，卖出不要求整手）。
+    /// 无行情时用成本价折算，避免目标股数永远是 0；价格取不到也照样给出金额估算。
+    /// </summary>
+    private static void ApplyReduceTarget(StockHoldingDto r, decimal weightBase)
+    {
+        if (r.Action != "reduce" || weightBase <= 0 || r.Shares <= 0) return;
+
+        var price = r.Price > 0 ? r.Price : r.CostPrice;
+        if (price <= 0) return;
+
+        var targetMv = weightBase / 3m;
+        var targetShares = Math.Floor(targetMv / price / 100m) * 100m;
+        targetShares = Math.Clamp(targetShares, 0m, r.Shares);
+
+        r.TargetShares = targetShares;
+        r.SuggestSellShares = Math.Max(0m, r.Shares - targetShares);
+        r.SuggestSellValue = r.SuggestSellShares * price;
+        if (r.SuggestSellShares > 0)
+            r.Alerts.Add($"建议卖出 {r.SuggestSellShares:N0} 股（约 {r.SuggestSellValue:N0} 元），减到 {targetShares:N0} 股（权重 {targetShares * price / weightBase:P1}）");
     }
 
     /// <summary>
@@ -879,7 +1016,14 @@ public class StockPortfolioService
 
         using var db = await _dbFactory.CreateDbContextAsync(ct);
         var holding = await db.StockHoldings.FirstOrDefaultAsync(h => h.Code == code && h.Account == account, ct);
-        if (holding == null) return Fail($"{code} 不在账户「{account}」的持仓中");
+        if (holding == null)
+        {
+            // 同一代码跨多个账户持有时，不指定账户就会「找不到持仓」，给出可执行的提示而不是空账户名
+            var others = await db.StockHoldings.Where(h => h.Code == code).Select(h => h.Account).ToListAsync(ct);
+            if (account.Length == 0 && others.Count > 0)
+                return Fail($"{code} 在账户「{string.Join("、", others)}」持有，卖出时请指定账户");
+            return Fail($"{code} 不在账户「{account}」的持仓中");
+        }
         if (req.Shares > holding.Shares) return Fail($"卖出数量超过持仓（当前 {holding.Shares} 股）");
 
         var fee = req.Fee ?? SellFee(req.Shares * req.Price);
