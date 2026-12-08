@@ -33,6 +33,10 @@ public class StockSellRequest
     public decimal? Fee { get; set; }
 
     public DateTime? TradeDate { get; set; }
+
+    /// <summary>账户标识（多账户下按 (Code, Account) 定位持仓）</summary>
+    public string? Account { get; set; }
+
     public string? Note { get; set; }
 }
 
@@ -106,6 +110,9 @@ public class StockTradeDto
 {
     public int Id { get; set; }
     public string Code { get; set; } = "";
+
+    /// <summary>账户标识</summary>
+    public string Account { get; set; } = "";
 
     /// <summary>buy / sell / dividend</summary>
     public string Side { get; set; } = "";

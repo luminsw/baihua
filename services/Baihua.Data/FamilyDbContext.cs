@@ -555,12 +555,12 @@ public class FamilyDbContext : DbContext
             entity.Property(e => e.AnsweredAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });
 
-        // 股票账本（P1）：持仓按代码唯一，交易流水按 代码+日期 索引
+        // 股票账本（P1）：持仓按 (代码, 账户) 唯一（多账户可持同一代码），交易流水按 代码+日期 索引
         modelBuilder.Entity<StockHolding>(entity =>
         {
             entity.ToTable("StockHoldings");
             entity.HasKey(e => e.Id);
-            entity.HasIndex(e => e.Code).IsUnique();
+            entity.HasIndex(e => new { e.Code, e.Account }).IsUnique();
             entity.Property(e => e.Code).HasMaxLength(10).IsRequired();
             entity.Property(e => e.Name).HasMaxLength(50).IsRequired().HasDefaultValue("");
             entity.Property(e => e.Account).HasMaxLength(50).HasDefaultValue("");
@@ -577,6 +577,7 @@ public class FamilyDbContext : DbContext
             entity.HasIndex(e => new { e.Code, e.TradeDate });
 
             entity.Property(e => e.Code).HasMaxLength(10).IsRequired();
+            entity.Property(e => e.Account).HasMaxLength(50).HasDefaultValue("");
             entity.Property(e => e.Side).HasMaxLength(10).IsRequired().HasDefaultValue("buy");
             entity.Property(e => e.Note).HasMaxLength(500).HasDefaultValue("");
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");

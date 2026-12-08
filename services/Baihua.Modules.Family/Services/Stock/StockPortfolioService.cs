@@ -148,6 +148,7 @@ public class StockPortfolioService
         {
             Id = t.Id,
             Code = t.Code,
+            Account = t.Account,
             Side = t.Side,
             Shares = t.Shares,
             Price = t.Price,
@@ -162,10 +163,11 @@ public class StockPortfolioService
 
     #region 写入
 
-    /// <summary>录入持仓。同代码重复录入按加权成本合并。</summary>
+    /// <summary>录入持仓。同代码同账户重复录入按加权成本合并，不同账户分别建仓。</summary>
     public async Task<StockMutationResult> AddAsync(StockHoldingRequest req, CancellationToken ct = default)
     {
         var code = (req.Code ?? "").Trim();
+        var account = (req.Account ?? "").Trim();
         if (code.Length != 6 || !code.All(char.IsDigit))
             return Fail("股票代码必须是 6 位数字");
         if (req.Shares <= 0)
@@ -192,14 +194,14 @@ public class StockPortfolioService
             }
         }
 
-        var existing = await db.StockHoldings.FirstOrDefaultAsync(h => h.Code == code, ct);
+        // 多账户：同一代码在同一账户内合并，不同账户各自成行
+        var existing = await db.StockHoldings.FirstOrDefaultAsync(h => h.Code == code && h.Account == account, ct);
         if (existing != null)
         {
             var totalShares = existing.Shares + req.Shares;
             existing.CostPrice = (existing.CostPrice * existing.Shares + req.CostPrice * req.Shares) / totalShares;
             existing.Shares = totalShares;
             if (!string.IsNullOrWhiteSpace(name)) existing.Name = name;
-            if (!string.IsNullOrWhiteSpace(req.Account)) existing.Account = req.Account;
             if (req.OpenDate.HasValue && req.OpenDate.Value < existing.OpenDate) existing.OpenDate = req.OpenDate.Value;
         }
         else
@@ -211,7 +213,7 @@ public class StockPortfolioService
                 Shares = req.Shares,
                 CostPrice = req.CostPrice,
                 OpenDate = req.OpenDate ?? DateTime.Today,
-                Account = (req.Account ?? "").Trim(),
+                Account = account,
                 Note = (req.Note ?? "").Trim(),
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow
@@ -227,6 +229,7 @@ public class StockPortfolioService
         db.StockTrades.Add(new StockTrade
         {
             Code = code,
+            Account = account,
             Side = "buy",
             Shares = req.Shares,
             Price = netPrice,
@@ -254,9 +257,18 @@ public class StockPortfolioService
         if (req.Shares % 100m != 0 && req.Shares != holding.Shares)
             return Fail($"数量须为 100 的整数倍（当前为零股持仓，仅可保持 {holding.Shares} 股）");
 
+        // 多账户：改账户时需确认目标账户没有同代码持仓（联合唯一键约束）
+        var account = (req.Account ?? holding.Account).Trim();
+        if (!string.Equals(account, holding.Account, StringComparison.Ordinal))
+        {
+            var clash = await db.StockHoldings.AnyAsync(
+                h => h.Code == holding.Code && h.Account == account && h.Id != id, ct);
+            if (clash) return Fail($"账户「{account}」已存在 {holding.Code} 的持仓，不能重复");
+        }
+
         holding.Shares = req.Shares;
         holding.CostPrice = req.CostPrice;
-        holding.Account = (req.Account ?? holding.Account).Trim();
+        holding.Account = account;
         holding.Note = (req.Note ?? holding.Note).Trim();
         if (req.OpenDate.HasValue) holding.OpenDate = req.OpenDate.Value;
 
@@ -264,17 +276,18 @@ public class StockPortfolioService
         return new StockMutationResult { Success = true, Id = holding.Id, Message = "已更新" };
     }
 
-    /// <summary>卖出登记：扣减数量、写流水、算已实现盈亏；清零后删除持仓行。</summary>
+    /// <summary>卖出登记：按 (代码, 账户) 定位持仓，扣减数量、写流水、算已实现盈亏；清零后删除持仓行。</summary>
     public async Task<StockMutationResult> SellAsync(StockSellRequest req, CancellationToken ct = default)
     {
         var code = (req.Code ?? "").Trim();
+        var account = (req.Account ?? "").Trim();
         if (req.Shares <= 0) return Fail("卖出数量必须大于 0");
         if (req.Shares % 100m != 0) return Fail("卖出数量必须是 100 的整数倍");
         if (req.Price <= 0) return Fail("卖出价必须大于 0");
 
         using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var holding = await db.StockHoldings.FirstOrDefaultAsync(h => h.Code == code, ct);
-        if (holding == null) return Fail($"{code} 不在持仓中");
+        var holding = await db.StockHoldings.FirstOrDefaultAsync(h => h.Code == code && h.Account == account, ct);
+        if (holding == null) return Fail($"{code} 不在账户「{account}」的持仓中");
         if (req.Shares > holding.Shares) return Fail($"卖出数量超过持仓（当前 {holding.Shares} 股）");
 
         var fee = req.Fee ?? EstimateSellFee(req.Shares * req.Price);
@@ -286,6 +299,7 @@ public class StockPortfolioService
         db.StockTrades.Add(new StockTrade
         {
             Code = code,
+            Account = holding.Account,
             Side = "sell",
             Shares = req.Shares,
             Price = req.Price,
@@ -354,28 +368,21 @@ public class StockPortfolioService
             }
         }
 
+        // 多账户：按 (代码, 账户) 匹配；同代码不同账户各自成行，可共存
         var existing = await db.StockHoldings
             .Where(h => rows.Select(r => r.Code).Contains(h.Code))
             .ToListAsync(ct);
-        var byCode = existing.ToDictionary(h => h.Code, StringComparer.Ordinal);
+        var byKey = existing.ToDictionary(h => (h.Code, h.Account ?? ""));
 
         var imported = 0;
         foreach (var row in rows)
         {
-            if (byCode.TryGetValue(row.Code, out var holding))
+            if (byKey.TryGetValue((row.Code, account), out var holding))
             {
-                // 一码一账户：命中其他账户的持仓时不得篡改，跳过并提示，
-                // 避免把别的账户同代码持仓悄悄改到本次账户（需先在该账户删除或改用覆盖导入）。
-                if (account.Length > 0 && holding.Account.Length > 0
-                    && !string.Equals(holding.Account, account, StringComparison.Ordinal))
-                {
-                    errors.Add($"{row.Code}：已属于账户「{holding.Account}」，与本次账户「{account}」不一致，已跳过");
-                    continue;
-                }
                 holding.Shares = row.Shares;
                 holding.CostPrice = row.CostPrice;
                 if (!string.IsNullOrWhiteSpace(row.Name)) holding.Name = row.Name;
-                if (account.Length > 0) holding.Account = account;
+                holding.Account = account;
                 imported++;
             }
             else

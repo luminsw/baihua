@@ -50,6 +50,9 @@ public class StockTrade
 
     public string Code { get; set; } = "";
 
+    /// <summary>账户标识（多账户隔离；空串表示未指定账户）</summary>
+    public string Account { get; set; } = "";
+
     /// <summary>buy / sell / dividend</summary>
     public string Side { get; set; } = "buy";
 

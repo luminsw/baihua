@@ -127,7 +127,9 @@
                     @foreach (var h in _portfolio.Holdings)
                     {
                         <tr>
-                            <td><b>@h.Name</b> <code class="small">@h.Code</code></td>
+                            <td><b>@h.Name</b> <code class="small">@h.Code</code>
+                                <small class="text-muted d-block">@(string.IsNullOrEmpty(h.Account) ? "—" : h.Account)</small>
+                            </td>
                             <td class="text-end">@h.Shares</td>
                             <td class="text-end">@h.CostPrice.ToString("F2")</td>
                             <td class="text-end">@(h.HasQuote ? h.Price.ToString("F2") : "—")</td>
@@ -163,7 +165,9 @@
             {
                 <div class="p-2 bg-light rounded mb-2">
                     <div class="d-flex justify-content-between align-items-center mb-2">
-                        <b class="small">@string.Format(L["Stock2_SellPanelHeader"], _sellHolding.Name, _sellHolding.Code)</b>
+                        <b class="small">@string.Format(L["Stock2_SellPanelHeader"], _sellHolding.Name, _sellHolding.Code)
+                            <span class="text-muted">· @(string.IsNullOrEmpty(_sellHolding.Account) ? "默认" : _sellHolding.Account)</span>
+                        </b>
                         <button class="btn btn-sm btn-link p-0" @onclick="CloseSellPanel">@L["Stock2_Cancel"]</button>
                     </div>
                     <div class="row g-2 align-items-end">
@@ -744,6 +748,7 @@ else
             var result = await ApiService.SellStockAsync(new StockSellRequest
             {
                 Code = _sellHolding.Code,
+                Account = _sellHolding.Account,
                 Shares = _sellShares.Value,
                 Price = _sellPrice.Value,
                 Fee = _sellFee,
