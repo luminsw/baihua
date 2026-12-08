@@ -22,6 +22,9 @@ public class StockPortfolioService
     /// <summary>单票权重上限（超过即按规则减仓）</summary>
     private const decimal MaxSingleWeight = 0.40m;
 
+    /// <summary>集中度规则的最小持仓数：少于 3 只时「占比高」是结构必然，不判超配</summary>
+    private const int MinHoldingsForConcentration = 3;
+
     /// <summary>单笔金额下限（低于此值，5 元最低佣金摊薄超过 0.05%）</summary>
     private const decimal MinTicketValue = 10000m;
 
@@ -96,7 +99,7 @@ public class StockPortfolioService
         {
             r.PnlPct = r.CostValue > 0 && r.HasQuote ? (r.Price - r.CostPrice) / r.CostPrice * 100m : 0m;
             r.Weight = totalMv > 0 ? r.MarketValue / totalMv : 0m;
-            ApplyRules(r);
+            ApplyRules(r, rows.Count);
             response.Holdings.Add(r);
         }
 
@@ -117,9 +120,10 @@ public class StockPortfolioService
     /// <summary>
     /// 单行规则（S1 止损复核 / S5 集中度 / 最低佣金提示）。
     /// 只有 S1/S5 会改变结论；最低佣金只是成本提示，不升级为「复核」。
+    /// holdingCount 为组合内持仓条数：集中度只在 ≥3 只时判（1–2 只时高占比是设计结果，不是超配）。
     /// public static 便于纯函数单测。
     /// </summary>
-    public static void ApplyRules(StockHoldingDto r)
+    public static void ApplyRules(StockHoldingDto r, int holdingCount)
     {
         if (r.HasQuote && r.CostPrice > 0 && r.Price < r.CostPrice * StopLossRatio)
         {
@@ -127,7 +131,7 @@ public class StockPortfolioService
             r.Action = "review";
         }
 
-        if (r.Weight > MaxSingleWeight)
+        if (holdingCount >= MinHoldingsForConcentration && r.Weight > MaxSingleWeight)
         {
             r.Alerts.Add($"单票权重 {r.Weight:P1} 超过 40%，按规则应减回 1/3");
             r.Action = "reduce";
@@ -157,6 +161,23 @@ public class StockPortfolioService
             TradeDate = t.TradeDate,
             Note = t.Note
         }).ToList();
+    }
+
+    /// <summary>已有账户名（供录入/导入下拉，避免「招行」「招行 」「招商」写成三个账户）</summary>
+    public async Task<List<string>> GetAccountsAsync(CancellationToken ct = default)
+    {
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var fromHoldings = await db.StockHoldings
+            .Where(h => h.Account != "")
+            .Select(h => h.Account)
+            .Distinct()
+            .ToListAsync(ct);
+        var fromTrades = await db.StockTrades
+            .Where(t => t.Account != "")
+            .Select(t => t.Account)
+            .Distinct()
+            .ToListAsync(ct);
+        return fromHoldings.Union(fromTrades).OrderBy(a => a, StringComparer.Ordinal).ToList();
     }
 
     #endregion
@@ -282,8 +303,10 @@ public class StockPortfolioService
         var code = (req.Code ?? "").Trim();
         var account = (req.Account ?? "").Trim();
         if (req.Shares <= 0) return Fail("卖出数量必须大于 0");
-        if (req.Shares % 100m != 0) return Fail("卖出数量必须是 100 的整数倍");
+        // 买入要求整手，卖出不要求：A 股允许卖出零股（送股、配股、历史余量），
+        // 按 100 整数倍拦截会让导入来的零股永远卖不掉、清不干净。
         if (req.Price <= 0) return Fail("卖出价必须大于 0");
+        if (req.Fee is < 0) return Fail("费用不能为负数");
 
         using var db = await _dbFactory.CreateDbContextAsync(ct);
         var holding = await db.StockHoldings.FirstOrDefaultAsync(h => h.Code == code && h.Account == account, ct);
@@ -335,35 +358,54 @@ public class StockPortfolioService
     public async Task<StockImportResult> ImportAsync(StockImportRequest req, CancellationToken ct = default)
     {
         var (rows, errors) = StockImportParser.Parse(req.Text);
+        var warnings = new List<string>();
         // 券商持仓可能含送股/卖出后零股：仍按原样导入，但显式提示，与手工录入的整手校验区分开
         foreach (var row in rows.Where(r => r.Shares % 100m != 0))
-            errors.Add($"{row.Code}：{row.Shares} 股不是 100 的整数倍（零股），已按券商数据导入；手工录入不支持零股");
+            warnings.Add($"{row.Code}：{row.Shares} 股不是 100 的整数倍（零股），已按券商数据导入；手工录入不支持零股，卖出不受此限制");
         if (rows.Count == 0)
         {
             return new StockImportResult
             {
                 Success = false,
                 Message = "没有解析到有效数据。请确认复制的是「资金股票」列表（含表头），且行内列之间是 Tab 或多空格分隔",
-                Errors = errors
+                Errors = errors,
+                Warnings = warnings
             };
         }
 
         var account = (req.Account ?? "").Trim();
         using var db = await _dbFactory.CreateDbContextAsync(ct);
+
+        var codes = rows.Select(r => r.Code).ToList();
+
+        // 同代码已在其他账户持有：本次导入会在新账户下再建一条，页面显示两只、总敞口翻倍。
+        // 多券商同票是合法场景，但必须显式提示，否则用户会以为导入没生效或仓位被放大。
+        var otherAccounts = await db.StockHoldings
+            .Where(h => codes.Contains(h.Code) && h.Account != account)
+            .Select(h => new { h.Code, h.Account })
+            .ToListAsync(ct);
+        foreach (var o in otherAccounts)
+        {
+            var other = string.IsNullOrEmpty(o.Account) ? "未指定" : o.Account;
+            var self = string.IsNullOrEmpty(account) ? "未指定" : account;
+            warnings.Add($"{o.Code} 已在账户「{other}」持有，本次将另建一条「{self}」记录（合计敞口会翻倍）；若应合并，请把账户填成一致");
+        }
+
         // 删除+新增必须原子化，中途失败不能留下半份账本
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
-        if (req.Replace)
+        if (req.Replace && account.Length > 0)
         {
-            // 只覆盖指定账户的持仓；未指定账户时一律不删，避免误清空其他账户。
+            // 覆盖语义 = 账户快照，但只删「本次没出现的代码」，出现的代码走 upsert：
+            // 否则每天覆盖导入都会把长期持仓的 OpenDate 重置成当天，持有期/年化全部失真。
             // 删除必须先落库：否则下面的按代码查询会从数据库读回刚标记删除的实体，
             // upsert 命中 Deleted 状态实例，SaveChanges 仍发 DELETE，导致导入行被误删。
-            var all = await db.StockHoldings
-                .Where(h => account.Length > 0 && h.Account == account)
+            var stale = await db.StockHoldings
+                .Where(h => h.Account == account && !codes.Contains(h.Code))
                 .ToListAsync(ct);
-            if (all.Count > 0)
+            if (stale.Count > 0)
             {
-                db.StockHoldings.RemoveRange(all);
+                db.StockHoldings.RemoveRange(stale);
                 await db.SaveChangesAsync(ct);
             }
         }
@@ -372,7 +414,10 @@ public class StockPortfolioService
         var existing = await db.StockHoldings
             .Where(h => rows.Select(r => r.Code).Contains(h.Code))
             .ToListAsync(ct);
-        var byKey = existing.ToDictionary(h => (h.Code, h.Account ?? ""));
+        // 防御历史脏数据（唯一键建立前的重复行）：分组取首条，避免 ToDictionary 直接抛异常
+        var byKey = existing
+            .GroupBy(h => (h.Code, h.Account ?? ""))
+            .ToDictionary(g => g.Key, g => g.First());
 
         var imported = 0;
         foreach (var row in rows)
@@ -407,13 +452,14 @@ public class StockPortfolioService
         await tx.CommitAsync(ct);
 
         var scope = req.Replace
-            ? (account.Length > 0 ? $"（已覆盖账户「{account}」的原有持仓）" : "（未指定账户，未覆盖任何原有持仓）")
+            ? (account.Length > 0 ? $"（已按账户「{account}」覆盖：本次未出现的代码已移除，同代码保留原建仓日）" : "（未指定账户，未覆盖任何原有持仓）")
             : "（同一代码按导入值更新）";
         return new StockImportResult
         {
             Success = true,
             Imported = imported,
             Errors = errors,
+            Warnings = warnings,
             Rows = rows,
             Message = $"已导入 {imported} 条持仓" + scope
         };

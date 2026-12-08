@@ -16,6 +16,15 @@ public partial class ApiService
                ?? new StockPortfolioResponse();
     }
 
+    public async Task<List<string>> GetStockAccountsAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync("/api/stock/portfolio/accounts", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<List<string>>(linked.Token) ?? new List<string>();
+    }
+
     public async Task<List<StockTradeDto>> GetStockTradesAsync(string? code = null, CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);

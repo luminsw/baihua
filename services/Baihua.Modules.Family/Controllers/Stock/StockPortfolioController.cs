@@ -37,6 +37,21 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>已有账户名（录入/导入下拉用）</summary>
+    [HttpGet("portfolio/accounts")]
+    public async Task<IActionResult> GetAccounts(CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.GetAccountsAsync(ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "读取账户列表失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>交易流水（可按代码过滤）</summary>
     [HttpGet("portfolio/trades")]
     [ProducesResponseType(typeof(List<StockTradeDto>), 200)]

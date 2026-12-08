@@ -26,6 +26,12 @@
         </div>
     </div>
     <div class="card-body">
+        <datalist id="stockAccounts">
+            @foreach (var a in _accounts)
+            {
+                <option value="@a"></option>
+            }
+        </datalist>
         @if (_showHoldingForm)
         {
             <div class="d-flex justify-content-between align-items-center mb-2">
@@ -55,7 +61,7 @@
                 </div>
                 <div class="col-6 col-md-2">
                     <label class="form-label small mb-1">@L["Stock2_FormAccount"]</label>
-                    <input class="form-control form-control-sm" @bind="_hAccount" />
+                    <input class="form-control form-control-sm" list="stockAccounts" @bind="_hAccount" />
                 </div>
                 <div class="col-6 col-md-2">
                     <button class="btn btn-sm btn-success w-100" disabled="@_savingHolding" @onclick="SaveHoldingAsync">
@@ -76,7 +82,7 @@
                 <div class="d-flex flex-wrap align-items-center gap-3 mt-2">
                     <div>
                         <label class="form-label small mb-1" for="importAccount">@L["Stock2_ImportAccount"]</label>
-                        <input class="form-control form-control-sm" id="importAccount" style="width:120px" @bind="_importAccount" />
+                        <input class="form-control form-control-sm" id="importAccount" style="width:120px" list="stockAccounts" @bind="_importAccount" />
                     </div>
                     <div class="form-check">
                         <input class="form-check-input" type="checkbox" id="importReplace" @bind="_importReplace" />
@@ -91,6 +97,10 @@
                 @foreach (var e in _importErrors)
                 {
                     <div class="small text-muted">· @e</div>
+                }
+                @foreach (var w in _importWarnings)
+                {
+                    <div class="small text-warning">⚠ @w</div>
                 }
             </div>
         }
@@ -173,7 +183,7 @@
                     <div class="row g-2 align-items-end">
                         <div class="col-6 col-md-2">
                             <label class="form-label small mb-1">@L["Stock2_SellShares"]</label>
-                            <input type="number" step="100" min="100" class="form-control form-control-sm" @bind="_sellShares" />
+                            <input type="number" step="1" min="1" max="@_sellHolding.Shares" class="form-control form-control-sm" @bind="_sellShares" />
                         </div>
                         <div class="col-6 col-md-2">
                             <label class="form-label small mb-1">@L["Stock2_SellPrice"]</label>
@@ -474,6 +484,8 @@ else
     private bool _showImport;
     private string _importText = "";
     private string _importAccount = "招行";
+    private List<string> _importWarnings = new();
+    private List<string> _accounts = new();
     private bool _importReplace;
     private bool _importConfirming;
     private bool _importing;
@@ -550,12 +562,14 @@ else
         _showImport = !_showImport;
         _importMessage = null;
         _importErrors.Clear();
+        _importWarnings.Clear();
     }
 
     private async Task RunImportAsync()
     {
         _importMessage = null;
         _importErrors.Clear();
+        _importWarnings.Clear();
         if (string.IsNullOrWhiteSpace(_importText))
         {
             _importOk = false;
@@ -598,10 +612,11 @@ else
             _importOk = result.Success;
             _importMessage = result.Message;
             _importErrors = result.Errors;
+            _importWarnings = result.Warnings;
             if (result.Success)
             {
                 await LoadPortfolioAsync();
-                if (result.Errors.Count == 0)
+                if (result.Errors.Count == 0 && result.Warnings.Count == 0)
                 {
                     _showImport = false;
                     _importText = "";
@@ -627,6 +642,8 @@ else
         try
         {
             _portfolio = await ApiService.GetStockPortfolioAsync();
+            // 已有账户名（下拉候选），失败不影响主流程
+            try { _accounts = await ApiService.GetStockAccountsAsync(); } catch { }
         }
         catch (Exception ex)
         {
@@ -723,10 +740,11 @@ else
     {
         if (_sellHolding is null) return;
         _sellMessage = null;
-        if (_sellShares is null or <= 0 || _sellShares.Value % 100 != 0)
+        // 卖出不要求整手：A 股允许卖零股（送股、配股、导入的余量），只校验不超过持仓
+        if (_sellShares is null or <= 0)
         {
             _sellOk = false;
-            _sellMessage = string.Format(L["Stock2_NotMultipleOf100"], _sellShares);
+            _sellMessage = string.Format(L["Stock2_SellSharesRequired"], _sellShares);
             return;
         }
         if (_sellShares.Value > _sellHolding.Shares)

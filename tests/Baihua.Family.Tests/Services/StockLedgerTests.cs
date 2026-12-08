@@ -1,4 +1,5 @@
 using Baihua.Contracts.Stock;
+using Baihua.Modules.Family.Services;
 using Baihua.Modules.Family.Services.Stock;
 using Xunit;
 
@@ -93,7 +94,7 @@ public class StockLedgerTests
     {
         var row = MakeRow(100m, 84m, 0.2m, marketValue: 8400m);
 
-        StockPortfolioService.ApplyRules(row);
+        StockPortfolioService.ApplyRules(row, 3);
 
         Assert.Equal("review", row.Action);
         Assert.Contains(row.Alerts, a => a.Contains("止损线"));
@@ -104,9 +105,31 @@ public class StockLedgerTests
     {
         var row = MakeRow(100m, 100m, 0.45m, marketValue: 45000m);
 
-        StockPortfolioService.ApplyRules(row);
+        StockPortfolioService.ApplyRules(row, 3);
 
         Assert.Equal("reduce", row.Action);
+    }
+
+    [Fact]
+    public void Rule_Concentration_SingleHolding_DoesNotTriggerReduce()
+    {
+        // 只有 1 只持仓时权重必然 100%，这不是超配，不应提示「减回 1/3」
+        var row = MakeRow(100m, 100m, 1.0m, marketValue: 50000m);
+
+        StockPortfolioService.ApplyRules(row, 1);
+
+        Assert.Equal("hold", row.Action);
+        Assert.DoesNotContain(row.Alerts, a => a.Contains("超过 40%"));
+    }
+
+    [Fact]
+    public void Rule_Concentration_TwoHoldings_DoesNotTriggerReduce()
+    {
+        var row = MakeRow(100m, 100m, 0.55m, marketValue: 27500m);
+
+        StockPortfolioService.ApplyRules(row, 2);
+
+        Assert.Equal("hold", row.Action);
     }
 
     [Fact]
@@ -114,7 +137,7 @@ public class StockLedgerTests
     {
         var row = MakeRow(100m, 100m, 0.1m, marketValue: 8000m);
 
-        StockPortfolioService.ApplyRules(row);
+        StockPortfolioService.ApplyRules(row, 3);
 
         Assert.Equal("hold", row.Action);
         Assert.Contains("最低佣金", Assert.Single(row.Alerts));
@@ -125,10 +148,24 @@ public class StockLedgerTests
     {
         var row = MakeRow(100m, 0m, 0.1m, hasQuote: false);
 
-        StockPortfolioService.ApplyRules(row);
+        StockPortfolioService.ApplyRules(row, 3);
 
         Assert.Equal("hold", row.Action);
         Assert.Empty(row.Alerts);
+    }
+
+    [Fact]
+    public void RecommendationCacheKey_DiffersByProviderAndModel()
+    {
+        var a = StockAdvisorService.BuildRecommendationCacheKey("value", null, null, "成长", false, "openai", "gpt-4o");
+        var b = StockAdvisorService.BuildRecommendationCacheKey("value", null, null, "成长", false, "openai", "gpt-4o-mini");
+        var c = StockAdvisorService.BuildRecommendationCacheKey("value", null, null, "成长", false, "volc", "gpt-4o");
+
+        Assert.NotEqual(a, b);
+        Assert.NotEqual(a, c);
+        // 同条件同模型 → 同一 key（缓存应命中）
+        var same = StockAdvisorService.BuildRecommendationCacheKey("value", null, null, "成长", false, "openai", "gpt-4o");
+        Assert.Equal(a, same);
     }
 
     [Fact]

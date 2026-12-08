@@ -293,11 +293,9 @@ public class StockAdvisorService
         string? prompt, string? direction, bool refresh = false, CancellationToken ct = default)
     {
         var isSell = direction?.ToLowerInvariant() == "sell";
-        // 缓存 key：方向 + 条件 + 提示词摘要（提示词变化 → 不同结果）
-        var promptKey = string.IsNullOrWhiteSpace(prompt)
-            ? ""
-            : "|p:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(prompt)))[..16];
-        var cacheKey = $"stock:rec:{(isSell ? "sell" : "buy")}|{strategy ?? ""}|{industry?.Trim() ?? ""}|{horizon ?? ""}{promptKey}";
+        // 缓存 key 必须含 provider/model：否则换模型后仍返回上一个模型的结果，响应里的 Model 也是旧值
+        var (provider, resolvedModel) = ResolveProvider(providerId, model);
+        var cacheKey = BuildRecommendationCacheKey(strategy, industry, horizon, prompt, isSell, provider.Id, resolvedModel);
         if (!refresh)
         {
             var cached = await _cache.GetStringAsync(cacheKey, ct);
@@ -307,8 +305,6 @@ public class StockAdvisorService
                 if (hit != null) return hit;
             }
         }
-
-        var (provider, resolvedModel) = ResolveProvider(providerId, model);
 
         // 候选池按行业过滤
         var pool = string.IsNullOrWhiteSpace(industry)
@@ -366,7 +362,7 @@ public class StockAdvisorService
             provider, resolvedModel, messages, options, ct, operation: "stock");
 
         var text = raw.Text ?? "";
-        var recommendations = ParseRecommendations(text);
+        var recommendations = ParseRecommendations(text, pool.Select(x => x.Code));
         var response = new StockRecommendationResponse
         {
             Recommendations = recommendations,
@@ -389,6 +385,22 @@ public class StockAdvisorService
     public static List<string> GetIndustries() =>
         CandidatePool.Select(x => x.Industry).Distinct().OrderBy(x => x, StringComparer.Ordinal).ToList();
 
+    /// <summary>
+    /// 推荐结果缓存 key：方向 + 条件 + provider/model + 提示词摘要。
+    /// provider/model 必须进 key，否则换模型后命中旧结果，页面上标的模型名与实际不符。
+    /// public static 便于单测「不同模型不互相命中」。
+    /// </summary>
+    public static string BuildRecommendationCacheKey(
+        string? strategy, string? industry, string? horizon, string? prompt,
+        bool isSell, string providerId, string model)
+    {
+        var promptKey = string.IsNullOrWhiteSpace(prompt)
+            ? ""
+            : "|p:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(prompt)))[..16];
+        return $"stock:rec:{(isSell ? "sell" : "buy")}|{providerId}|{model}" +
+               $"|{strategy ?? ""}|{industry?.Trim() ?? ""}|{horizon ?? ""}{promptKey}";
+    }
+
     private static string DescribeStrategy(string? strategy) => strategy?.ToLowerInvariant() switch
     {
         "value" => "价值投资：偏好低估值（低 PE/PB）、高 ROE、现金流稳健的标的",
@@ -409,7 +421,9 @@ public class StockAdvisorService
     public async Task<StockEvaluationResponse> EvaluateHoldingAsync(
         string code, string? providerId, string? model, bool refresh = false, CancellationToken ct = default)
     {
-        var cacheKey = $"stock:eval:{code.Trim()}";
+        var (provider, resolvedModel) = ResolveProvider(providerId, model);
+        // key 含 provider/model：否则换模型后拿到的还是上一个模型的判断
+        var cacheKey = $"stock:eval:{provider.Id}|{resolvedModel}|{code.Trim()}";
         if (!refresh)
         {
             var cached = await _cache.GetStringAsync(cacheKey, ct);
@@ -420,7 +434,6 @@ public class StockAdvisorService
             }
         }
 
-        var (provider, resolvedModel) = ResolveProvider(providerId, model);
         var quotes = await FetchQuotesAsync(new[] { code }, ct);
         var quote = quotes.FirstOrDefault(q => q.Code == code);
         var kline = await FetchKlineAsync(code, 30, ct);
@@ -503,7 +516,7 @@ public class StockAdvisorService
         return null;
     }
 
-    private static List<StockRecommendation> ParseRecommendations(string text)
+    private static List<StockRecommendation> ParseRecommendations(string text, IEnumerable<string> allowedCodes)
     {
         var json = TryExtractJson(text);
         if (json == null) return new List<StockRecommendation>();
@@ -516,8 +529,8 @@ public class StockAdvisorService
                 : root.TryGetProperty("recommendations", out var r) ? r : default;
             if (arr.ValueKind != JsonValueKind.Array) return new List<StockRecommendation>();
 
-            // 只保留候选池内的代码（模型可能编造池外股票），并按代码去重
-            var validCodes = new HashSet<string>(CandidatePool.Select(x => x.Code));
+            // 只保留本次池内的代码（模型可能编造池外股票，或越过行业筛选给别的行业），并按代码去重
+            var validCodes = new HashSet<string>(allowedCodes);
             var seen = new HashSet<string>();
             var list = new List<StockRecommendation>();
             foreach (var item in arr.EnumerateArray())

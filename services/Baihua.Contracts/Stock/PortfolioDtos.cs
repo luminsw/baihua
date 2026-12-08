@@ -165,5 +165,10 @@ public class StockImportResult
     public int Imported { get; set; }
     public int Skipped { get; set; }
     public List<StockImportRow> Rows { get; set; } = new();
+
+    /// <summary>解析失败/被跳过的行（带行号）</summary>
     public List<string> Errors { get; set; } = new();
+
+    /// <summary>导入成功但需要提醒的情况（零股、同代码已在其他账户持有…）</summary>
+    public List<string> Warnings { get; set; } = new();
 }

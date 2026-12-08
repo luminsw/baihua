@@ -6669,6 +6669,9 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_NotMultipleOf100" xml:space="preserve">
     <value>A 股按手交易，数量须为 100 的整数倍（当前 {0}）</value>
   </data>
+  <data name="Stock2_SellSharesRequired" xml:space="preserve">
+    <value>卖出数量必须大于 0（当前 {0}；卖出允许零股，只要不超过持仓）</value>
+  </data>
   <data name="Stock2_Edit" xml:space="preserve">
     <value>编辑</value>
   </data>
