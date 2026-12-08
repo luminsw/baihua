@@ -359,14 +359,24 @@ public class StockPortfolioService
             .ToListAsync(ct);
         var byCode = existing.ToDictionary(h => h.Code, StringComparer.Ordinal);
 
+        var imported = 0;
         foreach (var row in rows)
         {
             if (byCode.TryGetValue(row.Code, out var holding))
             {
+                // 一码一账户：命中其他账户的持仓时不得篡改，跳过并提示，
+                // 避免把别的账户同代码持仓悄悄改到本次账户（需先在该账户删除或改用覆盖导入）。
+                if (account.Length > 0 && holding.Account.Length > 0
+                    && !string.Equals(holding.Account, account, StringComparison.Ordinal))
+                {
+                    errors.Add($"{row.Code}：已属于账户「{holding.Account}」，与本次账户「{account}」不一致，已跳过");
+                    continue;
+                }
                 holding.Shares = row.Shares;
                 holding.CostPrice = row.CostPrice;
                 if (!string.IsNullOrWhiteSpace(row.Name)) holding.Name = row.Name;
                 if (account.Length > 0) holding.Account = account;
+                imported++;
             }
             else
             {
@@ -382,6 +392,7 @@ public class StockPortfolioService
                     CreatedAt = DateTime.UtcNow,
                     UpdatedAt = DateTime.UtcNow
                 });
+                imported++;
             }
         }
 
@@ -394,10 +405,10 @@ public class StockPortfolioService
         return new StockImportResult
         {
             Success = true,
-            Imported = rows.Count,
+            Imported = imported,
             Errors = errors,
             Rows = rows,
-            Message = $"已导入 {rows.Count} 条持仓" + scope
+            Message = $"已导入 {imported} 条持仓" + scope
         };
     }
 

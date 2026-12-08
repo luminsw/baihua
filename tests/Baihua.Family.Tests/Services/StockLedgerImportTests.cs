@@ -57,4 +57,31 @@ public class StockLedgerImportTests
         Assert.Equal(45.00m, holding.CostPrice);
         Assert.Equal("招行", holding.Account);
     }
+
+    [Fact]
+    public async Task Import_OtherAccountSameCode_IsSkippedNotStolen()
+    {
+        // 招行已持 600036；从华泰导入同代码，不得把招行持仓改到华泰（一码一账户）
+        var factory = await NewDbWithAsync(db => db.StockHoldings.Add(new StockHolding
+        {
+            Code = "600036", Name = "招商银行", Shares = 1000, CostPrice = 40m,
+            Account = "招行", OpenDate = DateTime.Today,
+            CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow
+        }));
+
+        var svc = new StockPortfolioService(factory, null!, NullLogger<StockPortfolioService>.Instance);
+        var text = "证券代码\t证券名称\t股票余额\t可用余额\t冻结数量\t成本价\t市价\n" +
+                   "600036\t招商银行\t2000\t2000\t0\t45.00\t46.00";
+        var result = await svc.ImportAsync(new StockImportRequest { Text = text, Replace = false, Account = "华泰" });
+
+        Assert.True(result.Success);
+        Assert.Equal(0, result.Imported);                    // 被跳过，不计入导入数
+        Assert.Contains(result.Errors, e => e.Contains("已属于账户"));
+
+        using var db = factory.CreateDbContext();
+        var holding = await db.StockHoldings.SingleAsync(h => h.Code == "600036");
+        Assert.Equal("招行", holding.Account);               // 未被串改到华泰
+        Assert.Equal(1000m, holding.Shares);
+        Assert.Equal(40m, holding.CostPrice);
+    }
 }
