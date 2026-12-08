@@ -73,6 +73,7 @@ namespace Baihua.Web.Services
 
         // 股票账本（持仓）：规则计算，不依赖 AI
         Task<StockPortfolioResponse> GetStockPortfolioAsync(CancellationToken cancellationToken = default);
+        Task<List<StockTradeDto>> GetStockTradesAsync(string? code = null, CancellationToken cancellationToken = default);
         Task<StockMutationResult> AddStockHoldingAsync(StockHoldingRequest request, CancellationToken cancellationToken = default);
         Task<StockMutationResult> UpdateStockHoldingAsync(int id, StockHoldingRequest request, CancellationToken cancellationToken = default);
         Task<StockMutationResult> DeleteStockHoldingAsync(int id, CancellationToken cancellationToken = default);

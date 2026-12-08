@@ -101,6 +101,23 @@ public class StockPortfolioResponse
     public DateTime GeneratedAt { get; set; } = DateTime.Now;
 }
 
+/// <summary>交易流水（跨 Web / 后端共享，不直接序列化数据实体）</summary>
+public class StockTradeDto
+{
+    public int Id { get; set; }
+    public string Code { get; set; } = "";
+
+    /// <summary>buy / sell / dividend</summary>
+    public string Side { get; set; } = "";
+
+    public decimal Shares { get; set; }
+    public decimal Price { get; set; }
+    public decimal Fee { get; set; }
+    public decimal RealizedPnl { get; set; }
+    public DateTime TradeDate { get; set; }
+    public string Note { get; set; } = "";
+}
+
 /// <summary>写操作结果（把校验失败的原因带回前端，而不是抛 500）</summary>
 public class StockMutationResult
 {

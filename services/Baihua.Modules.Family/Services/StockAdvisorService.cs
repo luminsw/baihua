@@ -121,11 +121,23 @@ public class StockAdvisorService
         new("600019", "宝钢股份", "钢铁"), new("601006", "大秦铁路", "铁路"),
     ];
 
-    private static string ToSecId(string code) =>
-        code.StartsWith("6") ? "1." + code : "0." + code;
+    /// <summary>
+    /// 东财 secid 前缀：沪市 6/9(B股)/5(ETF) = 1，深市 0/3/1(ETF) 与北交所 4/8 = 0。
+    /// 旧实现只判 6，导致沪市 ETF、B 股静默取不到行情。
+    /// </summary>
+    private static string ToSecId(string code) => code switch
+    {
+        var c when c.StartsWith("6") || c.StartsWith("9") || c.StartsWith("5") => "1." + c,
+        var c when c.StartsWith("0") || c.StartsWith("3") || c.StartsWith("1")
+                  || c.StartsWith("4") || c.StartsWith("8") => "0." + c,
+        _ => "1." + code
+    };
 
-    private static string ToSymbol(string code) =>
-        code.StartsWith("6") ? "sh" + code : "sz" + code;
+    private static string ToSymbol(string code) => code switch
+    {
+        var c when c.StartsWith("6") || c.StartsWith("9") || c.StartsWith("5") => "sh" + c,
+        _ => "sz" + code
+    };
 
     #endregion
 
@@ -167,12 +179,24 @@ public class StockAdvisorService
                     data.TryGetProperty("diff", out var diff) &&
                     diff.ValueKind == JsonValueKind.Array)
                 {
+                    var before = result.Count;
                     foreach (var item in diff.EnumerateArray())
                     {
                         var meta = FindMeta(item);
                         var quote = ParseQuote(item, meta);
                         if (quote.HasData) result.Add(quote);
                     }
+                    var returned = result.Count - before;
+                    if (returned == 0)
+                        _logger.LogWarning("行情接口返回空 diff（secids={SecIds}），检查代码前缀映射或字段变更", secids);
+                    else if (returned < chunk.Length)
+                        _logger.LogWarning("行情接口只返回 {Count}/{Expected} 只（secids={SecIds}），缺失标的按成本口径展示",
+                            returned, chunk.Length, secids);
+                }
+                else
+                {
+                    _logger.LogWarning("行情接口响应缺少 data.diff（secids={SecIds}）: {Body}",
+                        secids, json.Length > 200 ? json[..200] : json);
                 }
             }
             catch (Exception ex)

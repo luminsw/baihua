@@ -2,6 +2,7 @@
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using Baihua.Contracts.Stock
 @using System.Text.Json
+@using Baihua.Web.Components
 @inject Baihua.Web.Services.IApiService ApiService
 @inject IJSRuntime JSRuntime
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
@@ -27,10 +28,15 @@
     <div class="card-body">
         @if (_showHoldingForm)
         {
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <b class="small">@(_editingId.HasValue ? L["Stock2_EditTitle"] : L["Stock2_AddTitle"])</b>
+                <button class="btn btn-sm btn-link p-0" @onclick="CloseHoldingForm">@L["Stock2_Cancel"]</button>
+            </div>
             <div class="row g-2 align-items-end mb-2 p-2 bg-light rounded">
                 <div class="col-6 col-md-2">
                     <label class="form-label small mb-1">@L["Stock2_FormCode"]</label>
                     <input class="form-control form-control-sm" maxlength="6" placeholder="600036"
+                           disabled="@(_editingId.HasValue)"
                            @bind="_hCode" @bind:event="oninput" />
                 </div>
                 <div class="col-6 col-md-2">
@@ -68,6 +74,10 @@
                           placeholder="@L["Stock2_ImportPlaceholder"]"
                           @bind="_importText" @bind:event="oninput"></textarea>
                 <div class="d-flex flex-wrap align-items-center gap-3 mt-2">
+                    <div>
+                        <label class="form-label small mb-1" for="importAccount">@L["Stock2_ImportAccount"]</label>
+                        <input class="form-control form-control-sm" id="importAccount" style="width:120px" @bind="_importAccount" />
+                    </div>
                     <div class="form-check">
                         <input class="form-check-input" type="checkbox" id="importReplace" @bind="_importReplace" />
                         <label class="form-check-label small" for="importReplace">@L["Stock2_ImportReplace"]</label>
@@ -110,7 +120,7 @@
                         <th class="text-end">@L["Stock2_ColPnl"]</th>
                         <th class="text-end">@L["Stock2_ColWeight"]</th>
                         <th>@L["Stock2_ColAction"]</th>
-                        <th style="width:36px"></th>
+                        <th style="width:110px"></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -136,14 +146,55 @@
                                     <div class="small text-muted">@a</div>
                                 }
                             </td>
-                            <td class="text-end">
-                                <button class="btn btn-sm btn-outline-danger py-0 px-1" title="删除"
-                                        @onclick="() => DeleteHoldingAsync(h.Id)">×</button>
+                            <td class="text-end text-nowrap">
+                                <button class="btn btn-sm btn-outline-primary py-0 px-1" title="@L["Stock2_Edit"]"
+                                        @onclick="() => StartEdit(h)">✎</button>
+                                <button class="btn btn-sm btn-outline-warning py-0 px-1" title="@L["Stock2_Sell"]"
+                                        @onclick="() => StartSell(h)">@L["Stock2_SellShort"]</button>
+                                <button class="btn btn-sm btn-outline-danger py-0 px-1" title="@L["Stock2_Delete"]"
+                                        @onclick="() => RequestDelete(h)">×</button>
                             </td>
                         </tr>
                     }
                 </tbody>
             </table>
+
+            @if (_sellHolding != null)
+            {
+                <div class="p-2 bg-light rounded mb-2">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <b class="small">@string.Format(L["Stock2_SellPanelHeader"], _sellHolding.Name, _sellHolding.Code)</b>
+                        <button class="btn btn-sm btn-link p-0" @onclick="CloseSellPanel">@L["Stock2_Cancel"]</button>
+                    </div>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_SellShares"]</label>
+                            <input type="number" step="100" min="100" class="form-control form-control-sm" @bind="_sellShares" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_SellPrice"]</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_sellPrice" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_SellFee"]</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_sellFee" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_FormDate"]</label>
+                            <input type="date" class="form-control form-control-sm" @bind="_sellDate" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <button class="btn btn-sm btn-warning w-100" disabled="@_selling" @onclick="SubmitSellAsync">@L["Stock2_SellRun"]</button>
+                        </div>
+                    </div>
+                    <div class="small text-muted mt-1">@L["Stock2_SellHint"]</div>
+                </div>
+            }
+            @if (!string.IsNullOrEmpty(_sellMessage))
+            {
+                <div class="alert @(_sellOk ? "alert-success" : "alert-warning") py-1 px-2 small mb-2">@_sellMessage</div>
+            }
+
             <div class="d-flex flex-wrap gap-3 small">
                 <span>@L["Stock2_TotalCost"] @_portfolio.TotalCost.ToString("N0")</span>
                 <span>@L["Stock2_TotalValue"] @_portfolio.TotalMarketValue.ToString("N0")</span>
@@ -166,6 +217,18 @@
         }
     </div>
 </div>
+
+<ConfirmDialog Title="@L["Stock2_DeleteTitle"]"
+               Message="@_deleteConfirmText"
+               Visible="@(_pendingDeleteId.HasValue)"
+               OnConfirm="ConfirmDeleteAsync"
+               OnCancel="CancelDelete" />
+
+<ConfirmDialog Title="@L["Stock2_ImportConfirmTitle"]"
+               Message="@string.Format(L["Stock2_ImportConfirm"], _importAccount)"
+               Visible="@_importConfirming"
+               OnConfirm="ConfirmImportAsync"
+               OnCancel="CancelImport" />
 
 <!-- 分析条件 -->
 <div class="card mb-4">
@@ -389,11 +452,26 @@ else
     private string _hAccount = "招行";
     private bool _savingHolding;
     private string? _holdingMessage;
+    private int? _editingId;
+
+    // 卖出登记 / 删除确认
+    private StockHoldingDto? _sellHolding;
+    private decimal? _sellShares;
+    private decimal? _sellPrice;
+    private decimal? _sellFee;
+    private DateTime _sellDate = DateTime.Today;
+    private bool _selling;
+    private string? _sellMessage;
+    private bool _sellOk;
+    private int? _pendingDeleteId;
+    private string _deleteConfirmText = "";
 
     // 粘贴导入
     private bool _showImport;
     private string _importText = "";
+    private string _importAccount = "招行";
     private bool _importReplace;
+    private bool _importConfirming;
     private bool _importing;
     private string? _importMessage;
     private bool _importOk;
@@ -411,8 +489,56 @@ else
 
     private void ToggleHoldingForm()
     {
-        _showHoldingForm = !_showHoldingForm;
+        if (_showHoldingForm)
+        {
+            CloseHoldingForm();
+            return;
+        }
+        _showHoldingForm = true;
+        _editingId = null;
+        _hCode = "";
+        _hShares = null;
+        _hCost = null;
+        _hDate = DateTime.Today;
+        _hAccount = "招行";
         _holdingMessage = null;
+    }
+
+    private void CloseHoldingForm()
+    {
+        _showHoldingForm = false;
+        _editingId = null;
+        _holdingMessage = null;
+    }
+
+    private void StartEdit(StockHoldingDto h)
+    {
+        _showHoldingForm = true;
+        _editingId = h.Id;
+        _hCode = h.Code;
+        _hShares = h.Shares;
+        _hCost = h.CostPrice;
+        _hDate = h.OpenDate;
+        _hAccount = h.Account;
+        _holdingMessage = null;
+        _sellHolding = null;
+    }
+
+    private void StartSell(StockHoldingDto h)
+    {
+        _sellHolding = h;
+        _sellShares = h.Shares;
+        _sellPrice = h.HasQuote && h.Price > 0 ? h.Price : h.CostPrice;
+        _sellFee = null;
+        _sellDate = DateTime.Today;
+        _sellMessage = null;
+        _showHoldingForm = false;
+    }
+
+    private void CloseSellPanel()
+    {
+        _sellHolding = null;
+        _sellMessage = null;
     }
 
     private void ToggleImportPanel()
@@ -429,17 +555,41 @@ else
         if (string.IsNullOrWhiteSpace(_importText))
         {
             _importOk = false;
-            _importMessage = "请先把券商客户端的「资金股票」列表复制到上面的输入框";
+            _importMessage = L["Stock2_ImportEmpty"];
             return;
         }
+        if (_importReplace && string.IsNullOrWhiteSpace(_importAccount))
+        {
+            _importOk = false;
+            _importMessage = L["Stock2_ImportNeedAccount"];
+            return;
+        }
+        if (_importReplace)
+        {
+            _importConfirming = true;
+            return;
+        }
+        await DoImportAsync();
+    }
 
+    private void CancelImport() => _importConfirming = false;
+
+    private async Task ConfirmImportAsync()
+    {
+        _importConfirming = false;
+        await DoImportAsync();
+    }
+
+    private async Task DoImportAsync()
+    {
         _importing = true;
         try
         {
             var result = await ApiService.ImportStockHoldingsAsync(new StockImportRequest
             {
                 Text = _importText,
-                Replace = _importReplace
+                Replace = _importReplace,
+                Account = _importAccount.Trim()
             });
             _importOk = result.Success;
             _importMessage = result.Message;
@@ -488,40 +638,40 @@ else
     {
         _holdingMessage = null;
         var code = (_hCode ?? "").Trim();
-        if (code.Length != 6 || !code.All(char.IsDigit))
+        if (!_editingId.HasValue && (code.Length != 6 || !code.All(char.IsDigit)))
         {
-            _holdingMessage = "请输入 6 位数字代码";
+            _holdingMessage = L["Stock2_InvalidCode"];
             return;
         }
         if (_hShares is null or <= 0 || _hCost is null or <= 0)
         {
-            _holdingMessage = "请填写数量与成本价";
+            _holdingMessage = L["Stock2_SharesRequired"];
             return;
         }
         if (_hShares!.Value % 100 != 0)
         {
-            _holdingMessage = $"A 股按手交易，数量须为 100 的整数倍（当前 {_hShares}）";
+            _holdingMessage = string.Format(L["Stock2_NotMultipleOf100"], _hShares);
             return;
         }
 
+        var request = new StockHoldingRequest
+        {
+            Code = code,
+            Shares = _hShares.Value,
+            CostPrice = _hCost.Value,
+            OpenDate = _hDate,
+            Account = _hAccount
+        };
         _savingHolding = true;
         try
         {
-            var result = await ApiService.AddStockHoldingAsync(new StockHoldingRequest
-            {
-                Code = code,
-                Shares = _hShares.Value,
-                CostPrice = _hCost.Value,
-                OpenDate = _hDate,
-                Account = _hAccount
-            });
+            var result = _editingId.HasValue
+                ? await ApiService.UpdateStockHoldingAsync(_editingId.Value, request)
+                : await ApiService.AddStockHoldingAsync(request);
             _holdingMessage = result.Message;
             if (result.Success)
             {
-                _showHoldingForm = false;
-                _hCode = "";
-                _hShares = null;
-                _hCost = null;
+                CloseHoldingForm();
                 await LoadPortfolioAsync();
             }
         }
@@ -535,18 +685,85 @@ else
         }
     }
 
-    private async Task DeleteHoldingAsync(int id)
+    private void RequestDelete(StockHoldingDto h)
     {
+        _pendingDeleteId = h.Id;
+        _deleteConfirmText = string.Format(L["Stock2_DeleteConfirm"], h.Name, h.Code);
+    }
+
+    private void CancelDelete() => _pendingDeleteId = null;
+
+    private async Task ConfirmDeleteAsync()
+    {
+        var id = _pendingDeleteId;
+        _pendingDeleteId = null;
+        if (id is null) return;
+
         _portfolioError = null;
         try
         {
-            var result = await ApiService.DeleteStockHoldingAsync(id);
+            var result = await ApiService.DeleteStockHoldingAsync(id.Value);
             if (!result.Success) _portfolioError = result.Message;
+            if (_editingId == id) CloseHoldingForm();
+            if (_sellHolding?.Id == id) CloseSellPanel();
             await LoadPortfolioAsync();
         }
         catch (Exception ex)
         {
             _portfolioError = ex.Message;
+        }
+    }
+
+    private async Task SubmitSellAsync()
+    {
+        if (_sellHolding is null) return;
+        _sellMessage = null;
+        if (_sellShares is null or <= 0 || _sellShares.Value % 100 != 0)
+        {
+            _sellOk = false;
+            _sellMessage = string.Format(L["Stock2_NotMultipleOf100"], _sellShares);
+            return;
+        }
+        if (_sellShares.Value > _sellHolding.Shares)
+        {
+            _sellOk = false;
+            _sellMessage = string.Format(L["Stock2_SellTooMany"], _sellHolding.Shares);
+            return;
+        }
+        if (_sellPrice is null or <= 0)
+        {
+            _sellOk = false;
+            _sellMessage = L["Stock2_SellPriceRequired"];
+            return;
+        }
+
+        _selling = true;
+        try
+        {
+            var result = await ApiService.SellStockAsync(new StockSellRequest
+            {
+                Code = _sellHolding.Code,
+                Shares = _sellShares.Value,
+                Price = _sellPrice.Value,
+                Fee = _sellFee,
+                TradeDate = _sellDate
+            });
+            _sellOk = result.Success;
+            _sellMessage = result.Message;
+            if (result.Success)
+            {
+                CloseSellPanel();
+                await LoadPortfolioAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _sellOk = false;
+            _sellMessage = ex.Message;
+        }
+        finally
+        {
+            _selling = false;
         }
     }
 

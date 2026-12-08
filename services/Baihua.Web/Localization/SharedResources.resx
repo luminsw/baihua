@@ -6577,7 +6577,7 @@ Shift+Enter 换行，Enter 发送</value>
     <value>保存</value>
   </data>
   <data name="Stock2_FormHint" xml:space="preserve">
-    <value>数量须为 100 的整数倍；成交金额低于 1 万元时，5 元最低佣金约摊薄 0.05%。同一代码重复录入按加权成本合并。</value>
+    <value>成本价填券商显示的摊薄成本（已含买入费用）；数量须为 100 的整数倍；同一代码重复录入按加权成本合并。金额低于 1 万元时，5 元最低佣金会明显摊薄收益。</value>
   </data>
   <data name="Stock2_Empty" xml:space="preserve">
     <value>还没有持仓记录，点右上「+ 录入持仓」开始记账。</value>
@@ -6631,9 +6631,84 @@ Shift+Enter 换行，Enter 发送</value>
     <value>明细	证券代码	证券名称	股票余额	可用余额	冻结数量	成本价	市价	盈亏	…</value>
   </data>
   <data name="Stock2_ImportReplace" xml:space="preserve">
-    <value>按导入结果覆盖现有持仓</value>
+    <value>按导入结果覆盖所选账户的持仓</value>
   </data>
   <data name="Stock2_ImportRun" xml:space="preserve">
     <value>解析并导入</value>
+  </data>
+  <data name="Stock2_ImportAccount" xml:space="preserve">
+    <value>导入到账户</value>
+  </data>
+  <data name="Stock2_ImportEmpty" xml:space="preserve">
+    <value>请先把券商客户端的「资金股票」列表复制到上面的输入框</value>
+  </data>
+  <data name="Stock2_ImportNeedAccount" xml:space="preserve">
+    <value>覆盖导入需要先填写账户，避免误删其他账户的持仓</value>
+  </data>
+  <data name="Stock2_ImportConfirmTitle" xml:space="preserve">
+    <value>确认覆盖导入</value>
+  </data>
+  <data name="Stock2_ImportConfirm" xml:space="preserve">
+    <value>将删除账户「{0}」下的全部持仓并按解析结果重建。确定继续吗？</value>
+  </data>
+  <data name="Stock2_AddTitle" xml:space="preserve">
+    <value>录入持仓</value>
+  </data>
+  <data name="Stock2_EditTitle" xml:space="preserve">
+    <value>修改持仓</value>
+  </data>
+  <data name="Stock2_Cancel" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="Stock2_InvalidCode" xml:space="preserve">
+    <value>请输入 6 位数字代码</value>
+  </data>
+  <data name="Stock2_SharesRequired" xml:space="preserve">
+    <value>请填写数量与成本价</value>
+  </data>
+  <data name="Stock2_NotMultipleOf100" xml:space="preserve">
+    <value>A 股按手交易，数量须为 100 的整数倍（当前 {0}）</value>
+  </data>
+  <data name="Stock2_Edit" xml:space="preserve">
+    <value>编辑</value>
+  </data>
+  <data name="Stock2_Sell" xml:space="preserve">
+    <value>卖出</value>
+  </data>
+  <data name="Stock2_SellShort" xml:space="preserve">
+    <value>卖</value>
+  </data>
+  <data name="Stock2_Delete" xml:space="preserve">
+    <value>删除</value>
+  </data>
+  <data name="Stock2_DeleteTitle" xml:space="preserve">
+    <value>删除持仓</value>
+  </data>
+  <data name="Stock2_DeleteConfirm" xml:space="preserve">
+    <value>确定删除 {0}（{1}）的持仓记录吗？此操作不会写入交易流水。</value>
+  </data>
+  <data name="Stock2_SellPanelHeader" xml:space="preserve">
+    <value>卖出登记 — {0}（{1}）</value>
+  </data>
+  <data name="Stock2_SellShares" xml:space="preserve">
+    <value>卖出数量</value>
+  </data>
+  <data name="Stock2_SellPrice" xml:space="preserve">
+    <value>成交价（元）</value>
+  </data>
+  <data name="Stock2_SellFee" xml:space="preserve">
+    <value>费用（元）</value>
+  </data>
+  <data name="Stock2_SellRun" xml:space="preserve">
+    <value>登记卖出</value>
+  </data>
+  <data name="Stock2_SellHint" xml:space="preserve">
+    <value>费用留空时按佣金万2.5（最低 5 元）+ 过户费 + 印花税 0.05% 估算；本次已实现盈亏会写入交易流水。</value>
+  </data>
+  <data name="Stock2_SellTooMany" xml:space="preserve">
+    <value>卖出数量超过持仓（当前 {0} 股）</value>
+  </data>
+  <data name="Stock2_SellPriceRequired" xml:space="preserve">
+    <value>请填写卖出价</value>
   </data>
 </root>

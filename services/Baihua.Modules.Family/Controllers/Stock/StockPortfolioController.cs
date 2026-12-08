@@ -39,6 +39,7 @@ public class StockPortfolioController : ControllerBase
 
     /// <summary>交易流水（可按代码过滤）</summary>
     [HttpGet("portfolio/trades")]
+    [ProducesResponseType(typeof(List<StockTradeDto>), 200)]
     public async Task<IActionResult> GetTrades([FromQuery] string? code, CancellationToken ct)
     {
         try

@@ -16,6 +16,19 @@ public partial class ApiService
                ?? new StockPortfolioResponse();
     }
 
+    public async Task<List<StockTradeDto>> GetStockTradesAsync(string? code = null, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var url = string.IsNullOrWhiteSpace(code)
+            ? "/api/stock/portfolio/trades"
+            : $"/api/stock/portfolio/trades?code={Uri.EscapeDataString(code)}";
+        var response = await GetWithMetricsAsync(url, linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<List<StockTradeDto>>(linked.Token)
+               ?? new List<StockTradeDto>();
+    }
+
     public async Task<StockMutationResult> AddStockHoldingAsync(StockHoldingRequest request, CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);

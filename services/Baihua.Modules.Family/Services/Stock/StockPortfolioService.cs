@@ -46,7 +46,7 @@ public class StockPortfolioService
             holdings = await db.StockHoldings.OrderBy(h => h.Id).ToListAsync(ct);
         }
 
-        var response = new StockPortfolioResponse { GeneratedAt = DateTime.Now };
+        var response = new StockPortfolioResponse { GeneratedAt = DateTime.UtcNow };
         if (holdings.Count == 0) return response;
 
         var quotes = new Dictionary<string, StockQuote>(StringComparer.Ordinal);
@@ -67,8 +67,9 @@ public class StockPortfolioService
         {
             var q = quotes.GetValueOrDefault(h.Code);
             var price = q is { HasData: true } ? q.Price : 0m;
-            var mv = price > 0 ? price * h.Shares : 0m;
             var costValue = h.CostPrice * h.Shares;
+            // 无行情时按成本价估算市值：既让组合总览可用，又避免权重分母变小触发 S5 集中度误报
+            var mv = price > 0 ? price * h.Shares : costValue;
             totalCost += costValue;
             totalMv += mv;
 
@@ -82,7 +83,7 @@ public class StockPortfolioService
                 CostValue = costValue,
                 Price = price,
                 MarketValue = mv,
-                Pnl = mv > 0 ? mv - costValue : 0m,
+                Pnl = mv - costValue,
                 DayChangePct = q?.ChangePercent ?? 0m,
                 HasQuote = q is { HasData: true },
                 OpenDate = h.OpenDate,
@@ -101,19 +102,24 @@ public class StockPortfolioService
 
         response.TotalCost = totalCost;
         response.TotalMarketValue = totalMv;
-        response.TotalPnl = totalMv > 0 ? totalMv - totalCost : 0m;
+        response.TotalPnl = totalMv - totalCost;
         response.TotalPnlPct = totalCost > 0 && totalMv > 0 ? (totalMv - totalCost) / totalCost * 100m : 0m;
 
         if (rows.Count > 5)
-            response.Warnings.Add($"当前 {rows.Count} 个持仓，超过 5 只后佣金边际成本明显上升（1 只 0.10% / 5 只 0.15% / 10 只 0.25%）");
-        if (rows.Any(r => !r.HasQuote))
-            response.Warnings.Add("部分标的未取到行情，仅按成本口径展示，盈亏暂不可信");
+            response.Warnings.Add($"当前 {rows.Count} 个持仓，超过 5 只时单笔金额容易被 5 元最低佣金摊薄，建议控制在 3–5 只");
+        var estimated = rows.Count(r => !r.HasQuote);
+        if (estimated > 0)
+            response.Warnings.Add($"{estimated} 只标的未取到行情，市值按成本价估算、盈亏记为 0，加权结论仅供参考");
 
         return response;
     }
 
-    /// <summary>单行规则（S1 止损复核 / S5 集中度 / 最低佣金提示）</summary>
-    private static void ApplyRules(StockHoldingDto r)
+    /// <summary>
+    /// 单行规则（S1 止损复核 / S5 集中度 / 最低佣金提示）。
+    /// 只有 S1/S5 会改变结论；最低佣金只是成本提示，不升级为「复核」。
+    /// public static 便于纯函数单测。
+    /// </summary>
+    public static void ApplyRules(StockHoldingDto r)
     {
         if (r.HasQuote && r.CostPrice > 0 && r.Price < r.CostPrice * StopLossRatio)
         {
@@ -129,17 +135,27 @@ public class StockPortfolioService
 
         if (r.MarketValue > 0 && r.MarketValue < MinTicketValue)
             r.Alerts.Add("持仓市值低于 1 万元，5 元最低佣金约摊薄 0.05%");
-
-        if (r.Action == "hold" && r.Alerts.Count > 0) r.Action = "review";
     }
 
-    /// <summary>交易流水（按时间倒序，最多 200 条）</summary>
-    public async Task<List<StockTrade>> GetTradesAsync(string? code = null, CancellationToken ct = default)
+    /// <summary>交易流水（按时间倒序，最多 200 条；对外只暴露 DTO）</summary>
+    public async Task<List<StockTradeDto>> GetTradesAsync(string? code = null, CancellationToken ct = default)
     {
         using var db = await _dbFactory.CreateDbContextAsync(ct);
         var query = db.StockTrades.AsQueryable();
         if (!string.IsNullOrWhiteSpace(code)) query = query.Where(t => t.Code == code);
-        return await query.OrderByDescending(t => t.TradeDate).ThenByDescending(t => t.Id).Take(200).ToListAsync(ct);
+        var trades = await query.OrderByDescending(t => t.TradeDate).ThenByDescending(t => t.Id).Take(200).ToListAsync(ct);
+        return trades.Select(t => new StockTradeDto
+        {
+            Id = t.Id,
+            Code = t.Code,
+            Side = t.Side,
+            Shares = t.Shares,
+            Price = t.Price,
+            Fee = t.Fee,
+            RealizedPnl = t.RealizedPnl,
+            TradeDate = t.TradeDate,
+            Note = t.Note
+        }).ToList();
     }
 
     #endregion
@@ -168,7 +184,7 @@ public class StockPortfolioService
             try
             {
                 var quotes = await _market.FetchQuotesAsync(new[] { code }, ct);
-                name = quotes.FirstOrDefault()?.Name ?? "";
+                name = quotes.FirstOrDefault(q => q.Code == code)?.Name ?? "";
             }
             catch (Exception ex)
             {
@@ -197,23 +213,27 @@ public class StockPortfolioService
                 OpenDate = req.OpenDate ?? DateTime.Today,
                 Account = (req.Account ?? "").Trim(),
                 Note = (req.Note ?? "").Trim(),
-                CreatedAt = DateTime.Now,
-                UpdatedAt = DateTime.Now
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
             };
             db.StockHoldings.Add(existing);
         }
 
+        // CostPrice 是券商口径的摊薄成本（含买入费用）。流水里倒推出净成交价，
+        // 保证「净成交金额 + 费用 = 持仓成本金额」，事后归因不会把买入费算两遍。
         var amount = req.Shares * req.CostPrice;
+        var fee = EstimateBuyFee(amount);
+        var netPrice = req.Shares > 0 ? Math.Max(0m, (amount - fee) / req.Shares) : 0m;
         db.StockTrades.Add(new StockTrade
         {
             Code = code,
             Side = "buy",
             Shares = req.Shares,
-            Price = req.CostPrice,
-            Fee = EstimateBuyFee(amount),
+            Price = netPrice,
+            Fee = fee,
             TradeDate = req.OpenDate ?? DateTime.Today,
             Note = (req.Note ?? "").Trim(),
-            CreatedAt = DateTime.Now
+            CreatedAt = DateTime.UtcNow
         });
 
         await db.SaveChangesAsync(ct);
@@ -270,7 +290,7 @@ public class StockPortfolioService
             RealizedPnl = realized,
             TradeDate = req.TradeDate ?? DateTime.Today,
             Note = (req.Note ?? "").Trim(),
-            CreatedAt = DateTime.Now
+            CreatedAt = DateTime.UtcNow
         });
 
         await db.SaveChangesAsync(ct);
@@ -298,6 +318,9 @@ public class StockPortfolioService
     public async Task<StockImportResult> ImportAsync(StockImportRequest req, CancellationToken ct = default)
     {
         var (rows, errors) = StockImportParser.Parse(req.Text);
+        // 券商持仓可能含送股/卖出后零股：仍按原样导入，但显式提示，与手工录入的整手校验区分开
+        foreach (var row in rows.Where(r => r.Shares % 100m != 0))
+            errors.Add($"{row.Code}：{row.Shares} 股不是 100 的整数倍（零股），已按券商数据导入；手工录入不支持零股");
         if (rows.Count == 0)
         {
             return new StockImportResult
@@ -308,11 +331,17 @@ public class StockPortfolioService
             };
         }
 
+        var account = (req.Account ?? "").Trim();
         using var db = await _dbFactory.CreateDbContextAsync(ct);
+        // 删除+新增必须原子化，中途失败不能留下半份账本
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
 
         if (req.Replace)
         {
-            var all = await db.StockHoldings.ToListAsync(ct);
+            // 只覆盖指定账户的持仓；未指定账户时一律不删，避免误清空其他账户
+            var all = await db.StockHoldings
+                .Where(h => account.Length > 0 && h.Account == account)
+                .ToListAsync(ct);
             db.StockHoldings.RemoveRange(all);
         }
 
@@ -321,7 +350,6 @@ public class StockPortfolioService
             .ToListAsync(ct);
         var byCode = existing.ToDictionary(h => h.Code, StringComparer.Ordinal);
 
-        var account = (req.Account ?? "").Trim();
         foreach (var row in rows)
         {
             if (byCode.TryGetValue(row.Code, out var holding))
@@ -342,21 +370,25 @@ public class StockPortfolioService
                     OpenDate = DateTime.Today,
                     Account = account,
                     Note = "粘贴导入",
-                    CreatedAt = DateTime.Now,
-                    UpdatedAt = DateTime.Now
+                    CreatedAt = DateTime.UtcNow,
+                    UpdatedAt = DateTime.UtcNow
                 });
             }
         }
 
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
 
+        var scope = req.Replace
+            ? (account.Length > 0 ? $"（已覆盖账户「{account}」的原有持仓）" : "（未指定账户，未覆盖任何原有持仓）")
+            : "（同一代码按导入值更新）";
         return new StockImportResult
         {
             Success = true,
             Imported = rows.Count,
             Errors = errors,
             Rows = rows,
-            Message = $"已导入 {rows.Count} 条持仓" + (req.Replace ? "（已按导入结果覆盖原有持仓）" : "（同一代码按导入值更新）")
+            Message = $"已导入 {rows.Count} 条持仓" + scope
         };
     }
 
@@ -365,11 +397,11 @@ public class StockPortfolioService
     #region 费用估算（5 万账户默认口径）
 
     /// <summary>买入：佣金 万2.5（最低 5 元）+ 过户费 0.001%</summary>
-    private static decimal EstimateBuyFee(decimal amount)
+    public static decimal EstimateBuyFee(decimal amount)
         => Math.Max(5m, amount * 0.00025m) + amount * 0.00001m;
 
     /// <summary>卖出：佣金 万2.5（最低 5 元）+ 过户费 0.001% + 印花税 0.05%</summary>
-    private static decimal EstimateSellFee(decimal amount)
+    public static decimal EstimateSellFee(decimal amount)
         => Math.Max(5m, amount * 0.00025m) + amount * 0.00001m + amount * 0.0005m;
 
     private static StockMutationResult Fail(string message) => new() { Success = false, Message = message };
