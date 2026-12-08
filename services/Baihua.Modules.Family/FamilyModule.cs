@@ -43,6 +43,7 @@ public sealed class FamilyModule : IBaihuaModule
         services.AddSingleton<AiFunctionService>();
         services.AddSingleton<StockAdvisorService>();
         services.AddSingleton<StockPortfolioService>();
+        services.AddHostedService<StockSnapshotScheduler>();
         services.AddSingleton<TopicSuggestionService>();
         services.AddSingleton<FamilyBudgetService>();
         services.Configure<LocalAiOptions>(configuration.GetSection("LocalAI"));

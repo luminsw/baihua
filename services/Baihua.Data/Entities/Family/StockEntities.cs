@@ -100,6 +100,47 @@ public class StockCapitalFlow
 }
 
 /// <summary>
+/// 日终快照：每天收盘后把「每账户的市值/现金/总资产/本金/真实收益」落一行。
+/// 有了它才能画净值曲线、做回测/区间收益，也让「历史上某天到底赚多少」可复算——
+/// 只靠当前持仓推历史，一旦卖出/换仓就没有痕迹了。
+/// </summary>
+public class StockDailySnapshot
+{
+    [Key]
+    [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
+    public int Id { get; set; }
+
+    /// <summary>快照日期（当天 00:00，本地时区）</summary>
+    public DateTime SnapshotDate { get; set; }
+
+    /// <summary>账户标识（空串 = 未指定账户），与持仓/现金同一套命名</summary>
+    public string Account { get; set; } = "";
+
+    /// <summary>当日持仓条数</summary>
+    public int HoldingCount { get; set; }
+
+    /// <summary>持仓成本金额</summary>
+    public decimal CostValue { get; set; }
+
+    /// <summary>持仓市值（收盘价 × 股数）</summary>
+    public decimal MarketValue { get; set; }
+
+    /// <summary>账户现金</summary>
+    public decimal Cash { get; set; }
+
+    /// <summary>总资产 = 市值 + 现金</summary>
+    public decimal Equity { get; set; }
+
+    /// <summary>截至当日累计本金（净入金）</summary>
+    public decimal Principal { get; set; }
+
+    /// <summary>真实收益 = 总资产 − 本金</summary>
+    public decimal RealProfit { get; set; }
+
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>
 /// 账户可用现金（可选）。有了它，权重分母才是「账户总资产 = 持仓市值 + 现金」，
 /// 5 万本金里只买 1 万股票才不会被误判成 100% 集中度；没记录现金时退回「占持仓市值」的老口径。
 /// </summary>

@@ -146,6 +146,55 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>快照序列（净值曲线/区间收益）</summary>
+    [HttpGet("portfolio/snapshots")]
+    [ProducesResponseType(typeof(StockSnapshotSeriesDto), 200)]
+    public async Task<IActionResult> GetSnapshots([FromQuery] int days, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.GetSnapshotsAsync(days <= 0 ? 180 : days, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "读取快照失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>立刻记一天快照（定时任务每天收盘后自动记，这里是手动补记）</summary>
+    [HttpPost("portfolio/snapshots")]
+    [ProducesResponseType(typeof(StockMutationResult), 200)]
+    public async Task<IActionResult> TakeSnapshot(CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.TakeSnapshotAsync(ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "记录快照失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>删除某一天快照（yyyy-MM-dd）</summary>
+    [HttpDelete("portfolio/snapshots/{date}")]
+    [ProducesResponseType(typeof(StockMutationResult), 200)]
+    public async Task<IActionResult> DeleteSnapshot(string date, CancellationToken ct)
+    {
+        try
+        {
+            if (!DateTime.TryParse(date, out var parsed)) return BadRequest(new { error = "日期格式应为 yyyy-MM-dd" });
+            return Ok(await _portfolio.DeleteSnapshotAsync(parsed, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "删除快照失败: {Date}", date);
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>交易流水（可按代码过滤）</summary>
     [HttpGet("portfolio/trades")]
     [ProducesResponseType(typeof(List<StockTradeDto>), 200)]

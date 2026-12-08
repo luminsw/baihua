@@ -274,6 +274,7 @@
                 </span>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleCapitalPanel">@L["Stock2_CapitalEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleCashPanel">@L["Stock2_CashEdit"]</button>
+                <button class="btn btn-sm btn-link p-0" @onclick="ToggleNavPanel">@L["Stock2_NavEdit"]</button>
             </div>
 
             @if (_showCapital)
@@ -358,6 +359,63 @@
                     @if (!string.IsNullOrEmpty(_cashMessage))
                     {
                         <div class="small text-muted mt-1">@_cashMessage</div>
+                    }
+                </div>
+            }
+
+            @if (_showNav)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_NavHint"]</div>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                        <button class="btn btn-sm btn-outline-secondary" disabled="@_navSaving" @onclick="TakeSnapshotAsync">@L["Stock2_NavTake"]</button>
+                        @if (!string.IsNullOrEmpty(_navMessage))
+                        {
+                            <span class="small text-muted">@_navMessage</span>
+                        }
+                    </div>
+                    @if (_snapshots.Points.Count == 0)
+                    {
+                        <div class="small text-muted">@L["Stock2_NavEmpty"]</div>
+                    }
+                    else
+                    {
+                        @if (_snapshots.Points.Count > 1)
+                        {
+                            <svg width="360" height="64" viewBox="0 0 360 64" class="mb-1">
+                                <polyline fill="none" stroke="#0d6efd" stroke-width="1.5"
+                                          points="@NavPolyline()" />
+                                <polyline fill="none" stroke="#adb5bd" stroke-width="1" stroke-dasharray="3,3"
+                                          points="@NavPrincipalPolyline()" />
+                            </svg>
+                            <div class="small text-muted mb-1">
+                                @_snapshots.FirstDate?.ToString("yyyy-MM-dd") → @_snapshots.LastDate?.ToString("yyyy-MM-dd")
+                                · 蓝线 总资产，灰虚线 本金
+                            </div>
+                        }
+                        <table class="table table-sm mb-0">
+                            <thead>
+                                <tr class="small">
+                                    <th>@L["Stock2_NavDate"]</th>
+                                    <th class="text-end">@L["Stock2_TotalAssets"]</th>
+                                    <th class="text-end">@L["Stock2_Principal"]</th>
+                                    <th class="text-end">@L["Stock2_RealProfit"]</th>
+                                    <th class="text-end">@L["Stock2_NavReturn"]</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var p in _snapshots.Points.OrderByDescending(x => x.Date).Take(8))
+                                {
+                                    <tr class="small">
+                                        <td>@p.Date.ToString("MM-dd")</td>
+                                        <td class="text-end">@p.Equity.ToString("N0")</td>
+                                        <td class="text-end">@p.Principal.ToString("N0")</td>
+                                        <td class="text-end @(p.RealProfit >= 0 ? "text-danger" : "text-success")">@p.RealProfit.ToString("N0")</td>
+                                        <td class="text-end">@p.RealReturnPct.ToString("F2")%</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
                     }
                 </div>
             }
@@ -643,6 +701,11 @@ else
     private bool _capSaving;
     private string? _capMessage;
     private List<StockCapitalFlowDto> _capFlows = new();
+    // 净值曲线（日终快照）
+    private bool _showNav;
+    private bool _navSaving;
+    private string? _navMessage;
+    private StockSnapshotSeriesDto _snapshots = new();
     private bool _importReplace;
     private bool _importConfirming;
     private bool _importing;
@@ -824,6 +887,70 @@ else
     {
         _showCapital = !_showCapital;
         _capMessage = null;
+    }
+
+    private async Task ToggleNavPanel()
+    {
+        _showNav = !_showNav;
+        _navMessage = null;
+        if (_showNav) await LoadSnapshotsAsync();
+    }
+
+    private async Task LoadSnapshotsAsync()
+    {
+        try
+        {
+            _snapshots = await ApiService.GetStockSnapshotsAsync();
+        }
+        catch (Exception ex)
+        {
+            _navMessage = ex.Message;
+        }
+    }
+
+    private async Task TakeSnapshotAsync()
+    {
+        _navMessage = null;
+        _navSaving = true;
+        try
+        {
+            var result = await ApiService.TakeStockSnapshotAsync();
+            _navMessage = result.Message;
+            await LoadSnapshotsAsync();
+        }
+        catch (Exception ex)
+        {
+            _navMessage = ex.Message;
+        }
+        finally
+        {
+            _navSaving = false;
+        }
+    }
+
+    /// <summary>把快照序列画成 360×64 的折线（总资产与本金共用同一纵轴，两条线才可比）</summary>
+    private string NavPolyline() => BuildNavPolyline(p => p.Equity);
+
+    private string NavPrincipalPolyline() => BuildNavPolyline(p => p.Principal);
+
+    private string BuildNavPolyline(Func<StockSnapshotDto, decimal> selector)
+    {
+        var pts = _snapshots.Points;
+        if (pts.Count < 2) return "";
+        var values = pts.Select(selector).ToList();
+        var min = values.Min();
+        var max = values.Max();
+        // 序列完全水平时给一个假区间，避免除零把线画到图纸外
+        if (max - min < 1m) max = min + 1m;
+        const double width = 356, height = 52, left = 2, top = 6;
+        var coords = new List<string>(pts.Count);
+        for (var i = 0; i < values.Count; i++)
+        {
+            var x = left + width * i / (values.Count - 1);
+            var y = top + height - height * (double)((values[i] - min) / (max - min));
+            coords.Add($"{x:F1},{y:F1}");
+        }
+        return string.Join(" ", coords);
     }
 
     private async Task SaveCapitalAsync()

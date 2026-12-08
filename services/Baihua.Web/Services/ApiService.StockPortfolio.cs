@@ -83,8 +83,27 @@ public partial class ApiService
                ?? new StockMutationResult { Success = false, Message = "服务端无响应" };
     }
 
-    public async Task<List<StockTradeDto>> GetStockTradesAsync(string? code = null, CancellationToken cancellationToken = default)
+    public async Task<StockSnapshotSeriesDto> GetStockSnapshotsAsync(int days = 180, CancellationToken cancellationToken = default)
     {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync($"/api/stock/portfolio/snapshots?days={days}", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockSnapshotSeriesDto>(linked.Token)
+               ?? new StockSnapshotSeriesDto();
+    }
+
+    public async Task<StockMutationResult> TakeStockSnapshotAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/portfolio/snapshots", JsonContent.Create(new { }), linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockMutationResult>(linked.Token)
+               ?? new StockMutationResult { Success = false, Message = "服务端无响应" };
+    }
+
+    public async Task<List<StockTradeDto>> GetStockTradesAsync(string? code = null, CancellationToken cancellationToken = default)    {
         using var quick = new CancellationTokenSource(QuickCallTimeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
         var url = string.IsNullOrWhiteSpace(code)

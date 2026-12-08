@@ -6750,6 +6750,24 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_CapitalInvalid" xml:space="preserve">
     <value>请输入大于 0 的金额</value>
   </data>
+  <data name="Stock2_NavEdit" xml:space="preserve">
+    <value>净值 →</value>
+  </data>
+  <data name="Stock2_NavHint" xml:space="preserve">
+    <value>每天收盘后自动记一次快照（工作日 15:10），也可以手动补记。收益率按「总资产 − 本金」算，入金出金不会把曲线抬高或压弯。</value>
+  </data>
+  <data name="Stock2_NavTake" xml:space="preserve">
+    <value>记今日快照</value>
+  </data>
+  <data name="Stock2_NavEmpty" xml:space="preserve">
+    <value>还没有快照。点「记今日快照」开始积累，积累几天后这里会出现曲线。</value>
+  </data>
+  <data name="Stock2_NavDate" xml:space="preserve">
+    <value>日期</value>
+  </data>
+  <data name="Stock2_NavReturn" xml:space="preserve">
+    <value>累计收益率</value>
+  </data>
   <data name="Stock2_Edit" xml:space="preserve">
     <value>编辑</value>
   </data>

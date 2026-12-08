@@ -74,14 +74,17 @@ public class StockPortfolioService
             response.RealReturnPct = response.TotalPrincipal > 0
                 ? response.RealProfit / response.TotalPrincipal * 100m
                 : 0m;
-            return response;
+            // 不再提前返回：清仓后账户的现金与本金仍要出现在账户汇总里，否则看起来像「这个账户消失了」
         }
 
         var quotes = new Dictionary<string, StockQuote>(StringComparer.Ordinal);
         try
         {
-            var list = await _market.FetchQuotesAsync(holdings.Select(h => h.Code), ct);
-            foreach (var q in list) quotes[q.Code] = q;
+            if (holdings.Count > 0)
+            {
+                var list = await _market.FetchQuotesAsync(holdings.Select(h => h.Code), ct);
+                foreach (var q in list) quotes[q.Code] = q;
+            }
         }
         catch (Exception ex)
         {
@@ -133,27 +136,38 @@ public class StockPortfolioService
         var principalByAccount = flows
             .GroupBy(f => f.Account)
             .ToDictionary(g => g.Key, g => g.Sum(f => f.Type == "deposit" ? f.Amount : -f.Amount));
-        foreach (var group in rows.GroupBy(r => r.Account ?? ""))
+
+        // 账户集合 = 持仓出现的账户 ∪ 记了现金的账户 ∪ 有出入金的账户。
+        // 只清仓没清钱的账户如果不列出来，本金和现金就会从总览里「消失」，真实收益也跟着失真。
+        var accountKeys = rows.Select(r => r.Account ?? "")
+            .Concat(cashByAccount.Keys)
+            .Concat(principalByAccount.Keys)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(a => a, StringComparer.Ordinal)
+            .ToList();
+
+        foreach (var key in accountKeys)
         {
+            var group = rows.Where(r => (r.Account ?? "") == key).ToList();
             var accountMv = group.Sum(r => r.MarketValue);
             var accountCost = group.Sum(r => r.CostValue);
-            var cashRecorded = cashByAccount.ContainsKey(group.Key);
-            var accountCash = cashByAccount.GetValueOrDefault(group.Key);
+            var cashRecorded = cashByAccount.ContainsKey(key);
+            var accountCash = cashByAccount.GetValueOrDefault(key);
             var accountEquity = accountMv + accountCash;
-            var accountPrincipal = principalByAccount.GetValueOrDefault(group.Key);
+            var accountPrincipal = principalByAccount.GetValueOrDefault(key);
             var weightBase = cashRecorded && accountEquity > 0 ? accountEquity : accountMv;
 
             foreach (var r in group)
             {
                 r.PnlPct = r.CostValue > 0 && r.HasQuote ? (r.Price - r.CostPrice) / r.CostPrice * 100m : 0m;
                 r.Weight = weightBase > 0 ? r.MarketValue / weightBase : 0m;
-                ApplyRules(r, group.Count(), cashRecorded);
+                ApplyRules(r, group.Count, cashRecorded);
             }
 
             response.Accounts.Add(new StockAccountSummaryDto
             {
-                Account = group.Key,
-                HoldingsCount = group.Count(),
+                Account = key,
+                HoldingsCount = group.Count,
                 CostValue = accountCost,
                 MarketValue = accountMv,
                 Cash = accountCash,
@@ -167,8 +181,8 @@ public class StockPortfolioService
                 RealReturnPct = accountPrincipal > 0 ? (accountEquity - accountPrincipal) / accountPrincipal * 100m : 0m
             });
 
-            if (cashRecorded && accountEquity > 0 && accountMv / accountEquity > 0.9m)
-                response.Warnings.Add($"账户「{(group.Key.Length > 0 ? group.Key : "未指定")}」仓位 {accountMv / accountEquity:P0}，现金仅 {accountCash:N0} 元，几乎没有回撤缓冲");
+            if (group.Count > 0 && cashRecorded && accountEquity > 0 && accountMv / accountEquity > 0.9m)
+                response.Warnings.Add($"账户「{(key.Length > 0 ? key : "未指定")}」仓位 {accountMv / accountEquity:P0}，现金仅 {accountCash:N0} 元，几乎没有回撤缓冲");
         }
 
         // 行序仍按录入顺序（Id），账户汇总单独给出
@@ -188,6 +202,108 @@ public class StockPortfolioService
             response.Warnings.Add("已记本金但未记录可用现金，真实收益只按持仓市值估算（少了现金部分），结论仅供参考");
 
         return response;
+    }
+
+    /// <summary>
+    /// 记一天快照（默认今天）：把每账户的 市值/现金/总资产/本金/真实收益 落库。
+    /// 同一天重复执行按账户覆盖（upsert），所以盘中跑一次、收盘后再跑一次，留下的就是收盘值。
+    /// 只记「当天」：用今天的行情去补历史日期会把曲线画错，历史缺口宁缺勿错。
+    /// </summary>
+    public async Task<StockMutationResult> TakeSnapshotAsync(CancellationToken ct = default)
+    {
+        var portfolio = await GetPortfolioAsync(ct);
+        if (portfolio.Accounts.Count == 0)
+            return Fail("还没有任何持仓/现金/出入金记录，本次不写快照");
+
+        var date = DateTime.Today;
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var existing = await db.StockDailySnapshots
+            .Where(s => s.SnapshotDate == date)
+            .ToListAsync(ct);
+        var byAccount = existing.ToDictionary(s => s.Account, s => s);
+
+        foreach (var a in portfolio.Accounts)
+        {
+            var account = a.Account ?? "";
+            var row = byAccount.GetValueOrDefault(account);
+            if (row == null)
+            {
+                row = new StockDailySnapshot { SnapshotDate = date, Account = account, CreatedAt = DateTime.UtcNow };
+                db.StockDailySnapshots.Add(row);
+            }
+            row.HoldingCount = a.HoldingsCount;
+            row.CostValue = a.CostValue;
+            row.MarketValue = a.MarketValue;
+            row.Cash = a.Cash;
+            row.Equity = a.Equity;
+            row.Principal = a.Principal;
+            row.RealProfit = a.RealProfit;
+        }
+
+        // 账户被彻底删掉后，当天残留的快照行跟着清掉，避免曲线里挂着一个不存在的账户
+        var liveAccounts = portfolio.Accounts.Select(a => a.Account ?? "").ToHashSet(StringComparer.Ordinal);
+        var stale = existing.Where(s => !liveAccounts.Contains(s.Account)).ToList();
+        if (stale.Count > 0) db.StockDailySnapshots.RemoveRange(stale);
+
+        await db.SaveChangesAsync(ct);
+        return new StockMutationResult
+        {
+            Success = true,
+            Message = $"已记录 {date:yyyy-MM-dd} 快照：{portfolio.Accounts.Count} 个账户，总资产 {portfolio.TotalAssets:N2}，真实收益 {portfolio.RealProfit:N2}"
+        };
+    }
+
+    /// <summary>快照序列（按日期升序）：净值曲线与区间收益的数据源</summary>
+    public async Task<StockSnapshotSeriesDto> GetSnapshotsAsync(int days = 180, CancellationToken ct = default)
+    {
+        var since = DateTime.Today.AddDays(-Math.Clamp(days, 1, 3650));
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var rows = await db.StockDailySnapshots
+            .Where(s => s.SnapshotDate >= since)
+            .OrderBy(s => s.SnapshotDate)
+            .ToListAsync(ct);
+
+        var series = new StockSnapshotSeriesDto();
+        decimal? prevEquity = null;
+        foreach (var day in rows.GroupBy(s => s.SnapshotDate).OrderBy(g => g.Key))
+        {
+            var equity = day.Sum(s => s.Equity);
+            var principal = day.Sum(s => s.Principal);
+            var realProfit = equity - principal;
+            series.Points.Add(new StockSnapshotDto
+            {
+                Date = day.Key,
+                MarketValue = day.Sum(s => s.MarketValue),
+                Cash = day.Sum(s => s.Cash),
+                Equity = equity,
+                Principal = principal,
+                RealProfit = realProfit,
+                RealReturnPct = principal > 0 ? realProfit / principal * 100m : 0m,
+                // 相邻两日的资产变动：入金日会跳、出金日会掉，看净值要看下面那一列收益率
+                DayChangePct = prevEquity is > 0 ? (equity - prevEquity.Value) / prevEquity.Value * 100m : 0m,
+                HoldingCount = day.Sum(s => s.HoldingCount)
+            });
+            prevEquity = equity;
+        }
+
+        if (series.Points.Count > 0)
+        {
+            series.FirstDate = series.Points[0].Date;
+            series.LastDate = series.Points[^1].Date;
+        }
+        return series;
+    }
+
+    /// <summary>删除某一天的快照（记错了/测试数据用；不删历史其它日期）</summary>
+    public async Task<StockMutationResult> DeleteSnapshotAsync(DateTime date, CancellationToken ct = default)
+    {
+        var day = date.Date;
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var rows = await db.StockDailySnapshots.Where(s => s.SnapshotDate == day).ToListAsync(ct);
+        if (rows.Count == 0) return Fail("该日期没有快照");
+        db.StockDailySnapshots.RemoveRange(rows);
+        await db.SaveChangesAsync(ct);
+        return new StockMutationResult { Success = true, Message = $"已删除 {day:yyyy-MM-dd} 的 {rows.Count} 条快照" };
     }
 
     /// <summary>

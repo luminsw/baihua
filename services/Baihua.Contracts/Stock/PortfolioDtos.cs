@@ -285,3 +285,40 @@ public class StockCapitalFlowRequest
     public DateTime? FlowDate { get; set; }
     public string? Note { get; set; }
 }
+
+/// <summary>日终快照的一天（已按日期把所有账户汇总）</summary>
+public class StockSnapshotDto
+{
+    /// <summary>快照日期（yyyy-MM-dd）</summary>
+    public DateTime Date { get; set; }
+
+    public decimal MarketValue { get; set; }
+    public decimal Cash { get; set; }
+
+    /// <summary>总资产 = 市值 + 现金</summary>
+    public decimal Equity { get; set; }
+
+    /// <summary>累计本金（净入金）；用于算收益率，不受入金/出金干扰</summary>
+    public decimal Principal { get; set; }
+
+    /// <summary>真实收益 = 总资产 − 本金</summary>
+    public decimal RealProfit { get; set; }
+
+    /// <summary>累计真实收益率 %（本金为 0 时记 0）</summary>
+    public decimal RealReturnPct { get; set; }
+
+    /// <summary>相对上一个快照日的涨跌 %（首日记 0）</summary>
+    public decimal DayChangePct { get; set; }
+
+    public int HoldingCount { get; set; }
+}
+
+/// <summary>快照序列（按日期升序，供净值曲线/区间收益）</summary>
+public class StockSnapshotSeriesDto
+{
+    public List<StockSnapshotDto> Points { get; set; } = new();
+
+    /// <summary>区间首个与最后一个快照日（无数据时为空）</summary>
+    public DateTime? FirstDate { get; set; }
+    public DateTime? LastDate { get; set; }
+}
