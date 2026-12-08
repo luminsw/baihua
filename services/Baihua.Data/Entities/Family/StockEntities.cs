@@ -141,6 +141,38 @@ public class StockDailySnapshot
 }
 
 /// <summary>
+/// 规则信号日志：每次日终快照时把每只持仓的规则结论（hold/review/reduce）落一行。
+/// 没有它就只能看到「今天该减仓」，永远无法回答「上次让你减仓的那只后来跌了没有」。
+/// </summary>
+public class StockRuleSignal
+{
+    [Key]
+    [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
+    public int Id { get; set; }
+
+    /// <summary>信号日期（当天 00:00）</summary>
+    public DateTime SignalDate { get; set; }
+
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Account { get; set; } = "";
+
+    /// <summary>当时该标的的权重（0–1）</summary>
+    public decimal Weight { get; set; }
+
+    /// <summary>当时的价格（无行情时按成本价）</summary>
+    public decimal Price { get; set; }
+
+    /// <summary>hold / review / reduce</summary>
+    public string Action { get; set; } = "hold";
+
+    /// <summary>触发的规则提示（多条用「；」连接）</summary>
+    public string Alert { get; set; } = "";
+
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>
 /// 账户可用现金（可选）。有了它，权重分母才是「账户总资产 = 持仓市值 + 现金」，
 /// 5 万本金里只买 1 万股票才不会被误判成 100% 集中度；没记录现金时退回「占持仓市值」的老口径。
 /// </summary>

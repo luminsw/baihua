@@ -322,3 +322,106 @@ public class StockSnapshotSeriesDto
     public DateTime? FirstDate { get; set; }
     public DateTime? LastDate { get; set; }
 }
+
+/// <summary>
+/// 交易费率口径（国内 A 股）。默认：佣金万 2.5（最低 5 元）+ 过户费 0.001% + 卖出印花税 0.05%。
+/// 免 5 券商把 MinCommission 设 0；ETF/债券免印花税把 StampDutyRate 设 0。
+/// </summary>
+public class StockFeeSettings
+{
+    /// <summary>佣金率（0.00025 = 万 2.5）</summary>
+    public decimal CommissionRate { get; set; } = 0.00025m;
+
+    /// <summary>单笔最低佣金（元）；免 5 券商传 0</summary>
+    public decimal MinCommission { get; set; } = 5m;
+
+    /// <summary>过户费率（0.00001 = 0.001%）</summary>
+    public decimal TransferFeeRate { get; set; } = 0.00001m;
+
+    /// <summary>印花税率（仅卖出；0.0005 = 0.05%）</summary>
+    public decimal StampDutyRate { get; set; } = 0.0005m;
+
+    /// <summary>「5 元最低佣金摊薄超过 0.05%」的提醒阈值（元），默认 1 万</summary>
+    public decimal MinTicketValue { get; set; } = 10000m;
+}
+
+/// <summary>一个统计区间的收益（用快照计算，并且剔除期间入金/出金的影响）</summary>
+public class StockPerformancePeriodDto
+{
+    /// <summary>区间名：7/30/90/180 日</summary>
+    public int Days { get; set; }
+
+    public DateTime? StartDate { get; set; }
+    public DateTime? EndDate { get; set; }
+
+    /// <summary>期初总资产</summary>
+    public decimal StartEquity { get; set; }
+
+    /// <summary>期末总资产</summary>
+    public decimal EndEquity { get; set; }
+
+    /// <summary>期间净入金（入金 − 出金）</summary>
+    public decimal NetFlow { get; set; }
+
+    /// <summary>区间收益 = 期末 − 期初 − 期间净入金（把入金/出金剔掉，才是市场给的收益）</summary>
+    public decimal Profit { get; set; }
+
+    /// <summary>区间收益率 %：分母取「期初 + 净入金的在中点算一半」，避免月中入金把分母压太小</summary>
+    public decimal ReturnPct { get; set; }
+
+    /// <summary>区间最大回撤 %（基于每日总资产，正数表示回撤幅度）</summary>
+    public decimal MaxDrawdownPct { get; set; }
+
+    /// <summary>快照天数；不足 2 天时收益率不可信</summary>
+    public int PointCount { get; set; }
+}
+
+/// <summary>区间收益总览（多周期一次给出）</summary>
+public class StockPerformanceDto
+{
+    public List<StockPerformancePeriodDto> Periods { get; set; } = new();
+    public DateTime GeneratedAt { get; set; } = DateTime.Now;
+}
+
+/// <summary>一条规则信号（快照时落库，用来事后验证规则准不准）</summary>
+public class StockRuleSignalDto
+{
+    public DateTime Date { get; set; }
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Account { get; set; } = "";
+    public decimal Weight { get; set; }
+    public decimal Price { get; set; }
+
+    /// <summary>hold / review / reduce</summary>
+    public string Action { get; set; } = "hold";
+    public string Alert { get; set; } = "";
+
+    /// <summary>信号后 N 个交易日涨跌 %（行情取不到时为 null）</summary>
+    public decimal? Forward5Pct { get; set; }
+    public decimal? Forward20Pct { get; set; }
+}
+
+/// <summary>按动作汇总的规则有效性</summary>
+public class StockRuleReviewSummaryDto
+{
+    public string Action { get; set; } = "";
+
+    /// <summary>信号条数</summary>
+    public int Count { get; set; }
+
+    /// <summary>有行情、能算出未来涨跌的条数</summary>
+    public int Measured { get; set; }
+
+    /// <summary>5 日平均涨跌 % / 20 日平均涨跌 %（正值 = 信号之后涨了）</summary>
+    public decimal AvgForward5Pct { get; set; }
+    public decimal AvgForward20Pct { get; set; }
+}
+
+/// <summary>规则有效性复盘：reduce 之后是不是真的跌了</summary>
+public class StockRuleReviewDto
+{
+    public List<StockRuleSignalDto> Items { get; set; } = new();
+    public List<StockRuleReviewSummaryDto> Summary { get; set; } = new();
+    public DateTime GeneratedAt { get; set; } = DateTime.Now;
+}

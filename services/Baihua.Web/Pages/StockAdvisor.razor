@@ -275,6 +275,9 @@
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleCapitalPanel">@L["Stock2_CapitalEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleCashPanel">@L["Stock2_CashEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleNavPanel">@L["Stock2_NavEdit"]</button>
+                <button class="btn btn-sm btn-link p-0" @onclick="TogglePerfPanel">@L["Stock2_PerfEdit"]</button>
+                <button class="btn btn-sm btn-link p-0" @onclick="ToggleReviewPanel">@L["Stock2_ReviewEdit"]</button>
+                <button class="btn btn-sm btn-link p-0" @onclick="ToggleFeePanel">@L["Stock2_FeeEdit"]</button>
             </div>
 
             @if (_showCapital)
@@ -416,6 +419,159 @@
                                 }
                             </tbody>
                         </table>
+                    }
+                </div>
+            }
+
+            @if (_showPerf)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_PerfHint"]</div>
+                    @if (!string.IsNullOrEmpty(_panelError))
+                    {
+                        <div class="small text-warning">@_panelError</div>
+                    }
+                    @if (_perf.Periods.Count == 0)
+                    {
+                        <div class="small text-muted">@L["Stock2_PerfEmpty"]</div>
+                    }
+                    else
+                    {
+                        <table class="table table-sm mb-0">
+                            <thead>
+                                <tr class="small">
+                                    <th>@L["Stock2_PerfPeriod"]</th>
+                                    <th class="text-end">@L["Stock2_TotalAssets"]</th>
+                                    <th class="text-end">@L["Stock2_PerfNetFlow"]</th>
+                                    <th class="text-end">@L["Stock2_PerfProfit"]</th>
+                                    <th class="text-end">@L["Stock2_PerfReturn"]</th>
+                                    <th class="text-end">@L["Stock2_PerfDrawdown"]</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var p in _perf.Periods)
+                                {
+                                    <tr class="small">
+                                        <td>@(p.Days == 0 ? L["Stock2_PerfAll"].Value : $"{p.Days} 日")</td>
+                                        <td class="text-end">@p.StartEquity.ToString("N0") → @p.EndEquity.ToString("N0")</td>
+                                        <td class="text-end">@p.NetFlow.ToString("N0")</td>
+                                        <td class="text-end @(p.Profit >= 0 ? "text-danger" : "text-success")">@p.Profit.ToString("N0")</td>
+                                        <td class="text-end @(p.ReturnPct >= 0 ? "text-danger" : "text-success")">@p.ReturnPct.ToString("F2")%</td>
+                                        <td class="text-end">@p.MaxDrawdownPct.ToString("F2")%</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                        <div class="small text-muted mt-1">@L["Stock2_PerfNote"]</div>
+                    }
+                </div>
+            }
+
+            @if (_showReview)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_ReviewHint"]</div>
+                    @if (!string.IsNullOrEmpty(_panelError))
+                    {
+                        <div class="small text-warning">@_panelError</div>
+                    }
+                    @if (_reviewLoading)
+                    {
+                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
+                    }
+                    else if (_review.Items.Count == 0)
+                    {
+                        <div class="small text-muted">@L["Stock2_ReviewEmpty"]</div>
+                    }
+                    else
+                    {
+                        <table class="table table-sm mb-1">
+                            <thead>
+                                <tr class="small">
+                                    <th>@L["Stock2_ReviewAction"]</th>
+                                    <th class="text-end">@L["Stock2_ReviewCount"]</th>
+                                    <th class="text-end">@L["Stock2_ReviewMeasured"]</th>
+                                    <th class="text-end">@L["Stock2_ReviewF5"]</th>
+                                    <th class="text-end">@L["Stock2_ReviewF20"]</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var s in _review.Summary)
+                                {
+                                    <tr class="small">
+                                        <td>@ActionLabel(s.Action)</td>
+                                        <td class="text-end">@s.Count</td>
+                                        <td class="text-end">@s.Measured</td>
+                                        <td class="text-end">@s.AvgForward5Pct.ToString("F2")%</td>
+                                        <td class="text-end">@s.AvgForward20Pct.ToString("F2")%</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                        <div class="small text-muted mb-1">@L["Stock2_ReviewNote"]</div>
+                        <div style="max-height:220px;overflow:auto">
+                            <table class="table table-sm mb-0">
+                                <thead>
+                                    <tr class="small">
+                                        <th>@L["Stock2_NavDate"]</th>
+                                        <th>@L["Stock2_ColName"]</th>
+                                        <th>@L["Stock2_ReviewAction"]</th>
+                                        <th class="text-end">@L["Stock2_ReviewF5"]</th>
+                                        <th class="text-end">@L["Stock2_ReviewF20"]</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var i in _review.Items.Take(40))
+                                    {
+                                        <tr class="small">
+                                            <td>@i.Date.ToString("MM-dd")</td>
+                                            <td>@i.Name <span class="text-muted">@i.Code</span></td>
+                                            <td>@ActionLabel(i.Action)</td>
+                                            <td class="text-end">@(i.Forward5Pct.HasValue ? i.Forward5Pct.Value.ToString("F2") + "%" : "—")</td>
+                                            <td class="text-end">@(i.Forward20Pct.HasValue ? i.Forward20Pct.Value.ToString("F2") + "%" : "—")</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </div>
+            }
+
+            @if (_showFees)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_FeeHint"]</div>
+                    <div class="d-flex flex-wrap align-items-end gap-2">
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_FeeCommissionRate"]</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:120px" @bind="_feeCommissionRate" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_FeeMinCommission"]</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:100px" @bind="_feeMinCommission" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_FeeTransfer"]</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:120px" @bind="_feeTransferRate" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_FeeStamp"]</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:120px" @bind="_feeStampRate" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_FeeMinTicket"]</label>
+                            <input type="number" step="1000" min="0" class="form-control form-control-sm" style="width:120px" @bind="_feeMinTicket" />
+                        </div>
+                        <button class="btn btn-sm btn-success" disabled="@_feeSaving" @onclick="SaveFeesAsync">@L["Stock2_Save"]</button>
+                        <button class="btn btn-sm btn-outline-secondary" disabled="@_feeSaving" @onclick="ResetFeesAsync">@L["Stock2_FeeReset"]</button>
+                    </div>
+                    <div class="small text-muted mt-1">
+                        示例：买 1 万元 ≈ @CurrentBuyFeeExample.ToString("F2") 元，卖 1 万元 ≈ @CurrentSellFeeExample.ToString("F2") 元
+                    </div>
+                    @if (!string.IsNullOrEmpty(_feeMessage))
+                    {
+                        <div class="small text-muted mt-1">@_feeMessage</div>
                     }
                 </div>
             }
@@ -706,6 +862,21 @@ else
     private bool _navSaving;
     private string? _navMessage;
     private StockSnapshotSeriesDto _snapshots = new();
+    // 区间收益 / 规则复盘 / 费率
+    private bool _showPerf;
+    private StockPerformanceDto _perf = new();
+    private bool _showReview;
+    private bool _reviewLoading;
+    private StockRuleReviewDto _review = new();
+    private bool _showFees;
+    private bool _feeSaving;
+    private string? _feeMessage;
+    private decimal _feeCommissionRate = 0.00025m;
+    private decimal _feeMinCommission = 5m;
+    private decimal _feeTransferRate = 0.00001m;
+    private decimal _feeStampRate = 0.0005m;
+    private decimal _feeMinTicket = 10000m;
+    private string? _panelError;
     private bool _importReplace;
     private bool _importConfirming;
     private bool _importing;
@@ -932,6 +1103,128 @@ else
     private string NavPolyline() => BuildNavPolyline(p => p.Equity);
 
     private string NavPrincipalPolyline() => BuildNavPolyline(p => p.Principal);
+
+    private string ActionLabel(string action) => action switch
+    {
+        "reduce" => L["Stock2_ActionReduce"].Value,
+        "review" => L["Stock2_ActionReview"].Value,
+        _ => L["Stock2_ActionHold"].Value
+    };
+
+    private async Task TogglePerfPanel()
+    {
+        _showPerf = !_showPerf;
+        if (!_showPerf) return;
+        try
+        {
+            _perf = await ApiService.GetStockPerformanceAsync();
+        }
+        catch (Exception ex)
+        {
+            _feeMessage = null;
+            _panelError = ex.Message;
+        }
+    }
+
+    private async Task ToggleReviewPanel()
+    {
+        _showReview = !_showReview;
+        if (!_showReview) return;
+        _reviewLoading = true;
+        try
+        {
+            _review = await ApiService.GetStockRuleReviewAsync();
+        }
+        catch (Exception ex)
+        {
+            _panelError = ex.Message;
+        }
+        finally
+        {
+            _reviewLoading = false;
+        }
+    }
+
+    private async Task ToggleFeePanel()
+    {
+        _showFees = !_showFees;
+        _feeMessage = null;
+        if (!_showFees) return;
+        try
+        {
+            var f = await ApiService.GetStockFeesAsync();
+            ApplyFeeToForm(f);
+        }
+        catch (Exception ex)
+        {
+            _feeMessage = ex.Message;
+        }
+    }
+
+    private void ApplyFeeToForm(StockFeeSettings f)
+    {
+        _feeCommissionRate = f.CommissionRate;
+        _feeMinCommission = f.MinCommission;
+        _feeTransferRate = f.TransferFeeRate;
+        _feeStampRate = f.StampDutyRate;
+        _feeMinTicket = f.MinTicketValue;
+    }
+
+    private StockFeeSettings FeeFromForm() => new()
+    {
+        CommissionRate = _feeCommissionRate,
+        MinCommission = _feeMinCommission,
+        TransferFeeRate = _feeTransferRate,
+        StampDutyRate = _feeStampRate,
+        MinTicketValue = _feeMinTicket
+    };
+
+    // 表单里的值实时算一遍示例费用，改参数立刻看到买 1 万要花多少
+    private decimal CurrentBuyFeeExample => StockFeeMath.BuyFee(FeeFromForm(), 10000m);
+    private decimal CurrentSellFeeExample => StockFeeMath.SellFee(FeeFromForm(), 10000m);
+
+    private async Task SaveFeesAsync()
+    {
+        _feeMessage = null;
+        _feeSaving = true;
+        try
+        {
+            var saved = await ApiService.SaveStockFeesAsync(FeeFromForm());
+            ApplyFeeToForm(saved);
+            _feeMessage = L["Stock2_FeeSaved"];
+            // 费率变了，持仓行的「最低佣金摊薄」提示要跟着刷新
+            await LoadPortfolioAsync();
+        }
+        catch (Exception ex)
+        {
+            _feeMessage = ex.Message;
+        }
+        finally
+        {
+            _feeSaving = false;
+        }
+    }
+
+    private async Task ResetFeesAsync()
+    {
+        _feeMessage = null;
+        _feeSaving = true;
+        try
+        {
+            var reset = await ApiService.ResetStockFeesAsync();
+            ApplyFeeToForm(reset);
+            _feeMessage = L["Stock2_FeeResetDone"];
+            await LoadPortfolioAsync();
+        }
+        catch (Exception ex)
+        {
+            _feeMessage = ex.Message;
+        }
+        finally
+        {
+            _feeSaving = false;
+        }
+    }
 
     private string BuildNavPolyline(Func<StockSnapshotDto, decimal> selector)
     {

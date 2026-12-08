@@ -6768,6 +6768,96 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_NavReturn" xml:space="preserve">
     <value>累计收益率</value>
   </data>
+  <data name="Stock2_PerfEdit" xml:space="preserve">
+    <value>表现 →</value>
+  </data>
+  <data name="Stock2_PerfHint" xml:space="preserve">
+    <value>区间收益已剔除期间入金/出金（收益 = 期末资产 − 期初资产 − 净入金），回撤按每日总资产算。</value>
+  </data>
+  <data name="Stock2_PerfEmpty" xml:space="preserve">
+    <value>还没有快照，先在「净值」里记几天快照再来。</value>
+  </data>
+  <data name="Stock2_PerfPeriod" xml:space="preserve">
+    <value>区间</value>
+  </data>
+  <data name="Stock2_PerfNetFlow" xml:space="preserve">
+    <value>净入金</value>
+  </data>
+  <data name="Stock2_PerfProfit" xml:space="preserve">
+    <value>区间收益</value>
+  </data>
+  <data name="Stock2_PerfReturn" xml:space="preserve">
+    <value>区间收益率</value>
+  </data>
+  <data name="Stock2_PerfDrawdown" xml:space="preserve">
+    <value>最大回撤</value>
+  </data>
+  <data name="Stock2_PerfNote" xml:space="preserve">
+    <value>分母取「期初 + 净入金的一半」，月中入金不会把收益率算虚高。</value>
+  </data>
+  <data name="Stock2_PerfAll" xml:space="preserve">
+    <value>全部</value>
+  </data>
+  <data name="Stock2_ReviewEdit" xml:space="preserve">
+    <value>复盘 →</value>
+  </data>
+  <data name="Stock2_ReviewHint" xml:space="preserve">
+    <value>把历史规则信号和之后 5/20 个交易日的真实涨跌对齐，用来看规则到底准不准。</value>
+  </data>
+  <data name="Stock2_ReviewLoading" xml:space="preserve">
+    <value>正在拉 K 线复盘…</value>
+  </data>
+  <data name="Stock2_ReviewEmpty" xml:space="preserve">
+    <value>还没有信号记录（每天记快照时会自动落一条）。</value>
+  </data>
+  <data name="Stock2_ReviewAction" xml:space="preserve">
+    <value>信号</value>
+  </data>
+  <data name="Stock2_ReviewCount" xml:space="preserve">
+    <value>条数</value>
+  </data>
+  <data name="Stock2_ReviewMeasured" xml:space="preserve">
+    <value>可测</value>
+  </data>
+  <data name="Stock2_ReviewF5" xml:space="preserve">
+    <value>5 日后</value>
+  </data>
+  <data name="Stock2_ReviewF20" xml:space="preserve">
+    <value>20 日后</value>
+  </data>
+  <data name="Stock2_ReviewNote" xml:space="preserve">
+    <value>reduce 之后平均还是涨 → 集中度规则偏保守；review 之后平均跌 → 止损线有用。</value>
+  </data>
+  <data name="Stock2_FeeEdit" xml:space="preserve">
+    <value>费率 →</value>
+  </data>
+  <data name="Stock2_FeeHint" xml:space="preserve">
+    <value>费率只影响「买入/卖出时估算的费用」与最低佣金摊薄提示，不改已落库的持仓成本。</value>
+  </data>
+  <data name="Stock2_FeeCommissionRate" xml:space="preserve">
+    <value>佣金率（0.00025=万2.5）</value>
+  </data>
+  <data name="Stock2_FeeMinCommission" xml:space="preserve">
+    <value>最低佣金（元）</value>
+  </data>
+  <data name="Stock2_FeeTransfer" xml:space="preserve">
+    <value>过户费率</value>
+  </data>
+  <data name="Stock2_FeeStamp" xml:space="preserve">
+    <value>印花税率</value>
+  </data>
+  <data name="Stock2_FeeMinTicket" xml:space="preserve">
+    <value>最小单提醒（元）</value>
+  </data>
+  <data name="Stock2_FeeReset" xml:space="preserve">
+    <value>恢复默认</value>
+  </data>
+  <data name="Stock2_FeeSaved" xml:space="preserve">
+    <value>费率已保存，之后的买卖按新费率估算。</value>
+  </data>
+  <data name="Stock2_FeeResetDone" xml:space="preserve">
+    <value>已恢复默认口径（万 2.5 + 最低 5 元）。</value>
+  </data>
   <data name="Stock2_Edit" xml:space="preserve">
     <value>编辑</value>
   </data>

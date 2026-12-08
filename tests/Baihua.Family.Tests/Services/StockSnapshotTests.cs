@@ -208,4 +208,97 @@ public class StockSnapshotTests
         using var db = factory.CreateDbContext();
         Assert.Empty(await db.StockDailySnapshots.ToListAsync());
     }
+
+    [Fact]
+    public async Task TakeSnapshot_AlsoWritesRuleSignals()
+    {
+        // 集中度超 40% 的持仓 → 信号应落成 reduce，供事后复盘
+        var factory = await NewDbAsync(db =>
+        {
+            db.StockHoldings.Add(new StockHolding
+            {
+                Code = "600036", Name = "招商银行", Shares = 1000m, CostPrice = 10m, Account = "招行",
+                OpenDate = DateTime.Today, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow
+            });
+            db.StockAccountCashes.Add(new StockAccountCash { Account = "招行", Cash = 1000m, UpdatedAt = DateTime.UtcNow });
+        });
+        var svc = NewService(factory);
+
+        await svc.TakeSnapshotAsync();
+
+        using var check = factory.CreateDbContext();
+        var signal = Assert.Single(await check.StockRuleSignals.ToListAsync());
+        Assert.Equal("600036", signal.Code);
+        Assert.Equal("reduce", signal.Action);
+        Assert.Contains("超过 40%", signal.Alert);
+        Assert.Equal(DateTime.Today, signal.SignalDate);
+    }
+
+    [Fact]
+    public async Task Performance_ExcludesNetFlowAndMeasuresDrawdown()
+    {
+        var factory = await NewDbAsync(db =>
+        {
+            void Snap(int daysAgo, decimal equity, decimal principal) =>
+                db.StockDailySnapshots.Add(new StockDailySnapshot
+                {
+                    SnapshotDate = DateTime.Today.AddDays(-daysAgo), Account = "招行", HoldingCount = 1,
+                    Equity = equity, Principal = principal, RealProfit = equity - principal,
+                    CreatedAt = DateTime.UtcNow
+                });
+            // 期初 5 万 → 涨到 5.5 万 → 回落 5.2 万（回撤 5.45%）→ 期末 5.3 万
+            Snap(10, 50000m, 50000m);
+            Snap(6, 55000m, 50000m);
+            Snap(3, 52000m, 50000m);
+            Snap(0, 53000m, 50000m);
+            db.StockCapitalFlows.Add(new StockCapitalFlow
+            {
+                Account = "招行", Type = "deposit", Amount = 2000m, FlowDate = DateTime.Today.AddDays(-4),
+                CreatedAt = DateTime.UtcNow
+            });
+        });
+        var svc = NewService(factory);
+
+        var perf = await svc.GetPerformanceAsync();
+        var all = perf.Periods.Single(p => p.Days == 0);
+
+        Assert.Equal(50000m, all.StartEquity);
+        Assert.Equal(53000m, all.EndEquity);
+        Assert.Equal(2000m, all.NetFlow);
+        Assert.Equal(1000m, all.Profit);           // 53000 − 50000 − 2000
+        Assert.Equal(Math.Round(1000m / 51000m * 100m, 6), Math.Round(all.ReturnPct, 6));
+        Assert.Equal(Math.Round(3000m / 55000m * 100m, 6), Math.Round(all.MaxDrawdownPct, 6));
+        Assert.Equal(4, all.PointCount);
+    }
+
+    [Fact]
+    public void FeeMath_HonoursMinCommissionAndRates()
+    {
+        var free = new StockFeeSettings { CommissionRate = 0.00025m, MinCommission = 0m, TransferFeeRate = 0.00001m, StampDutyRate = 0.0005m };
+        // 买 1 万：佣金 2.5 + 过户 0.1 = 2.6（免 5 券商不再补到 5）
+        Assert.Equal(2.6m, StockFeeMath.BuyFee(free, 10000m));
+        // 卖 1 万：2.5 + 0.1 + 5（印花税）= 7.6
+        Assert.Equal(7.6m, StockFeeMath.SellFee(free, 10000m));
+
+        var defaultFee = new StockFeeSettings();
+        Assert.Equal(5.1m, StockFeeMath.BuyFee(defaultFee, 10000m));
+        Assert.Equal(10.1m, StockFeeMath.SellFee(defaultFee, 10000m));
+
+        // ETF 免印花税
+        var etf = new StockFeeSettings { StampDutyRate = 0m };
+        Assert.Equal(StockFeeMath.BuyFee(etf, 10000m), StockFeeMath.SellFee(etf, 10000m));
+    }
+
+    [Fact]
+    public void ApplyRules_MinTicketThreshold_IsConfigurable()
+    {
+        var row = new StockHoldingDto { MarketValue = 8000m, Weight = 0.1m, HasQuote = false };
+
+        StockPortfolioService.ApplyRules(row, 1, false, 5000m);
+        Assert.DoesNotContain(row.Alerts, a => a.Contains("最低佣金"));
+
+        var row2 = new StockHoldingDto { MarketValue = 8000m, Weight = 0.1m, HasQuote = false };
+        StockPortfolioService.ApplyRules(row2, 1, false, 10000m);
+        Assert.Contains(row2.Alerts, a => a.Contains("最低佣金"));
+    }
 }

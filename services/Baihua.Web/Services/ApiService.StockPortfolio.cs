@@ -103,6 +103,51 @@ public partial class ApiService
                ?? new StockMutationResult { Success = false, Message = "服务端无响应" };
     }
 
+    public async Task<StockPerformanceDto> GetStockPerformanceAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync("/api/stock/portfolio/performance", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockPerformanceDto>(linked.Token) ?? new StockPerformanceDto();
+    }
+
+    public async Task<StockRuleReviewDto> GetStockRuleReviewAsync(int days = 60, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync($"/api/stock/portfolio/rule-review?days={days}", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockRuleReviewDto>(linked.Token) ?? new StockRuleReviewDto();
+    }
+
+    public async Task<StockFeeSettings> GetStockFeesAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync("/api/stock/portfolio/fees", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockFeeSettings>(linked.Token) ?? new StockFeeSettings();
+    }
+
+    public async Task<StockFeeSettings> SaveStockFeesAsync(StockFeeSettings settings, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/portfolio/fees", JsonContent.Create(settings), linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockFeeSettings>(linked.Token) ?? new StockFeeSettings();
+    }
+
+    public async Task<StockFeeSettings> ResetStockFeesAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/portfolio/fees/reset", JsonContent.Create(new { }), linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockFeeSettings>(linked.Token) ?? new StockFeeSettings();
+    }
+
     public async Task<List<StockTradeDto>> GetStockTradesAsync(string? code = null, CancellationToken cancellationToken = default)    {
         using var quick = new CancellationTokenSource(QuickCallTimeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);

@@ -15,6 +15,7 @@ public class StockPortfolioService
     private readonly IDbContextFactory<FamilyDbContext> _dbFactory;
     private readonly StockAdvisorService _market;
     private readonly ILogger<StockPortfolioService> _logger;
+    private readonly StockFeeSettingsService? _feeSettings;
 
     /// <summary>止损线：跌破成本的 85% 触发复核</summary>
     private const decimal StopLossRatio = 0.85m;
@@ -25,24 +26,28 @@ public class StockPortfolioService
     /// <summary>集中度规则的最小持仓数：少于 3 只时「占比高」是结构必然，不判超配</summary>
     private const int MinHoldingsForConcentration = 3;
 
-    /// <summary>单笔金额下限（低于此值，5 元最低佣金摊薄超过 0.05%）</summary>
-    private const decimal MinTicketValue = 10000m;
-
     public StockPortfolioService(
         IDbContextFactory<FamilyDbContext> dbFactory,
         StockAdvisorService market,
-        ILogger<StockPortfolioService> logger)
+        ILogger<StockPortfolioService> logger,
+        StockFeeSettingsService? feeSettings = null)
     {
         _dbFactory = dbFactory;
         _market = market;
         _logger = logger;
+        // 费率设置是可选依赖：单测直接 new 时走默认「万 2.5 + 最低 5 元」口径
+        _feeSettings = feeSettings;
     }
+
+    /// <summary>当前生效的费率（未注入设置服务时为默认口径）</summary>
+    private StockFeeSettings Fees => _feeSettings?.Get() ?? new StockFeeSettings();
 
     #region 查询
 
     /// <summary>持仓组合总览（含实时行情、盈亏、权重、规则提示）</summary>
     public async Task<StockPortfolioResponse> GetPortfolioAsync(CancellationToken ct = default)
     {
+        var fees = Fees;
         List<StockHolding> holdings;
         List<StockAccountCash> cashes;
         List<StockCapitalFlow> flows;
@@ -161,7 +166,7 @@ public class StockPortfolioService
             {
                 r.PnlPct = r.CostValue > 0 && r.HasQuote ? (r.Price - r.CostPrice) / r.CostPrice * 100m : 0m;
                 r.Weight = weightBase > 0 ? r.MarketValue / weightBase : 0m;
-                ApplyRules(r, group.Count, cashRecorded);
+                ApplyRules(r, group.Count, cashRecorded, fees.MinTicketValue);
             }
 
             response.Accounts.Add(new StockAccountSummaryDto
@@ -200,6 +205,8 @@ public class StockPortfolioService
             response.Warnings.Add($"{estimated} 只标的未取到行情，市值按成本价估算、盈亏记为 0，加权结论仅供参考");
         if (response.TotalPrincipal > 0 && !response.CashRecorded)
             response.Warnings.Add("已记本金但未记录可用现金，真实收益只按持仓市值估算（少了现金部分），结论仅供参考");
+        if (response.TotalPrincipal <= 0 && (rows.Count > 0 || response.TotalCash > 0))
+            response.Warnings.Add("还没有记录本金（入金），真实收益会等于总资产；记一笔入金后才能看出真赚了多少");
 
         return response;
     }
@@ -244,6 +251,26 @@ public class StockPortfolioService
         var liveAccounts = portfolio.Accounts.Select(a => a.Account ?? "").ToHashSet(StringComparer.Ordinal);
         var stale = existing.Where(s => !liveAccounts.Contains(s.Account)).ToList();
         if (stale.Count > 0) db.StockDailySnapshots.RemoveRange(stale);
+
+        // 同一天重复记时，信号行整体重写：保留「收盘时的最终结论」，不留盘中半成品
+        var oldSignals = await db.StockRuleSignals.Where(s => s.SignalDate == date).ToListAsync(ct);
+        if (oldSignals.Count > 0) db.StockRuleSignals.RemoveRange(oldSignals);
+        foreach (var h in portfolio.Holdings)
+        {
+            db.StockRuleSignals.Add(new StockRuleSignal
+            {
+                SignalDate = date,
+                Code = h.Code,
+                Name = h.Name,
+                Account = h.Account ?? "",
+                Weight = h.Weight,
+                // 无行情时用成本价占位，事后复盘时能看出「这条信号没有真实价格」
+                Price = h.Price > 0 ? h.Price : h.CostPrice,
+                Action = h.Action,
+                Alert = string.Join("；", h.Alerts),
+                CreatedAt = DateTime.UtcNow
+            });
+        }
 
         await db.SaveChangesAsync(ct);
         return new StockMutationResult
@@ -307,13 +334,167 @@ public class StockPortfolioService
     }
 
     /// <summary>
+    /// 区间收益（7/30/90/180 日 + 全部）：用快照算，并剔除区间内的净入金。
+    /// 只看「期末 − 期初」会把入金当成盈利，只看累计收益率（收益/本金）又会随本金变化跳变，
+    /// 所以这里给的是「区间收益 = 期末 − 期初 − 期间净入金」。
+    /// </summary>
+    public async Task<StockPerformanceDto> GetPerformanceAsync(CancellationToken ct = default)
+    {
+        var series = await GetSnapshotsAsync(400, ct);
+        var result = new StockPerformanceDto { GeneratedAt = DateTime.Now };
+        if (series.Points.Count == 0) return result;
+
+        List<StockCapitalFlow> flows;
+        using (var db = await _dbFactory.CreateDbContextAsync(ct))
+            flows = await db.StockCapitalFlows.ToListAsync(ct);
+
+        var last = series.Points[^1];
+        foreach (var days in new[] { 0, 7, 30, 90, 180 })
+        {
+            var start = days == 0 ? series.Points[0].Date : last.Date.AddDays(-days);
+            var window = series.Points.Where(p => p.Date >= start).ToList();
+            if (window.Count == 0) continue;
+            // 7 日区间里只有 1 个快照点时，算出来的「0%」是假数据，不如不显示
+            if (days > 0 && window.Count < 2) continue;
+
+            var startEquity = window[0].Equity;
+            var endEquity = window[^1].Equity;
+            var netFlow = flows
+                .Where(f => f.FlowDate.Date >= window[0].Date && f.FlowDate.Date <= window[^1].Date)
+                .Sum(f => f.Type == "deposit" ? f.Amount : -f.Amount);
+            var profit = endEquity - startEquity - netFlow;
+
+            // 分母取「期初 + 净入金的一半」：月中入金不该在收益率上按整月算
+            var baseline = startEquity + netFlow / 2m;
+            var returnPct = baseline > 0 ? profit / baseline * 100m : 0m;
+
+            // 最大回撤：只看资产曲线自身，不看入金（入金把曲线抬高不算回撤修复）
+            decimal peak = 0m, maxDd = 0m;
+            foreach (var p in window)
+            {
+                if (p.Equity > peak) peak = p.Equity;
+                if (peak > 0)
+                {
+                    var dd = (peak - p.Equity) / peak * 100m;
+                    if (dd > maxDd) maxDd = dd;
+                }
+            }
+
+            result.Periods.Add(new StockPerformancePeriodDto
+            {
+                Days = days,
+                StartDate = window[0].Date,
+                EndDate = window[^1].Date,
+                StartEquity = startEquity,
+                EndEquity = endEquity,
+                NetFlow = netFlow,
+                Profit = profit,
+                ReturnPct = returnPct,
+                MaxDrawdownPct = maxDd,
+                PointCount = window.Count
+            });
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// 规则有效性复盘：把历史信号（reduce/review/hold）和之后 5/20 个交易日的真实涨跌对上。
+    /// 「reduce 之后平均还涨」说明集中度规则在这个市场上是噪音；「review 之后确实跌」才有说服力。
+    /// </summary>
+    public async Task<StockRuleReviewDto> GetRuleReviewAsync(int days = 60, CancellationToken ct = default)
+    {
+        var result = new StockRuleReviewDto { GeneratedAt = DateTime.Now };
+        var cutoff = DateTime.Today.AddDays(-Math.Clamp(days, 5, 365));
+
+        List<StockRuleSignal> signals;
+        using (var db = await _dbFactory.CreateDbContextAsync(ct))
+            signals = await db.StockRuleSignals
+                .Where(s => s.SignalDate >= cutoff)
+                .OrderByDescending(s => s.SignalDate)
+                .ThenBy(s => s.Code)
+                .Take(500)
+                .ToListAsync(ct);
+        if (signals.Count == 0) return result;
+
+        // 只给最近出现的 20 个代码拉 K 线，避免一次复盘打几十个接口
+        var codes = signals.Select(s => s.Code).Distinct().Take(20).ToList();
+        var klines = new Dictionary<string, List<(DateTime Date, decimal Close)>>(StringComparer.Ordinal);
+        foreach (var code in codes)
+        {
+            try
+            {
+                var raw = await _market.FetchKlineAsync(code, days + 60, ct);
+                if (raw == null) continue;
+                var parsed = new List<(DateTime, decimal)>();
+                foreach (var line in raw)
+                {
+                    var parts = line.Split(',');
+                    if (parts.Length < 3) continue;
+                    if (DateTime.TryParse(parts[0], out var d) && decimal.TryParse(parts[2], out var close))
+                        parsed.Add((d.Date, close));
+                }
+                if (parsed.Count > 1) klines[code] = parsed;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "复盘拉取 K 线失败: {Code}", code);
+            }
+        }
+
+        static decimal? ForwardReturn(List<(DateTime Date, decimal Close)>? k, DateTime signalDate, int tradingDays)
+        {
+            if (k == null || k.Count == 0) return null;
+            // 信号当天或之后的第一根 K 线作为基准（信号在收盘后产生，次日开盘才算执行）
+            var idx = k.FindIndex(x => x.Date >= signalDate);
+            if (idx < 0) return null;
+            var target = idx + tradingDays;
+            if (target >= k.Count) return null;
+            if (k[idx].Close <= 0) return null;
+            return (k[target].Close - k[idx].Close) / k[idx].Close * 100m;
+        }
+
+        foreach (var s in signals)
+        {
+            var k = klines.GetValueOrDefault(s.Code);
+            result.Items.Add(new StockRuleSignalDto
+            {
+                Date = s.SignalDate,
+                Code = s.Code,
+                Name = s.Name,
+                Account = s.Account,
+                Weight = s.Weight,
+                Price = s.Price,
+                Action = s.Action,
+                Alert = s.Alert,
+                Forward5Pct = ForwardReturn(k, s.SignalDate, 5),
+                Forward20Pct = ForwardReturn(k, s.SignalDate, 20)
+            });
+        }
+
+        foreach (var group in result.Items.GroupBy(i => i.Action).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var f5 = group.Where(i => i.Forward5Pct.HasValue).Select(i => i.Forward5Pct!.Value).ToList();
+            var f20 = group.Where(i => i.Forward20Pct.HasValue).Select(i => i.Forward20Pct!.Value).ToList();
+            result.Summary.Add(new StockRuleReviewSummaryDto
+            {
+                Action = group.Key,
+                Count = group.Count(),
+                Measured = f5.Count,
+                AvgForward5Pct = f5.Count > 0 ? f5.Average() : 0m,
+                AvgForward20Pct = f20.Count > 0 ? f20.Average() : 0m
+            });
+        }
+        return result;
+    }
+
+    /// <summary>
     /// 单行规则（S1 止损复核 / S5 集中度 / 最低佣金提示）。
     /// 只有 S1/S5 会改变结论；最低佣金只是成本提示，不升级为「复核」。
     /// holdingCount 为组合内持仓条数：未录现金时集中度只在 ≥3 只时判（1–2 只时高占比是设计结果）；
     /// 录了现金（cashRecorded）则权重已按总资产算，任何持仓数都按 40% 判。
-    /// public static 便于纯函数单测。
+    /// public static 便于纯函数单测；minTicketValue 默认 1 万，费率可配时由调用方传设置值。
     /// </summary>
-    public static void ApplyRules(StockHoldingDto r, int holdingCount, bool cashRecorded)
+    public static void ApplyRules(StockHoldingDto r, int holdingCount, bool cashRecorded, decimal minTicketValue = 10000m)
     {
         if (r.HasQuote && r.CostPrice > 0 && r.Price < r.CostPrice * StopLossRatio)
         {
@@ -327,8 +508,8 @@ public class StockPortfolioService
             r.Action = "reduce";
         }
 
-        if (r.MarketValue > 0 && r.MarketValue < MinTicketValue)
-            r.Alerts.Add("持仓市值低于 1 万元，5 元最低佣金约摊薄 0.05%");
+        if (minTicketValue > 0 && r.MarketValue > 0 && r.MarketValue < minTicketValue)
+            r.Alerts.Add($"持仓市值低于 {minTicketValue:N0} 元，最低佣金摊薄约 {(5m / r.MarketValue * 100m):F2}%");
     }
 
     /// <summary>交易流水（按时间倒序，最多 200 条；对外只暴露 DTO）</summary>
@@ -629,7 +810,7 @@ public class StockPortfolioService
         // CostPrice 是券商口径的摊薄成本（含买入费用）。流水里倒推出净成交价，
         // 保证「净成交金额 + 费用 = 持仓成本金额」，事后归因不会把买入费算两遍。
         var amount = req.Shares * req.CostPrice;
-        var fee = EstimateBuyFee(amount);
+        var fee = BuyFee(amount);
         var netPrice = req.Shares > 0 ? Math.Max(0m, (amount - fee) / req.Shares) : 0m;
         db.StockTrades.Add(new StockTrade
         {
@@ -701,7 +882,7 @@ public class StockPortfolioService
         if (holding == null) return Fail($"{code} 不在账户「{account}」的持仓中");
         if (req.Shares > holding.Shares) return Fail($"卖出数量超过持仓（当前 {holding.Shares} 股）");
 
-        var fee = req.Fee ?? EstimateSellFee(req.Shares * req.Price);
+        var fee = req.Fee ?? SellFee(req.Shares * req.Price);
         var realized = (req.Price - holding.CostPrice) * req.Shares - fee;
 
         holding.Shares -= req.Shares;
@@ -858,15 +1039,25 @@ public class StockPortfolioService
 
     #endregion
 
-    #region 费用估算（5 万账户默认口径）
+    #region 费用估算
 
-    /// <summary>买入：佣金 万2.5（最低 5 元）+ 过户费 0.001%</summary>
-    public static decimal EstimateBuyFee(decimal amount)
-        => Math.Max(5m, amount * 0.00025m) + amount * 0.00001m;
+    /// <summary>买入费用（按当前费率设置）：佣金 max(费率×金额, 最低佣金) + 过户费</summary>
+    public decimal BuyFee(decimal amount) => BuyFee(Fees, amount);
 
-    /// <summary>卖出：佣金 万2.5（最低 5 元）+ 过户费 0.001% + 印花税 0.05%</summary>
-    public static decimal EstimateSellFee(decimal amount)
-        => Math.Max(5m, amount * 0.00025m) + amount * 0.00001m + amount * 0.0005m;
+    /// <summary>卖出费用（按当前费率设置）：佣金 + 过户费 + 印花税</summary>
+    public decimal SellFee(decimal amount) => SellFee(Fees, amount);
+
+    /// <summary>默认口径买入费用（纯函数，便于单测与历史值对照）</summary>
+    public static decimal EstimateBuyFee(decimal amount) => BuyFee(new StockFeeSettings(), amount);
+
+    /// <summary>默认口径卖出费用（纯函数，便于单测与历史值对照）</summary>
+    public static decimal EstimateSellFee(decimal amount) => SellFee(new StockFeeSettings(), amount);
+
+    /// <summary>按给定费率算买入费用</summary>
+    public static decimal BuyFee(StockFeeSettings f, decimal amount) => StockFeeMath.BuyFee(f, amount);
+
+    /// <summary>按给定费率算卖出费用</summary>
+    public static decimal SellFee(StockFeeSettings f, decimal amount) => StockFeeMath.SellFee(f, amount);
 
     private static StockMutationResult Fail(string message) => new() { Success = false, Message = message };
 

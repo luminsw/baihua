@@ -13,11 +13,16 @@ namespace Baihua.Modules.Family.Controllers.Stock;
 public class StockPortfolioController : ControllerBase
 {
     private readonly StockPortfolioService _portfolio;
+    private readonly StockFeeSettingsService _fees;
     private readonly ILogger<StockPortfolioController> _logger;
 
-    public StockPortfolioController(StockPortfolioService portfolio, ILogger<StockPortfolioController> logger)
+    public StockPortfolioController(
+        StockPortfolioService portfolio,
+        StockFeeSettingsService fees,
+        ILogger<StockPortfolioController> logger)
     {
         _portfolio = portfolio;
+        _fees = fees;
         _logger = logger;
     }
 
@@ -194,6 +199,53 @@ public class StockPortfolioController : ControllerBase
             return StatusCode(500, new { error = ex.Message });
         }
     }
+
+    /// <summary>区间收益（7/30/90/180 日 + 全部，已剔除期间净入金）</summary>
+    [HttpGet("portfolio/performance")]
+    [ProducesResponseType(typeof(StockPerformanceDto), 200)]
+    public async Task<IActionResult> GetPerformance(CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.GetPerformanceAsync(ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "计算区间收益失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>规则有效性复盘（信号后 5/20 个交易日真实涨跌）</summary>
+    [HttpGet("portfolio/rule-review")]
+    [ProducesResponseType(typeof(StockRuleReviewDto), 200)]
+    public async Task<IActionResult> GetRuleReview([FromQuery] int days, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.GetRuleReviewAsync(days <= 0 ? 60 : days, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "规则复盘失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>当前费率口径</summary>
+    [HttpGet("portfolio/fees")]
+    [ProducesResponseType(typeof(StockFeeSettings), 200)]
+    public IActionResult GetFees() => Ok(_fees.Get());
+
+    /// <summary>保存费率口径（免 5 券商 / ETF 免印花税等）</summary>
+    [HttpPost("portfolio/fees")]
+    [ProducesResponseType(typeof(StockFeeSettings), 200)]
+    public IActionResult SaveFees([FromBody] StockFeeSettings request) => Ok(_fees.Save(request));
+
+    /// <summary>恢复默认费率（万 2.5 + 最低 5 元）</summary>
+    [HttpPost("portfolio/fees/reset")]
+    [ProducesResponseType(typeof(StockFeeSettings), 200)]
+    public IActionResult ResetFees() => Ok(_fees.Reset());
 
     /// <summary>交易流水（可按代码过滤）</summary>
     [HttpGet("portfolio/trades")]
