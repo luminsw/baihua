@@ -338,11 +338,17 @@ public class StockPortfolioService
 
         if (req.Replace)
         {
-            // 只覆盖指定账户的持仓；未指定账户时一律不删，避免误清空其他账户
+            // 只覆盖指定账户的持仓；未指定账户时一律不删，避免误清空其他账户。
+            // 删除必须先落库：否则下面的按代码查询会从数据库读回刚标记删除的实体，
+            // upsert 命中 Deleted 状态实例，SaveChanges 仍发 DELETE，导致导入行被误删。
             var all = await db.StockHoldings
                 .Where(h => account.Length > 0 && h.Account == account)
                 .ToListAsync(ct);
-            db.StockHoldings.RemoveRange(all);
+            if (all.Count > 0)
+            {
+                db.StockHoldings.RemoveRange(all);
+                await db.SaveChangesAsync(ct);
+            }
         }
 
         var existing = await db.StockHoldings

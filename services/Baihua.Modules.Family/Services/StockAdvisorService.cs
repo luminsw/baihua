@@ -129,6 +129,7 @@ public class StockAdvisorService
     {
         var c when c.StartsWith("6") || c.StartsWith("9") || c.StartsWith("5") => "1." + c,
         var c when c.StartsWith("0") || c.StartsWith("3") || c.StartsWith("1")
+                  || c.StartsWith("2")   // 深市 B 股 200xxx
                   || c.StartsWith("4") || c.StartsWith("8") => "0." + c,
         _ => "1." + code
     };
