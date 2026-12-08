@@ -323,6 +323,22 @@ public class StockDividendRequest
     public string? Note { get; set; }
 }
 
+/// <summary>送股 / 转增 / 配股登记：股数增加，成本价按「总额不变」或「按配股价补钱」重算</summary>
+public class StockBonusRequest
+{
+    public string? Code { get; set; }
+    public string? Account { get; set; }
+
+    /// <summary>新增股数（送股/转增的赠送数量；配股的认购数量）。允许零股</summary>
+    public decimal Shares { get; set; }
+
+    /// <summary>配股价；0 = 送股/转增（不花钱，成本总额不变，成本价被摊薄）。&gt;0 = 配股（按此价从现金扣款并计入成本）</summary>
+    public decimal Price { get; set; }
+
+    public DateTime? TradeDate { get; set; }
+    public string? Note { get; set; }
+}
+
 /// <summary>出入金记录（读）</summary>
 public class StockCapitalFlowDto
 {

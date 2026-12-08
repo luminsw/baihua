@@ -77,6 +77,7 @@ namespace Baihua.Web.Services
         Task<List<StockCashDto>> GetStockCashesAsync(CancellationToken cancellationToken = default);
         Task<StockMutationResult> SetStockCashAsync(StockCashRequest request, CancellationToken cancellationToken = default);
         Task<StockMutationResult> RecordStockDividendAsync(StockDividendRequest request, CancellationToken cancellationToken = default);
+        Task<StockMutationResult> RecordStockBonusAsync(StockBonusRequest request, CancellationToken cancellationToken = default);
         Task<List<StockCapitalFlowDto>> GetStockCapitalFlowsAsync(CancellationToken cancellationToken = default);
         Task<StockMutationResult> RecordStockCapitalFlowAsync(StockCapitalFlowRequest request, CancellationToken cancellationToken = default);
         Task<StockMutationResult> DeleteStockCapitalFlowAsync(int id, CancellationToken cancellationToken = default);

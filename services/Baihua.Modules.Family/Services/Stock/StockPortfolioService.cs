@@ -1017,7 +1017,9 @@ public class StockPortfolioService
         if (req.Fee is < 0) return Fail("费用不能为负数");
 
         using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var holding = await db.StockHoldings.FirstOrDefaultAsync(h => h.Code == code && h.Account == account, ct);
+        // 只读快照：真正的扣减走下面的条件 UPDATE，避免「读到 1000 股、两个请求各卖 600」的丢失更新
+        var holding = await db.StockHoldings.AsNoTracking()
+            .FirstOrDefaultAsync(h => h.Code == code && h.Account == account, ct);
         if (holding == null)
         {
             // 同一代码跨多个账户持有时，不指定账户就会「找不到持仓」，给出可执行的提示而不是空账户名
@@ -1031,8 +1033,27 @@ public class StockPortfolioService
         var fee = req.Fee ?? SellFee(req.Shares * req.Price);
         var realized = (req.Price - holding.CostPrice) * req.Shares - fee;
 
-        holding.Shares -= req.Shares;
-        if (holding.Shares <= 0) db.StockHoldings.Remove(holding);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        // 条件扣减：WHERE 带 Shares >= 本次卖出量，由数据库在更新那一刻判定。
+        // 并发下第二个请求会看到已被扣过的余额，条件不成立 → affected = 0，不会超卖。
+        var affected = await db.StockHoldings
+            .Where(h => h.Id == holding.Id && h.Shares >= req.Shares)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(h => h.Shares, h => h.Shares - req.Shares)
+                .SetProperty(h => h.UpdatedAt, DateTime.UtcNow), ct);
+        if (affected == 0)
+        {
+            await tx.RollbackAsync(ct);
+            return Fail($"{code} 持仓已被其他操作修改（可能刚刚卖出或导入过），请刷新后重试");
+        }
+
+        var remaining = await db.StockHoldings
+            .Where(h => h.Id == holding.Id)
+            .Select(h => h.Shares)
+            .FirstAsync(ct);
+        if (remaining <= 0)
+            await db.StockHoldings.Where(h => h.Id == holding.Id).ExecuteDeleteAsync(ct);
 
         db.StockTrades.Add(new StockTrade
         {
@@ -1052,6 +1073,7 @@ public class StockPortfolioService
         await AdjustCashAsync(db, holding.Account, req.Shares * req.Price - fee, ct);
 
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return new StockMutationResult
         {
             Success = true,
@@ -1222,6 +1244,78 @@ public class StockPortfolioService
             Warnings = warnings,
             Rows = rows,
             Message = $"已导入 {imported} 条持仓（新增 {added} / 更新 {updated} / 删除 {stale.Count}）" + scope
+        };
+    }
+
+    /// <summary>
+    /// 送股 / 转增 / 配股登记：股数增加，成本价重算。
+    /// 送股（Price=0）：成本总额不变 → 成本价被摊薄；不花钱，现金不动。
+    /// 配股（Price&gt;0）：花费 = 认购数量 × 配股价 计入成本，并从「已记现金」的账户里扣（无现金记录则不动）。
+    /// 送股/配股都可能产生零股，所以这里不校验交易单位。
+    /// </summary>
+    public async Task<StockMutationResult> RecordBonusAsync(StockBonusRequest req, CancellationToken ct = default)
+    {
+        var code = (req.Code ?? "").Trim();
+        var account = (req.Account ?? "").Trim();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(code, "^[0-9]{6}$")) return Fail("股票代码须为 6 位数字");
+        if (req.Shares <= 0) return Fail("新增股数必须大于 0");
+        if (req.Shares != decimal.Truncate(req.Shares)) return Fail("新增股数必须是整数股");
+        if (req.Price < 0) return Fail("配股价不能为负数");
+        if (req.Shares > 10_000_000m) return Fail("新增股数过大，请确认单位是股");
+
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var holding = await db.StockHoldings.FirstOrDefaultAsync(h => h.Code == code && h.Account == account, ct);
+        if (holding == null)
+        {
+            var others = await db.StockHoldings.Where(h => h.Code == code).Select(h => h.Account).ToListAsync(ct);
+            if (account.Length == 0 && others.Count > 0)
+                return Fail($"{code} 在账户「{string.Join("、", others)}」持有，登记送股/配股时请指定账户");
+            return Fail($"{code} 不在账户「{account}」的持仓中，请先录入持仓");
+        }
+
+        var isRights = req.Price > 0;
+        var oldShares = holding.Shares;
+        var oldCost = holding.CostPrice;
+        var newShares = oldShares + req.Shares;
+        // 成本总额：送股不变（成本价摊薄），配股加上认购花费
+        var newTotalCost = oldCost * oldShares + (isRights ? req.Shares * req.Price : 0m);
+        var newCostPrice = newShares > 0 ? newTotalCost / newShares : 0m;
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        holding.Shares = newShares;
+        holding.CostPrice = decimal.Round(newCostPrice, 6, MidpointRounding.AwayFromZero);
+        holding.UpdatedAt = DateTime.UtcNow;
+
+        db.StockTrades.Add(new StockTrade
+        {
+            Code = code,
+            Account = account,
+            Side = isRights ? "rights" : "bonus",
+            Shares = req.Shares,
+            Price = isRights ? req.Price : 0m,
+            Fee = 0m,
+            RealizedPnl = 0m,
+            TradeDate = req.TradeDate ?? DateTime.Today,
+            Note = string.IsNullOrWhiteSpace(req.Note)
+                ? (isRights ? $"配股 {req.Shares:N0} 股 @ {req.Price:F2}（扣款计入成本）" : $"送股/转增 {req.Shares:N0} 股（成本总额不变，成本价摊薄）")
+                : req.Note.Trim(),
+            CreatedAt = DateTime.UtcNow
+        });
+
+        if (isRights)
+            await AdjustCashAsync(db, account, -(req.Shares * req.Price), ct);
+
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        var kind = isRights ? "配股" : "送股/转增";
+        var acc = account.Length > 0 ? $"账户「{account}」" : "默认账户";
+        return new StockMutationResult
+        {
+            Success = true,
+            Id = holding.Id,
+            Message = $"已登记 {code} {kind} {req.Shares:N0} 股（{acc}）：{oldShares:N0} → {newShares:N0} 股，成本价 {oldCost:F2} → {holding.CostPrice:F2}"
         };
     }
 

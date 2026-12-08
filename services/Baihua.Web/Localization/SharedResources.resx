@@ -6638,8 +6638,7 @@ Shift+Enter 换行，Enter 发送</value>
   </data>
   <data name="Stock2_ImportPreview" xml:space="preserve">
     <value>先看差异</value>
-  </data>
-  <data name="Stock2_ImportDiffAdd" xml:space="preserve">
+  </data>  <data name="Stock2_ImportDiffAdd" xml:space="preserve">
     <value>新增 {0}</value>
   </data>
   <data name="Stock2_ImportDiffUpdate" xml:space="preserve">
@@ -6737,6 +6736,30 @@ Shift+Enter 换行，Enter 发送</value>
   </data>
   <data name="Stock2_DividendInvalid" xml:space="preserve">
     <value>请输入大于 0 的分红金额</value>
+  </data>
+  <data name="Stock2_Bonus" xml:space="preserve">
+    <value>登记送股 / 转增 / 配股</value>
+  </data>
+  <data name="Stock2_BonusShort" xml:space="preserve">
+    <value>股</value>
+  </data>
+  <data name="Stock2_BonusHeader" xml:space="preserve">
+    <value>登记送股 / 配股：{0} {1}</value>
+  </data>
+  <data name="Stock2_BonusShares" xml:space="preserve">
+    <value>新增股数</value>
+  </data>
+  <data name="Stock2_BonusPrice" xml:space="preserve">
+    <value>配股价（0=送股）</value>
+  </data>
+  <data name="Stock2_BonusRun" xml:space="preserve">
+    <value>登记</value>
+  </data>
+  <data name="Stock2_BonusHint" xml:space="preserve">
+    <value>送股填 0 元：成本总额不变、成本价按新股数摊薄；配股填配股价：认购金额计入成本，并从已记账现金的账户扣款。送股/配股可能产生零股，不受整手限制。</value>
+  </data>
+  <data name="Stock2_BonusInvalid" xml:space="preserve">
+    <value>请输入大于 0 的新增股数</value>
   </data>
   <data name="Stock2_Principal" xml:space="preserve">
     <value>本金</value>

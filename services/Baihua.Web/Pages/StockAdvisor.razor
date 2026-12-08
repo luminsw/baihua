@@ -181,6 +181,8 @@
                                         @onclick="() => StartSell(h)">@L["Stock2_SellShort"]</button>
                                 <button class="btn btn-sm btn-outline-success py-0 px-1" title="@L["Stock2_Dividend"]"
                                         @onclick="() => StartDividend(h)">@L["Stock2_DividendShort"]</button>
+                                <button class="btn btn-sm btn-outline-info py-0 px-1" title="@L["Stock2_Bonus"]"
+                                        @onclick="() => StartBonus(h)">@L["Stock2_BonusShort"]</button>
                                 <button class="btn btn-sm btn-outline-danger py-0 px-1" title="@L["Stock2_Delete"]"
                                         @onclick="() => RequestDelete(h)">×</button>
                             </td>
@@ -283,6 +285,40 @@
             @if (!string.IsNullOrEmpty(_divMessage))
             {
                 <div class="alert @(_divOk ? "alert-success" : "alert-warning") py-1 px-2 small mb-2">@_divMessage</div>
+            }
+
+            @if (_bonusHolding != null)
+            {
+                <div class="p-2 bg-light rounded mb-2">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <b class="small">@string.Format(L["Stock2_BonusHeader"], _bonusHolding.Name, _bonusHolding.Code)
+                            <span class="text-muted">· @(string.IsNullOrEmpty(_bonusHolding.Account) ? "默认" : _bonusHolding.Account) · 当前 @_bonusHolding.Shares.ToString("N0") 股 @@ @_bonusHolding.CostPrice.ToString("F2")</span>
+                        </b>
+                        <button class="btn btn-sm btn-link p-0" @onclick="CloseBonusPanel">@L["Stock2_Cancel"]</button>
+                    </div>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_BonusShares"]</label>
+                            <input type="number" step="1" min="1" class="form-control form-control-sm" @bind="_bonusShares" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_BonusPrice"]</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_bonusPrice" />
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="form-label small mb-1">@L["Stock2_Note"]</label>
+                            <input class="form-control form-control-sm" @bind="_bonusNote" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <button class="btn btn-sm btn-success w-100" disabled="@_bonusSaving" @onclick="SubmitBonusAsync">@L["Stock2_BonusRun"]</button>
+                        </div>
+                    </div>
+                    <div class="small text-muted mt-1">@L["Stock2_BonusHint"]</div>
+                </div>
+            }
+            @if (!string.IsNullOrEmpty(_bonusMessage))
+            {
+                <div class="alert @(_bonusOk ? "alert-success" : "alert-warning") py-1 px-2 small mb-2">@_bonusMessage</div>
             }
 
             <div class="d-flex flex-wrap gap-3 small">
@@ -896,6 +932,13 @@ else
     private bool _divSaving;
     private bool _divOk;
     private string? _divMessage;
+    private StockHoldingDto? _bonusHolding;
+    private decimal? _bonusShares;
+    private decimal? _bonusPrice = 0m;
+    private string _bonusNote = "";
+    private bool _bonusSaving;
+    private bool _bonusOk;
+    private string? _bonusMessage;
     private bool _showCapital;
     private string _capType = "deposit";
     private string _capAccount = "";
@@ -1452,6 +1495,59 @@ else
     }
 
     private void CloseDividendPanel() => _divHolding = null;
+
+    private void StartBonus(StockHoldingDto h)
+    {
+        _bonusHolding = h;
+        _bonusShares = null;
+        _bonusPrice = 0m;
+        _bonusNote = "";
+        _bonusMessage = null;
+        _sellHolding = null;
+        _divHolding = null;
+    }
+
+    private void CloseBonusPanel() => _bonusHolding = null;
+
+    private async Task SubmitBonusAsync()
+    {
+        _bonusMessage = null;
+        if (_bonusHolding is null) return;
+        if (_bonusShares is null or <= 0)
+        {
+            _bonusOk = false;
+            _bonusMessage = L["Stock2_BonusInvalid"];
+            return;
+        }
+        _bonusSaving = true;
+        try
+        {
+            var result = await ApiService.RecordStockBonusAsync(new StockBonusRequest
+            {
+                Code = _bonusHolding.Code,
+                Account = _bonusHolding.Account,
+                Shares = _bonusShares.Value,
+                Price = _bonusPrice ?? 0m,
+                Note = _bonusNote
+            });
+            _bonusOk = result.Success;
+            _bonusMessage = result.Message;
+            if (result.Success)
+            {
+                await LoadPortfolioAsync();
+                _bonusHolding = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            _bonusOk = false;
+            _bonusMessage = ex.Message;
+        }
+        finally
+        {
+            _bonusSaving = false;
+        }
+    }
 
     private async Task SubmitDividendAsync()
     {

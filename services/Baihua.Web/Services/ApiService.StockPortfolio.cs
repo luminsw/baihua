@@ -54,6 +54,17 @@ public partial class ApiService
                ?? new StockMutationResult { Success = false, Message = "服务端无响应" };
     }
 
+    /// <summary>登记送股 / 转增 / 配股（股数增加、成本价重算）</summary>
+    public async Task<StockMutationResult> RecordStockBonusAsync(StockBonusRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/portfolio/bonus", JsonContent.Create(request), linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockMutationResult>(linked.Token)
+               ?? new StockMutationResult { Success = false, Message = "服务端无响应" };
+    }
+
     public async Task<List<StockCapitalFlowDto>> GetStockCapitalFlowsAsync(CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);

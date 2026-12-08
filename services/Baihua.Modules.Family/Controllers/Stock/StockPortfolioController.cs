@@ -104,6 +104,22 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>登记送股 / 转增 / 配股（股数增加、成本价重算；配股按配股价从现金扣款）</summary>
+    [HttpPost("portfolio/bonus")]
+    [ProducesResponseType(typeof(StockMutationResult), 200)]
+    public async Task<IActionResult> RecordBonus([FromBody] StockBonusRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.RecordBonusAsync(request, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "登记送股/配股失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>出入金记录（决定本金与真实收益）</summary>
     [HttpGet("portfolio/capital")]
     public async Task<IActionResult> GetCapitalFlows(CancellationToken ct)
