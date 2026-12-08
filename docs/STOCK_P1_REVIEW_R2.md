@@ -56,6 +56,25 @@
 
 > UI 层只做了编译与启动验证：页面 `/stock-advisor` 需登录才能看到组合区，未做可视截图核对。
 
+### 按账户口径 + 分红登记（第三轮补充）
+
+| 项 | 实现 |
+|---|---|
+| 权重分母 | 改成**按账户**：每个账户用自己的「持仓市值 + 现金」当分母，集中度也在账户内判。一个账户满仓单票，不会因为另一个账户有现金被稀释成「不超配」 |
+| 新增 `Accounts` | 响应带每账户 `HoldingsCount / CostValue / MarketValue / Cash / Equity / PositionRatio / Pnl / PnlPct / CashRecorded` |
+| 仓位提示 | `>90%` 的提示改成按账户给（带账户名），不再只看全组合 |
+| 分红 | `POST /api/stock/portfolio/dividend`：写一条 `Side=dividend` 流水（`RealizedPnl`=到账金额、`Price`=每股分红），金额计入该账户可用现金；成本价不动，收益通过现金/总资产体现 |
+| UI | 持仓行新增「红」按钮 + 分红面板（金额/备注），与卖出面板互斥 |
+
+E2E 实测（同样跑完清理）：
+
+| 场景 | 实测 |
+|---|---|
+| 招行 1 万股票 + 4 万现金 / 华泰 1 万股票无现金 | `E2E-A position=0.51 equity=82270`、`E2E-B position=1.0 equity=7659`；`totalAssets=89929`（= 市值合计 + 现金） |
+| 每股分红推算 | 分红 2000 / 1000 股 → `price=2.00`，`realizedPnl=2000`，现金 40000 → 42000 |
+| 跨账户互不干扰 | 华泰单只 100% 只走「≥3 只」前置判 hold；招行的 51% 独立判 reduce |
+
+
 
 
 

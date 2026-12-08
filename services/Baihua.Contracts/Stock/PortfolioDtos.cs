@@ -114,6 +114,9 @@ public class StockPortfolioResponse
     /// <summary>各账户现金明细</summary>
     public List<StockCashDto> Cashes { get; set; } = new();
 
+    /// <summary>按账户汇总（每个账户的权重分母是它自己的「市值 + 现金」）</summary>
+    public List<StockAccountSummaryDto> Accounts { get; set; } = new();
+
     /// <summary>组合级提示（持仓数过多、集中度、最低佣金等）</summary>
     public List<string> Warnings { get; set; } = new();
 
@@ -195,9 +198,41 @@ public class StockCashDto
     public decimal Cash { get; set; }
 }
 
+/// <summary>单账户汇总：同一个代码分散在不同券商时，各账户各自算仓位、集中度也在账户内判</summary>
+public class StockAccountSummaryDto
+{
+    public string Account { get; set; } = "";
+    public int HoldingsCount { get; set; }
+    public decimal CostValue { get; set; }
+    public decimal MarketValue { get; set; }
+    public decimal Cash { get; set; }
+
+    /// <summary>账户总资产 = 该账户持仓市值 + 该账户现金</summary>
+    public decimal Equity { get; set; }
+
+    /// <summary>该账户仓位 = 市值 / 总资产</summary>
+    public decimal PositionRatio { get; set; }
+
+    public decimal Pnl { get; set; }
+    public decimal PnlPct { get; set; }
+    public bool CashRecorded { get; set; }
+}
+
 /// <summary>账户可用现金（写）；Cash 传 0 表示清除该账户的现金记录</summary>
 public class StockCashRequest
 {
     public string? Account { get; set; }
     public decimal Cash { get; set; }
+}
+
+/// <summary>记一笔现金分红：记入流水（Side=dividend）+ 计入该账户可用现金，成本价不变</summary>
+public class StockDividendRequest
+{
+    public string? Code { get; set; }
+    public string? Account { get; set; }
+
+    /// <summary>本次到账的分红总额（元）</summary>
+    public decimal Amount { get; set; }
+
+    public string? Note { get; set; }
 }

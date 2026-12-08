@@ -108,18 +108,48 @@ public class StockPortfolioService
             });
         }
 
-        // 权重分母：录了现金 → 账户总资产（市值 + 现金）；没录 → 退回「占持仓市值」的老口径。
+        // 权重按账户算：同一代码分散在多个券商时，各自账户的「市值 + 现金」才是各自的分母，
+        // 集中度也在账户内判（一个账户满仓单票，不该因为另一个账户有现金而被稀释成「不超配」）。
         response.TotalAssets = totalMv + response.TotalCash;
         response.PositionRatio = response.TotalAssets > 0 ? totalMv / response.TotalAssets : 0m;
-        var weightBase = response.CashRecorded ? response.TotalAssets : totalMv;
 
-        foreach (var r in rows)
+        var cashByAccount = response.Cashes.ToDictionary(c => c.Account, c => c.Cash);
+        foreach (var group in rows.GroupBy(r => r.Account ?? ""))
         {
-            r.PnlPct = r.CostValue > 0 && r.HasQuote ? (r.Price - r.CostPrice) / r.CostPrice * 100m : 0m;
-            r.Weight = weightBase > 0 ? r.MarketValue / weightBase : 0m;
-            ApplyRules(r, rows.Count, response.CashRecorded);
-            response.Holdings.Add(r);
+            var accountMv = group.Sum(r => r.MarketValue);
+            var accountCost = group.Sum(r => r.CostValue);
+            var accountCash = cashByAccount.GetValueOrDefault(group.Key);
+            var accountEquity = accountMv + accountCash;
+            var cashRecorded = accountCash > 0;
+            var weightBase = cashRecorded && accountEquity > 0 ? accountEquity : accountMv;
+
+            foreach (var r in group)
+            {
+                r.PnlPct = r.CostValue > 0 && r.HasQuote ? (r.Price - r.CostPrice) / r.CostPrice * 100m : 0m;
+                r.Weight = weightBase > 0 ? r.MarketValue / weightBase : 0m;
+                ApplyRules(r, group.Count(), cashRecorded);
+            }
+
+            response.Accounts.Add(new StockAccountSummaryDto
+            {
+                Account = group.Key,
+                HoldingsCount = group.Count(),
+                CostValue = accountCost,
+                MarketValue = accountMv,
+                Cash = accountCash,
+                Equity = accountEquity,
+                PositionRatio = accountEquity > 0 ? accountMv / accountEquity : 0m,
+                Pnl = accountMv - accountCost,
+                PnlPct = accountCost > 0 && accountMv > 0 ? (accountMv - accountCost) / accountCost * 100m : 0m,
+                CashRecorded = cashRecorded
+            });
+
+            if (cashRecorded && accountEquity > 0 && accountMv / accountEquity > 0.9m)
+                response.Warnings.Add($"账户「{(group.Key.Length > 0 ? group.Key : "未指定")}」仓位 {accountMv / accountEquity:P0}，现金仅 {accountCash:N0} 元，几乎没有回撤缓冲");
         }
+
+        // 行序仍按录入顺序（Id），账户汇总单独给出
+        response.Holdings.AddRange(rows);
 
         response.TotalCost = totalCost;
         response.TotalMarketValue = totalMv;
@@ -131,8 +161,6 @@ public class StockPortfolioService
         var estimated = rows.Count(r => !r.HasQuote);
         if (estimated > 0)
             response.Warnings.Add($"{estimated} 只标的未取到行情，市值按成本价估算、盈亏记为 0，加权结论仅供参考");
-        if (response.CashRecorded && response.PositionRatio > 0.9m)
-            response.Warnings.Add($"仓位 {response.PositionRatio:P0}，现金仅 {response.TotalCash:N0} 元，几乎没有回撤缓冲");
 
         return response;
     }
@@ -248,6 +276,56 @@ public class StockPortfolioService
         await db.SaveChangesAsync(ct);
         var label = account.Length > 0 ? $"账户「{account}」" : "默认账户";
         return new StockMutationResult { Success = true, Message = $"已记录{label}可用现金 {req.Cash:N0} 元" };
+    }
+
+    /// <summary>
+    /// 记一笔现金分红：写流水（Side=dividend，RealizedPnl=到账金额）+ 计入该账户可用现金。
+    /// 成本价不动（保持与券商「参考成本价」一致），分红收益通过现金与总资产体现。
+    /// </summary>
+    public async Task<StockMutationResult> RecordDividendAsync(StockDividendRequest req, CancellationToken ct = default)
+    {
+        var code = (req.Code ?? "").Trim();
+        var account = (req.Account ?? "").Trim();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(code, "^[0-9]{6}$")) return Fail("股票代码须为 6 位数字");
+        if (req.Amount <= 0) return Fail("分红金额必须大于 0");
+        if (req.Amount > 100_000_000m) return Fail("分红金额过大，请确认单位是元");
+
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var holding = await db.StockHoldings.FirstOrDefaultAsync(h => h.Code == code && h.Account == account, ct);
+        var shares = holding?.Shares ?? 0m;
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        db.StockTrades.Add(new StockTrade
+        {
+            Code = code,
+            Account = account,
+            Side = "dividend",
+            Shares = shares,
+            // 每股分红（仅作展示用；没有持仓记录时留 0，金额以 RealizedPnl 为准）
+            Price = shares > 0 ? Math.Round(req.Amount / shares, 6) : 0m,
+            Fee = 0m,
+            RealizedPnl = req.Amount,
+            TradeDate = DateTime.Today,
+            Note = string.IsNullOrWhiteSpace(req.Note) ? "现金分红（计入可用现金，成本价不变）" : req.Note.Trim(),
+            CreatedAt = DateTime.UtcNow
+        });
+
+        var cashRow = await db.StockAccountCashes.FirstOrDefaultAsync(c => c.Account == account, ct);
+        if (cashRow == null)
+        {
+            db.StockAccountCashes.Add(new StockAccountCash { Account = account, Cash = req.Amount, UpdatedAt = DateTime.UtcNow });
+        }
+        else
+        {
+            cashRow.Cash += req.Amount;
+            cashRow.UpdatedAt = DateTime.UtcNow;
+        }
+
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        var acc = account.Length > 0 ? $"账户「{account}」" : "默认账户";
+        return new StockMutationResult { Success = true, Message = $"已记录 {code} 分红 {req.Amount:N0} 元，计入{acc}可用现金" };
     }
 
     #endregion

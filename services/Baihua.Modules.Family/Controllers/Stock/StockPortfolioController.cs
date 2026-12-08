@@ -83,6 +83,22 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>记一笔现金分红（写流水 + 计入账户可用现金）</summary>
+    [HttpPost("portfolio/dividend")]
+    [ProducesResponseType(typeof(StockMutationResult), 200)]
+    public async Task<IActionResult> RecordDividend([FromBody] StockDividendRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.RecordDividendAsync(request, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "记录分红失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>交易流水（可按代码过滤）</summary>
     [HttpGet("portfolio/trades")]
     [ProducesResponseType(typeof(List<StockTradeDto>), 200)]

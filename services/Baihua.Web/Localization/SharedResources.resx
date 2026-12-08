@@ -6699,6 +6699,30 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_CashInvalid" xml:space="preserve">
     <value>请输入不小于 0 的现金金额</value>
   </data>
+  <data name="Stock2_Note" xml:space="preserve">
+    <value>备注</value>
+  </data>
+  <data name="Stock2_Dividend" xml:space="preserve">
+    <value>记分红</value>
+  </data>
+  <data name="Stock2_DividendShort" xml:space="preserve">
+    <value>红</value>
+  </data>
+  <data name="Stock2_DividendHeader" xml:space="preserve">
+    <value>记录分红：{0} {1}</value>
+  </data>
+  <data name="Stock2_DividendAmount" xml:space="preserve">
+    <value>到账金额（元）</value>
+  </data>
+  <data name="Stock2_DividendRun" xml:space="preserve">
+    <value>记入</value>
+  </data>
+  <data name="Stock2_DividendHint" xml:space="preserve">
+    <value>分红记入流水并加到账户可用现金；成本价不变，收益通过现金/总资产体现。</value>
+  </data>
+  <data name="Stock2_DividendInvalid" xml:space="preserve">
+    <value>请输入大于 0 的分红金额</value>
+  </data>
   <data name="Stock2_Edit" xml:space="preserve">
     <value>编辑</value>
   </data>

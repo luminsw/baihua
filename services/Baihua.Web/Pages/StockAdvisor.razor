@@ -163,6 +163,8 @@
                                         @onclick="() => StartEdit(h)">✎</button>
                                 <button class="btn btn-sm btn-outline-warning py-0 px-1" title="@L["Stock2_Sell"]"
                                         @onclick="() => StartSell(h)">@L["Stock2_SellShort"]</button>
+                                <button class="btn btn-sm btn-outline-success py-0 px-1" title="@L["Stock2_Dividend"]"
+                                        @onclick="() => StartDividend(h)">@L["Stock2_DividendShort"]</button>
                                 <button class="btn btn-sm btn-outline-danger py-0 px-1" title="@L["Stock2_Delete"]"
                                         @onclick="() => RequestDelete(h)">×</button>
                             </td>
@@ -207,6 +209,36 @@
             @if (!string.IsNullOrEmpty(_sellMessage))
             {
                 <div class="alert @(_sellOk ? "alert-success" : "alert-warning") py-1 px-2 small mb-2">@_sellMessage</div>
+            }
+
+            @if (_divHolding != null)
+            {
+                <div class="p-2 bg-light rounded mb-2">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <b class="small">@string.Format(L["Stock2_DividendHeader"], _divHolding.Name, _divHolding.Code)
+                            <span class="text-muted">· @(string.IsNullOrEmpty(_divHolding.Account) ? "默认" : _divHolding.Account)</span>
+                        </b>
+                        <button class="btn btn-sm btn-link p-0" @onclick="CloseDividendPanel">@L["Stock2_Cancel"]</button>
+                    </div>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_DividendAmount"]</label>
+                            <input type="number" step="0.01" min="0.01" class="form-control form-control-sm" @bind="_divAmount" />
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="form-label small mb-1">@L["Stock2_Note"]</label>
+                            <input class="form-control form-control-sm" @bind="_divNote" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <button class="btn btn-sm btn-success w-100" disabled="@_divSaving" @onclick="SubmitDividendAsync">@L["Stock2_DividendRun"]</button>
+                        </div>
+                    </div>
+                    <div class="small text-muted mt-1">@L["Stock2_DividendHint"]</div>
+                </div>
+            }
+            @if (!string.IsNullOrEmpty(_divMessage))
+            {
+                <div class="alert @(_divOk ? "alert-success" : "alert-warning") py-1 px-2 small mb-2">@_divMessage</div>
             }
 
             <div class="d-flex flex-wrap gap-3 small">
@@ -535,6 +567,12 @@ else
     private decimal? _cashAmount;
     private bool _savingCash;
     private string? _cashMessage;
+    private StockHoldingDto? _divHolding;
+    private decimal? _divAmount;
+    private string _divNote = "";
+    private bool _divSaving;
+    private bool _divOk;
+    private string? _divMessage;
     private bool _importReplace;
     private bool _importConfirming;
     private bool _importing;
@@ -591,6 +629,7 @@ else
 
     private void StartSell(StockHoldingDto h)
     {
+        _divHolding = null;
         _sellHolding = h;
         _sellShares = h.Shares;
         _sellPrice = h.HasQuote && h.Price > 0 ? h.Price : h.CostPrice;
@@ -755,6 +794,56 @@ else
         catch (Exception ex)
         {
             _cashMessage = ex.Message;
+        }
+    }
+
+    private void StartDividend(StockHoldingDto h)
+    {
+        _divHolding = h;
+        _divAmount = null;
+        _divNote = "";
+        _divMessage = null;
+        _sellHolding = null;
+    }
+
+    private void CloseDividendPanel() => _divHolding = null;
+
+    private async Task SubmitDividendAsync()
+    {
+        _divMessage = null;
+        if (_divHolding is null) return;
+        if (_divAmount is null or <= 0)
+        {
+            _divOk = false;
+            _divMessage = L["Stock2_DividendInvalid"];
+            return;
+        }
+        _divSaving = true;
+        try
+        {
+            var result = await ApiService.RecordStockDividendAsync(new StockDividendRequest
+            {
+                Code = _divHolding.Code,
+                Account = _divHolding.Account,
+                Amount = _divAmount.Value,
+                Note = _divNote
+            });
+            _divOk = result.Success;
+            _divMessage = result.Message;
+            if (result.Success)
+            {
+                await LoadPortfolioAsync();
+                _divHolding = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            _divOk = false;
+            _divMessage = ex.Message;
+        }
+        finally
+        {
+            _divSaving = false;
         }
     }
 
