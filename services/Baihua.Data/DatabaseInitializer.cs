@@ -71,13 +71,6 @@ public static class DatabaseInitializer
                 // WAL 持久化在库文件里，重复执行无副作用；其它 PRAGMA 是连接级的，每次启动都要设。
                 await ConfigureSqliteAsync(context, logger, cancellationToken);
 
-                // 股票账本 P1 多账户迁移：唯一键 Code → (Code, Account)，补 StockTrades.Account 列。
-                // 幂等：已迁移的库重复执行无副作用；非 FamilyDbContext 或表缺失时内部跳过。
-                if (contextType == typeof(FamilyDbContext))
-                {
-                    await MigrateStockSchemaAsync(context, logger, cancellationToken);
-                }
-
                 var tables = context.Model.GetEntityTypes()
                     .Select(e => e.GetTableName())
                     .Where(t => !string.IsNullOrEmpty(t))
@@ -256,75 +249,6 @@ public static class DatabaseInitializer
             if (shouldClose)
             {
                 await connection.CloseAsync();
-            }
-        }
-    }
-
-    /// <summary>
-    /// 股票账本 P1 多账户 schema 迁移（幂等）：
-    /// 1) 持仓唯一索引由 Code 改为 (Code, Account)：老库若仍为 IX_StockHoldings_Code，删除并建联合唯一索引；
-    /// 2) 交易流水补 Account 列（老库无此列）。
-    /// 表不存在时跳过（新库由 EF 按新模型直接建联合索引 / 含 Account 列）。
-    /// </summary>
-    public static async Task MigrateStockSchemaAsync(
-        DbContext context,
-        ILogger logger,
-        CancellationToken cancellationToken = default)
-    {
-        if (!context.Database.IsSqlite()) return;
-
-        async Task<long> ScalarAsync(string sql)
-        {
-            using var command = context.Database.GetDbConnection().CreateCommand();
-            command.CommandText = sql;
-            if (command.Connection!.State != System.Data.ConnectionState.Open)
-            {
-                await command.Connection.OpenAsync(cancellationToken);
-            }
-            var value = await command.ExecuteScalarAsync(cancellationToken);
-            return value is null or DBNull ? 0L : Convert.ToInt64(value);
-        }
-
-        // 1) 持仓唯一索引：Code → (Code, Account)
-        var hasHoldings = await ScalarAsync(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='StockHoldings';") > 0;
-        if (hasHoldings)
-        {
-            try
-            {
-                await context.Database.ExecuteSqlRawAsync(
-                    "DROP INDEX IF EXISTS \"IX_StockHoldings_Code\";", cancellationToken);
-                await context.Database.ExecuteSqlRawAsync(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS \"IX_StockHoldings_Code_Account\" " +
-                    "ON \"StockHoldings\" (\"Code\", \"Account\");", cancellationToken);
-                logger.LogInformation("股票账本：持仓唯一键已迁移为 (Code, Account)");
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "股票账本：持仓唯一键迁移失败（继续，稍后可重试）");
-            }
-        }
-
-        // 2) 交易流水补 Account 列
-        var hasTrades = await ScalarAsync(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='StockTrades';") > 0;
-        if (hasTrades)
-        {
-            var hasAccount = await ScalarAsync(
-                "SELECT COUNT(*) FROM pragma_table_info('StockTrades') WHERE name='Account';") > 0;
-            if (!hasAccount)
-            {
-                try
-                {
-                    await context.Database.ExecuteSqlRawAsync(
-                        "ALTER TABLE \"StockTrades\" ADD COLUMN \"Account\" TEXT NOT NULL DEFAULT '';",
-                        cancellationToken);
-                    logger.LogInformation("股票账本：交易流水已补 Account 列");
-                }
-                catch (Exception ex)
-                {
-                    logger.LogWarning(ex, "股票账本：交易流水补 Account 列失败（继续，稍后可重试）");
-                }
             }
         }
     }

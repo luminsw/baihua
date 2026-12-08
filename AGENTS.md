@@ -362,6 +362,11 @@ Linux 原生形态用系统 nginx（`bh proxy install`）监听 :80，`/mg/*`、
 dotnet test tests/Baihua.Family.Tests/Baihua.Family.Tests.csproj
 ```
 
+> 测试项目已加入 `services/BaiHua.slnx`（2026-12-08 起）：`dotnet build services/BaiHua.slnx -c Release` 后
+> 可安全用 `dotnet test ... -c Release --no-build` 复用同一份二进制。
+> 此前测试项目不在 slnx 里，「build slnx + test --no-build」会沿用过期测试二进制——新加的测试静默不跑，
+> 假绿（股票模块 20 个测试曾被这样漏跑过）。若临时把测试项目移出 slnx，必须先单独 build 测试项目再 --no-build。
+
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 

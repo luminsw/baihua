@@ -1,10 +1,11 @@
-# 股票持仓账本 P1 Review 后续建议（交接给其它 AI 判断）
+# 股票持仓账本 P1 Review 后续建议（已评估）
 
-> 日期：2026-12-08　范围：`Baihua.Modules.Family` Stock 子模块 + `Baihua.Web` 的 `/stock-advisor`
-> 用途：本轮 review 已修复 P1 数据正确性问题；本文档列出**尚未做、需判断是否值得做**的建议，供其它 AI/评审者独立判断。
-> 说明：文中「位置」给到文件与符号名（行号易漂移，不写死）。
+> 日期：2026-12-08（评估执行同日）　范围：`Baihua.Modules.Family` Stock 子模块 + `Baihua.Web` 的 `/stock-advisor`
+> 结论：百花未上线、无外部老库，**不为兼容保留补丁代码**；本轮只做数据安全验证与测试补强，其余建议按需再做。
 
-## 一、已落地（供上下文，勿重复实现）
+## 一、已落地
+
+### P1 修复（前一轮 review）
 
 | commit | 内容 |
 |---|---|
@@ -14,87 +15,51 @@
 | `f3bd2d8` | 导入命中他账户同代码不再串改（**该语义已被 `e0c17e4` 的「多账户共存」取代**） |
 | `e0c17e4` | 持仓唯一键 `Code` → `(Code, Account)`；StockTrade 增 Account；幂等迁移；前端按账户卖出/显示 |
 
-当前状态：持仓账本的数据正确性、行情前缀、零股编辑、多账户隔离均已闭环；全量后端测试 1427 通过。
+### 本轮评估后执行（2026-12-08）
 
----
+| 项 | 处理 |
+|---|---|
+| **兼容迁移代码删除** | `DatabaseInitializer.MigrateStockSchemaAsync`（`e0c17e4` 引入的手写老库迁移）与 `StockSchemaMigrationTests` 一并删除：未上线无外部老库，真实库 `baihua.db` 的股票两张表为 0 行，直接 DROP 重建即到新 schema，无需保留兼容层 |
+| **真实库演练** | 实测确认 `baihua.db` 中 `StockHoldings`/`StockTrades` 仍是旧 schema（唯一索引 `Code` 单列、`StockTrades` 无 `Account`）且 0 行数据；DROP 后由新构建启动时按新模型重建（联合唯一索引 + `Account` 列） |
+| **测试补强** | 新增：① Import Replace 多账户多代码组合场景（账户隔离 + 跨账户同代码共存 + 新代码追加同时发生）；② 事务回滚失败注入（SQLite 触发器 ABORT 导入中途异常，断言删除被回滚、不留半份账本）；③ 卖出费用口径金额级断言（佣金/过户/印花税逐项到分 + 实际费用覆盖估算） |
+| **行情日志降噪** | `FetchQuotesCoreAsync` 区分「停牌/无现价」（`f2` 非数字，Information）与「接口未返回的代码」（代码或前缀错误，Warning 列出具体代码） |
 
-## 二、剩余建议（待判断）
+## 二、评估后搁置（按需再做）
 
 ### 1. 买入流水费用口径「近似双计」
 
 - **位置**：`StockPortfolioService.AddAsync`
-- **现象**：`CostPrice` 明确定义为「券商摊薄成本（已含买入费用）」，代码里 `amount = Shares * CostPrice`（已含费），却又用 `EstimateBuyFee(amount)` 反推流水净价并记 `Fee`——等于对已含费用的金额再估一次买入费。
-- **影响**：持仓成本/盈亏不受影响（以 CostPrice 为准）；仅 `StockTrades` 的净价与 Fee 有约几元的偏差，影响事后归因与未来的精确回测。
-- **可选方案**：
-  - A. 维持现状（券商口径一致），在流水备注/文档注明"净价为按含费成本反推的近似值"。
-  - B. `AddAsync` 增加可选「实际成交金额 / 实际费用」字段，录入时以净额为准，未传则退回当前估算。
-  - C. 买入流水不写 Fee（只记成本价），把费用归因完全交给成本价。
-- **判断点**：是否近期要做回测（P2/P4）？要，则值得按 B 精确化；否则 A 足够。
+- **现状**：`CostPrice` 为券商摊薄成本（已含买入费用），流水净价由 `EstimateBuyFee` 反推，`Fee` 为近似值。
+- **结论**：**搁置**。持仓成本/盈亏不受影响；只有做精确回测（设计文档 P4，标注「可选」）时才值得按「实际成交金额/费用」字段精确化。
 
 ### 2. 导入不写交易流水 / Replace 后流水与持仓对不齐
 
 - **位置**：`StockPortfolioService.ImportAsync`
-- **现象**：导入只覆盖持仓数量与成本，不生成 `StockTrades`；`Replace=true` 会删除指定账户持仓，但保留该账户历史流水。
-- **影响**：按账户归因时，持仓与流水不再一一对应（导入前的流水仍在，导入后的持仓是快照）。
-- **可选方案**：
-  - A. 接受快照语义，在 UI/文档明确"导入不产生流水，历史归因以导入前的流水为准"。
-  - B. Replace 时把该账户旧流水标记归档（加 `Status`/`ArchivedAt` 或迁移到独立表）。
-  - C. 导入时补一笔「期初调整」流水（`Side=adjust`），使持仓可由流水推导。
-- **判断点**：强依赖按账户精确归因/回测吗？否则 A 最省。
+- **结论**：**维持快照语义**（方案 A）。导入是券商对账单快照，历史归因以导入前流水为准；等回测落地时再考虑「期初调整」流水。
 
 ### 3. `StockImportResult.Skipped` 语义与回显
 
-- **位置**：`Baihua.Contracts.Stock.StockImportResult.Skipped`；前端 `StockAdvisor.razor` 的 `DoImportAsync`
-- **现象**：`Skipped` 恒为 0、前端不展示；导入仅回显 `Errors`（零股提示也塞进 Errors）。
-- **影响**：用户无法区分"解析失败 / 零股提示 / 被跳过"，回显不够清晰。
-- **可选方案**：定义 `Skipped = 解析失败行数 + 无效行数`（`StockImportParser.Parse` 需返回失败计数，或在 `ImportAsync` 用原始行数减成功解析数推算），前端显示"导入 X、跳过 Y、提示 Z"。
-- **判断点**：低风险、低收益；可与下一次导入 UI 迭代一起做。
+- **位置**：`Baihua.Contracts.Stock.StockImportResult.Skipped`；前端 `StockAdvisor.razor`
+- **结论**：**搁置**。低风险低收益，与下一次导入 UI 迭代一起做。
 
 ### 4. 前端首屏串行加载
 
 - **位置**：`StockAdvisor.razor` 的 `OnInitializedAsync`
-- **现象**：先 `await LoadPortfolioAsync()`（含实时行情，20s 超时），再 `await LoadRecommendationsAsync()`（AI，可能很慢），整页首屏被最慢者拖住。
-- **可选方案**：持仓先加载并渲染，AI 推荐异步补齐（注意 Blazor Server 生命周期：`OnAfterRenderAsync` 内再 `await InvokeAsync(StateHasChanged)` 会自等待死锁，历史有坑，需单页复现验证）。
-- **判断点**：收益明显但踩坑风险中等；建议有独立验证时间再做。
+- **结论**：**搁置**。收益明显但有 Blazor Server 生命周期踩坑风险（`OnAfterRenderAsync` 内 `InvokeAsync(StateHasChanged)` 自等待死锁，历史有坑）；实际感知到慢再改。
 
-### 5. S2/S3/S4 卖出规则未实现
+### 5. S2/S3/S4 卖出规则 与 6. 数据落库（P2 地基）
 
-- **位置**：设计文档 `docs/STOCK_V2_DESIGN.md` §四；当前实现仅 S1（止损复核）/S5（集中度）/最低佣金。
-- **依赖**：S2 质量破位需 ROE 连续季度数据；S3 估值过热需 PE/PB 5 年分位；S4 时间换仓需沪深300 对比。这些数据层（L0）尚未落库。
-- **建议**：属设计文档 P3 分期，先完成第 6 项的落库地基，再实现规则。
+- **位置**：`docs/STOCK_V2_DESIGN.md` §三/§四
+- **结论**：**按需投入**。合计 1–2 周工程量；设计文档自身也警告「5 万本金别过度工程」。只有真要用这套规则选股/验证有效性（P2 快照 → P3 规则 → P4 回测）时再启动，启动顺序为先落库后规则。
 
-### 6. 数据落库与确定性筛选（P2 地基）
+## 三、健壮性备注（已知，不阻塞）
 
-- **位置**：设计文档 §三 的 `StockQuoteSnapshot` / `StockScreenRun` 尚未建实体；当前选股打分仍走 LLM。
-- **影响**：没有时点快照就无法回测，也无法回答"这套规则去年管不管用"。
-- **建议**：按设计文档 P2 实施（universe 拉取 → 质量/估值筛选纯函数 → 每日快照落库）。
+- **多持仓行情串行分块**：`FetchQuotesCoreAsync` 每 80 个 secid 串行请求；持仓很多时延迟叠加，可并行化分块（注意东财限流）。
+- **券商列序强依赖**：`StockImportParser` 以代码列后固定偏移取列（`OffsetShares=2` 等）；不同券商/版本列序不同会错位，应对多家真实样本回归。
+- **代码前缀映射边界**：`StockAdvisorService.ToSecId` 覆盖 6/9/5→1，0/3/1/2/4/8→0，其余→1；北交所/新代码段出现时按需扩展并加契约测试（现在缺失代码会以 Warning 列出，便于发现）。
 
----
+## 四、测试覆盖现状
 
-## 三、可能的健壮性问题（需确认，非确定缺陷）
-
-- **行情缺失日志过噪**：`StockAdvisorService.FetchQuotesCoreAsync` 对停牌（`f2` 非数字）也记 `只返回 x/y` Warn；可区分「停牌」与「代码/前缀错误」。
-- **多持仓行情串行分块**：`FetchQuotesCoreAsync` 每 80 个 secid 串行请求，持仓很多时延迟叠加；可并行化分块（注意东财限流）。
-- **券商列序强依赖**：`StockImportParser` 以代码列后固定偏移取列（`OffsetShares=2` 等），不同券商/版本列序不同会错位；应对多家真实样本回归。
-- **代码前缀映射边界**：`StockAdvisorService.ToSecId` 已覆盖 6/9/5→1，0/3/1/2/4/8→0，其余→1；北交所/新代码段持续出现，需按需扩展并加契约测试。
-
----
-
-## 四、测试覆盖现状与缺口
-
-- 现有：纯函数 11 个（Parse / ApplyRules / EstimateFee）+ 真实 SQLite 回归（Import Replace / 零股编辑 / 多账户共存 / 卖出按账户 / 迁移幂等），股票相关共 17 个；全量 1427。
-- 缺口（建议补）：
-  - 卖出费用口径（含佣金/印花/过户）的金额级断言；
-  - Import Replace 在**多账户多代码**下的组合场景（账户隔离 + 同代码跨账户共存同时发生）；
-  - 事务回滚（导入中途异常时不留半份账本）——现有实现单事务，但缺失败注入测试；
-  - **真实老库迁移演练**：当前迁移测试用内存模拟旧 schema，未在用户真实 `baihua.db` 上跑过；升级前建议备份后实测一次。
-
----
-
-## 五、给判断者的关键问题
-
-1. 费用口径是否值得精确化（取决于近期是否做回测）？
-2. Replace 导入是否要归档旧流水，还是维持快照语义？
-3. 是否现在投入 P2（快照 + 确定性筛选），还是先补 S2–S4 所需的数据源？
-4. 首屏并行改造的收益 vs Blazor 生命周期风险，如何权衡？
-5. 是否有必要在真实 `baihua.db` 上做一次迁移演练（建议做，成本低、防老库升级事故）？
+- 纯函数：解析 / 规则 / 费用估算（`StockLedgerTests`）。
+- 真实 SQLite 回归：覆盖导入同账户同代码、**多账户多代码组合覆盖**、**中途失败回滚**、多账户录入/导入共存、卖出按账户隔离、**卖出费用金额级断言**、零股编辑（`StockLedgerImportTests` / `StockLedgerMultiAccountTests` / `StockLedgerSellTests` / `StockLedgerUpdateTests`）。
+- 已删除：`StockSchemaMigrationTests`（随兼容迁移代码一起删除）。

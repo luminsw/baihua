@@ -10,4 +10,6 @@
   <Project Path="Baihua.Modules.Vault/Baihua.Modules.Vault.csproj" />
   <Project Path="Baihua.Server/Baihua.Server.csproj" />
   <Project Path="Baihua.Web/Baihua.Web.csproj" />
+  <!-- 测试项目必须纳入 slnx：否则「build slnx + test(no build)」会沿用过期测试二进制，新测试静默不跑 -->
+  <Project Path="../tests/Baihua.Family.Tests/Baihua.Family.Tests.csproj" />
 </Solution>

@@ -176,19 +176,24 @@ public class StockAdvisorService
                     data.TryGetProperty("diff", out var diff) &&
                     diff.ValueKind == JsonValueKind.Array)
                 {
-                    var before = result.Count;
+                    var present = new HashSet<string>(StringComparer.Ordinal);
+                    var suspended = new List<string>();
                     foreach (var item in diff.EnumerateArray())
                     {
-                        var meta = FindMeta(item);
-                        var quote = ParseQuote(item, meta);
+                        var quote = ParseQuote(item, FindMeta(item));
+                        present.Add(quote.Code);
                         if (quote.HasData) result.Add(quote);
+                        else suspended.Add(quote.Code);
                     }
-                    var returned = result.Count - before;
-                    if (returned == 0)
-                        _logger.LogWarning("行情接口返回空 diff（secids={SecIds}），检查代码前缀映射或字段变更", secids);
-                    else if (returned < chunk.Length)
-                        _logger.LogWarning("行情接口只返回 {Count}/{Expected} 只（secids={SecIds}），缺失标的按成本口径展示",
-                            returned, chunk.Length, secids);
+                    // f2 非数字 = 停牌/无现价，属正常市场状态，不刷 Warn
+                    if (suspended.Count > 0)
+                        _logger.LogInformation("停牌/无现价 {Count} 只：{Codes}",
+                            suspended.Count, string.Join(',', suspended));
+                    // 接口没返回的代码才是异常：代码写错或前缀映射缺失
+                    var missing = chunk.Where(c => !present.Contains(c)).ToList();
+                    if (missing.Count > 0)
+                        _logger.LogWarning("行情缺失 {Count} 只（代码或前缀映射错误？）：{Codes}",
+                            missing.Count, string.Join(',', missing));
                 }
                 else
                 {
