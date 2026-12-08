@@ -16,7 +16,7 @@ namespace Baihua.Family.Tests.Services;
 public class StockLedgerUpdateTests
 {
     [Fact]
-    public async Task Update_ZeroSharesHolding_AllowsKeepButRejectsNewOddLot()
+    public async Task Update_ZeroSharesHolding_AllowsSnapshotCorrection()
     {
         var conn = new SqliteConnection("Data Source=:memory:");
         await conn.OpenAsync();
@@ -47,18 +47,25 @@ public class StockLedgerUpdateTests
         });
         Assert.True(ok.Success);
 
-        // 改成新的 250 股（非整手变动）：应拦截
-        var bad = await svc.UpdateAsync(id, new StockHoldingRequest
+        // 修改是「按券商快照修正」：零股改成 250 股（送股后的真实数量）应放行
+        var oddLot = await svc.UpdateAsync(id, new StockHoldingRequest
         {
             Code = "600036", Shares = 250m, CostPrice = 42m
         });
+        Assert.True(oddLot.Success);
+
+        // 非整数股仍然拦截
+        var bad = await svc.UpdateAsync(id, new StockHoldingRequest
+        {
+            Code = "600036", Shares = 250.5m, CostPrice = 42m
+        });
         Assert.False(bad.Success);
-        Assert.Contains("100", bad.Message);
+        Assert.Contains("整数", bad.Message);
 
         using (var db = factory.CreateDbContext())
         {
             var persisted = await db.StockHoldings.SingleAsync(h => h.Id == id);
-            Assert.Equal(150m, persisted.Shares);
+            Assert.Equal(250m, persisted.Shares);   // 快照修正已落库；非整数被拒后保持 250
             Assert.Equal(42m, persisted.CostPrice);
             Assert.Equal("华泰", persisted.Account);
         }

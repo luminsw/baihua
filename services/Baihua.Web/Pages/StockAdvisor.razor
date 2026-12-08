@@ -47,8 +47,9 @@
                 </div>
                 <div class="col-6 col-md-2">
                     <label class="form-label small mb-1">@L["Stock2_FormShares"]</label>
-                    <input type="number" step="100" min="100" class="form-control form-control-sm"
+                    <input type="number" step="@(_hLotStep)" min="@(_hLotMin)" class="form-control form-control-sm"
                            @bind="_hShares" />
+                    <div class="form-text small">@StockTradingUnit.Rule(_hCode?.Trim())</div>
                 </div>
                 <div class="col-6 col-md-2">
                     <label class="form-label small mb-1">@L["Stock2_FormCost"]</label>
@@ -88,11 +89,21 @@
                         <input class="form-check-input" type="checkbox" id="importReplace" @bind="_importReplace" />
                         <label class="form-check-label small" for="importReplace">@L["Stock2_ImportReplace"]</label>
                     </div>
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@_importing" @onclick="PreviewImportAsync">@L["Stock2_ImportPreview"]</button>
                     <button class="btn btn-sm btn-success" disabled="@_importing" @onclick="RunImportAsync">@L["Stock2_ImportRun"]</button>
                 </div>
                 @if (!string.IsNullOrEmpty(_importMessage))
                 {
                     <div class="alert @(_importOk ? "alert-success" : "alert-warning") py-1 px-2 small mt-2 mb-1">@_importMessage</div>
+                }
+                @if (_importDiff is not null)
+                {
+                    <div class="small mt-1">
+                        <span class="badge bg-success me-1">@string.Format(L["Stock2_ImportDiffAdd"], _importDiff.Added)</span>
+                        <span class="badge bg-warning text-dark me-1">@string.Format(L["Stock2_ImportDiffUpdate"], _importDiff.Updated)</span>
+                        <span class="badge bg-danger me-1">@string.Format(L["Stock2_ImportDiffRemove"], _importDiff.Removed)</span>
+                        <span class="badge bg-secondary">@string.Format(L["Stock2_ImportDiffSame"], _importDiff.Unchanged)</span>
+                    </div>
                 }
                 @foreach (var e in _importErrors)
                 {
@@ -846,6 +857,9 @@ else
     private bool _showHoldingForm;
     private string _hCode = "";
     private decimal? _hShares;
+    // 数量输入的步进与下限跟着板块走（科创板 200 起 1 股递增、北交所 100 起 1 股递增）
+    private decimal _hLotStep => StockTradingUnit.Step(_hCode?.Trim());
+    private decimal _hLotMin => StockTradingUnit.MinShares(_hCode?.Trim());
     private decimal? _hCost;
     private DateTime _hDate = DateTime.Today;
     private string _hAccount = "招行";
@@ -913,6 +927,7 @@ else
     private bool _importReplace;
     private bool _importConfirming;
     private bool _importing;
+    private StockImportResult? _importDiff;
     private string? _importMessage;
     private bool _importOk;
     private List<string> _importErrors = new();
@@ -988,6 +1003,54 @@ else
         _importMessage = null;
         _importErrors.Clear();
         _importWarnings.Clear();
+        _importDiff = null;
+    }
+
+    /// <summary>只预览差异（不写库）：覆盖导入前先看清会新增/更新/删除几条</summary>
+    private async Task PreviewImportAsync()
+    {
+        _importMessage = null;
+        _importErrors.Clear();
+        _importWarnings.Clear();
+        _importDiff = null;
+        if (string.IsNullOrWhiteSpace(_importText))
+        {
+            _importOk = false;
+            _importMessage = L["Stock2_ImportEmpty"];
+            return;
+        }
+        if (_importReplace && string.IsNullOrWhiteSpace(_importAccount))
+        {
+            _importOk = false;
+            _importMessage = L["Stock2_ImportNeedAccount"];
+            return;
+        }
+
+        _importing = true;
+        try
+        {
+            var result = await ApiService.ImportStockHoldingsAsync(new StockImportRequest
+            {
+                Text = _importText,
+                Replace = _importReplace,
+                Account = _importAccount.Trim(),
+                DryRun = true
+            });
+            _importOk = result.Success;
+            _importMessage = result.Message;
+            _importErrors = result.Errors;
+            _importWarnings = result.Warnings;
+            _importDiff = result.Success ? result : null;
+        }
+        catch (Exception ex)
+        {
+            _importOk = false;
+            _importMessage = ex.Message;
+        }
+        finally
+        {
+            _importing = false;
+        }
     }
 
     private async Task RunImportAsync()
@@ -1026,6 +1089,7 @@ else
     private async Task DoImportAsync()
     {
         _importing = true;
+        _importDiff = null;
         try
         {
             var result = await ApiService.ImportStockHoldingsAsync(new StockImportRequest
@@ -1442,11 +1506,16 @@ else
             _holdingMessage = L["Stock2_SharesRequired"];
             return;
         }
-        // 新增要求整手；编辑已存在的零股持仓（导入/送股产生）不在此拦，服务端会做精确校验。
-        if (!_editingId.HasValue && _hShares!.Value % 100 != 0)
+        // 交易单位按板块判：主板 100 股整数倍、科创板 200 股起 1 股递增、北交所 100 股起 1 股递增。
+        // 编辑已存在的零股持仓（导入/送股产生）不在此拦，服务端按「整数股」放行。
+        if (!_editingId.HasValue)
         {
-            _holdingMessage = string.Format(L["Stock2_NotMultipleOf100"], _hShares);
-            return;
+            var lotError = StockTradingUnit.Validate(_hShares.Value, code);
+            if (lotError != null)
+            {
+                _holdingMessage = lotError;
+                return;
+            }
         }
 
         var request = new StockHoldingRequest

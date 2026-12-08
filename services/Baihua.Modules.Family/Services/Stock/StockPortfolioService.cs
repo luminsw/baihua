@@ -895,8 +895,9 @@ public class StockPortfolioService
             return Fail("股票代码必须是 6 位数字");
         if (req.Shares <= 0)
             return Fail("数量必须大于 0");
-        if (req.Shares % 100m != 0)
-            return Fail($"A 股按手交易，数量必须是 100 的整数倍（当前 {req.Shares}）");
+        // 交易单位按板块区分：主板 100 股整数倍、科创板 200 股起 1 股递增、北交所 100 股起 1 股递增
+        var lotError = StockTradingUnit.Validate(req.Shares, code);
+        if (lotError != null) return Fail(lotError);
         if (req.CostPrice <= 0)
             return Fail("成本价必须大于 0");
 
@@ -980,9 +981,10 @@ public class StockPortfolioService
         var holding = await db.StockHoldings.FirstOrDefaultAsync(h => h.Id == id, ct);
         if (holding == null) return Fail("持仓不存在");
 
-        // 零股（导入/送股产生）允许保持原数量编辑；改成新的非整手数量仍拦截
-        if (req.Shares % 100m != 0 && req.Shares != holding.Shares)
-            return Fail($"数量须为 100 的整数倍（当前为零股持仓，仅可保持 {holding.Shares} 股）");
+        // 修改是「按券商快照修正」，允许任意整数股（送股/配股/撤单后零股都要能改成真实数量）；
+        // 只拦非整数，买入申报的交易单位在 AddAsync 与真实下单环节校验
+        if (req.Shares != decimal.Truncate(req.Shares))
+            return Fail($"数量必须是整数股（当前 {req.Shares}）");
 
         // 多账户：改账户时需确认目标账户没有同代码持仓（联合唯一键约束）
         var account = (req.Account ?? holding.Account).Trim();
@@ -1075,9 +1077,13 @@ public class StockPortfolioService
     {
         var (rows, errors) = StockImportParser.Parse(req.Text);
         var warnings = new List<string>();
-        // 券商持仓可能含送股/卖出后零股：仍按原样导入，但显式提示，与手工录入的整手校验区分开
-        foreach (var row in rows.Where(r => r.Shares % 100m != 0))
-            warnings.Add($"{row.Code}：{row.Shares} 股不是 100 的整数倍（零股），已按券商数据导入；手工录入不支持零股，卖出不受此限制");
+        // 券商持仓可能含送股/卖出后零股：仍按原样导入，但显式提示，与手工录入的交易单位校验区分开
+        foreach (var row in rows)
+        {
+            var lotError = StockTradingUnit.Validate(row.Shares, row.Code);
+            if (lotError != null)
+                warnings.Add($"{row.Code}：{row.Shares:N0} 股不符合交易单位（{StockTradingUnit.Rule(row.Code)}）——券商数据可能是送股/零股，已按原样导入；卖出不受此限制");
+        }
         if (rows.Count == 0)
         {
             return new StockImportResult
@@ -1107,24 +1113,12 @@ public class StockPortfolioService
             warnings.Add($"{o.Code} 已在账户「{other}」持有，本次将另建一条「{self}」记录（合计敞口会翻倍）；若应合并，请把账户填成一致");
         }
 
-        // 删除+新增必须原子化，中途失败不能留下半份账本
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-
-        if (req.Replace && account.Length > 0)
-        {
-            // 覆盖语义 = 账户快照，但只删「本次没出现的代码」，出现的代码走 upsert：
-            // 否则每天覆盖导入都会把长期持仓的 OpenDate 重置成当天，持有期/年化全部失真。
-            // 删除必须先落库：否则下面的按代码查询会从数据库读回刚标记删除的实体，
-            // upsert 命中 Deleted 状态实例，SaveChanges 仍发 DELETE，导致导入行被误删。
-            var stale = await db.StockHoldings
+        // 覆盖导入要删的代码：先查出来，预测差异与真正删除用同一份数据
+        var stale = req.Replace && account.Length > 0
+            ? await db.StockHoldings
                 .Where(h => h.Account == account && !codes.Contains(h.Code))
-                .ToListAsync(ct);
-            if (stale.Count > 0)
-            {
-                db.StockHoldings.RemoveRange(stale);
-                await db.SaveChangesAsync(ct);
-            }
-        }
+                .ToListAsync(ct)
+            : new List<StockHolding>();
 
         // 多账户：按 (代码, 账户) 匹配；同代码不同账户各自成行，可共存
         var existing = await db.StockHoldings
@@ -1134,6 +1128,51 @@ public class StockPortfolioService
         var byKey = existing
             .GroupBy(h => (h.Code, h.Account ?? ""))
             .ToDictionary(g => g.Key, g => g.First());
+
+        // 差异预览：新增 / 更新 / 不变 / 删除
+        var added = 0;
+        var updated = 0;
+        var unchanged = 0;
+        foreach (var row in rows)
+        {
+            if (byKey.TryGetValue((row.Code, account), out var cur))
+            {
+                if (cur.Shares == row.Shares && cur.CostPrice == row.CostPrice) unchanged++;
+                else updated++;
+            }
+            else added++;
+        }
+
+        if (req.DryRun)
+        {
+            return new StockImportResult
+            {
+                Success = true,
+                DryRun = true,
+                Skipped = errors.Count,
+                Added = added,
+                Updated = updated,
+                Removed = stale.Count,
+                Unchanged = unchanged,
+                Errors = errors,
+                Warnings = warnings,
+                Rows = rows,
+                Message = $"预览（未写库）：新增 {added} 条、更新 {updated} 条、删除 {stale.Count} 条、不变 {unchanged} 条"
+            };
+        }
+
+        // 删除+新增必须原子化，中途失败不能留下半份账本
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        if (stale.Count > 0)
+        {
+            // 覆盖语义 = 账户快照，但只删「本次没出现的代码」，出现的代码走 upsert：
+            // 否则每天覆盖导入都会把长期持仓的 OpenDate 重置成当天，持有期/年化全部失真。
+            // 删除必须先落库：否则下面的按代码查询会从数据库读回刚标记删除的实体，
+            // upsert 命中 Deleted 状态实例，SaveChanges 仍发 DELETE，导致导入行被误删。
+            db.StockHoldings.RemoveRange(stale);
+            await db.SaveChangesAsync(ct);
+        }
 
         var imported = 0;
         foreach (var row in rows)
@@ -1174,10 +1213,15 @@ public class StockPortfolioService
         {
             Success = true,
             Imported = imported,
+            Skipped = errors.Count,
+            Added = added,
+            Updated = updated,
+            Removed = stale.Count,
+            Unchanged = unchanged,
             Errors = errors,
             Warnings = warnings,
             Rows = rows,
-            Message = $"已导入 {imported} 条持仓" + scope
+            Message = $"已导入 {imported} 条持仓（新增 {added} / 更新 {updated} / 删除 {stale.Count}）" + scope
         };
     }
 

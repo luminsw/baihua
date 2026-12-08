@@ -194,6 +194,9 @@ public class StockImportRequest
     public bool Replace { get; set; }
 
     public string? Account { get; set; }
+
+    /// <summary>true = 只预览差异（新增/更新/删除条数），不写库。覆盖导入前先看一眼再确认</summary>
+    public bool DryRun { get; set; }
 }
 
 /// <summary>解析出的一行持仓</summary>
@@ -215,6 +218,22 @@ public class StockImportResult
     public string Message { get; set; } = "";
     public int Imported { get; set; }
     public int Skipped { get; set; }
+
+    /// <summary>本次新增条数（覆盖导入时用于对比差异）</summary>
+    public int Added { get; set; }
+
+    /// <summary>本次更新条数（同代码同账户、数量或成本有变化）</summary>
+    public int Updated { get; set; }
+
+    /// <summary>本次删除条数（仅覆盖导入：该账户下本次未出现的代码）</summary>
+    public int Removed { get; set; }
+
+    /// <summary>同代码同账户、数值完全一致（不改库）</summary>
+    public int Unchanged { get; set; }
+
+    /// <summary>true 表示这是预览结果，没有写库</summary>
+    public bool DryRun { get; set; }
+
     public List<StockImportRow> Rows { get; set; } = new();
 
     /// <summary>解析失败/被跳过的行（带行号）</summary>

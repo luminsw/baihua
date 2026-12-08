@@ -6636,6 +6636,21 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_ImportRun" xml:space="preserve">
     <value>解析并导入</value>
   </data>
+  <data name="Stock2_ImportPreview" xml:space="preserve">
+    <value>先看差异</value>
+  </data>
+  <data name="Stock2_ImportDiffAdd" xml:space="preserve">
+    <value>新增 {0}</value>
+  </data>
+  <data name="Stock2_ImportDiffUpdate" xml:space="preserve">
+    <value>更新 {0}</value>
+  </data>
+  <data name="Stock2_ImportDiffRemove" xml:space="preserve">
+    <value>删除 {0}</value>
+  </data>
+  <data name="Stock2_ImportDiffSame" xml:space="preserve">
+    <value>不变 {0}</value>
+  </data>
   <data name="Stock2_ImportAccount" xml:space="preserve">
     <value>导入到账户</value>
   </data>
