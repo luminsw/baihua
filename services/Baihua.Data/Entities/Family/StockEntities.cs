@@ -74,6 +74,32 @@ public class StockTrade
 }
 
 /// <summary>
+/// 出入金记录（入金 deposit / 出金 withdraw）。
+/// 累计净入金就是「本金」，真实收益 = 总资产（市值 + 现金）− 本金；
+/// 只靠市值涨跌算收益会把入金/出金当成盈利，长期定投尤其失真。
+/// </summary>
+public class StockCapitalFlow
+{
+    [Key]
+    [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
+    public int Id { get; set; }
+
+    public string Account { get; set; } = "";
+
+    /// <summary>deposit（入金）/ withdraw（出金）</summary>
+    public string Type { get; set; } = "deposit";
+
+    /// <summary>金额，恒为正；方向由 Type 决定</summary>
+    public decimal Amount { get; set; }
+
+    public DateTime FlowDate { get; set; }
+
+    public string Note { get; set; } = "";
+
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>
 /// 账户可用现金（可选）。有了它，权重分母才是「账户总资产 = 持仓市值 + 现金」，
 /// 5 万本金里只买 1 万股票才不会被误判成 100% 集中度；没记录现金时退回「占持仓市值」的老口径。
 /// </summary>

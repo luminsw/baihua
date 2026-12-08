@@ -241,4 +241,109 @@ public class StockLedgerCashTests
         Assert.Empty(await db.StockTrades.ToListAsync());
         Assert.Empty(await db.StockAccountCashes.ToListAsync());
     }
+
+    [Fact]
+    public async Task Capital_Deposit_AddsCashAndPrincipal()
+    {
+        var factory = await NewDbAsync();
+        var svc = NewService(factory);
+
+        var result = await svc.RecordCapitalFlowAsync(new StockCapitalFlowRequest
+        {
+            Account = "招行", Type = "deposit", Amount = 50000m
+        });
+
+        Assert.True(result.Success);
+        using var db = factory.CreateDbContext();
+        Assert.Equal(50000m, (await db.StockAccountCashes.SingleAsync()).Cash);
+        Assert.Equal("deposit", (await db.StockCapitalFlows.SingleAsync()).Type);
+
+        var portfolio = await svc.GetPortfolioAsync();
+        Assert.Equal(50000m, portfolio.TotalPrincipal);
+        Assert.Equal(50000m, portfolio.TotalAssets);
+        Assert.Equal(0m, portfolio.RealProfit);
+    }
+
+    [Fact]
+    public async Task Capital_Withdraw_ExceedingCash_IsRejected()
+    {
+        var factory = await NewDbAsync();
+        var svc = NewService(factory);
+        await svc.RecordCapitalFlowAsync(new StockCapitalFlowRequest { Account = "招行", Type = "deposit", Amount = 10000m });
+
+        var result = await svc.RecordCapitalFlowAsync(new StockCapitalFlowRequest { Account = "招行", Type = "withdraw", Amount = 15000m });
+
+        Assert.False(result.Success);
+        Assert.Contains("现金不足", result.Message);
+        using var db = factory.CreateDbContext();
+        Assert.Equal(10000m, (await db.StockAccountCashes.SingleAsync()).Cash);
+        Assert.Single(await db.StockCapitalFlows.ToListAsync());
+    }
+
+    [Fact]
+    public async Task Capital_Withdraw_WithinCash_ReducesCashAndPrincipal()
+    {
+        var factory = await NewDbAsync();
+        var svc = NewService(factory);
+        await svc.RecordCapitalFlowAsync(new StockCapitalFlowRequest { Account = "招行", Type = "deposit", Amount = 50000m });
+
+        var result = await svc.RecordCapitalFlowAsync(new StockCapitalFlowRequest { Account = "招行", Type = "withdraw", Amount = 20000m });
+
+        Assert.True(result.Success);
+        using var db = factory.CreateDbContext();
+        Assert.Equal(30000m, (await db.StockAccountCashes.SingleAsync()).Cash);
+        var portfolio = await svc.GetPortfolioAsync();
+        Assert.Equal(30000m, portfolio.TotalPrincipal);
+        Assert.Equal(20000m, portfolio.TotalWithdraw);
+    }
+
+    [Fact]
+    public async Task Capital_DeleteFlow_ReversesCash()
+    {
+        var factory = await NewDbAsync();
+        var svc = NewService(factory);
+        await svc.RecordCapitalFlowAsync(new StockCapitalFlowRequest { Account = "招行", Type = "deposit", Amount = 50000m });
+        using var seed = factory.CreateDbContext();
+        var flowId = (await seed.StockCapitalFlows.SingleAsync()).Id;
+
+        var result = await svc.DeleteCapitalFlowAsync(flowId);
+
+        Assert.True(result.Success);
+        using var db = factory.CreateDbContext();
+        Assert.Equal(0m, (await db.StockAccountCashes.SingleAsync()).Cash);
+        Assert.Empty(await db.StockCapitalFlows.ToListAsync());
+    }
+
+    [Fact]
+    public async Task BuyAndSell_AdjustTrackedCash()
+    {
+        // 入金 5 万 → 买入 1 万 → 现金 4 万、总资产 5 万、真实收益 0（持仓按成本价估值）
+        var factory = await NewDbAsync();
+        var svc = NewService(factory);
+        await svc.RecordCapitalFlowAsync(new StockCapitalFlowRequest { Account = "招行", Type = "deposit", Amount = 50000m });
+
+        await svc.AddAsync(new StockHoldingRequest
+        {
+            Code = "600036", Name = "招商银行", Shares = 1000m, CostPrice = 10m, Account = "招行"
+        });
+
+        var p1 = await svc.GetPortfolioAsync();
+        Assert.Equal(40000m, p1.TotalCash);
+        Assert.Equal(50000m, p1.TotalAssets);
+        Assert.Equal(50000m, p1.TotalPrincipal);
+        Assert.Equal(0m, p1.RealProfit);
+
+        // 卖出 1000 股 @11：现金 = 40000 + 11000 − 费用
+        var sell = await svc.SellAsync(new StockSellRequest
+        {
+            Code = "600036", Account = "招行", Shares = 1000m, Price = 11m
+        });
+        Assert.True(sell.Success);
+
+        var p2 = await svc.GetPortfolioAsync();
+        Assert.Empty(p2.Holdings);
+        Assert.True(p2.TotalCash > 50000m); // 4 万现金 + 1.1 万回款
+        Assert.Equal(50000m, p2.TotalPrincipal);
+        Assert.True(p2.RealProfit > 0m);
+    }
 }

@@ -108,6 +108,21 @@ public class StockPortfolioResponse
     /// <summary>是否录入了现金：决定权重分母和集中度规则走哪个口径</summary>
     public bool CashRecorded { get; set; }
 
+    /// <summary>累计入金</summary>
+    public decimal TotalDeposit { get; set; }
+
+    /// <summary>累计出金</summary>
+    public decimal TotalWithdraw { get; set; }
+
+    /// <summary>本金 = 累计入金 − 累计出金（净入金）</summary>
+    public decimal TotalPrincipal { get; set; }
+
+    /// <summary>真实收益 = 总资产（市值 + 现金）− 本金；不受入金/出金干扰</summary>
+    public decimal RealProfit { get; set; }
+
+    /// <summary>真实收益率 = 真实收益 / 本金</summary>
+    public decimal RealReturnPct { get; set; }
+
     /// <summary>仓位占比 = 持仓市值 / 总资产</summary>
     public decimal PositionRatio { get; set; }
 
@@ -216,6 +231,11 @@ public class StockAccountSummaryDto
     public decimal Pnl { get; set; }
     public decimal PnlPct { get; set; }
     public bool CashRecorded { get; set; }
+
+    /// <summary>该账户本金（净入金）与真实收益</summary>
+    public decimal Principal { get; set; }
+    public decimal RealProfit { get; set; }
+    public decimal RealReturnPct { get; set; }
 }
 
 /// <summary>账户可用现金（写）；Cash 传 0 表示清除该账户的现金记录</summary>
@@ -234,5 +254,34 @@ public class StockDividendRequest
     /// <summary>本次到账的分红总额（元）</summary>
     public decimal Amount { get; set; }
 
+    public string? Note { get; set; }
+}
+
+/// <summary>出入金记录（读）</summary>
+public class StockCapitalFlowDto
+{
+    public int Id { get; set; }
+    public string Account { get; set; } = "";
+
+    /// <summary>deposit / withdraw</summary>
+    public string Type { get; set; } = "deposit";
+
+    public decimal Amount { get; set; }
+    public DateTime FlowDate { get; set; }
+    public string Note { get; set; } = "";
+}
+
+/// <summary>记一笔出入金：入金同时加到账户现金，出金从账户现金扣（不足则拒绝）</summary>
+public class StockCapitalFlowRequest
+{
+    public string? Account { get; set; }
+
+    /// <summary>deposit / withdraw</summary>
+    public string? Type { get; set; }
+
+    /// <summary>金额，恒为正</summary>
+    public decimal Amount { get; set; }
+
+    public DateTime? FlowDate { get; set; }
     public string? Note { get; set; }
 }

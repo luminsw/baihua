@@ -263,8 +263,70 @@
                 <span>@L["Stock2_TotalAssets"] <b>@_portfolio.TotalAssets.ToString("N0")</b></span>
                 <span>@L["Stock2_Cash"] @_portfolio.TotalCash.ToString("N0")</span>
                 <span>@L["Stock2_Position"] @_portfolio.PositionRatio.ToString("P1")</span>
+                <span>@L["Stock2_Principal"] @_portfolio.TotalPrincipal.ToString("N0")</span>
+                <span>
+                    @L["Stock2_RealProfit"]
+                    <b class="@(_portfolio.RealProfit >= 0 ? "text-danger" : "text-success")">@_portfolio.RealProfit.ToString("N0")</b>
+                    @if (_portfolio.TotalPrincipal > 0)
+                    {
+                        <text>（@_portfolio.RealReturnPct.ToString("F2")%）</text>
+                    }
+                </span>
+                <button class="btn btn-sm btn-link p-0" @onclick="ToggleCapitalPanel">@L["Stock2_CapitalEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleCashPanel">@L["Stock2_CashEdit"]</button>
             </div>
+
+            @if (_showCapital)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_CapitalHint"]</div>
+                    <div class="d-flex flex-wrap align-items-end gap-2">
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_CapitalType"]</label>
+                            <select class="form-select form-select-sm" @bind="_capType">
+                                <option value="deposit">@L["Stock2_CapitalDeposit"]</option>
+                                <option value="withdraw">@L["Stock2_CapitalWithdraw"]</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_CashAccount"]</label>
+                            <input class="form-control form-control-sm" list="stockAccounts" style="width:130px" @bind="_capAccount" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_CapitalAmount"]</label>
+                            <input type="number" step="0.01" min="0.01" class="form-control form-control-sm" style="width:150px" @bind="_capAmount" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_Note"]</label>
+                            <input class="form-control form-control-sm" style="width:170px" @bind="_capNote" />
+                        </div>
+                        <button class="btn btn-sm btn-success" disabled="@_capSaving" @onclick="SaveCapitalAsync">@L["Stock2_Save"]</button>
+                    </div>
+                    @if (_capFlows.Count > 0)
+                    {
+                        <div class="mt-2 small">
+                            @foreach (var f in _capFlows.Take(5))
+                            {
+                                <div class="d-flex align-items-center gap-2">
+                                    <span>
+                                        @f.FlowDate.ToString("yyyy-MM-dd")
+                                        @(f.Type == "deposit" ? L["Stock2_CapitalDeposit"].Value : L["Stock2_CapitalWithdraw"].Value)
+                                        @f.Amount.ToString("N0") 元
+                                        @(string.IsNullOrEmpty(f.Account) ? "" : $"· {f.Account}")
+                                        @(string.IsNullOrEmpty(f.Note) ? "" : $"· {f.Note}")
+                                    </span>
+                                    <button class="btn btn-sm btn-link p-0 text-danger" title="@L["Stock2_Delete"]"
+                                            @onclick="() => DeleteCapitalAsync(f.Id)">×</button>
+                                </div>
+                            }
+                        </div>
+                    }
+                    @if (!string.IsNullOrEmpty(_capMessage))
+                    {
+                        <div class="small text-muted mt-1">@_capMessage</div>
+                    }
+                </div>
+            }
 
             @if (_showCash)
             {
@@ -573,6 +635,14 @@ else
     private bool _divSaving;
     private bool _divOk;
     private string? _divMessage;
+    private bool _showCapital;
+    private string _capType = "deposit";
+    private string _capAccount = "";
+    private decimal? _capAmount;
+    private string _capNote = "";
+    private bool _capSaving;
+    private string? _capMessage;
+    private List<StockCapitalFlowDto> _capFlows = new();
     private bool _importReplace;
     private bool _importConfirming;
     private bool _importing;
@@ -732,6 +802,7 @@ else
             _portfolio = await ApiService.GetStockPortfolioAsync();
             // 已有账户名（下拉候选），失败不影响主流程
             try { _accounts = await ApiService.GetStockAccountsAsync(); } catch { }
+            try { _capFlows = await ApiService.GetStockCapitalFlowsAsync(); } catch { }
         }
         catch (Exception ex)
         {
@@ -747,6 +818,63 @@ else
     {
         _showCash = !_showCash;
         _cashMessage = null;
+    }
+
+    private void ToggleCapitalPanel()
+    {
+        _showCapital = !_showCapital;
+        _capMessage = null;
+    }
+
+    private async Task SaveCapitalAsync()
+    {
+        _capMessage = null;
+        if (_capAmount is null or <= 0)
+        {
+            _capMessage = L["Stock2_CapitalInvalid"];
+            return;
+        }
+        _capSaving = true;
+        try
+        {
+            var result = await ApiService.RecordStockCapitalFlowAsync(new StockCapitalFlowRequest
+            {
+                Account = _capAccount.Trim(),
+                Type = _capType,
+                Amount = _capAmount.Value,
+                Note = _capNote
+            });
+            _capMessage = result.Message;
+            if (result.Success)
+            {
+                _capAmount = null;
+                _capNote = "";
+                await LoadPortfolioAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _capMessage = ex.Message;
+        }
+        finally
+        {
+            _capSaving = false;
+        }
+    }
+
+    private async Task DeleteCapitalAsync(int id)
+    {
+        _capMessage = null;
+        try
+        {
+            var result = await ApiService.DeleteStockCapitalFlowAsync(id);
+            _capMessage = result.Message;
+            if (result.Success) await LoadPortfolioAsync();
+        }
+        catch (Exception ex)
+        {
+            _capMessage = ex.Message;
+        }
     }
 
     private async Task SaveCashAsync()

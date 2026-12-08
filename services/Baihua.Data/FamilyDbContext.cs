@@ -46,6 +46,7 @@ public class FamilyDbContext : DbContext
     public DbSet<StockHolding> StockHoldings => Set<StockHolding>();
     public DbSet<StockTrade> StockTrades => Set<StockTrade>();
     public DbSet<StockAccountCash> StockAccountCashes => Set<StockAccountCash>();
+    public DbSet<StockCapitalFlow> StockCapitalFlows => Set<StockCapitalFlow>();
 
     // 家庭病历本：成员档案 + 病历记录 + AI 诊断
     public DbSet<MedicalMember> MedicalMembers => Set<MedicalMember>();
@@ -592,6 +593,18 @@ public class FamilyDbContext : DbContext
             entity.HasIndex(e => e.Account).IsUnique();
             entity.Property(e => e.Account).HasMaxLength(50).IsRequired().HasDefaultValue("");
             entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        // 出入金记录：累计净入金 = 本金，用于算真实收益
+        modelBuilder.Entity<StockCapitalFlow>(entity =>
+        {
+            entity.ToTable("StockCapitalFlows");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.Account, e.FlowDate });
+            entity.Property(e => e.Account).HasMaxLength(50).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.Type).HasMaxLength(10).IsRequired().HasDefaultValue("deposit");
+            entity.Property(e => e.Note).HasMaxLength(500).HasDefaultValue("");
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });
 
         modelBuilder.Entity<BenchmarkSessionEntity>(entity =>

@@ -45,10 +45,12 @@ public class StockPortfolioService
     {
         List<StockHolding> holdings;
         List<StockAccountCash> cashes;
+        List<StockCapitalFlow> flows;
         using (var db = await _dbFactory.CreateDbContextAsync(ct))
         {
             holdings = await db.StockHoldings.OrderBy(h => h.Id).ToListAsync(ct);
             cashes = await db.StockAccountCashes.OrderBy(c => c.Id).ToListAsync(ct);
+            flows = await db.StockCapitalFlows.OrderBy(f => f.Id).ToListAsync(ct);
         }
 
         var response = new StockPortfolioResponse { GeneratedAt = DateTime.Now };
@@ -57,11 +59,21 @@ public class StockPortfolioService
             .Select(c => new StockCashDto { Account = c.Account, Cash = c.Cash })
             .ToList();
         response.TotalCash = response.Cashes.Sum(c => c.Cash);
-        response.CashRecorded = response.TotalCash > 0;
+        // 有现金记录（哪怕被买成 0）就算「在跟踪现金」：权重分母用总资产、集中度按 40% 判
+        response.CashRecorded = cashes.Count > 0;
+
+        // 本金 = 累计净入金；真实收益 = 总资产 − 本金，入金/出金不会被误算成盈利
+        response.TotalDeposit = flows.Where(f => f.Type == "deposit").Sum(f => f.Amount);
+        response.TotalWithdraw = flows.Where(f => f.Type == "withdraw").Sum(f => f.Amount);
+        response.TotalPrincipal = response.TotalDeposit - response.TotalWithdraw;
 
         if (holdings.Count == 0)
         {
             response.TotalAssets = response.TotalCash;
+            response.RealProfit = response.TotalAssets - response.TotalPrincipal;
+            response.RealReturnPct = response.TotalPrincipal > 0
+                ? response.RealProfit / response.TotalPrincipal * 100m
+                : 0m;
             return response;
         }
 
@@ -112,15 +124,23 @@ public class StockPortfolioService
         // 集中度也在账户内判（一个账户满仓单票，不该因为另一个账户有现金而被稀释成「不超配」）。
         response.TotalAssets = totalMv + response.TotalCash;
         response.PositionRatio = response.TotalAssets > 0 ? totalMv / response.TotalAssets : 0m;
+        response.RealProfit = response.TotalAssets - response.TotalPrincipal;
+        response.RealReturnPct = response.TotalPrincipal > 0
+            ? response.RealProfit / response.TotalPrincipal * 100m
+            : 0m;
 
-        var cashByAccount = response.Cashes.ToDictionary(c => c.Account, c => c.Cash);
+        var cashByAccount = cashes.ToDictionary(c => c.Account, c => c.Cash);
+        var principalByAccount = flows
+            .GroupBy(f => f.Account)
+            .ToDictionary(g => g.Key, g => g.Sum(f => f.Type == "deposit" ? f.Amount : -f.Amount));
         foreach (var group in rows.GroupBy(r => r.Account ?? ""))
         {
             var accountMv = group.Sum(r => r.MarketValue);
             var accountCost = group.Sum(r => r.CostValue);
+            var cashRecorded = cashByAccount.ContainsKey(group.Key);
             var accountCash = cashByAccount.GetValueOrDefault(group.Key);
             var accountEquity = accountMv + accountCash;
-            var cashRecorded = accountCash > 0;
+            var accountPrincipal = principalByAccount.GetValueOrDefault(group.Key);
             var weightBase = cashRecorded && accountEquity > 0 ? accountEquity : accountMv;
 
             foreach (var r in group)
@@ -141,7 +161,10 @@ public class StockPortfolioService
                 PositionRatio = accountEquity > 0 ? accountMv / accountEquity : 0m,
                 Pnl = accountMv - accountCost,
                 PnlPct = accountCost > 0 && accountMv > 0 ? (accountMv - accountCost) / accountCost * 100m : 0m,
-                CashRecorded = cashRecorded
+                CashRecorded = cashRecorded,
+                Principal = accountPrincipal,
+                RealProfit = accountEquity - accountPrincipal,
+                RealReturnPct = accountPrincipal > 0 ? (accountEquity - accountPrincipal) / accountPrincipal * 100m : 0m
             });
 
             if (cashRecorded && accountEquity > 0 && accountMv / accountEquity > 0.9m)
@@ -161,6 +184,8 @@ public class StockPortfolioService
         var estimated = rows.Count(r => !r.HasQuote);
         if (estimated > 0)
             response.Warnings.Add($"{estimated} 只标的未取到行情，市值按成本价估算、盈亏记为 0，加权结论仅供参考");
+        if (response.TotalPrincipal > 0 && !response.CashRecorded)
+            response.Warnings.Add("已记本金但未记录可用现金，真实收益只按持仓市值估算（少了现金部分），结论仅供参考");
 
         return response;
     }
@@ -227,6 +252,101 @@ public class StockPortfolioService
             .Distinct()
             .ToListAsync(ct);
         return fromHoldings.Union(fromTrades).OrderBy(a => a, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>出入金记录（倒序，最多 200 条）</summary>
+    public async Task<List<StockCapitalFlowDto>> GetCapitalFlowsAsync(CancellationToken ct = default)
+    {
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        return await db.StockCapitalFlows
+            .OrderByDescending(f => f.Id)
+            .Take(200)
+            .Select(f => new StockCapitalFlowDto
+            {
+                Id = f.Id,
+                Account = f.Account,
+                Type = f.Type,
+                Amount = f.Amount,
+                FlowDate = f.FlowDate,
+                Note = f.Note
+            })
+            .ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// 记一笔出入金：入金加到该账户现金，出金从现金扣（现金不足直接拒绝，避免账面对不上）。
+    /// 金额恒为正，方向由类型决定；这笔记录同时决定「本金」。
+    /// </summary>
+    public async Task<StockMutationResult> RecordCapitalFlowAsync(StockCapitalFlowRequest req, CancellationToken ct = default)
+    {
+        var account = (req.Account ?? "").Trim();
+        var type = (req.Type ?? "deposit").Trim().ToLowerInvariant();
+        if (type is not ("deposit" or "withdraw")) return Fail("类型只能是入金（deposit）或出金（withdraw）");
+        if (req.Amount <= 0) return Fail("金额必须大于 0");
+        if (req.Amount > 1_000_000_000m) return Fail("金额过大，请确认单位是元");
+
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var cashRow = await db.StockAccountCashes.FirstOrDefaultAsync(c => c.Account == account, ct);
+
+        if (type == "withdraw")
+        {
+            var available = cashRow?.Cash ?? 0m;
+            if (available < req.Amount)
+                return Fail($"该账户可用现金不足（记录为 {available:N0} 元），请先核对/更新现金再出金");
+        }
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        db.StockCapitalFlows.Add(new StockCapitalFlow
+        {
+            Account = account,
+            Type = type,
+            Amount = req.Amount,
+            FlowDate = req.FlowDate ?? DateTime.Today,
+            Note = (req.Note ?? "").Trim(),
+            CreatedAt = DateTime.UtcNow
+        });
+
+        var signed = type == "deposit" ? req.Amount : -req.Amount;
+        if (cashRow == null)
+            db.StockAccountCashes.Add(new StockAccountCash { Account = account, Cash = signed, UpdatedAt = DateTime.UtcNow });
+        else
+        {
+            cashRow.Cash += signed;
+            cashRow.UpdatedAt = DateTime.UtcNow;
+        }
+
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        var acc = account.Length > 0 ? $"账户「{account}」" : "默认账户";
+        var verb = type == "deposit" ? "入金" : "出金";
+        return new StockMutationResult { Success = true, Message = $"已记录{acc}{verb} {req.Amount:N0} 元" };
+    }
+
+    /// <summary>删除一条出入金记录，并把金额反向冲回账户现金（记错了用它修，不要直接改库）</summary>
+    public async Task<StockMutationResult> DeleteCapitalFlowAsync(int id, CancellationToken ct = default)
+    {
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var flow = await db.StockCapitalFlows.FirstOrDefaultAsync(f => f.Id == id, ct);
+        if (flow == null) return Fail("记录不存在或已删除");
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var reverse = flow.Type == "deposit" ? -flow.Amount : flow.Amount;
+        var cashRow = await db.StockAccountCashes.FirstOrDefaultAsync(c => c.Account == flow.Account, ct);
+        if (cashRow == null)
+            db.StockAccountCashes.Add(new StockAccountCash { Account = flow.Account, Cash = reverse, UpdatedAt = DateTime.UtcNow });
+        else
+        {
+            cashRow.Cash += reverse;
+            cashRow.UpdatedAt = DateTime.UtcNow;
+        }
+
+        db.StockCapitalFlows.Remove(flow);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        var verb = flow.Type == "deposit" ? "入金" : "出金";
+        return new StockMutationResult { Success = true, Message = $"已删除{verb} {flow.Amount:N0} 元记录，现金已冲回" };
     }
 
     /// <summary>各账户可用现金（Cash > 0 的记录）</summary>
@@ -408,6 +528,10 @@ public class StockPortfolioService
             CreatedAt = DateTime.UtcNow
         });
 
+        // 已记账的账户里，买入自动扣现金（金额 = 持仓成本金额，含买入费用）；
+        // 没记过现金的账户不动，避免凭空产生负现金。导入/修改持仓不扣，保持「导入是快照」的语义。
+        await AdjustCashAsync(db, account, -amount, ct);
+
         await db.SaveChangesAsync(ct);
         return new StockMutationResult { Success = true, Id = existing.Id, Message = $"已录入 {code} {req.Shares} 股 @ {req.CostPrice:F2}" };
     }
@@ -480,6 +604,9 @@ public class StockPortfolioService
             Note = (req.Note ?? "").Trim(),
             CreatedAt = DateTime.UtcNow
         });
+
+        // 已记账的账户里，卖出净额自动回到现金（成交金额 − 费用）
+        await AdjustCashAsync(db, holding.Account, req.Shares * req.Price - fee, ct);
 
         await db.SaveChangesAsync(ct);
         return new StockMutationResult
@@ -626,6 +753,19 @@ public class StockPortfolioService
         => Math.Max(5m, amount * 0.00025m) + amount * 0.00001m + amount * 0.0005m;
 
     private static StockMutationResult Fail(string message) => new() { Success = false, Message = message };
+
+    /// <summary>
+    /// 已记账账户里自动调整现金（买入扣、卖出加）。
+    /// 该账户没有现金记录时不动：现金是用户选择跟踪的，凭空生成负现金只会让账更乱。
+    /// </summary>
+    private static async Task AdjustCashAsync(FamilyDbContext db, string account, decimal delta, CancellationToken ct)
+    {
+        if (delta == 0m) return;
+        var row = await db.StockAccountCashes.FirstOrDefaultAsync(c => c.Account == account, ct);
+        if (row == null) return;
+        row.Cash += delta;
+        row.UpdatedAt = DateTime.UtcNow;
+    }
 
     #endregion
 }

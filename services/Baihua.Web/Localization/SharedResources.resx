@@ -6723,6 +6723,33 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_DividendInvalid" xml:space="preserve">
     <value>请输入大于 0 的分红金额</value>
   </data>
+  <data name="Stock2_Principal" xml:space="preserve">
+    <value>本金</value>
+  </data>
+  <data name="Stock2_RealProfit" xml:space="preserve">
+    <value>真实收益</value>
+  </data>
+  <data name="Stock2_CapitalEdit" xml:space="preserve">
+    <value>出入金 →</value>
+  </data>
+  <data name="Stock2_CapitalHint" xml:space="preserve">
+    <value>入金加到账户现金、出金从现金扣；累计净入金=本金，真实收益=总资产−本金，入金/出金不会被当成盈利。记错了用 × 删除（现金自动冲回）。</value>
+  </data>
+  <data name="Stock2_CapitalType" xml:space="preserve">
+    <value>类型</value>
+  </data>
+  <data name="Stock2_CapitalDeposit" xml:space="preserve">
+    <value>入金</value>
+  </data>
+  <data name="Stock2_CapitalWithdraw" xml:space="preserve">
+    <value>出金</value>
+  </data>
+  <data name="Stock2_CapitalAmount" xml:space="preserve">
+    <value>金额（元）</value>
+  </data>
+  <data name="Stock2_CapitalInvalid" xml:space="preserve">
+    <value>请输入大于 0 的金额</value>
+  </data>
   <data name="Stock2_Edit" xml:space="preserve">
     <value>编辑</value>
   </data>
