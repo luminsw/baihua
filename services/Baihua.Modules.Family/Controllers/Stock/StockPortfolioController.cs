@@ -1,0 +1,132 @@
+using Baihua.Contracts.Stock;
+using Baihua.Modules.Family.Services.Stock;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Baihua.Modules.Family.Controllers.Stock;
+
+/// <summary>
+/// 股票账本 API（P1）：持仓录入 / 修改 / 卖出登记 / 组合总览。
+/// 与 StockAdvisorController（AI 建议）分开：这里全部是规则计算结果。
+/// </summary>
+[ApiController]
+[Route("api/stock")]
+public class StockPortfolioController : ControllerBase
+{
+    private readonly StockPortfolioService _portfolio;
+    private readonly ILogger<StockPortfolioController> _logger;
+
+    public StockPortfolioController(StockPortfolioService portfolio, ILogger<StockPortfolioController> logger)
+    {
+        _portfolio = portfolio;
+        _logger = logger;
+    }
+
+    /// <summary>持仓组合总览（含实时行情、盈亏、权重、规则提示）</summary>
+    [HttpGet("portfolio")]
+    [ProducesResponseType(typeof(StockPortfolioResponse), 200)]
+    public async Task<IActionResult> GetPortfolio(CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.GetPortfolioAsync(ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "读取持仓失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>交易流水（可按代码过滤）</summary>
+    [HttpGet("portfolio/trades")]
+    public async Task<IActionResult> GetTrades([FromQuery] string? code, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.GetTradesAsync(code, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "读取交易流水失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>录入持仓（同代码按加权成本合并）</summary>
+    [HttpPost("portfolio/holdings")]
+    [ProducesResponseType(typeof(StockMutationResult), 200)]
+    public async Task<IActionResult> AddHolding([FromBody] StockHoldingRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.AddAsync(request, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "录入持仓失败: {Code}", request.Code);
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>修改持仓（数量/成本/账户/备注）</summary>
+    [HttpPost("portfolio/holdings/{id:int}")]
+    public async Task<IActionResult> UpdateHolding(int id, [FromBody] StockHoldingRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.UpdateAsync(id, request, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "修改持仓失败: {Id}", id);
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>删除持仓</summary>
+    [HttpDelete("portfolio/holdings/{id:int}")]
+    public async Task<IActionResult> DeleteHolding(int id, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.DeleteAsync(id, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "删除持仓失败: {Id}", id);
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>粘贴导入持仓（券商客户端「资金股票」列表整块复制）</summary>
+    [HttpPost("portfolio/import")]
+    [ProducesResponseType(typeof(StockImportResult), 200)]
+    public async Task<IActionResult> Import([FromBody] StockImportRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.ImportAsync(request, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "导入持仓失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>卖出登记（减仓/清仓，返回本次已实现盈亏）</summary>
+    [HttpPost("portfolio/sell")]
+    [ProducesResponseType(typeof(StockMutationResult), 200)]
+    public async Task<IActionResult> Sell([FromBody] StockSellRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.SellAsync(request, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "卖出登记失败: {Code}", request.Code);
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+}

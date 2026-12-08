@@ -70,6 +70,14 @@ namespace Baihua.Web.Services
         Task<List<string>> GetStockIndustriesAsync(CancellationToken cancellationToken = default);
         Task<TopicSuggestionResponse> GetTopicSuggestionsAsync(string? context = null, bool refresh = false, CancellationToken cancellationToken = default);
         Task<StockEvaluationResponse> EvaluateStockAsync(string code, bool refresh = false, CancellationToken cancellationToken = default);
+
+        // 股票账本（持仓）：规则计算，不依赖 AI
+        Task<StockPortfolioResponse> GetStockPortfolioAsync(CancellationToken cancellationToken = default);
+        Task<StockMutationResult> AddStockHoldingAsync(StockHoldingRequest request, CancellationToken cancellationToken = default);
+        Task<StockMutationResult> UpdateStockHoldingAsync(int id, StockHoldingRequest request, CancellationToken cancellationToken = default);
+        Task<StockMutationResult> DeleteStockHoldingAsync(int id, CancellationToken cancellationToken = default);
+        Task<StockMutationResult> SellStockAsync(StockSellRequest request, CancellationToken cancellationToken = default);
+        Task<StockImportResult> ImportStockHoldingsAsync(StockImportRequest request, CancellationToken cancellationToken = default);
         Task<List<BudgetTransaction>> GetBudgetTransactionsAsync(int? year = null, int? month = null, CancellationToken cancellationToken = default);
         Task<BudgetTransaction> AddBudgetTransactionAsync(BudgetCreateRequest request, CancellationToken cancellationToken = default);
         Task<bool> DeleteBudgetTransactionAsync(Guid id, CancellationToken cancellationToken = default);

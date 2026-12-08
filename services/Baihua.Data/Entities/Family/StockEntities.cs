@@ -1,0 +1,71 @@
+using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
+
+namespace Baihua.Data.Entities;
+
+/// <summary>
+/// 股票持仓（家庭投资账本，P1）。
+/// 一条 = 一个标的的合并仓位；同一代码再次买入时按加权成本合并，不新增行。
+/// </summary>
+public class StockHolding
+{
+    [Key]
+    [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
+    public int Id { get; set; }
+
+    /// <summary>证券代码（6 位，如 600036）</summary>
+    public string Code { get; set; } = "";
+
+    /// <summary>名称（录入时由行情接口带出，离线时允许手填）</summary>
+    public string Name { get; set; } = "";
+
+    /// <summary>持股数量（整手，100 的整数倍）</summary>
+    public decimal Shares { get; set; }
+
+    /// <summary>摊薄成本价（含费用）</summary>
+    public decimal CostPrice { get; set; }
+
+    /// <summary>建仓日</summary>
+    public DateTime OpenDate { get; set; }
+
+    /// <summary>账户标识（招行/华泰…，多账户预留）</summary>
+    public string Account { get; set; } = "";
+
+    public string Note { get; set; } = "";
+
+    public DateTime CreatedAt { get; set; }
+
+    public DateTime UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// 股票交易流水：买入/卖出/分红。
+/// 用于事后归因（"这笔到底赚了多少、扣了多少费用"），不参与成本计算（成本以持仓摊薄价为准）。
+/// </summary>
+public class StockTrade
+{
+    [Key]
+    [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
+    public int Id { get; set; }
+
+    public string Code { get; set; } = "";
+
+    /// <summary>buy / sell / dividend</summary>
+    public string Side { get; set; } = "buy";
+
+    public decimal Shares { get; set; }
+
+    public decimal Price { get; set; }
+
+    /// <summary>本次交易费用（佣金 + 印花税 + 过户费）</summary>
+    public decimal Fee { get; set; }
+
+    /// <summary>成交实现盈亏（仅 sell 有值，可为负）</summary>
+    public decimal RealizedPnl { get; set; }
+
+    public DateTime TradeDate { get; set; }
+
+    public string Note { get; set; } = "";
+
+    public DateTime CreatedAt { get; set; }
+}

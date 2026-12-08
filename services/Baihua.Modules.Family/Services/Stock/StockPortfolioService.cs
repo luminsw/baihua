@@ -1,0 +1,378 @@
+using Baihua.Contracts.Stock;
+using Baihua.Data;
+using Baihua.Data.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace Baihua.Modules.Family.Services.Stock;
+
+/// <summary>
+/// 股票账本服务（P1）：持仓 CRUD + 实时行情合并 + 规则结论。
+/// 设计约束：所有结论都由规则算出（不调 LLM），保证可复现、可解释。
+/// </summary>
+public class StockPortfolioService
+{
+    private readonly IDbContextFactory<FamilyDbContext> _dbFactory;
+    private readonly StockAdvisorService _market;
+    private readonly ILogger<StockPortfolioService> _logger;
+
+    /// <summary>止损线：跌破成本的 85% 触发复核</summary>
+    private const decimal StopLossRatio = 0.85m;
+
+    /// <summary>单票权重上限（超过即按规则减仓）</summary>
+    private const decimal MaxSingleWeight = 0.40m;
+
+    /// <summary>单笔金额下限（低于此值，5 元最低佣金摊薄超过 0.05%）</summary>
+    private const decimal MinTicketValue = 10000m;
+
+    public StockPortfolioService(
+        IDbContextFactory<FamilyDbContext> dbFactory,
+        StockAdvisorService market,
+        ILogger<StockPortfolioService> logger)
+    {
+        _dbFactory = dbFactory;
+        _market = market;
+        _logger = logger;
+    }
+
+    #region 查询
+
+    /// <summary>持仓组合总览（含实时行情、盈亏、权重、规则提示）</summary>
+    public async Task<StockPortfolioResponse> GetPortfolioAsync(CancellationToken ct = default)
+    {
+        List<StockHolding> holdings;
+        using (var db = await _dbFactory.CreateDbContextAsync(ct))
+        {
+            holdings = await db.StockHoldings.OrderBy(h => h.Id).ToListAsync(ct);
+        }
+
+        var response = new StockPortfolioResponse { GeneratedAt = DateTime.Now };
+        if (holdings.Count == 0) return response;
+
+        var quotes = new Dictionary<string, StockQuote>(StringComparer.Ordinal);
+        try
+        {
+            var list = await _market.FetchQuotesAsync(holdings.Select(h => h.Code), ct);
+            foreach (var q in list) quotes[q.Code] = q;
+        }
+        catch (Exception ex)
+        {
+            // 行情不可用时仍然展示成本与仓位，不阻断页面
+            _logger.LogWarning(ex, "持仓行情拉取失败，降级为成本口径");
+        }
+
+        decimal totalCost = 0m, totalMv = 0m;
+        var rows = new List<StockHoldingDto>(holdings.Count);
+        foreach (var h in holdings)
+        {
+            var q = quotes.GetValueOrDefault(h.Code);
+            var price = q is { HasData: true } ? q.Price : 0m;
+            var mv = price > 0 ? price * h.Shares : 0m;
+            var costValue = h.CostPrice * h.Shares;
+            totalCost += costValue;
+            totalMv += mv;
+
+            rows.Add(new StockHoldingDto
+            {
+                Id = h.Id,
+                Code = h.Code,
+                Name = string.IsNullOrWhiteSpace(h.Name) ? (q?.Name ?? h.Code) : h.Name,
+                Shares = h.Shares,
+                CostPrice = h.CostPrice,
+                CostValue = costValue,
+                Price = price,
+                MarketValue = mv,
+                Pnl = mv > 0 ? mv - costValue : 0m,
+                DayChangePct = q?.ChangePercent ?? 0m,
+                HasQuote = q is { HasData: true },
+                OpenDate = h.OpenDate,
+                Account = h.Account,
+                Note = h.Note
+            });
+        }
+
+        foreach (var r in rows)
+        {
+            r.PnlPct = r.CostValue > 0 && r.HasQuote ? (r.Price - r.CostPrice) / r.CostPrice * 100m : 0m;
+            r.Weight = totalMv > 0 ? r.MarketValue / totalMv : 0m;
+            ApplyRules(r);
+            response.Holdings.Add(r);
+        }
+
+        response.TotalCost = totalCost;
+        response.TotalMarketValue = totalMv;
+        response.TotalPnl = totalMv > 0 ? totalMv - totalCost : 0m;
+        response.TotalPnlPct = totalCost > 0 && totalMv > 0 ? (totalMv - totalCost) / totalCost * 100m : 0m;
+
+        if (rows.Count > 5)
+            response.Warnings.Add($"当前 {rows.Count} 个持仓，超过 5 只后佣金边际成本明显上升（1 只 0.10% / 5 只 0.15% / 10 只 0.25%）");
+        if (rows.Any(r => !r.HasQuote))
+            response.Warnings.Add("部分标的未取到行情，仅按成本口径展示，盈亏暂不可信");
+
+        return response;
+    }
+
+    /// <summary>单行规则（S1 止损复核 / S5 集中度 / 最低佣金提示）</summary>
+    private static void ApplyRules(StockHoldingDto r)
+    {
+        if (r.HasQuote && r.CostPrice > 0 && r.Price < r.CostPrice * StopLossRatio)
+        {
+            r.Alerts.Add($"跌破成本 −15%（止损线 {r.CostPrice * StopLossRatio:F2}），触发强制复核");
+            r.Action = "review";
+        }
+
+        if (r.Weight > MaxSingleWeight)
+        {
+            r.Alerts.Add($"单票权重 {r.Weight:P1} 超过 40%，按规则应减回 1/3");
+            r.Action = "reduce";
+        }
+
+        if (r.MarketValue > 0 && r.MarketValue < MinTicketValue)
+            r.Alerts.Add("持仓市值低于 1 万元，5 元最低佣金约摊薄 0.05%");
+
+        if (r.Action == "hold" && r.Alerts.Count > 0) r.Action = "review";
+    }
+
+    /// <summary>交易流水（按时间倒序，最多 200 条）</summary>
+    public async Task<List<StockTrade>> GetTradesAsync(string? code = null, CancellationToken ct = default)
+    {
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var query = db.StockTrades.AsQueryable();
+        if (!string.IsNullOrWhiteSpace(code)) query = query.Where(t => t.Code == code);
+        return await query.OrderByDescending(t => t.TradeDate).ThenByDescending(t => t.Id).Take(200).ToListAsync(ct);
+    }
+
+    #endregion
+
+    #region 写入
+
+    /// <summary>录入持仓。同代码重复录入按加权成本合并。</summary>
+    public async Task<StockMutationResult> AddAsync(StockHoldingRequest req, CancellationToken ct = default)
+    {
+        var code = (req.Code ?? "").Trim();
+        if (code.Length != 6 || !code.All(char.IsDigit))
+            return Fail("股票代码必须是 6 位数字");
+        if (req.Shares <= 0)
+            return Fail("数量必须大于 0");
+        if (req.Shares % 100m != 0)
+            return Fail($"A 股按手交易，数量必须是 100 的整数倍（当前 {req.Shares}）");
+        if (req.CostPrice <= 0)
+            return Fail("成本价必须大于 0");
+
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+
+        // 名称：优先用传入值，其次用行情接口补全
+        var name = (req.Name ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            try
+            {
+                var quotes = await _market.FetchQuotesAsync(new[] { code }, ct);
+                name = quotes.FirstOrDefault()?.Name ?? "";
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "补全名称失败: {Code}", code);
+            }
+        }
+
+        var existing = await db.StockHoldings.FirstOrDefaultAsync(h => h.Code == code, ct);
+        if (existing != null)
+        {
+            var totalShares = existing.Shares + req.Shares;
+            existing.CostPrice = (existing.CostPrice * existing.Shares + req.CostPrice * req.Shares) / totalShares;
+            existing.Shares = totalShares;
+            if (!string.IsNullOrWhiteSpace(name)) existing.Name = name;
+            if (!string.IsNullOrWhiteSpace(req.Account)) existing.Account = req.Account;
+            if (req.OpenDate.HasValue && req.OpenDate.Value < existing.OpenDate) existing.OpenDate = req.OpenDate.Value;
+        }
+        else
+        {
+            existing = new StockHolding
+            {
+                Code = code,
+                Name = name,
+                Shares = req.Shares,
+                CostPrice = req.CostPrice,
+                OpenDate = req.OpenDate ?? DateTime.Today,
+                Account = (req.Account ?? "").Trim(),
+                Note = (req.Note ?? "").Trim(),
+                CreatedAt = DateTime.Now,
+                UpdatedAt = DateTime.Now
+            };
+            db.StockHoldings.Add(existing);
+        }
+
+        var amount = req.Shares * req.CostPrice;
+        db.StockTrades.Add(new StockTrade
+        {
+            Code = code,
+            Side = "buy",
+            Shares = req.Shares,
+            Price = req.CostPrice,
+            Fee = EstimateBuyFee(amount),
+            TradeDate = req.OpenDate ?? DateTime.Today,
+            Note = (req.Note ?? "").Trim(),
+            CreatedAt = DateTime.Now
+        });
+
+        await db.SaveChangesAsync(ct);
+        return new StockMutationResult { Success = true, Id = existing.Id, Message = $"已录入 {code} {req.Shares} 股 @ {req.CostPrice:F2}" };
+    }
+
+    /// <summary>修改持仓（数量/成本/账户/备注）；不支持改代码，换标的请删除后重录。</summary>
+    public async Task<StockMutationResult> UpdateAsync(int id, StockHoldingRequest req, CancellationToken ct = default)
+    {
+        if (req.Shares <= 0) return Fail("数量必须大于 0");
+        if (req.Shares % 100m != 0) return Fail("数量必须是 100 的整数倍");
+        if (req.CostPrice <= 0) return Fail("成本价必须大于 0");
+
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var holding = await db.StockHoldings.FirstOrDefaultAsync(h => h.Id == id, ct);
+        if (holding == null) return Fail("持仓不存在");
+
+        holding.Shares = req.Shares;
+        holding.CostPrice = req.CostPrice;
+        holding.Account = (req.Account ?? holding.Account).Trim();
+        holding.Note = (req.Note ?? holding.Note).Trim();
+        if (req.OpenDate.HasValue) holding.OpenDate = req.OpenDate.Value;
+
+        await db.SaveChangesAsync(ct);
+        return new StockMutationResult { Success = true, Id = holding.Id, Message = "已更新" };
+    }
+
+    /// <summary>卖出登记：扣减数量、写流水、算已实现盈亏；清零后删除持仓行。</summary>
+    public async Task<StockMutationResult> SellAsync(StockSellRequest req, CancellationToken ct = default)
+    {
+        var code = (req.Code ?? "").Trim();
+        if (req.Shares <= 0) return Fail("卖出数量必须大于 0");
+        if (req.Shares % 100m != 0) return Fail("卖出数量必须是 100 的整数倍");
+        if (req.Price <= 0) return Fail("卖出价必须大于 0");
+
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var holding = await db.StockHoldings.FirstOrDefaultAsync(h => h.Code == code, ct);
+        if (holding == null) return Fail($"{code} 不在持仓中");
+        if (req.Shares > holding.Shares) return Fail($"卖出数量超过持仓（当前 {holding.Shares} 股）");
+
+        var fee = req.Fee ?? EstimateSellFee(req.Shares * req.Price);
+        var realized = (req.Price - holding.CostPrice) * req.Shares - fee;
+
+        holding.Shares -= req.Shares;
+        if (holding.Shares <= 0) db.StockHoldings.Remove(holding);
+
+        db.StockTrades.Add(new StockTrade
+        {
+            Code = code,
+            Side = "sell",
+            Shares = req.Shares,
+            Price = req.Price,
+            Fee = fee,
+            RealizedPnl = realized,
+            TradeDate = req.TradeDate ?? DateTime.Today,
+            Note = (req.Note ?? "").Trim(),
+            CreatedAt = DateTime.Now
+        });
+
+        await db.SaveChangesAsync(ct);
+        return new StockMutationResult
+        {
+            Success = true,
+            Message = $"已卖出 {req.Shares} 股，本次实现盈亏 {realized:F2} 元（含费用 {fee:F2}）"
+        };
+    }
+
+    public async Task<StockMutationResult> DeleteAsync(int id, CancellationToken ct = default)
+    {
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var holding = await db.StockHoldings.FirstOrDefaultAsync(h => h.Id == id, ct);
+        if (holding == null) return Fail("持仓不存在");
+        db.StockHoldings.Remove(holding);
+        await db.SaveChangesAsync(ct);
+        return new StockMutationResult { Success = true, Message = "已删除" };
+    }
+
+    /// <summary>
+    /// 粘贴导入：把券商客户端「资金股票」列表整块粘进来，解析成持仓快照。
+    /// 只覆盖数量与成本价，不生成交易流水（成本以券商对账单为准）。
+    /// </summary>
+    public async Task<StockImportResult> ImportAsync(StockImportRequest req, CancellationToken ct = default)
+    {
+        var (rows, errors) = StockImportParser.Parse(req.Text);
+        if (rows.Count == 0)
+        {
+            return new StockImportResult
+            {
+                Success = false,
+                Message = "没有解析到有效数据。请确认复制的是「资金股票」列表（含表头），且行内列之间是 Tab 或多空格分隔",
+                Errors = errors
+            };
+        }
+
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+
+        if (req.Replace)
+        {
+            var all = await db.StockHoldings.ToListAsync(ct);
+            db.StockHoldings.RemoveRange(all);
+        }
+
+        var existing = await db.StockHoldings
+            .Where(h => rows.Select(r => r.Code).Contains(h.Code))
+            .ToListAsync(ct);
+        var byCode = existing.ToDictionary(h => h.Code, StringComparer.Ordinal);
+
+        var account = (req.Account ?? "").Trim();
+        foreach (var row in rows)
+        {
+            if (byCode.TryGetValue(row.Code, out var holding))
+            {
+                holding.Shares = row.Shares;
+                holding.CostPrice = row.CostPrice;
+                if (!string.IsNullOrWhiteSpace(row.Name)) holding.Name = row.Name;
+                if (account.Length > 0) holding.Account = account;
+            }
+            else
+            {
+                db.StockHoldings.Add(new StockHolding
+                {
+                    Code = row.Code,
+                    Name = row.Name,
+                    Shares = row.Shares,
+                    CostPrice = row.CostPrice,
+                    OpenDate = DateTime.Today,
+                    Account = account,
+                    Note = "粘贴导入",
+                    CreatedAt = DateTime.Now,
+                    UpdatedAt = DateTime.Now
+                });
+            }
+        }
+
+        await db.SaveChangesAsync(ct);
+
+        return new StockImportResult
+        {
+            Success = true,
+            Imported = rows.Count,
+            Errors = errors,
+            Rows = rows,
+            Message = $"已导入 {rows.Count} 条持仓" + (req.Replace ? "（已按导入结果覆盖原有持仓）" : "（同一代码按导入值更新）")
+        };
+    }
+
+    #endregion
+
+    #region 费用估算（5 万账户默认口径）
+
+    /// <summary>买入：佣金 万2.5（最低 5 元）+ 过户费 0.001%</summary>
+    private static decimal EstimateBuyFee(decimal amount)
+        => Math.Max(5m, amount * 0.00025m) + amount * 0.00001m;
+
+    /// <summary>卖出：佣金 万2.5（最低 5 元）+ 过户费 0.001% + 印花税 0.05%</summary>
+    private static decimal EstimateSellFee(decimal amount)
+        => Math.Max(5m, amount * 0.00025m) + amount * 0.00001m + amount * 0.0005m;
+
+    private static StockMutationResult Fail(string message) => new() { Success = false, Message = message };
+
+    #endregion
+}

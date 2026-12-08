@@ -6552,4 +6552,88 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="OpenWebUi_OfflineHint" xml:space="preserve">
     <value>Open WebUI 未运行。请在 WSL 中启动：bash /tmp/start-open-webui.sh</value>
   </data>
+  <data name="Stock2_PortfolioHeader" xml:space="preserve">
+    <value>我的持仓（规则计算，不依赖 AI）</value>
+  </data>
+  <data name="Stock2_AddHolding" xml:space="preserve">
+    <value>+ 录入持仓</value>
+  </data>
+  <data name="Stock2_FormCode" xml:space="preserve">
+    <value>代码</value>
+  </data>
+  <data name="Stock2_FormShares" xml:space="preserve">
+    <value>数量（股）</value>
+  </data>
+  <data name="Stock2_FormCost" xml:space="preserve">
+    <value>成本价（元）</value>
+  </data>
+  <data name="Stock2_FormDate" xml:space="preserve">
+    <value>建仓日</value>
+  </data>
+  <data name="Stock2_FormAccount" xml:space="preserve">
+    <value>账户</value>
+  </data>
+  <data name="Stock2_Save" xml:space="preserve">
+    <value>保存</value>
+  </data>
+  <data name="Stock2_FormHint" xml:space="preserve">
+    <value>数量须为 100 的整数倍；成交金额低于 1 万元时，5 元最低佣金约摊薄 0.05%。同一代码重复录入按加权成本合并。</value>
+  </data>
+  <data name="Stock2_Empty" xml:space="preserve">
+    <value>还没有持仓记录，点右上「+ 录入持仓」开始记账。</value>
+  </data>
+  <data name="Stock2_ColName" xml:space="preserve">
+    <value>名称 / 代码</value>
+  </data>
+  <data name="Stock2_ColShares" xml:space="preserve">
+    <value>数量</value>
+  </data>
+  <data name="Stock2_ColCost" xml:space="preserve">
+    <value>成本</value>
+  </data>
+  <data name="Stock2_ColPrice" xml:space="preserve">
+    <value>现价</value>
+  </data>
+  <data name="Stock2_ColPnl" xml:space="preserve">
+    <value>浮动盈亏</value>
+  </data>
+  <data name="Stock2_ColWeight" xml:space="preserve">
+    <value>权重</value>
+  </data>
+  <data name="Stock2_ColAction" xml:space="preserve">
+    <value>结论</value>
+  </data>
+  <data name="Stock2_ActionHold" xml:space="preserve">
+    <value>持有</value>
+  </data>
+  <data name="Stock2_ActionReview" xml:space="preserve">
+    <value>复核</value>
+  </data>
+  <data name="Stock2_ActionReduce" xml:space="preserve">
+    <value>减仓</value>
+  </data>
+  <data name="Stock2_TotalCost" xml:space="preserve">
+    <value>成本合计</value>
+  </data>
+  <data name="Stock2_TotalValue" xml:space="preserve">
+    <value>市值合计</value>
+  </data>
+  <data name="Stock2_TotalPnl" xml:space="preserve">
+    <value>浮动盈亏</value>
+  </data>
+  <data name="Stock2_Import" xml:space="preserve">
+    <value>粘贴导入</value>
+  </data>
+  <data name="Stock2_ImportHint" xml:space="preserve">
+    <value>在券商客户端打开「查询 → 资金股票」，整块复制（含表头）粘到下面，列之间 Tab 或多空格都可以。</value>
+  </data>
+  <data name="Stock2_ImportPlaceholder" xml:space="preserve">
+    <value>明细	证券代码	证券名称	股票余额	可用余额	冻结数量	成本价	市价	盈亏	…</value>
+  </data>
+  <data name="Stock2_ImportReplace" xml:space="preserve">
+    <value>按导入结果覆盖现有持仓</value>
+  </data>
+  <data name="Stock2_ImportRun" xml:space="preserve">
+    <value>解析并导入</value>
+  </data>
 </root>

@@ -94,7 +94,10 @@ string[] vaultMobilePaths =
 
 // ---------------- 控制器 / JSON / 全局异常 ----------------
 builder.Services.AddLocalization();
-builder.Services.AddControllers(options =>
+// 模块化架构：ApiController 分布在各模块程序集（Baihua.Modules.*）。
+// AddControllers() 默认只把「入口程序集 + deps 中登记的引用程序集」加入 ApplicationPartManager，
+// 在 .NET 10 下依赖上下文不再覆盖项目引用，必须显式注册，否则所有 /api/* 都会落到 SPA fallback。
+var mvcBuilder = builder.Services.AddControllers(options =>
     {
         options.Filters.Add<Baihua.Server.Filters.GlobalExceptionFilter>();
     })
@@ -108,6 +111,11 @@ builder.Services.AddControllers(options =>
         // 统一使用 { error: "中文错误消息" }，禁用 ProblemDetails 包装
         options.SuppressMapClientErrors = true;
     });
+
+foreach (var module in modules)
+{
+    mvcBuilder.AddApplicationPart(module.GetType().Assembly);
+}
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {

@@ -1,0 +1,68 @@
+using System.Net.Http.Json;
+using Baihua.Contracts.Stock;
+
+namespace Baihua.Web.Services;
+
+/// <summary>股票账本（持仓）接口实现：全部走规则计算，不调模型。</summary>
+public partial class ApiService
+{
+    public async Task<StockPortfolioResponse> GetStockPortfolioAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync("/api/stock/portfolio", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockPortfolioResponse>(linked.Token)
+               ?? new StockPortfolioResponse();
+    }
+
+    public async Task<StockMutationResult> AddStockHoldingAsync(StockHoldingRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/portfolio/holdings", JsonContent.Create(request), linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockMutationResult>(linked.Token)
+               ?? new StockMutationResult { Success = false, Message = "服务端无响应" };
+    }
+
+    public async Task<StockMutationResult> UpdateStockHoldingAsync(int id, StockHoldingRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync($"/api/stock/portfolio/holdings/{id}", JsonContent.Create(request), linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockMutationResult>(linked.Token)
+               ?? new StockMutationResult { Success = false, Message = "服务端无响应" };
+    }
+
+    public async Task<StockMutationResult> DeleteStockHoldingAsync(int id, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await DeleteWithMetricsAsync($"/api/stock/portfolio/holdings/{id}", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockMutationResult>(linked.Token)
+               ?? new StockMutationResult { Success = true, Message = "已删除" };
+    }
+
+    public async Task<StockMutationResult> SellStockAsync(StockSellRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/portfolio/sell", JsonContent.Create(request), linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockMutationResult>(linked.Token)
+               ?? new StockMutationResult { Success = false, Message = "服务端无响应" };
+    }
+
+    public async Task<StockImportResult> ImportStockHoldingsAsync(StockImportRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/portfolio/import", JsonContent.Create(request), linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockImportResult>(linked.Token)
+               ?? new StockImportResult { Success = false, Message = "服务端无响应" };
+    }
+}

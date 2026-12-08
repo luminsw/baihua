@@ -1,0 +1,145 @@
+namespace Baihua.Contracts.Stock;
+
+/// <summary>录入/修改持仓的请求（P1：不做交易撮合，只记成本与数量）</summary>
+public class StockHoldingRequest
+{
+    /// <summary>6 位证券代码</summary>
+    public string Code { get; set; } = "";
+
+    /// <summary>名称（可空，服务端会尝试用行情接口补全）</summary>
+    public string? Name { get; set; }
+
+    /// <summary>股数，必须为 100 的整数倍</summary>
+    public decimal Shares { get; set; }
+
+    /// <summary>摊薄成本价（含费用）</summary>
+    public decimal CostPrice { get; set; }
+
+    public DateTime? OpenDate { get; set; }
+
+    public string? Account { get; set; }
+
+    public string? Note { get; set; }
+}
+
+/// <summary>卖出登记（减仓/清仓；用于算已实现盈亏与交易流水）</summary>
+public class StockSellRequest
+{
+    public string Code { get; set; } = "";
+    public decimal Shares { get; set; }
+    public decimal Price { get; set; }
+
+    /// <summary>本次费用（佣金+印花税+过户费），不传则按 5 万账户默认口径估算</summary>
+    public decimal? Fee { get; set; }
+
+    public DateTime? TradeDate { get; set; }
+    public string? Note { get; set; }
+}
+
+/// <summary>持仓行（已合并实时行情与规则结论）</summary>
+public class StockHoldingDto
+{
+    public int Id { get; set; }
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public decimal Shares { get; set; }
+
+    /// <summary>摊薄成本价</summary>
+    public decimal CostPrice { get; set; }
+
+    /// <summary>成本金额 = 数量 × 成本价</summary>
+    public decimal CostValue { get; set; }
+
+    /// <summary>现价（取不到行情时为 0）</summary>
+    public decimal Price { get; set; }
+
+    public decimal MarketValue { get; set; }
+
+    /// <summary>浮动盈亏（金额）</summary>
+    public decimal Pnl { get; set; }
+
+    /// <summary>浮动盈亏（%）</summary>
+    public decimal PnlPct { get; set; }
+
+    /// <summary>当日涨跌幅 %</summary>
+    public decimal DayChangePct { get; set; }
+
+    /// <summary>占持仓总市值权重（0-1）</summary>
+    public decimal Weight { get; set; }
+
+    /// <summary>规则结论：hold / review / reduce</summary>
+    public string Action { get; set; } = "hold";
+
+    /// <summary>触发的规则提示（S1 止损线 / S5 集中度 / 最低佣金…）</summary>
+    public List<string> Alerts { get; set; } = new();
+
+    /// <summary>是否取到实时行情</summary>
+    public bool HasQuote { get; set; }
+
+    public DateTime OpenDate { get; set; }
+    public string Account { get; set; } = "";
+    public string Note { get; set; } = "";
+}
+
+/// <summary>持仓组合总览</summary>
+public class StockPortfolioResponse
+{
+    public List<StockHoldingDto> Holdings { get; set; } = new();
+
+    /// <summary>持仓总成本</summary>
+    public decimal TotalCost { get; set; }
+
+    /// <summary>持仓总市值</summary>
+    public decimal TotalMarketValue { get; set; }
+
+    public decimal TotalPnl { get; set; }
+    public decimal TotalPnlPct { get; set; }
+
+    /// <summary>组合级提示（持仓数过多、集中度、最低佣金等）</summary>
+    public List<string> Warnings { get; set; } = new();
+
+    public DateTime GeneratedAt { get; set; } = DateTime.Now;
+}
+
+/// <summary>写操作结果（把校验失败的原因带回前端，而不是抛 500）</summary>
+public class StockMutationResult
+{
+    public bool Success { get; set; }
+    public string Message { get; set; } = "";
+    public int? Id { get; set; }
+}
+
+/// <summary>粘贴导入请求：券商客户端「资金股票」列表整块复制</summary>
+public class StockImportRequest
+{
+    /// <summary>原始文本（含表头与数据行）</summary>
+    public string Text { get; set; } = "";
+
+    /// <summary>true = 先清空现有持仓再导入（当作快照覆盖）</summary>
+    public bool Replace { get; set; }
+
+    public string? Account { get; set; }
+}
+
+/// <summary>解析出的一行持仓</summary>
+public class StockImportRow
+{
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public decimal Shares { get; set; }
+    public decimal CostPrice { get; set; }
+
+    /// <summary>行情列表里的"市价"，仅用于回显校验，不写库</summary>
+    public decimal MarketPrice { get; set; }
+}
+
+/// <summary>导入结果：成功写入条数 + 解析失败的行（带行号，便于回原文核对）</summary>
+public class StockImportResult
+{
+    public bool Success { get; set; }
+    public string Message { get; set; } = "";
+    public int Imported { get; set; }
+    public int Skipped { get; set; }
+    public List<StockImportRow> Rows { get; set; } = new();
+    public List<string> Errors { get; set; } = new();
+}

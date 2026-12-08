@@ -15,6 +15,158 @@
     </div>
 </div>
 
+<!-- 我的持仓：全部由规则计算，不调用 AI -->
+<div class="card mb-4">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <span>@L["Stock2_PortfolioHeader"]</span>
+        <div class="d-flex gap-2">
+            <button class="btn btn-sm btn-outline-primary" @onclick="ToggleImportPanel">@L["Stock2_Import"]</button>
+            <button class="btn btn-sm btn-primary" @onclick="ToggleHoldingForm">@L["Stock2_AddHolding"]</button>
+        </div>
+    </div>
+    <div class="card-body">
+        @if (_showHoldingForm)
+        {
+            <div class="row g-2 align-items-end mb-2 p-2 bg-light rounded">
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1">@L["Stock2_FormCode"]</label>
+                    <input class="form-control form-control-sm" maxlength="6" placeholder="600036"
+                           @bind="_hCode" @bind:event="oninput" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1">@L["Stock2_FormShares"]</label>
+                    <input type="number" step="100" min="100" class="form-control form-control-sm"
+                           @bind="_hShares" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1">@L["Stock2_FormCost"]</label>
+                    <input type="number" step="0.01" min="0" class="form-control form-control-sm"
+                           @bind="_hCost" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1">@L["Stock2_FormDate"]</label>
+                    <input type="date" class="form-control form-control-sm" @bind="_hDate" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1">@L["Stock2_FormAccount"]</label>
+                    <input class="form-control form-control-sm" @bind="_hAccount" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <button class="btn btn-sm btn-success w-100" disabled="@_savingHolding" @onclick="SaveHoldingAsync">
+                        @L["Stock2_Save"]
+                    </button>
+                </div>
+            </div>
+            <div class="small text-muted mb-2">@L["Stock2_FormHint"]</div>
+        }
+
+        @if (_showImport)
+        {
+            <div class="p-2 bg-light rounded mb-2">
+                <div class="small text-muted mb-1">@L["Stock2_ImportHint"]</div>
+                <textarea class="form-control form-control-sm" rows="7" style="font-family:Consolas,monospace;font-size:12px"
+                          placeholder="@L["Stock2_ImportPlaceholder"]"
+                          @bind="_importText" @bind:event="oninput"></textarea>
+                <div class="d-flex flex-wrap align-items-center gap-3 mt-2">
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="importReplace" @bind="_importReplace" />
+                        <label class="form-check-label small" for="importReplace">@L["Stock2_ImportReplace"]</label>
+                    </div>
+                    <button class="btn btn-sm btn-success" disabled="@_importing" @onclick="RunImportAsync">@L["Stock2_ImportRun"]</button>
+                </div>
+                @if (!string.IsNullOrEmpty(_importMessage))
+                {
+                    <div class="alert @(_importOk ? "alert-success" : "alert-warning") py-1 px-2 small mt-2 mb-1">@_importMessage</div>
+                }
+                @foreach (var e in _importErrors)
+                {
+                    <div class="small text-muted">· @e</div>
+                }
+            </div>
+        }
+
+        @if (!string.IsNullOrEmpty(_holdingMessage))
+        {
+            <div class="alert alert-warning py-1 px-2 small mb-2">@_holdingMessage</div>
+        }
+
+        @if (_portfolioLoading)
+        {
+            <div class="text-muted small">@L["Stock_Loading"]</div>
+        }
+        else if (_portfolio == null || _portfolio.Holdings.Count == 0)
+        {
+            <div class="text-muted small">@L["Stock2_Empty"]</div>
+        }
+        else
+        {
+            <table class="table table-sm table-hover align-middle mb-2">
+                <thead>
+                    <tr>
+                        <th>@L["Stock2_ColName"]</th>
+                        <th class="text-end">@L["Stock2_ColShares"]</th>
+                        <th class="text-end">@L["Stock2_ColCost"]</th>
+                        <th class="text-end">@L["Stock2_ColPrice"]</th>
+                        <th class="text-end">@L["Stock2_ColPnl"]</th>
+                        <th class="text-end">@L["Stock2_ColWeight"]</th>
+                        <th>@L["Stock2_ColAction"]</th>
+                        <th style="width:36px"></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var h in _portfolio.Holdings)
+                    {
+                        <tr>
+                            <td><b>@h.Name</b> <code class="small">@h.Code</code></td>
+                            <td class="text-end">@h.Shares</td>
+                            <td class="text-end">@h.CostPrice.ToString("F2")</td>
+                            <td class="text-end">@(h.HasQuote ? h.Price.ToString("F2") : "—")</td>
+                            <td class="text-end @(h.Pnl >= 0 ? "text-danger" : "text-success")">
+                                @(h.HasQuote ? $"{h.Pnl:N0}（{h.PnlPct:F2}%）" : "—")
+                            </td>
+                            <td class="text-end">@h.Weight.ToString("P1")</td>
+                            <td>
+                                <span class="badge @(h.Action == "hold" ? "bg-secondary" : h.Action == "reduce" ? "bg-warning text-dark" : "bg-danger")">
+                                    @(h.Action == "reduce" ? L["Stock2_ActionReduce"].Value
+                                        : h.Action == "review" ? L["Stock2_ActionReview"].Value
+                                        : L["Stock2_ActionHold"].Value)
+                                </span>
+                                @foreach (var a in h.Alerts)
+                                {
+                                    <div class="small text-muted">@a</div>
+                                }
+                            </td>
+                            <td class="text-end">
+                                <button class="btn btn-sm btn-outline-danger py-0 px-1" title="删除"
+                                        @onclick="() => DeleteHoldingAsync(h.Id)">×</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <div class="d-flex flex-wrap gap-3 small">
+                <span>@L["Stock2_TotalCost"] @_portfolio.TotalCost.ToString("N0")</span>
+                <span>@L["Stock2_TotalValue"] @_portfolio.TotalMarketValue.ToString("N0")</span>
+                <span>
+                    @L["Stock2_TotalPnl"]
+                    <b class="@(_portfolio.TotalPnl >= 0 ? "text-danger" : "text-success")">
+                        @_portfolio.TotalPnl.ToString("N0")（@_portfolio.TotalPnlPct.ToString("F2")%）
+                    </b>
+                </span>
+            </div>
+            @foreach (var w in _portfolio.Warnings)
+            {
+                <div class="small text-warning mt-1">⚠ @w</div>
+            }
+        }
+
+        @if (!string.IsNullOrEmpty(_portfolioError))
+        {
+            <div class="alert alert-warning mt-2 mb-0 py-1 px-2 small">@_portfolioError</div>
+        }
+    </div>
+</div>
+
 <!-- 分析条件 -->
 <div class="card mb-4">
     <div class="card-header">@L["Stock_AnalysisHeader"]</div>
@@ -225,13 +377,177 @@ else
     private StockEvaluationResponse? _evaluation;
     private string? _evaluationError;
 
+    // 持仓账本（规则计算）
+    private StockPortfolioResponse? _portfolio;
+    private bool _portfolioLoading = true;
+    private string? _portfolioError;
+    private bool _showHoldingForm;
+    private string _hCode = "";
+    private decimal? _hShares;
+    private decimal? _hCost;
+    private DateTime _hDate = DateTime.Today;
+    private string _hAccount = "招行";
+    private bool _savingHolding;
+    private string? _holdingMessage;
+
+    // 粘贴导入
+    private bool _showImport;
+    private string _importText = "";
+    private bool _importReplace;
+    private bool _importing;
+    private string? _importMessage;
+    private bool _importOk;
+    private List<string> _importErrors = new();
+
     protected override async Task OnInitializedAsync()
     {
         // 行业下拉选项 + 最近提示词历史 + 默认条件自动分析
         _prompt = L["Stock_DefaultPrompt"];
+        await LoadPortfolioAsync();
         try { _industries = await ApiService.GetStockIndustriesAsync(); } catch { }
         await LoadPromptHistoryAsync();
         await LoadRecommendationsAsync();
+    }
+
+    private void ToggleHoldingForm()
+    {
+        _showHoldingForm = !_showHoldingForm;
+        _holdingMessage = null;
+    }
+
+    private void ToggleImportPanel()
+    {
+        _showImport = !_showImport;
+        _importMessage = null;
+        _importErrors.Clear();
+    }
+
+    private async Task RunImportAsync()
+    {
+        _importMessage = null;
+        _importErrors.Clear();
+        if (string.IsNullOrWhiteSpace(_importText))
+        {
+            _importOk = false;
+            _importMessage = "请先把券商客户端的「资金股票」列表复制到上面的输入框";
+            return;
+        }
+
+        _importing = true;
+        try
+        {
+            var result = await ApiService.ImportStockHoldingsAsync(new StockImportRequest
+            {
+                Text = _importText,
+                Replace = _importReplace
+            });
+            _importOk = result.Success;
+            _importMessage = result.Message;
+            _importErrors = result.Errors;
+            if (result.Success)
+            {
+                await LoadPortfolioAsync();
+                if (result.Errors.Count == 0)
+                {
+                    _showImport = false;
+                    _importText = "";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _importOk = false;
+            _importMessage = ex.Message;
+        }
+        finally
+        {
+            _importing = false;
+        }
+    }
+
+    private async Task LoadPortfolioAsync()
+    {
+        _portfolioLoading = true;
+        _portfolioError = null;
+        StateHasChanged();
+        try
+        {
+            _portfolio = await ApiService.GetStockPortfolioAsync();
+        }
+        catch (Exception ex)
+        {
+            _portfolioError = ex.Message;
+        }
+        finally
+        {
+            _portfolioLoading = false;
+        }
+    }
+
+    private async Task SaveHoldingAsync()
+    {
+        _holdingMessage = null;
+        var code = (_hCode ?? "").Trim();
+        if (code.Length != 6 || !code.All(char.IsDigit))
+        {
+            _holdingMessage = "请输入 6 位数字代码";
+            return;
+        }
+        if (_hShares is null or <= 0 || _hCost is null or <= 0)
+        {
+            _holdingMessage = "请填写数量与成本价";
+            return;
+        }
+        if (_hShares!.Value % 100 != 0)
+        {
+            _holdingMessage = $"A 股按手交易，数量须为 100 的整数倍（当前 {_hShares}）";
+            return;
+        }
+
+        _savingHolding = true;
+        try
+        {
+            var result = await ApiService.AddStockHoldingAsync(new StockHoldingRequest
+            {
+                Code = code,
+                Shares = _hShares.Value,
+                CostPrice = _hCost.Value,
+                OpenDate = _hDate,
+                Account = _hAccount
+            });
+            _holdingMessage = result.Message;
+            if (result.Success)
+            {
+                _showHoldingForm = false;
+                _hCode = "";
+                _hShares = null;
+                _hCost = null;
+                await LoadPortfolioAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _holdingMessage = ex.Message;
+        }
+        finally
+        {
+            _savingHolding = false;
+        }
+    }
+
+    private async Task DeleteHoldingAsync(int id)
+    {
+        _portfolioError = null;
+        try
+        {
+            var result = await ApiService.DeleteStockHoldingAsync(id);
+            if (!result.Success) _portfolioError = result.Message;
+            await LoadPortfolioAsync();
+        }
+        catch (Exception ex)
+        {
+            _portfolioError = ex.Message;
+        }
     }
 
     private async Task LoadPromptHistoryAsync()

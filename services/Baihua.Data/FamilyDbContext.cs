@@ -42,6 +42,10 @@ public class FamilyDbContext : DbContext
     public DbSet<TodoItem> TodoItems => Set<TodoItem>();
     public DbSet<TodoGoal> TodoGoals => Set<TodoGoal>();
 
+    // 股票账本：持仓 + 交易流水
+    public DbSet<StockHolding> StockHoldings => Set<StockHolding>();
+    public DbSet<StockTrade> StockTrades => Set<StockTrade>();
+
     // 家庭病历本：成员档案 + 病历记录 + AI 诊断
     public DbSet<MedicalMember> MedicalMembers => Set<MedicalMember>();
     public DbSet<MedicalRecord> MedicalRecords => Set<MedicalRecord>();
@@ -551,6 +555,33 @@ public class FamilyDbContext : DbContext
             entity.Property(e => e.AnsweredAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });
 
+        // 股票账本（P1）：持仓按代码唯一，交易流水按 代码+日期 索引
+        modelBuilder.Entity<StockHolding>(entity =>
+        {
+            entity.ToTable("StockHoldings");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.Code).IsUnique();
+            entity.Property(e => e.Code).HasMaxLength(10).IsRequired();
+            entity.Property(e => e.Name).HasMaxLength(50).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.Account).HasMaxLength(50).HasDefaultValue("");
+            entity.Property(e => e.Note).HasMaxLength(500).HasDefaultValue("");
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        modelBuilder.Entity<StockTrade>(entity =>
+        {
+            entity.ToTable("StockTrades");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.Code);
+            entity.HasIndex(e => new { e.Code, e.TradeDate });
+
+            entity.Property(e => e.Code).HasMaxLength(10).IsRequired();
+            entity.Property(e => e.Side).HasMaxLength(10).IsRequired().HasDefaultValue("buy");
+            entity.Property(e => e.Note).HasMaxLength(500).HasDefaultValue("");
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
         modelBuilder.Entity<BenchmarkSessionEntity>(entity =>
         {
             entity.ToTable("BenchmarkSessions");
@@ -608,6 +639,8 @@ public class FamilyDbContext : DbContext
                 medicalMember.UpdatedAt = DateTime.UtcNow;
             else if (entry.Entity is MedicalRecord medicalRecord)
                 medicalRecord.UpdatedAt = DateTime.UtcNow;
+            else if (entry.Entity is StockHolding stockHolding)
+                stockHolding.UpdatedAt = DateTime.UtcNow;
         }
     }
 }
