@@ -134,11 +134,6 @@ public class StockAdvisorService
         _ => "1." + code
     };
 
-    private static string ToSymbol(string code) => code switch
-    {
-        var c when c.StartsWith("6") || c.StartsWith("9") || c.StartsWith("5") => "sh" + c,
-        _ => "sz" + code
-    };
 
     #endregion
 

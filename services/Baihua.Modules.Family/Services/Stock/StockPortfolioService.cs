@@ -244,12 +244,15 @@ public class StockPortfolioService
     public async Task<StockMutationResult> UpdateAsync(int id, StockHoldingRequest req, CancellationToken ct = default)
     {
         if (req.Shares <= 0) return Fail("数量必须大于 0");
-        if (req.Shares % 100m != 0) return Fail("数量必须是 100 的整数倍");
         if (req.CostPrice <= 0) return Fail("成本价必须大于 0");
 
         using var db = await _dbFactory.CreateDbContextAsync(ct);
         var holding = await db.StockHoldings.FirstOrDefaultAsync(h => h.Id == id, ct);
         if (holding == null) return Fail("持仓不存在");
+
+        // 零股（导入/送股产生）允许保持原数量编辑；改成新的非整手数量仍拦截
+        if (req.Shares % 100m != 0 && req.Shares != holding.Shares)
+            return Fail($"数量须为 100 的整数倍（当前为零股持仓，仅可保持 {holding.Shares} 股）");
 
         holding.Shares = req.Shares;
         holding.CostPrice = req.CostPrice;

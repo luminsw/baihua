@@ -648,7 +648,8 @@ else
             _holdingMessage = L["Stock2_SharesRequired"];
             return;
         }
-        if (_hShares!.Value % 100 != 0)
+        // 新增要求整手；编辑已存在的零股持仓（导入/送股产生）不在此拦，服务端会做精确校验。
+        if (!_editingId.HasValue && _hShares!.Value % 100 != 0)
         {
             _holdingMessage = string.Format(L["Stock2_NotMultipleOf100"], _hShares);
             return;
