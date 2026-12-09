@@ -533,8 +533,11 @@ public class StockThresholdCandidateDto
     /// <summary>被点名标的后 20 日下跌的占比（越高说明这条阈值越能筛出弱票）</summary>
     public decimal DownRate20 { get; set; }
 
-    /// <summary>相对全样本基准的超额（负值 = 点名的那批之后确实更差）</summary>
-    public decimal Edge20Pct { get; set; }
+    /// <summary>
+    /// 相对全样本基准的超额（负值 = 点名的那批之后确实更差）。
+    /// 基准或候选没有完整 20 日样本时为 null，显示「—」；不能用 0 冒充，否则会显示成虚假超额。
+    /// </summary>
+    public decimal? Edge20Pct { get; set; }
 
     /// <summary>不满 20 个交易日、截断到最新价的样本条数（与 Measured 互斥）</summary>
     public int MeasuredShort { get; set; }

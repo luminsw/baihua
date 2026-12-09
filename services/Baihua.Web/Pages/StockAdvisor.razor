@@ -724,7 +724,14 @@
                                             <td class="text-end">@c.AvgForward5Pct.ToString("F2")%</td>
                                             <td class="text-end">@c.AvgForward20Pct.ToString("F2")%</td>
                                             <td class="text-end">@(c.DownRate20 * 100m).ToString("F0")%</td>
-                                            <td class="text-end @(c.Edge20Pct <= 0 ? "text-success" : "text-danger")">@c.Edge20Pct.ToString("F2")%</td>
+                                            @if (c.Edge20Pct is { } edge)
+                                            {
+                                                <td class="text-end @(edge <= 0 ? "text-success" : "text-danger")">@edge.ToString("F2")%</td>
+                                            }
+                                            else
+                                            {
+                                                <td class="text-end">—</td>
+                                            }
                                         </tr>
                                     }
                                 </tbody>

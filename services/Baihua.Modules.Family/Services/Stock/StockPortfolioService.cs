@@ -730,7 +730,6 @@ public class StockPortfolioService
         // 每个「日 × 账户」当天的持仓只数（最小持仓数规则的分组依据）
         var countPerDay = samples.GroupBy(s => (s.Date, s.Account))
             .ToDictionary(g => g.Key, g => g.Select(x => x.Code).Distinct().Count());
-        var rawSamples = samples;
 
         // 请求里指定了最小持仓数，就只用「那天持仓 ≥ 这个数」的快照样本去算集中度/止损结论
         if (minHoldings > 1)
@@ -819,7 +818,7 @@ public class StockPortfolioService
                 DownRate20 = stat.down,
                 MeasuredShort = stat.shortCount,
                 AvgForward20ShortPct = stat.shortAvg,
-                Edge20Pct = stat.measured > 0 ? stat.f20 - baseline.AvgForward20Pct : 0m
+                Edge20Pct = baselineStat.measured > 0 && stat.measured > 0 ? stat.f20 - baseline.AvgForward20Pct : null
             });
         }
         result.Groups.Add(concentration);
@@ -848,9 +847,9 @@ public class StockPortfolioService
                     AvgForward5Pct = stat.f5,
                     AvgForward20Pct = stat.f20,
                     DownRate20 = stat.down,
-                MeasuredShort = stat.shortCount,
-                AvgForward20ShortPct = stat.shortAvg,
-                    Edge20Pct = stat.measured > 0 ? stat.f20 - baseline.AvgForward20Pct : 0m
+                    MeasuredShort = stat.shortCount,
+                    AvgForward20ShortPct = stat.shortAvg,
+                    Edge20Pct = baselineStat.measured > 0 && stat.measured > 0 ? stat.f20 - baseline.AvgForward20Pct : null
                 });
             }
             result.Groups.Add(stopGroup);
@@ -874,8 +873,9 @@ public class StockPortfolioService
             {
                 var mInt = (int)m;
                 var eligible = countPerDay.Where(kv => kv.Value >= mInt).Select(kv => kv.Key).ToHashSet();
-                // 同一口径：只有「持仓够多」的日子、且单票权重 > 当前上限 才判超配
-                var flagged = rawSamples.Where(s => eligible.Contains((s.Date, s.Account)) && s.Weight > MaxSingleWeight).ToList();
+                // 同一口径：只有「持仓够多」的日子、且单票权重 > 当前上限 才判超配。
+                // 必须用筛选后的 samples（与 baseline 同源）：用未筛选全集会让 Edge20 变成两个不同样本集的均值之差。
+                var flagged = samples.Where(s => eligible.Contains((s.Date, s.Account)) && s.Weight > MaxSingleWeight).ToList();
                 var stat = Measure(flagged);
                 minGroup.Candidates.Add(new StockThresholdCandidateDto
                 {
@@ -885,9 +885,9 @@ public class StockPortfolioService
                     AvgForward5Pct = stat.f5,
                     AvgForward20Pct = stat.f20,
                     DownRate20 = stat.down,
-                MeasuredShort = stat.shortCount,
-                AvgForward20ShortPct = stat.shortAvg,
-                    Edge20Pct = stat.measured > 0 ? stat.f20 - baseline.AvgForward20Pct : 0m
+                    MeasuredShort = stat.shortCount,
+                    AvgForward20ShortPct = stat.shortAvg,
+                    Edge20Pct = baselineStat.measured > 0 && stat.measured > 0 ? stat.f20 - baseline.AvgForward20Pct : null
                 });
             }
             result.Groups.Add(minGroup);

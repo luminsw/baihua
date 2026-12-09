@@ -6,6 +6,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.Globalization;
 using Xunit;
 
 namespace Baihua.Family.Tests.Services;
@@ -84,8 +85,12 @@ public class StockRuleTuningTests
         Assert.Equal(3, conc.Baseline.FlaggedCount);
         Assert.Equal(-1m, conc.Baseline.Threshold);
 
-        // 无行情：Measured 为 0，并明确说明原因
-        Assert.All(conc.Candidates, c => Assert.Equal(0, c.Measured));
+        // 无行情：Measured 为 0，超额必须是「—」而不是 0（0 会被误读成「和基准持平」）
+        Assert.All(conc.Candidates, c =>
+        {
+            Assert.Equal(0, c.Measured);
+            Assert.Null(c.Edge20Pct);
+        });
         Assert.Contains(result.Notes, n => n.Contains("K 线"));
     }
 
@@ -265,5 +270,84 @@ public class StockRuleTuningTests
         Assert.Equal(0, result.SampleCount);
         Assert.Empty(result.Groups);
         Assert.Contains(result.Notes, n => n.Contains("总资产为 0"));
+    }
+
+    /// <summary>用注入的 K 线替掉真实行情，验证 Edge20 的样本口径</summary>
+    private sealed class KlinePortfolioService : StockPortfolioService
+    {
+        private readonly Dictionary<string, List<string>> _klines;
+
+        public KlinePortfolioService(IDbContextFactory<FamilyDbContext> factory,
+            Dictionary<string, List<string>> klines)
+            : base(factory, null!, NullLogger<StockPortfolioService>.Instance)
+            => _klines = klines;
+
+        protected override Task<List<string>?> FetchKlineRawAsync(string code, int days, CancellationToken ct)
+            => Task.FromResult(_klines.TryGetValue(code, out var rows) ? rows : null);
+    }
+
+    private static List<string> KlineSeries(decimal before, DateTime changeDate, decimal after)
+    {
+        var rows = new List<string>();
+        for (var d = DateTime.Today.AddDays(-80); d <= DateTime.Today.AddDays(30); d = d.AddDays(1))
+        {
+            var close = d >= changeDate ? after : before;
+            rows.Add($"{d:yyyy-MM-dd},0,{close.ToString(CultureInfo.InvariantCulture)},0,0,0,0,0");
+        }
+        return rows;
+    }
+
+    private static void AddSnapshotDay(FamilyDbContext db, DateTime date, params (string Code, decimal Mv)[] rows)
+    {
+        db.StockDailySnapshots.Add(new StockDailySnapshot
+        {
+            SnapshotDate = date, Account = "E2E-H", HoldingCount = rows.Length,
+            CostValue = 100m, MarketValue = 100m, Cash = 0m, Equity = 100m,
+            Principal = 100m, RealProfit = 0m, CreatedAt = DateTime.UtcNow
+        });
+        foreach (var (code, mv) in rows)
+            db.StockSnapshotHoldings.Add(new StockSnapshotHolding
+            {
+                SnapshotDate = date, Account = "E2E-H", Code = code, Name = code,
+                Shares = mv, CostPrice = 1m, Price = 1m, MarketValue = mv, CreatedAt = DateTime.UtcNow
+            });
+    }
+
+    [Fact]
+    public async Task Tuning_MinHoldingsGroup_UsesSameSampleSetAsBaseline()
+    {
+        // d1：4 只（A 权重 0.5），后 20 日 +10%；d2：2 只（E 0.6 / F 0.4），后 20 日 -20%；
+        // d3：4 只（E/F/G/H 各 0.25），E/F -20%、G/H +10%。
+        // minHoldings=3 后 d2 被滤掉：基准 = (4×10 - 2×20 + 2×10)/8 = 2.5%。
+        // 门槛 1 的候选：同源样本中点名的只有 A（+10%），Edge 应为 +7.5%；
+        // 旧实现用未筛选全集，候选会混入 d2 的 E(-20%)，得到 -5% - 2.5% = -7.5%。
+        var d1 = DateTime.Today.AddDays(-60);
+        var d2 = DateTime.Today.AddDays(-50);
+        var d3 = DateTime.Today.AddDays(-45);
+        var factory = await NewDbAsync(db =>
+        {
+            AddSnapshotDay(db, d1, ("600001", 50m), ("600002", 20m), ("600003", 20m), ("600004", 10m));
+            AddSnapshotDay(db, d2, ("600005", 60m), ("600006", 40m));
+            AddSnapshotDay(db, d3, ("600005", 25m), ("600006", 25m), ("600007", 25m), ("600008", 25m));
+        });
+        var klines = new Dictionary<string, List<string>>();
+        foreach (var c in new[] { "600001", "600002", "600003", "600004" })
+            klines[c] = KlineSeries(10m, d1.AddDays(20), 11m);
+        foreach (var c in new[] { "600005", "600006" })
+            klines[c] = KlineSeries(10m, d2.AddDays(20), 8m);
+        foreach (var c in new[] { "600007", "600008" })
+            klines[c] = KlineSeries(10m, d3.AddDays(20), 11m);
+        var svc = new KlinePortfolioService(factory, klines);
+
+        var result = await svc.GetRuleTuningAsync(180, new[] { 0.30m }, minHoldings: 3);
+
+        var min = result.Groups.Single(g => g.Rule == "minholdings");
+        Assert.Equal(2.5m, min.Baseline.AvgForward20Pct);
+        var m1 = min.Candidates.Single(c => c.Threshold == 1m);
+        Assert.Equal(10m, m1.AvgForward20Pct);
+        Assert.Equal(7.5m, m1.Edge20Pct);
+        // 集中度组也用同一筛选集：只有 A 被点名
+        var conc = result.Groups.Single(g => g.Rule == "concentration");
+        Assert.Equal(10m, conc.Candidates.Single(c => c.Threshold == 0.30m).AvgForward20Pct);
     }
 }
