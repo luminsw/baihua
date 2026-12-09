@@ -7121,4 +7121,34 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_BackupNone" xml:space="preserve">
     <value>还没有备份</value>
   </data>
+  <data name="Stock2_ReplayEntry" xml:space="preserve">
+    <value>逐日回放 →</value>
+  </data>
+  <data name="Stock2_ReplayHint" xml:space="preserve">
+    <value>用成交流水把每个交易日的持仓重演一遍：现金不可回溯，有当天快照时用快照总资产做权重分母，否则只用持仓市值（权重偏高）。倒推股数与快照对不上，说明有持仓没记流水。</value>
+  </data>
+  <data name="Stock2_ReplayDays" xml:space="preserve">
+    <value>回放天数</value>
+  </data>
+  <data name="Stock2_ReplaySamples" xml:space="preserve">
+    <value>样本</value>
+  </data>
+  <data name="Stock2_ReplayFlagged" xml:space="preserve">
+    <value>超阈值</value>
+  </data>
+  <data name="Stock2_ReplayDrift" xml:space="preserve">
+    <value>股数偏差</value>
+  </data>
+  <data name="Stock2_ReplayDay" xml:space="preserve">
+    <value>日期</value>
+  </data>
+  <data name="Stock2_ReplayMv" xml:space="preserve">
+    <value>持仓市值</value>
+  </data>
+  <data name="Stock2_ReplayTop" xml:space="preserve">
+    <value>最大权重标的</value>
+  </data>
+  <data name="Stock2_ReplayTopPct" xml:space="preserve">
+    <value>权重</value>
+  </data>
 </root>

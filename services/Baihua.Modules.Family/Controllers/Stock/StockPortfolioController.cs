@@ -251,6 +251,23 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>逐日回放：用成交流水把每个交易日的持仓重演一遍，给阈值调参补样本</summary>
+    [HttpGet("portfolio/trade-replay")]
+    [ProducesResponseType(typeof(StockTradeReplayDto), 200)]
+    public async Task<IActionResult> GetTradeReplay(
+        [FromQuery] int days = 120, [FromQuery] decimal threshold = 0.40m, CancellationToken ct = default)
+    {
+        try
+        {
+            return Ok(await _portfolio.GetTradeReplayAsync(days, threshold, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "逐日回放失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>立即把整本账本备份成 JSON（收盘调度也会自动做一份）</summary>
     [HttpPost("portfolio/backup")]
     [ProducesResponseType(typeof(StockBackupResultDto), 200)]

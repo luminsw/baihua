@@ -1,0 +1,175 @@
+using Baihua.Data;
+using Baihua.Data.Entities;
+using Baihua.Modules.Family.Services.Stock;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace Baihua.Family.Tests.Services;
+
+/// <summary>
+/// 逐日回放：用「当前持仓 − 窗口内成交」倒推窗口起点股数，再逐日重演。
+/// 行情源为 null 时没有 K 线，日历退化成「成交日 ∪ 快照日」，价格退回快照价 / 当前成本价——
+/// 这样可以在不联网的前提下断言股数重建与偏差检测。
+/// </summary>
+public class StockTradeReplayTests
+{
+    private static readonly DateTime Today = DateTime.Today;
+
+    private static async Task<PooledDbContextFactory<FamilyDbContext>> NewDbAsync(
+        Action<FamilyDbContext>? seed = null)
+    {
+        var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+        var options = new DbContextOptionsBuilder<FamilyDbContext>().UseSqlite(conn).Options;
+        var factory = new PooledDbContextFactory<FamilyDbContext>(options);
+        using (var db = factory.CreateDbContext())
+        {
+            await db.Database.EnsureCreatedAsync();
+            seed?.Invoke(db);
+            await db.SaveChangesAsync();
+        }
+        return factory;
+    }
+
+    private static StockPortfolioService NewService(PooledDbContextFactory<FamilyDbContext> factory)
+        => new(factory, null!, NullLogger<StockPortfolioService>.Instance);
+
+    private static StockHolding Holding(string code, decimal shares, decimal cost, string account = "招行")
+        => new()
+        {
+            Code = code, Name = "测试股", Shares = shares, CostPrice = cost, Account = account,
+            OpenDate = Today.AddDays(-120), CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow
+        };
+
+    private static StockTrade Trade(string side, decimal shares, decimal price, DateTime date,
+        decimal realized = 0m, string account = "招行", string code = "600036")
+        => new()
+        {
+            Code = code, Account = account, Side = side, Shares = shares, Price = price, Fee = 0m,
+            RealizedPnl = realized, TradeDate = date, CreatedAt = DateTime.UtcNow
+        };
+
+    private static StockDailySnapshot Snap(DateTime date, string account, decimal equity)
+        => new()
+        {
+            SnapshotDate = date, Account = account, HoldingCount = 1, CostValue = equity,
+            MarketValue = equity, Cash = 0m, Equity = equity, Principal = 0m, RealProfit = 0m,
+            CreatedAt = DateTime.UtcNow
+        };
+
+    private static StockSnapshotHolding Detail(DateTime date, string account, string code,
+        decimal shares, decimal cost, decimal price)
+        => new()
+        {
+            SnapshotDate = date, Account = account, Code = code, Name = "测试股", Shares = shares,
+            CostPrice = cost, Price = price, MarketValue = shares * price, CreatedAt = DateTime.UtcNow
+        };
+
+    [Fact]
+    public async Task RebuildsShares_Backwards_AndSnapshotDetailMatches_NoDrift()
+    {
+        // 当前 800 股；窗口内只有一笔卖出 200（买入在窗口外）→ 倒推 11-10 应为 1000 股
+        var day = Today.AddDays(-20);
+        var buyDay = Today.AddDays(-80);
+        var factory = await NewDbAsync(db =>
+        {
+            db.StockHoldings.Add(Holding("600036", 800m, 10m));
+            db.StockTrades.Add(Trade("buy", 1000m, 10m, buyDay));
+            db.StockTrades.Add(Trade("sell", 200m, 15m, Today.AddDays(-10), realized: 1000m));
+            db.StockDailySnapshots.Add(Snap(day, "招行", 12000m));
+            db.StockSnapshotHoldings.Add(Detail(day, "招行", "600036", 1000m, 10m, 12m));
+        });
+        var svc = NewService(factory);
+
+        var r = await svc.GetTradeReplayAsync(days: 60, threshold: 0.40m);
+
+        Assert.Equal(1, r.DriftChecked);
+        Assert.Equal(0, r.DriftMismatch);
+        Assert.Equal(2, r.DayCount);                 // 快照日 + 卖出日
+        Assert.Equal(2, r.SampleCount);
+        Assert.Contains(r.RecentDays, d => d.Date == day && d.HoldingsCount == 1 && d.MarketValue == 12000m);
+        // 11-10：1000 股 × 12 = 12000，快照总资产 12000 → 权重 100%
+        Assert.Equal(1.0m, r.RecentDays.Single(d => d.Date == day).TopWeight);
+        Assert.Equal(2, r.FlaggedCount);
+        Assert.Contains(r.Notes, n => n.Contains("全部对得上"));
+    }
+
+    [Fact]
+    public async Task DetectsDrift_WhenHoldingsHaveNoTrades()
+    {
+        // 持仓 1000 股、窗口内没有任何流水，而快照明细只有 500 股 → 倒推 1000，差 500
+        var day = Today.AddDays(-15);
+        var factory = await NewDbAsync(db =>
+        {
+            db.StockHoldings.Add(Holding("600036", 1000m, 10m));
+            db.StockDailySnapshots.Add(Snap(day, "招行", 5000m));
+            db.StockSnapshotHoldings.Add(Detail(day, "招行", "600036", 500m, 10m, 10m));
+        });
+        var svc = NewService(factory);
+
+        var r = await svc.GetTradeReplayAsync(days: 60);
+
+        Assert.Equal(1, r.DriftChecked);
+        Assert.Equal(1, r.DriftMismatch);
+        Assert.Equal(500m, r.DriftMaxShares);
+        Assert.Contains(r.Notes, n => n.Contains("对不上") && n.Contains("导入建仓"));
+    }
+
+    [Fact]
+    public async Task EmptyLedger_ReturnsNoteOnly()
+    {
+        var factory = await NewDbAsync();
+        var svc = NewService(factory);
+
+        var r = await svc.GetTradeReplayAsync(days: 60);
+
+        Assert.Equal(0, r.DayCount);
+        Assert.Equal(0, r.SampleCount);
+        Assert.Contains(r.Notes, n => n.Contains("还没有持仓"));
+    }
+
+    [Fact]
+    public async Task DaysWithoutHoldings_AreNotCounted()
+    {
+        // 10 天前清仓（卖 1000），5 天前重新买 500 → 清仓那天回放后剩 0 股，不该算进回放天数
+        var sellDay = Today.AddDays(-10);
+        var buyDay = Today.AddDays(-5);
+        var factory = await NewDbAsync(db =>
+        {
+            db.StockHoldings.Add(Holding("600036", 500m, 10m));
+            db.StockTrades.Add(Trade("sell", 1000m, 12m, sellDay, realized: 2000m));
+            db.StockTrades.Add(Trade("buy", 500m, 11m, buyDay));
+        });
+        var svc = NewService(factory);
+
+        var r = await svc.GetTradeReplayAsync(days: 60);
+
+        Assert.Equal(1, r.DayCount);          // 只剩 5 天前那天有持仓
+        Assert.Equal(1, r.SampleCount);
+        Assert.DoesNotContain(r.RecentDays, d => d.Date == sellDay);
+    }
+
+    [Fact]
+    public async Task Threshold_ChangesFlaggedCount()
+    {
+        var day = Today.AddDays(-12);
+        var factory = await NewDbAsync(db =>
+        {
+            db.StockHoldings.Add(Holding("600036", 500m, 10m));
+            db.StockHoldings.Add(Holding("000001", 500m, 10m));
+            db.StockDailySnapshots.Add(Snap(day, "招行", 10000m));
+            db.StockSnapshotHoldings.Add(Detail(day, "招行", "600036", 500m, 10m, 10m));
+            db.StockSnapshotHoldings.Add(Detail(day, "招行", "000001", 500m, 10m, 10m));
+        });
+        var svc = NewService(factory);
+
+        var tight = await svc.GetTradeReplayAsync(days: 30, threshold: 0.60m);
+        var loose = await svc.GetTradeReplayAsync(days: 30, threshold: 0.40m);
+
+        Assert.Equal(0, tight.FlaggedCount);   // 各 50%，都不超 60%
+        Assert.Equal(2, loose.FlaggedCount);   // 各 50%，都超 40%
+    }
+}

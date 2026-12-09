@@ -941,3 +941,46 @@ public class StockBackupListDto
     public bool Enabled { get; set; }
     public List<StockBackupFileDto> Files { get; set; } = new();
 }
+
+/// <summary>逐日回放里的一天：重建出来的持仓结构与最大权重</summary>
+public class StockReplayDayDto
+{
+    public DateTime Date { get; set; }
+    public int HoldingsCount { get; set; }
+    public decimal MarketValue { get; set; }
+    /// <summary>权重分母是否来自当天快照总资产（false = 只有持仓市值，不含现金）</summary>
+    public bool WeightBaseFromSnapshot { get; set; }
+    public string TopCode { get; set; } = "";
+    public decimal TopWeight { get; set; }
+}
+
+/// <summary>逐日回放结果：用成交流水重演每个交易日的持仓，补「只在拍快照的日子才有样本」的稀疏</summary>
+public class StockTradeReplayDto
+{
+    public DateTime GeneratedAt { get; set; } = DateTime.Now;
+    public int Days { get; set; }
+    public decimal Threshold { get; set; } = 0.40m;
+    public DateTime? FromDate { get; set; }
+    public DateTime? ToDate { get; set; }
+    public int DayCount { get; set; }
+    public int SampleCount { get; set; }
+    public int CodeCount { get; set; }
+
+    /// <summary>用快照明细校验过股数的条数</summary>
+    public int DriftChecked { get; set; }
+    /// <summary>其中股数对不上的条数（有持仓没流水）</summary>
+    public int DriftMismatch { get; set; }
+    public decimal DriftMaxShares { get; set; }
+
+    /// <summary>权重超过阈值的样本数（会被点名减仓）</summary>
+    public int FlaggedCount { get; set; }
+    public int Measured20 { get; set; }
+    public decimal AvgForward5Pct { get; set; }
+    public decimal AvgForward20Pct { get; set; }
+    public decimal DownRate20 { get; set; }
+    /// <summary>全样本（不筛选）20 日平均涨幅，作为对照</summary>
+    public decimal BaselineAvgForward20Pct { get; set; }
+
+    public List<StockReplayDayDto> RecentDays { get; set; } = new();
+    public List<string> Notes { get; set; } = new();
+}

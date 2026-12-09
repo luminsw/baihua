@@ -828,6 +828,257 @@ public class StockPortfolioService
         return result;
     }
 
+    /// <summary>
+    /// 逐日回放（最小版）：用「当前持仓 − 窗口内的成交流水」倒推出窗口起点的股数，再按每个交易日把成交重演一遍，
+    /// 得到「每天都有一份持仓结构与权重」的样本，用来补「只在拍快照的日子才有样本」的稀疏问题。
+    /// 诚实边界：现金不可回溯，权重分母优先用当天该账户快照的总资产，没有快照时退回「当天持仓市值」（此时权重是上限值，不含现金）；
+    /// 若流水不完整（导入建仓没流水），倒推股数会与快照明细对不上，DriftMismatch 就是这件事的量化。
+    /// </summary>
+    public async Task<StockTradeReplayDto> GetTradeReplayAsync(
+        int days = 120,
+        decimal threshold = 0.40m,
+        CancellationToken ct = default)
+    {
+        var result = new StockTradeReplayDto
+        {
+            GeneratedAt = DateTime.Now,
+            Days = Math.Clamp(days, 30, 730),
+            Threshold = Math.Clamp(threshold, 0.05m, 0.95m)
+        };
+        var cutoff = DateTime.Today.AddDays(-result.Days);
+
+        List<StockHolding> holdings;
+        List<StockTrade> trades;
+        List<StockSnapshotHolding> details;
+        var equities = new Dictionary<(DateTime Date, string Account), decimal>();
+        using (var db = await _dbFactory.CreateDbContextAsync(ct))
+        {
+            holdings = await db.StockHoldings.AsNoTracking().ToListAsync(ct);
+            trades = await db.StockTrades.AsNoTracking()
+                .Where(t => t.TradeDate >= cutoff).OrderBy(t => t.TradeDate).ToListAsync(ct);
+            details = await db.StockSnapshotHoldings.AsNoTracking()
+                .Where(s => s.SnapshotDate >= cutoff).ToListAsync(ct);
+            foreach (var s in await db.StockDailySnapshots.AsNoTracking()
+                         .Where(s => s.SnapshotDate >= cutoff).ToListAsync(ct))
+                equities[(s.SnapshotDate.Date, s.Account ?? "")] = s.Equity;
+        }
+
+        if (holdings.Count == 0)
+        {
+            result.Notes.Add("还没有持仓，没有可回放的股数");
+            return result;
+        }
+
+        static string Key(string a, string c) => (a ?? "") + "|" + (c ?? "");
+
+        // 当前股数（按账户 + 代码）
+        var sharesNow = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        var costByKey = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        var nameByCode = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var h in holdings)
+        {
+            var k = Key(h.Account, h.Code);
+            sharesNow[k] = sharesNow.GetValueOrDefault(k) + h.Shares;
+            costByKey[k] = h.CostPrice;
+            nameByCode[h.Code] = h.Name;
+        }
+
+        // 窗口内成交对股数的净变化（buy/bonus/rights/adjust 加，sell 减，dividend 不影响股数）
+        var netDelta = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        foreach (var t in trades)
+        {
+            var k = Key(t.Account, t.Code);
+            var side = (t.Side ?? "").ToLowerInvariant();
+            var delta = side switch
+            {
+                "buy" or "bonus" or "rights" or "adjust" => t.Shares,
+                "sell" => -t.Shares,
+                _ => 0m
+            };
+            if (delta != 0) netDelta[k] = netDelta.GetValueOrDefault(k) + delta;
+        }
+
+        // 窗口起点（截止日前一天）的股数 = 当前 − 窗口内净变化
+        var shares = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        foreach (var kv in sharesNow) shares[kv.Key] = kv.Value - netDelta.GetValueOrDefault(kv.Key);
+        foreach (var kv in netDelta) if (!shares.ContainsKey(kv.Key)) shares[kv.Key] = -kv.Value;
+
+        // 交易日历：成交日 ∪ 快照日 ∪ K 线日（≤ 今天）
+        var codes = sharesNow.Keys.Select(k => k.Split('|')[1]).Distinct(StringComparer.Ordinal).Take(20).ToList();
+        var klines = await LoadKlinesAsync(codes, result.Days + 10, ct);
+        var calendar = new SortedSet<DateTime>();
+        foreach (var t in trades) calendar.Add(t.TradeDate.Date);
+        foreach (var d in details) calendar.Add(d.SnapshotDate.Date);
+        foreach (var k in klines.Values)
+            foreach (var p in k)
+                if (p.Date >= cutoff && p.Date <= DateTime.Today) calendar.Add(p.Date.Date);
+
+        if (calendar.Count == 0)
+        {
+            result.Notes.Add("窗口内没有成交、快照或 K 线，回放不出任何一天；先让日终快照跑起来或导入成交明细");
+            return result;
+        }
+
+        result.FromDate = calendar.Min;
+        result.ToDate = calendar.Max;
+
+        // 快照日价格/成本（没有 K 线时作为兜底）
+        var detailByKey = new Dictionary<(DateTime Date, string Key), StockSnapshotHolding>();
+        foreach (var d in details) detailByKey[(d.SnapshotDate.Date, Key(d.Account, d.Code))] = d;
+
+        // 成交按日聚合，便于逐日重演
+        var tradesByDay = trades.GroupBy(t => t.TradeDate.Date)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var samples = new List<(DateTime Date, string Code, decimal Weight, byte BaseFromSnapshot)>();
+        var driftChecked = 0;
+        var driftMismatch = 0;
+        decimal driftMax = 0m;
+        var dayRows = new List<StockReplayDayDto>();
+
+        foreach (var day in calendar)
+        {
+            // 重演当天成交
+            if (tradesByDay.TryGetValue(day, out var dayTrades))
+            {
+                foreach (var t in dayTrades)
+                {
+                    var k = Key(t.Account, t.Code);
+                    var side = (t.Side ?? "").ToLowerInvariant();
+                    var delta = side switch
+                    {
+                        "buy" or "bonus" or "rights" or "adjust" => t.Shares,
+                        "sell" => -t.Shares,
+                        _ => 0m
+                    };
+                    if (delta != 0) shares[k] = shares.GetValueOrDefault(k) + delta;
+                }
+            }
+
+            var accountMv = new Dictionary<string, decimal>(StringComparer.Ordinal);
+            var codeMvByAccount = new Dictionary<string, decimal>(StringComparer.Ordinal);
+            var costRows = new List<(string Account, string Code, decimal Shares, decimal Price, decimal Cost)>();
+            foreach (var kv in shares)
+            {
+                if (kv.Value <= 0) continue;
+                var parts = kv.Key.Split('|');
+                var account = parts[0];
+                var code = parts[1];
+                decimal price = 0m;
+                if (klines.TryGetValue(code, out var k))
+                {
+                    var idx = k.FindIndex(x => x.Date <= day);
+                    if (idx >= 0) price = k[idx].Close;
+                }
+                if (price <= 0 && detailByKey.TryGetValue((day, kv.Key), out var d) && d.Price > 0) price = d.Price;
+                if (price <= 0) price = costByKey.GetValueOrDefault(kv.Key);
+                if (price <= 0) continue;
+
+                var mv = kv.Value * price;
+                accountMv[account] = accountMv.GetValueOrDefault(account) + mv;
+                codeMvByAccount[Key(account, code)] = mv;
+                var cost = detailByKey.TryGetValue((day, kv.Key), out var dc) && dc.CostPrice > 0
+                    ? dc.CostPrice
+                    : costByKey.GetValueOrDefault(kv.Key);
+                costRows.Add((account, code, kv.Value, price, cost));
+            }
+
+            decimal totalMv = 0m;
+            foreach (var v in accountMv.Values) totalMv += v;
+
+            string topCode = "";
+            decimal topWeight = 0m;
+            var baseFromSnapshot = false;
+            foreach (var row in costRows)
+            {
+                var equity = equities.TryGetValue((day, row.Account), out var e) && e > 0 ? e : 0m;
+                var baseValue = equity > 0 ? equity : accountMv.GetValueOrDefault(row.Account);
+                if (baseValue <= 0) continue;
+                var weight = codeMvByAccount[Key(row.Account, row.Code)] / baseValue;
+                if (equity > 0) baseFromSnapshot = true;
+                samples.Add((day, row.Code, weight, (byte)(equity > 0 ? 1 : 0)));
+                if (weight > topWeight) { topWeight = weight; topCode = row.Code; }
+            }
+
+            if (costRows.Count > 0)
+            {
+                dayRows.Add(new StockReplayDayDto
+                {
+                    Date = day,
+                    HoldingsCount = costRows.Count,
+                    MarketValue = decimal.Round(totalMv, 2, MidpointRounding.AwayFromZero),
+                    WeightBaseFromSnapshot = baseFromSnapshot,
+                    TopCode = topCode,
+                    TopWeight = decimal.Round(topWeight, 4, MidpointRounding.AwayFromZero)
+                });
+            }
+
+            // 与当天快照明细比对股数（只在对得上的日子可校验）
+            foreach (var d in details.Where(x => x.SnapshotDate.Date == day))
+            {
+                var k = Key(d.Account, d.Code);
+                driftChecked++;
+                var diff = Math.Abs(shares.GetValueOrDefault(k) - d.Shares);
+                if (diff > 0) driftMismatch++;
+                if (diff > driftMax) driftMax = diff;
+            }
+        }
+
+        result.SampleCount = samples.Count;
+        result.CodeCount = samples.Select(s => s.Code).Distinct(StringComparer.Ordinal).Count();
+        // 回放天数 = 真正有持仓的天数（没有持仓的日子不产生样本，不该算进样本天数）
+        result.DayCount = dayRows.Count;
+        result.DriftChecked = driftChecked;
+        result.DriftMismatch = driftMismatch;
+        result.DriftMaxShares = driftMax;
+        result.RecentDays = dayRows.OrderByDescending(d => d.Date).Take(20).ToList();
+
+        // 命中（权重 > 阈值）之后 5/20 个交易日涨还是跌 —— 与阈值调参同一套口径
+        var flagged = samples.Where(s => s.Weight > result.Threshold).ToList();
+        result.FlaggedCount = flagged.Count;
+        var f5s = new List<decimal>();
+        var f20s = new List<decimal>();
+        foreach (var s in samples)
+        {
+            var a = ForwardReturn(klines.GetValueOrDefault(s.Code), s.Date, 5);
+            var b = ForwardReturn(klines.GetValueOrDefault(s.Code), s.Date, 20);
+            if (a.HasValue) f5s.Add(a.Value);
+            if (b.HasValue) f20s.Add(b.Value);
+        }
+        var got5 = new List<decimal>();
+        var got20 = new List<decimal>();
+        foreach (var s in flagged)
+        {
+            var a = ForwardReturn(klines.GetValueOrDefault(s.Code), s.Date, 5);
+            var b = ForwardReturn(klines.GetValueOrDefault(s.Code), s.Date, 20);
+            if (a.HasValue) got5.Add(a.Value);
+            if (b.HasValue) got20.Add(b.Value);
+        }
+        result.Measured20 = got20.Count;
+        result.AvgForward5Pct = got5.Count > 0 ? decimal.Round(got5.Average(), 2, MidpointRounding.AwayFromZero) : 0m;
+        result.AvgForward20Pct = got20.Count > 0 ? decimal.Round(got20.Average(), 2, MidpointRounding.AwayFromZero) : 0m;
+        result.DownRate20 = got20.Count > 0 ? decimal.Round(got20.Count(x => x < 0) / (decimal)got20.Count, 4, MidpointRounding.AwayFromZero) : 0m;
+        result.BaselineAvgForward20Pct = f20s.Count > 0 ? decimal.Round(f20s.Average(), 2, MidpointRounding.AwayFromZero) : 0m;
+
+        // 说明：样本从哪来、可信到什么程度
+        var snapDays = samples.Count(s => s.BaseFromSnapshot == 1);
+        var over100 = samples.Count(s => s.Weight > 1m);
+        result.Notes.Add($"逐日回放 {result.DayCount} 个有持仓的交易日（窗口 {result.FromDate:yyyy-MM-dd} ~ {result.ToDate:yyyy-MM-dd}），{result.SampleCount} 条「日 × 账户 × 代码」样本、{result.CodeCount} 个代码；其中 {snapDays} 条用当天快照总资产做分母，其余用当天持仓市值（不含现金，权重偏高）");
+        if (over100 > 0)
+            result.Notes.Add($"{over100} 条样本权重超过 100%：说明那天账户现金为负（买入金额超过可用现金，或现金没记），这类权重不代表真实集中度");
+        if (klines.Count == 0)
+            result.Notes.Add("没取到 K 线：价格退回快照价 / 当前成本价，涨跌结论为空，只可用于看结构变化");
+        else if (result.Measured20 == 0)
+            result.Notes.Add("K 线取到但窗口末尾不足 20 个交易日，20 日结论为空");
+        if (driftMismatch > 0)
+            result.Notes.Add($"倒推股数与快照明细有 {driftMismatch}/{driftChecked} 天对不上（最大差 {driftMax:N0} 股）：说明窗口内有持仓没有对应的成交流水（导入建仓或手工录），这些日子的回放股数不可信");
+        else if (driftChecked > 0)
+            result.Notes.Add($"倒推股数与 {driftChecked} 条快照明细全部对得上，回放的持仓结构可信");
+        else
+            result.Notes.Add("窗口内没有快照明细，无法校验倒推股数；可信度只能靠后续快照累积");
+        return result;
+    }
+
     /// <summary>按给定代码批量拉前复权日 K（最多 20 个代码，避免一次打几十个接口）</summary>
     private async Task<Dictionary<string, List<(DateTime Date, decimal Close)>>> LoadKlinesAsync(
         IEnumerable<string> codeList, int days, CancellationToken ct)

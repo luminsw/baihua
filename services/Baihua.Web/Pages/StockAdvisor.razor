@@ -402,6 +402,7 @@
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleReconPanel">@L["Stock2_ReconEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="TogglePnlPanel">@L["Stock2_PnlEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleBackupPanel">@L["Stock2_BackupEntry"]</button>
+                <button class="btn btn-sm btn-link p-0" @onclick="ToggleReplayPanel">@L["Stock2_ReplayEntry"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleFeePanel">@L["Stock2_FeeEdit"]</button>
             </div>
 
@@ -916,6 +917,56 @@
                 </div>
             }
 
+            @if (_showReplay)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_ReplayHint"]</div>
+                    @if (_replayLoading)
+                    {
+                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
+                    }
+                    else if (_replay != null)
+                    {
+                        <div class="small mb-1">
+                            @L["Stock2_ReplayDays"] @_replay.DayCount · @L["Stock2_ReplaySamples"] @_replay.SampleCount
+                            · @L["Stock2_ReplayFlagged"] @_replay.FlaggedCount · 20 日 @_replay.AvgForward20Pct.ToString("F2")%（基准 @_replay.BaselineAvgForward20Pct.ToString("F2")%）
+                            @if (_replay.DriftChecked > 0)
+                            {
+                                <span> · @L["Stock2_ReplayDrift"] @_replay.DriftMismatch/@_replay.DriftChecked</span>
+                            }
+                        </div>
+                        @if (_replay.RecentDays.Count > 0)
+                        {
+                            <table class="table table-sm mb-1">
+                                <thead>
+                                    <tr class="small">
+                                        <th>@L["Stock2_ReplayDay"]</th>
+                                        <th class="text-end">@L["Stock2_ReplayMv"]</th>
+                                        <th>@L["Stock2_ReplayTop"]</th>
+                                        <th class="text-end">@L["Stock2_ReplayTopPct"]</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var d in _replay.RecentDays)
+                                    {
+                                        <tr class="small">
+                                            <td>@d.Date.ToString("MM-dd")</td>
+                                            <td class="text-end">@d.MarketValue.ToString("N0")</td>
+                                            <td>@d.TopCode</td>
+                                            <td class="text-end @(d.TopWeight > _replay.Threshold ? "text-danger" : "")">@((d.TopWeight * 100).ToString("F1"))%</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        }
+                        @foreach (var n in _replay.Notes)
+                        {
+                            <div class="small text-muted">→ @n</div>
+                        }
+                    }
+                </div>
+            }
+
             @if (_showFees)            {
                 <div class="p-2 bg-light rounded mt-2">
                     <div class="small text-muted mb-1">@L["Stock2_FeeHint"]</div>
@@ -1285,6 +1336,9 @@ else
     private string? _backupFileName;
     private StockLedgerExportDto? _pendingLedger;
     private StockBackupListDto? _backupList;
+    private bool _showReplay;
+    private bool _replayLoading;
+    private StockTradeReplayDto? _replay;
     private bool _showFees;
     private bool _feeSaving;
     private string? _feeMessage;
@@ -1760,6 +1814,26 @@ else
         _pendingLedger = null;
         if (!_showBackup) return;
         _ = LoadBackupListAsync();
+    }
+
+    private async Task ToggleReplayPanel()
+    {
+        _showReplay = !_showReplay;
+        _panelError = null;
+        if (!_showReplay) return;
+        _replayLoading = true;
+        try
+        {
+            _replay = await ApiService.GetStockTradeReplayAsync(120, 0.40m);
+        }
+        catch (Exception ex)
+        {
+            _panelError = ex.Message;
+        }
+        finally
+        {
+            _replayLoading = false;
+        }
     }
 
     private async Task LoadBackupListAsync()
