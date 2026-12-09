@@ -25,6 +25,8 @@
 
 **工作量**：0.5 天。
 
+> 2026-12-09 进展：三条均已落地——回放与调参在加载快照时同时取 `Cash`，样本按 `snapshot` / `cashMissing` / `cashNegative` / `signal`（早期信号样本，分母不可考）分档，DTO 新增 `WeightBaseCounts` 与回放逐日的 `WeightBase`；权重保持不截断，`Notes` 明确「缺现金或现金为负的权重是上限值」。负现金的 `CASH_NEGATIVE` warn + 差额提示在 P1-B 已完成。未做：E2E 造数验证标记随补录现金消失。
+
 ### 2. 导出的一致性快照
 
 **现状**：`GetExportAsync` 在同一个 DbContext 里连发 7 条查询，但没有显式事务。SQLite WAL 下每条语句各自取快照，理论上可能导出一份「持仓是新的、流水是旧的」备份。
@@ -53,6 +55,8 @@
 **验收**：单测三种场景（纯重复 / 同键不同值 keep / 同键不同值 overwrite）；E2E 造一份「股数改过」的备份，merge 预检能看到差异清单。
 
 **工作量**：1 天。
+
+> 2026-12-09 进展：已落地——`StockLedgerRestoreRequest.OnConflict=keep|overwrite`（默认 keep，非法值拒绝）；merge 预检即返回 `Conflicts`（表/键/字段/库里值/备份值/建议），Web 备份区加了 replace/merge 与 keep/overwrite 切换、冲突清单表格（最多显示 50 条）。`overwrite` 只改 holdings 的 Shares/CostPrice、cashes 的 Cash、snapshots 的 Equity，键与流水不动；`Overwritten` 分表计数，三场景 + 预检 + 非法策略共 4 条单测。未做：E2E 造「股数改过」备份走一遍预检。
 
 ### 4. 已清仓标的在回放里的起点股数
 

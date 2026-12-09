@@ -1,5 +1,18 @@
 namespace Baihua.Contracts.Stock;
 
+/// <summary>
+/// 权重分母口径：snapshot = 有快照总资产（市值+现金）；cashMissing = 无现金记录/无快照，分母只有市值；
+/// cashNegative = 那天现金为负（分母含负现金，权重可能 &gt;100%，是上限值）；signal = 早期信号样本，分母不可考。
+/// 用字符串常量而非 enum，避免前后端 JSON 序列化出现数字。
+/// </summary>
+public static class StockWeightBase
+{
+    public const string Snapshot = "snapshot";
+    public const string CashMissing = "cashMissing";
+    public const string CashNegative = "cashNegative";
+    public const string Signal = "signal";
+}
+
 /// <summary>录入/修改持仓的请求（P1：不做交易撮合，只记成本与数量）</summary>
 public class StockHoldingRequest
 {
@@ -585,6 +598,9 @@ public class StockRuleTuningDto
     public DateTime? FromDate { get; set; }
     public DateTime? ToDate { get; set; }
 
+    /// <summary>各档权重分母的样本条数（snapshot / cashMissing / cashNegative / signal）</summary>
+    public Dictionary<string, int> WeightBaseCounts { get; set; } = new();
+
     /// <summary>各规则的阈值敏感性（集中度、止损线…）</summary>
     public List<StockRuleTuningGroupDto> Groups { get; set; } = new();
 
@@ -895,13 +911,31 @@ public class StockLedgerExportDto
     public List<string> Warnings { get; set; } = new();
 }
 
-/// <summary>账本恢复请求：replace = 先清空七表再整体写入</summary>
+/// <summary>merge 恢复时同键不同值的裁决建议：keep = 库里优先（默认），overwrite = 用备份值覆盖非唯一键字段</summary>
+public class StockLedgerConflictDto
+{
+    /// <summary>冲突所在表：holdings / cashes / snapshots</summary>
+    public string Table { get; set; } = "";
+    /// <summary>唯一键的可读表示（如「招行|600036」）</summary>
+    public string Key { get; set; } = "";
+    /// <summary>冲突字段：Shares / CostPrice / Cash / Equity</summary>
+    public string Field { get; set; } = "";
+    public string DbValue { get; set; } = "";
+    public string BackupValue { get; set; } = "";
+    /// <summary>本次采用的策略：keep / overwrite</summary>
+    public string Suggestion { get; set; } = "keep";
+}
+
+/// <summary>账本恢复请求：replace = 先清空七表再整体写入；merge = 只补库里没有的，冲突见 onConflict</summary>
 public class StockLedgerRestoreRequest
 {
-    /// <summary>当前只支持 replace（整本替换），避免合并时唯一键冲突把人搞晕</summary>
+    /// <summary>replace（整本替换）/ merge（合并）</summary>
     public string Mode { get; set; } = "replace";
 
-    /// <summary>没确认时只做预检（返回将要写入的条数），不改任何数据</summary>
+    /// <summary>merge 下同键不同值的策略：keep（默认，库里优先）/ overwrite（用备份值覆盖非唯一键字段）</summary>
+    public string OnConflict { get; set; } = "keep";
+
+    /// <summary>没确认时只做预检（返回将要写入的条数 + 冲突清单），不改任何数据</summary>
     public bool Confirm { get; set; }
 
     public StockLedgerExportDto Ledger { get; set; } = new();
@@ -920,6 +954,12 @@ public class StockLedgerRestoreResult
     public Dictionary<string, int> Replaced { get; set; } = new();
     /// <summary>merge 模式下因与库内已有数据重复/冲突被跳过的条数</summary>
     public Dictionary<string, int> Skipped { get; set; } = new();
+    /// <summary>merge 下按 overwrite 覆盖字段的条数（各表）</summary>
+    public Dictionary<string, int> Overwritten { get; set; } = new();
+    /// <summary>merge 下同键不同值的清单（预检就有）；overwrite 模式下这些字段会被备份值覆盖</summary>
+    public List<StockLedgerConflictDto> Conflicts { get; set; } = new();
+    /// <summary>实际采用的冲突策略：keep / overwrite</summary>
+    public string OnConflict { get; set; } = "keep";
     public List<string> Warnings { get; set; } = new();
 }
 
@@ -964,6 +1004,8 @@ public class StockReplayDayDto
     public decimal MarketValue { get; set; }
     /// <summary>权重分母是否来自当天快照总资产（false = 只有持仓市值，不含现金）</summary>
     public bool WeightBaseFromSnapshot { get; set; }
+    /// <summary>当天权重分母口径（snapshot / cashMissing / cashNegative）</summary>
+    public string WeightBase { get; set; } = StockWeightBase.CashMissing;
     public string TopCode { get; set; } = "";
     public decimal TopWeight { get; set; }
 }
@@ -997,6 +1039,8 @@ public class StockTradeReplayDto
     /// <summary>用快照明细股数做过锚点的天数</summary>
     public int SnapshotAnchorDays { get; set; }
 
+    /// <summary>各档权重分母的样本条数（snapshot / cashMissing / cashNegative）</summary>
+    public Dictionary<string, int> WeightBaseCounts { get; set; } = new();
     /// <summary>权重超过阈值的样本数（会被点名减仓）</summary>
     public int FlaggedCount { get; set; }
     public int Measured20 { get; set; }

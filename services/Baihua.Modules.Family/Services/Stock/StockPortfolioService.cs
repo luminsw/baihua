@@ -2,6 +2,7 @@ using Baihua.Contracts.Stock;
 using Baihua.Data;
 using Baihua.Data.Entities;
 using System.Data;
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -664,6 +665,7 @@ public class StockPortfolioService
         List<StockRuleSignal> signals;
         List<StockSnapshotHolding> details;
         var equities = new Dictionary<(DateTime Date, string Account), decimal>();
+        var cashes = new Dictionary<(DateTime Date, string Account), decimal>();
         using (var db = await _dbFactory.CreateDbContextAsync(ct))
         {
             signals = await db.StockRuleSignals
@@ -679,7 +681,11 @@ public class StockPortfolioService
             var snaps = await db.StockDailySnapshots
                 .Where(s => s.SnapshotDate >= cutoff)
                 .ToListAsync(ct);
-            foreach (var s in snaps) equities[(s.SnapshotDate, s.Account)] = s.Equity;
+            foreach (var s in snaps)
+            {
+                equities[(s.SnapshotDate, s.Account)] = s.Equity;
+                cashes[(s.SnapshotDate, s.Account)] = s.Cash;
+            }
         }
 
         result.SignalCount = signals.Count;
@@ -693,19 +699,22 @@ public class StockPortfolioService
         // 权重样本：优先用快照日的逐条持仓明细回放（每天每码一个样本），
         // 早期版本只存了聚合快照，才退回「规则信号」那批样本
         // CostRatio = 快照价 / 摊薄成本，只在明细模式下有值，用于止损线调参
-        var samples = new List<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio)>();
+        var samples = new List<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio, string WeightBase)>();
         if (details.Count > 0)
         {
             foreach (var group in details.GroupBy(d => (d.SnapshotDate, d.Account)))
             {
                 // 分母 = 当天该账户总资产（市值 + 现金）；缺聚合快照时退回「明细市值合计」
-                var equity = equities.TryGetValue(group.Key, out var e) && e > 0
-                    ? e
-                    : group.Sum(d => d.MarketValue);
+                var hasSnap = equities.TryGetValue(group.Key, out var e) && e > 0;
+                var snapCash = cashes.GetValueOrDefault(group.Key);
+                var equity = hasSnap ? e : group.Sum(d => d.MarketValue);
                 if (equity <= 0) continue;
+                // 现金为负时仍用含负现金的总资产做分母（不截断），权重可能 >100%，单独标记为上限值
+                var weightBase = hasSnap && snapCash < 0m ? StockWeightBase.CashNegative
+                    : hasSnap ? StockWeightBase.Snapshot : StockWeightBase.CashMissing;
                 foreach (var d in group)
                     samples.Add((d.SnapshotDate, d.Account ?? "", d.Code, d.MarketValue / equity,
-                        d.CostPrice > 0 && d.Price > 0 ? d.Price / d.CostPrice : null));
+                        d.CostPrice > 0 && d.Price > 0 ? d.Price / d.CostPrice : null, weightBase));
             }
             result.Source = "holdings";
         }
@@ -713,7 +722,7 @@ public class StockPortfolioService
         {
             // 信号模式只有权重，没有成本价，止损线调参自动跳过
             foreach (var s in signals)
-                samples.Add((s.SignalDate, s.Account ?? "", s.Code, s.Weight, null));
+                samples.Add((s.SignalDate, s.Account ?? "", s.Code, s.Weight, null, StockWeightBase.Signal));
             result.Source = "signals";
         }
 
@@ -750,11 +759,22 @@ public class StockPortfolioService
             result.CodeCount = samples.Select(s => s.Code).Distinct().Count();
         }
         result.SampleCount = samples.Count;
+        result.WeightBaseCounts = new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            [StockWeightBase.Snapshot] = samples.Count(s => s.WeightBase == StockWeightBase.Snapshot),
+            [StockWeightBase.CashMissing] = samples.Count(s => s.WeightBase == StockWeightBase.CashMissing),
+            [StockWeightBase.CashNegative] = samples.Count(s => s.WeightBase == StockWeightBase.CashNegative),
+            [StockWeightBase.Signal] = samples.Count(s => s.WeightBase == StockWeightBase.Signal)
+        };
+        var wbMissing = result.WeightBaseCounts[StockWeightBase.CashMissing];
+        var wbNegative = result.WeightBaseCounts[StockWeightBase.CashNegative];
+        if (wbMissing + wbNegative > 0)
+            result.Notes.Add($"{wbMissing + wbNegative} 条样本权重分母不完整（{wbMissing} 条无现金记录、{wbNegative} 条现金为负）：这些权重是上限值、不代表真实集中度，阈值结论请据此打折；补录现金/本金后再调参更准");
 
         var klines = await LoadKlinesAsync(samples.Select(s => s.Code).Distinct().Take(20), result.Days, ct);
 
         // 对给定样本集合统计其后 5/20 日表现
-        (int measured, decimal f5, decimal f20, decimal down, int shortCount, decimal shortAvg) Measure(IEnumerable<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio)> sel)
+        (int measured, decimal f5, decimal f20, decimal down, int shortCount, decimal shortAvg) Measure(IEnumerable<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio, string WeightBase)> sel)
         {
             var f5s = new List<decimal>();
             var f20s = new List<decimal>();
@@ -936,6 +956,7 @@ public class StockPortfolioService
         List<StockTrade> trades;
         List<StockSnapshotHolding> details;
         var equities = new Dictionary<(DateTime Date, string Account), decimal>();
+        var cashes = new Dictionary<(DateTime Date, string Account), decimal>();
         using (var db = await _dbFactory.CreateDbContextAsync(ct))
         {
             holdings = await db.StockHoldings.AsNoTracking().ToListAsync(ct);
@@ -945,7 +966,10 @@ public class StockPortfolioService
                 .Where(s => s.SnapshotDate >= cutoff).ToListAsync(ct);
             foreach (var s in await db.StockDailySnapshots.AsNoTracking()
                          .Where(s => s.SnapshotDate >= cutoff).ToListAsync(ct))
+            {
                 equities[(s.SnapshotDate.Date, s.Account ?? "")] = s.Equity;
+                cashes[(s.SnapshotDate.Date, s.Account ?? "")] = s.Cash;
+            }
         }
 
         if (holdings.Count == 0)
@@ -1054,7 +1078,7 @@ public class StockPortfolioService
         var tradesByDay = trades.GroupBy(t => t.TradeDate.Date)
             .ToDictionary(g => g.Key, g => g.ToList());
 
-        var samples = new List<(DateTime Date, string Code, decimal Weight, byte BaseFromSnapshot)>();
+        var samples = new List<(DateTime Date, string Code, decimal Weight, string WeightBase)>();
         var driftChecked = 0;
         var driftMismatch = 0;
         decimal driftMax = 0m;
@@ -1128,25 +1152,38 @@ public class StockPortfolioService
             string topCode = "";
             decimal topWeight = 0m;
             var baseFromSnapshot = false;
+            var dayBases = new List<string>();
             foreach (var row in costRows)
             {
-                var equity = equities.TryGetValue((day, row.Account), out var e) && e > 0 ? e : 0m;
+                var hasSnap = equities.TryGetValue((day, row.Account), out var e);
+                var snapCash = cashes.GetValueOrDefault((day, row.Account));
+                var equity = hasSnap && e > 0 ? e : 0m;
+                // 现金为负时 equity = 市值 + 现金 < 市值；仍用它做分母（不截断），权重可能 >100%，单独标记
+                var weightBase = hasSnap && snapCash < 0m
+                    ? StockWeightBase.CashNegative
+                    : equity > 0 ? StockWeightBase.Snapshot : StockWeightBase.CashMissing;
                 var baseValue = equity > 0 ? equity : accountMv.GetValueOrDefault(row.Account);
                 if (baseValue <= 0) continue;
                 var weight = codeMvByAccount[Key(row.Account, row.Code)] / baseValue;
-                if (equity > 0) baseFromSnapshot = true;
-                samples.Add((day, row.Code, weight, (byte)(equity > 0 ? 1 : 0)));
+                if (weightBase == StockWeightBase.Snapshot) baseFromSnapshot = true;
+                dayBases.Add(weightBase);
+                samples.Add((day, row.Code, weight, weightBase));
                 if (weight > topWeight) { topWeight = weight; topCode = row.Code; }
             }
 
             if (costRows.Count > 0)
             {
+                // 一天多账户口径可能不同，取最需要提醒的一档：负现金 > 缺现金 > 快照
+                var dayBase = dayBases.Contains(StockWeightBase.CashNegative) ? StockWeightBase.CashNegative
+                    : dayBases.Contains(StockWeightBase.CashMissing) ? StockWeightBase.CashMissing
+                    : StockWeightBase.Snapshot;
                 dayRows.Add(new StockReplayDayDto
                 {
                     Date = day,
                     HoldingsCount = costRows.Count,
                     MarketValue = decimal.Round(totalMv, 2, MidpointRounding.AwayFromZero),
                     WeightBaseFromSnapshot = baseFromSnapshot,
+                    WeightBase = dayBase,
                     TopCode = topCode,
                     TopWeight = decimal.Round(topWeight, 4, MidpointRounding.AwayFromZero)
                 });
@@ -1215,11 +1252,21 @@ public class StockPortfolioService
             ? decimal.Round(shortSumDays / (decimal)got20Short.Count, 1, MidpointRounding.AwayFromZero) : 0m;
 
         // 说明：样本从哪来、可信到什么程度
-        var snapDays = samples.Count(s => s.BaseFromSnapshot == 1);
+        result.WeightBaseCounts = new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            [StockWeightBase.Snapshot] = samples.Count(s => s.WeightBase == StockWeightBase.Snapshot),
+            [StockWeightBase.CashMissing] = samples.Count(s => s.WeightBase == StockWeightBase.CashMissing),
+            [StockWeightBase.CashNegative] = samples.Count(s => s.WeightBase == StockWeightBase.CashNegative)
+        };
+        var snapDays = result.WeightBaseCounts[StockWeightBase.Snapshot];
+        var missingDays = result.WeightBaseCounts[StockWeightBase.CashMissing];
+        var negativeDays = result.WeightBaseCounts[StockWeightBase.CashNegative];
         var over100 = samples.Count(s => s.Weight > 1m);
-        result.Notes.Add($"逐日回放 {result.DayCount} 个有持仓的交易日（窗口 {result.FromDate:yyyy-MM-dd} ~ {result.ToDate:yyyy-MM-dd}），{result.SampleCount} 条「日 × 账户 × 代码」样本、{result.CodeCount} 个代码；其中 {snapDays} 条用当天快照总资产做分母，其余用当天持仓市值（不含现金，权重偏高）");
+        result.Notes.Add($"逐日回放 {result.DayCount} 个有持仓的交易日（窗口 {result.FromDate:yyyy-MM-dd} ~ {result.ToDate:yyyy-MM-dd}），{result.SampleCount} 条「日 × 账户 × 代码」样本、{result.CodeCount} 个代码；其中 {snapDays} 条用当天快照总资产做分母（snapshot），{missingDays} 条无现金记录只用市值（cashMissing，权重偏高），{negativeDays} 条现金为负（cashNegative，权重是上限值）");
+        if (missingDays + negativeDays > 0)
+            result.Notes.Add($"有 {missingDays + negativeDays} 条样本的分母口径不完整（缺现金或现金为负），它们的权重是上限值，不代表真实集中度；集中度调参结论请据此打折");
         if (over100 > 0)
-            result.Notes.Add($"{over100} 条样本权重超过 100%：说明那天账户现金为负（买入金额超过可用现金，或现金没记），这类权重不代表真实集中度");
+            result.Notes.Add($"{over100} 条样本权重超过 100%：那天账户现金为负（买入金额超过可用现金），这类权重不代表真实集中度，未按 100% 截断以便看出异常");
         if (klines.Count == 0)
             result.Notes.Add("没取到 K 线：价格退回快照价 / 当前成本价，涨跌结论为空，只可用于看结构变化");
         else if (result.Measured20 == 0)
@@ -2216,11 +2263,25 @@ public class StockPortfolioService
             result.Warnings.Add($"{ledger.Cashes!.Count - cashes.Count} 条重复账户现金被合并");
 
         var merge = string.Equals(result.Mode, "merge", StringComparison.OrdinalIgnoreCase);
+        var onConflict = (request.OnConflict ?? "keep").Trim().ToLowerInvariant();
+        if (onConflict is not ("keep" or "overwrite"))
+            return FailRestore(result, $"不认识冲突策略「{request.OnConflict}」，只支持 keep（库里优先）与 overwrite（备份覆盖股数/成本/现金/总资产）");
+        var overwrite = merge && onConflict == "overwrite";
+        result.OnConflict = onConflict;
         var skipped = new Dictionary<string, int>
         {
             ["holdings"] = 0, ["trades"] = 0, ["cashes"] = 0, ["capitalFlows"] = 0,
             ["snapshots"] = 0, ["snapshotHoldings"] = 0, ["ruleSignals"] = 0
         };
+        var overwritten = new Dictionary<string, int>
+        {
+            ["holdings"] = 0, ["cashes"] = 0, ["snapshots"] = 0
+        };
+        var conflicts = new List<StockLedgerConflictDto>();
+        var overwriteHoldings = new List<(StockHolding Entity, StockHoldingExportRow Backup)>();
+        var overwriteCashes = new List<(StockAccountCash Entity, StockCashExportRow Backup)>();
+        var overwriteSnapshots = new List<(StockDailySnapshot Entity, StockSnapshotExportRow Backup)>();
+        static string Num(decimal v) => v.ToString("0.########", CultureInfo.InvariantCulture);
 
         using var db = await _dbFactory.CreateDbContextAsync(ct);
 
@@ -2246,10 +2307,11 @@ public class StockPortfolioService
 
         if (merge)
         {
-            // 唯一键上的冲突一律「库里优先」——备份是补历史用的，不该反过来改掉当前持仓/现金/快照
-            var holdingKeys = oldHoldings.Select(h => ((h.Code ?? "").Trim(), (h.Account ?? "").Trim())).ToHashSet();
-            var cashKeys = oldCashes.Select(c => (c.Account ?? "").Trim()).ToHashSet();
-            var snapshotKeys = oldSnapshots.Select(s => (s.SnapshotDate.Date, (s.Account ?? "").Trim())).ToHashSet();
+            // 唯一键相同 = 同一条；值不同的字段列进 Conflicts。
+            // keep（默认）库里优先、整行跳过；overwrite 只改非唯一键字段（Shares/CostPrice/Cash/Equity），不改键、不重复插入。
+            var holdingByKey = oldHoldings.ToDictionary(h => ((h.Code ?? "").Trim(), (h.Account ?? "").Trim()));
+            var cashByKey = oldCashes.ToDictionary(c => (c.Account ?? "").Trim());
+            var snapshotByKey = oldSnapshots.ToDictionary(s => (s.SnapshotDate.Date, (s.Account ?? "").Trim()));
             var detailKeys = oldSnapshotHoldings.Select(s => (s.SnapshotDate.Date, (s.Account ?? "").Trim(), (s.Code ?? "").Trim())).ToHashSet();
             var signalKeys = oldSignals.Select(s => (s.SignalDate.Date, (s.Code ?? "").Trim(), (s.Account ?? "").Trim())).ToHashSet();
             var tradeSigs = oldTrades.Select(TradeSignature).ToHashSet(StringComparer.Ordinal);
@@ -2258,24 +2320,46 @@ public class StockPortfolioService
             var keptHoldings = new List<StockHoldingExportRow>();
             foreach (var h in holdings)
             {
-                if (holdingKeys.Add(((h.Code ?? "").Trim(), (h.Account ?? "").Trim()))) keptHoldings.Add(h);
-                else skipped["holdings"]++;
+                var key = ((h.Code ?? "").Trim(), (h.Account ?? "").Trim());
+                if (!holdingByKey.TryGetValue(key, out var old)) { keptHoldings.Add(h); continue; }
+                var sharesDiff = old.Shares != h.Shares;
+                var costDiff = old.CostPrice != h.CostPrice;
+                if (sharesDiff || costDiff)
+                {
+                    var keyText = $"{key.Item2}|{key.Item1}";
+                    if (sharesDiff) conflicts.Add(new StockLedgerConflictDto { Table = "holdings", Key = keyText, Field = "Shares", DbValue = Num(old.Shares), BackupValue = Num(h.Shares), Suggestion = onConflict });
+                    if (costDiff) conflicts.Add(new StockLedgerConflictDto { Table = "holdings", Key = keyText, Field = "CostPrice", DbValue = Num(old.CostPrice), BackupValue = Num(h.CostPrice), Suggestion = onConflict });
+                    if (overwrite) { overwriteHoldings.Add((old, h)); overwritten["holdings"]++; continue; }
+                }
+                skipped["holdings"]++;
             }
             holdings = keptHoldings;
 
             var keptCashes = new List<StockCashExportRow>();
             foreach (var c in cashes)
             {
-                if (cashKeys.Add((c.Account ?? "").Trim())) keptCashes.Add(c);
-                else skipped["cashes"]++;
+                var key = (c.Account ?? "").Trim();
+                if (!cashByKey.TryGetValue(key, out var old)) { keptCashes.Add(c); continue; }
+                if (old.Cash != c.Cash)
+                {
+                    conflicts.Add(new StockLedgerConflictDto { Table = "cashes", Key = key, Field = "Cash", DbValue = Num(old.Cash), BackupValue = Num(c.Cash), Suggestion = onConflict });
+                    if (overwrite) { overwriteCashes.Add((old, c)); overwritten["cashes"]++; continue; }
+                }
+                skipped["cashes"]++;
             }
             cashes = keptCashes;
 
             var keptSnapshots = new List<StockSnapshotExportRow>();
             foreach (var s in snapshots)
             {
-                if (snapshotKeys.Add((NormalizeDate(s.SnapshotDate), (s.Account ?? "").Trim()))) keptSnapshots.Add(s);
-                else skipped["snapshots"]++;
+                var key = (NormalizeDate(s.SnapshotDate), (s.Account ?? "").Trim());
+                if (!snapshotByKey.TryGetValue(key, out var old)) { keptSnapshots.Add(s); continue; }
+                if (old.Equity != s.Equity)
+                {
+                    conflicts.Add(new StockLedgerConflictDto { Table = "snapshots", Key = key.Item1.ToString("yyyy-MM-dd") + "|" + key.Item2, Field = "Equity", DbValue = Num(old.Equity), BackupValue = Num(s.Equity), Suggestion = onConflict });
+                    if (overwrite) { overwriteSnapshots.Add((old, s)); overwritten["snapshots"]++; continue; }
+                }
+                skipped["snapshots"]++;
             }
             snapshots = keptSnapshots;
 
@@ -2311,11 +2395,15 @@ public class StockPortfolioService
             }
             flows = keptFlows;
 
+            result.Conflicts = conflicts;
+            result.Overwritten = overwritten;
             var totalSkipped = skipped.Values.Sum();
             if (totalSkipped > 0)
                 result.Warnings.Add("合并时跳过 " + totalSkipped + " 条与库里重复的数据（"
                     + string.Join("、", skipped.Where(kv => kv.Value > 0).Select(kv => kv.Key + " " + kv.Value))
-                    + "），库里的原有值优先");
+                    + (overwrite ? "）；同键不同值的字段按备份覆盖" : "），库里的原有值优先"));
+            if (conflicts.Count > 0)
+                result.Warnings.Add($"发现 {conflicts.Count} 处同键不同值（{string.Join("、", conflicts.GroupBy(c => c.Table).Select(g => g.Key + " " + g.Count()))}），清单见 Conflicts；当前策略 {onConflict}");
         }
 
         result.Skipped = skipped;
@@ -2333,13 +2421,20 @@ public class StockPortfolioService
         if (!request.Confirm)
         {
             result.Success = true;
-            var modeText = merge ? "合并（库里已有的一律保留，不覆盖）" : "整本替换";
+            var modeText = merge
+                ? $"合并（冲突策略 {onConflict}：{(overwrite ? "同键不同值覆盖股数/成本/现金/总资产" : "库里已有的一律保留")}）"
+                : "整本替换";
             result.Message = $"预检通过：{modeText}；将写入 {holdings.Count} 条持仓、{trades.Count} 条流水、{cashes.Count} 个账户现金、{flows.Count} 条出入金、{snapshots.Count} 条快照、{snapshotHoldings.Count} 条快照明细、{signals.Count} 条规则信号"
-                + (merge ? $"，跳过 {skipped.Values.Sum()} 条重复" : "") + "。未确认，未改动任何数据。";
+                + (merge ? $"，跳过 {skipped.Values.Sum()} 条重复、发现 {conflicts.Count} 处同键不同值" : "") + "。未确认，未改动任何数据。";
             return result;
         }
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        // overwrite：只改库内已有行的非唯一键字段，键本身与流水不动
+        foreach (var (e, b) in overwriteHoldings) { e.Shares = b.Shares; e.CostPrice = b.CostPrice; e.UpdatedAt = DateTime.UtcNow; db.StockHoldings.Update(e); }
+        foreach (var (e, b) in overwriteCashes) { e.Cash = b.Cash; e.UpdatedAt = DateTime.UtcNow; db.StockAccountCashes.Update(e); }
+        foreach (var (e, b) in overwriteSnapshots) { e.Equity = b.Equity; db.StockDailySnapshots.Update(e); }
 
         if (!merge)
         {
@@ -2410,7 +2505,7 @@ public class StockPortfolioService
         result.Success = true;
         result.Applied = true;
         result.Message = merge
-            ? $"已合并：保留库里原有 {result.Replaced.Values.Sum()} 条，写入 {result.Counts.Values.Sum()} 条，跳过 {result.Skipped.Values.Sum()} 条重复。"
+            ? $"已合并：保留库里原有 {result.Replaced.Values.Sum()} 条，写入 {result.Counts.Values.Sum()} 条，跳过 {result.Skipped.Values.Sum()} 条重复，覆盖 {result.Overwritten.Values.Sum()} 处同键不同值。"
             : $"已整本替换：清掉 {result.Replaced.Values.Sum()} 条旧数据，写入 {result.Counts.Values.Sum()} 条。";
         return result;
     }

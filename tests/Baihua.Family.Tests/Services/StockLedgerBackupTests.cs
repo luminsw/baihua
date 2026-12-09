@@ -368,4 +368,108 @@ public class StockLedgerBackupTests
         Assert.Equal(200m, db.StockDailySnapshots.Single().Equity);
         Assert.Equal(2m, db.StockAccountCashes.Single().Cash);
     }
+
+    private static StockLedgerExportDto ConflictLedger()
+    {
+        var day = new DateTime(2026, 6, 30);
+        return new StockLedgerExportDto
+        {
+            Holdings = new()
+            {
+                new StockHoldingExportRow { Code = "600036", Account = "招行", Name = "招商银行", Shares = 900m, CostPrice = 12m, CreatedAt = DateTime.UtcNow }
+            },
+            Cashes = new()
+            {
+                new StockCashExportRow { Account = "招行", Cash = 9999m, UpdatedAt = DateTime.UtcNow }
+            },
+            Snapshots = new()
+            {
+                new StockSnapshotExportRow { SnapshotDate = day, Account = "招行", Equity = 99999m }
+            }
+        };
+    }
+
+    [Fact]
+    public async Task Restore_MergePreview_ListsConflicts_WithoutWriting()
+    {
+        var factory = await NewDbAsync(SeedFullLedger);
+        var svc = NewService(factory);
+
+        var result = await svc.RestoreAsync(new StockLedgerRestoreRequest
+        { Confirm = false, Mode = "merge", Ledger = ConflictLedger() });
+
+        Assert.True(result.Success);
+        Assert.False(result.Applied);
+        Assert.Equal("keep", result.OnConflict);
+        Assert.Equal(4, result.Conflicts.Count);   // Shares + CostPrice + Cash + Equity
+        Assert.Contains(result.Conflicts, c => c.Table == "holdings" && c.Field == "Shares" && c.DbValue == "800" && c.BackupValue == "900" && c.Suggestion == "keep");
+        Assert.Contains(result.Conflicts, c => c.Table == "holdings" && c.Field == "CostPrice" && c.DbValue == "10" && c.BackupValue == "12");
+        Assert.Contains(result.Conflicts, c => c.Table == "cashes" && c.Field == "Cash" && c.DbValue == "3000" && c.BackupValue == "9999");
+        Assert.Contains(result.Conflicts, c => c.Table == "snapshots" && c.Field == "Equity" && c.DbValue == "12000" && c.BackupValue == "99999");
+        Assert.Contains("4 处同键不同值", result.Message);
+        using var db = factory.CreateDbContext();
+        Assert.Equal(800m, db.StockHoldings.Single().Shares);   // 预检没改库
+    }
+
+    [Fact]
+    public async Task Restore_MergeKeep_DoesNotOverwriteConflictingValues()
+    {
+        var factory = await NewDbAsync(SeedFullLedger);
+        var svc = NewService(factory);
+
+        var result = await svc.RestoreAsync(new StockLedgerRestoreRequest
+        { Confirm = true, Mode = "merge", OnConflict = "keep", Ledger = ConflictLedger() });
+
+        Assert.True(result.Success);
+        Assert.Equal(4, result.Conflicts.Count);
+        Assert.Equal(0, result.Overwritten.Values.Sum());
+        Assert.Equal(3, result.Skipped.Values.Sum());  // 三张表各一行冲突，keep 下整行跳过
+        using var db = factory.CreateDbContext();
+        Assert.Equal(800m, db.StockHoldings.Single().Shares);
+        Assert.Equal(10m, db.StockHoldings.Single().CostPrice);
+        Assert.Equal(3000m, db.StockAccountCashes.Single().Cash);
+        Assert.Equal(12000m, db.StockDailySnapshots.Single().Equity);
+    }
+
+    [Fact]
+    public async Task Restore_MergeOverwrite_UpdatesOnlyNonKeyFields()
+    {
+        var factory = await NewDbAsync(SeedFullLedger);
+        var svc = NewService(factory);
+
+        var result = await svc.RestoreAsync(new StockLedgerRestoreRequest
+        { Confirm = true, Mode = "merge", OnConflict = "overwrite", Ledger = ConflictLedger() });
+
+        Assert.True(result.Success);
+        Assert.Equal("overwrite", result.OnConflict);
+        Assert.Equal(4, result.Conflicts.Count);
+        Assert.All(result.Conflicts, c => Assert.Equal("overwrite", c.Suggestion));
+        Assert.Equal(1, result.Overwritten["holdings"]);
+        Assert.Equal(1, result.Overwritten["cashes"]);
+        Assert.Equal(1, result.Overwritten["snapshots"]);
+        Assert.Contains("覆盖 3 处", result.Message);
+        using var db = factory.CreateDbContext();
+        var h = db.StockHoldings.Single();
+        Assert.Equal(900m, h.Shares);
+        Assert.Equal(12m, h.CostPrice);
+        Assert.Equal("600036", h.Code);   // 唯一键不变，没有重复插入
+        Assert.Equal("招行", h.Account);
+        Assert.Equal(1, db.StockHoldings.Count());
+        Assert.Equal(9999m, db.StockAccountCashes.Single().Cash);
+        Assert.Equal(99999m, db.StockDailySnapshots.Single().Equity);
+        Assert.Equal(2, db.StockTrades.Count());   // 流水不动
+    }
+
+    [Fact]
+    public async Task Restore_RejectsUnknownConflictPolicy()
+    {
+        var factory = await NewDbAsync(SeedFullLedger);
+        var svc = NewService(factory);
+
+        var result = await svc.RestoreAsync(new StockLedgerRestoreRequest
+        { Confirm = false, Mode = "merge", OnConflict = "bogus", Ledger = ConflictLedger() });
+
+        Assert.False(result.Success);
+        Assert.Contains("不认识冲突策略", result.Message);
+    }
 }

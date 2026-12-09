@@ -137,3 +137,16 @@ Edge20Pct = stat.f20 - baseline.AvgForward20Pct // L890：两者相减，基准�
 - 验证：家庭模块全量单测 **1571/1571** 通过（较 P1 阶段 +5 条），Web 编译 0 错误。
 - 边界：`snapshot` 模式下没有快照明细的窗口日会被排除；Web 面板仍用默认 auto，未加三档切换控件。
 - 规划文档 P0 剩余：**P0-1 的 `WeightBase` 分层标记**、**P0-3 的 merge 冲突清单 + `onConflict=overwrite`**。
+
+---
+
+## 八、规划文档 P0-1 / P0-3 收尾（同日继续）
+
+| 项 | 改动 | 验证 |
+|---|---|---|
+| P0-1 | 回放与调参加载快照时同时取 `Cash`，样本按 `snapshot`/`cashMissing`/`cashNegative`/`signal` 分档；DTO 新增 `WeightBaseCounts`、回放逐日 `WeightBase`；权重**不截断**（负现金那天的 1.25 保持原值），Notes 明确「口径不完整的权重是上限值」；负现金的 `CASH_NEGATIVE` warn + 差额提示此前已在 P1-B 完成 | 新增 `WeightBase_SplitsSnapshotMissingAndNegativeCash`、`Tuning_CountsWeightBasesAndWarnsOnIncompleteDenominator`；回放 13/13、调参 11/11 通过 |
+| P0-3 | `StockLedgerRestoreRequest.OnConflict=keep\|overwrite`（默认 keep，非法值直接拒绝）；merge 预检返回 `Conflicts`（表/键/字段/库里值/备份值/建议），`Overwritten` 分表计数；`overwrite` 只改 holdings 的 Shares/CostPrice、cashes 的 Cash、snapshots 的 Equity，键与流水不动；Web 备份区加了模式/策略切换与冲突清单表格（上限 50 条） | 新增 `Restore_MergePreview_ListsConflicts_WithoutWriting`、`Restore_MergeKeep_DoesNotOverwriteConflictingValues`、`Restore_MergeOverwrite_UpdatesOnlyNonKeyFields`、`Restore_RejectsUnknownConflictPolicy`；原 6 条恢复测试保持通过 |
+
+- 验证：家庭模块全量单测 **1577/1577** 通过（较上轮 +6 条），Web 编译 0 错误。
+- 规划文档 P0（1–4）现已全部落地；未做的只剩 E2E 层：真实并发一致性、三档锚点前端控件、`cashMissing` 随补录现金消失、`merge` 预检清单走真实备份——均已在规划文档标注。
+- 仍需提醒：第 21/22 轮 E2E 的回放与短窗结论是在 P0-A 修取价之前得出的，需基于修复后的口径连真实行情重跑，单测的注入 K 线不能替代这一步。

@@ -364,4 +364,37 @@ public class StockRuleTuningTests
         var conc = result.Groups.Single(g => g.Rule == "concentration");
         Assert.Equal(10m, conc.Candidates.Single(c => c.Threshold == 0.30m).AvgForward20Pct);
     }
+
+    [Fact]
+    public async Task Tuning_CountsWeightBasesAndWarnsOnIncompleteDenominator()
+    {
+        // 三个快照日各 1 只：d1 有快照且现金 0 → snapshot；d2 无快照 → cashMissing；
+        // d3 有快照但现金 -50（市值 100、总资产 50）→ cashNegative，权重 200% 不截断
+        var d1 = DateTime.Today.AddDays(-60);
+        var d2 = DateTime.Today.AddDays(-50);
+        var d3 = DateTime.Today.AddDays(-40);
+        var factory = await NewDbAsync(db =>
+        {
+            AddSnapshotDay(db, d1, ("600001", 100m));
+            db.StockSnapshotHoldings.Add(new StockSnapshotHolding
+            {
+                SnapshotDate = d2, Account = "E2E-H", Code = "600002", Name = "600002",
+                Shares = 100m, CostPrice = 1m, Price = 1m, MarketValue = 100m, CreatedAt = DateTime.UtcNow
+            });
+            AddSnapshotDay(db, d3, ("600003", 100m));
+            var neg = db.StockDailySnapshots.Local.Single(s => s.SnapshotDate == d3);
+            neg.Cash = -50m;
+            neg.Equity = 50m;
+        });
+        var svc = NewService(factory);
+
+        var result = await svc.GetRuleTuningAsync(180, new[] { 0.30m });
+
+        Assert.Equal("holdings", result.Source);
+        Assert.Equal(3, result.SampleCount);
+        Assert.Equal(1, result.WeightBaseCounts[StockWeightBase.Snapshot]);
+        Assert.Equal(1, result.WeightBaseCounts[StockWeightBase.CashMissing]);
+        Assert.Equal(1, result.WeightBaseCounts[StockWeightBase.CashNegative]);
+        Assert.Contains(result.Notes, n => n.Contains("上限值") && n.Contains("无现金记录"));
+    }
 }

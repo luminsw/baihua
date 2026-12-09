@@ -1,3 +1,4 @@
+using Baihua.Contracts.Stock;
 using Baihua.Data;
 using Baihua.Data.Entities;
 using Baihua.Modules.Family.Services.Stock;
@@ -117,6 +118,46 @@ public class StockTradeReplayTests
         Assert.Equal(1, r.DriftMismatch);
         Assert.Equal(500m, r.DriftMaxShares);
         Assert.Contains(r.Notes, n => n.Contains("对不上") && n.Contains("导入建仓"));
+    }
+
+    [Fact]
+    public async Task WeightBase_SplitsSnapshotMissingAndNegativeCash()
+    {
+        // 三天各有快照：d1 现金 0 → snapshot；d2 无快照 → cashMissing；d3 现金 -2000 → cashNegative
+        var d1 = Today.AddDays(-3);
+        var d2 = Today.AddDays(-2);
+        var d3 = Today.AddDays(-1);
+        static string Line(DateTime d, decimal close)
+            => $"{d:yyyy-MM-dd},0,{close.ToString(CultureInfo.InvariantCulture)},0,0,0,0,0";
+        var rows = new[] { Line(d1, 10m), Line(d2, 10m), Line(d3, 10m) };
+
+        var factory = await NewDbAsync(db =>
+        {
+            db.StockHoldings.Add(Holding("600036", 1000m, 8m));
+            var s1 = Snap(d1, "招行", 10000m);
+            db.StockDailySnapshots.Add(s1);                       // 市值 10000 + 现金 0 = 10000 → 权重 100%
+            var s3 = Snap(d3, "招行", 8000m);                     // 市值 10000 + 现金 -2000 = 8000 → 权重 125%
+            s3.Cash = -2000m;
+            db.StockDailySnapshots.Add(s3);
+        });
+        var svc = new KlinePortfolioService(factory, new() { ["600036"] = rows.ToList() });
+
+        var r = await svc.GetTradeReplayAsync(days: 30, threshold: 0.40m);
+
+        Assert.Equal(3, r.DayCount);
+        Assert.Equal(3, r.SampleCount);
+        Assert.Equal(1, r.WeightBaseCounts[StockWeightBase.Snapshot]);
+        Assert.Equal(1, r.WeightBaseCounts[StockWeightBase.CashMissing]);
+        Assert.Equal(1, r.WeightBaseCounts[StockWeightBase.CashNegative]);
+        Assert.Equal(StockWeightBase.Snapshot, r.RecentDays.Single(d => d.Date == d1).WeightBase);
+        Assert.Equal(StockWeightBase.CashMissing, r.RecentDays.Single(d => d.Date == d2).WeightBase);
+        Assert.Equal(StockWeightBase.CashNegative, r.RecentDays.Single(d => d.Date == d3).WeightBase);
+        Assert.True(r.RecentDays.Single(d => d.Date == d1).WeightBaseFromSnapshot);
+        Assert.False(r.RecentDays.Single(d => d.Date == d3).WeightBaseFromSnapshot);
+        // 负现金那天权重不被截断：10000 / 8000 = 1.25
+        Assert.Equal(1.25m, r.RecentDays.Single(d => d.Date == d3).TopWeight);
+        Assert.Contains(r.Notes, n => n.Contains("上限值") && n.Contains("cashMissing"));
+        Assert.Contains(r.Notes, n => n.Contains("超过 100%"));
     }
 
     [Fact]

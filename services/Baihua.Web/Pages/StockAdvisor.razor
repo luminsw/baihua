@@ -899,6 +899,17 @@
                         <button class="btn btn-sm btn-danger" disabled="@(!_backupConfirming || _backupBusy)" @onclick="ConfirmRestoreAsync">@L["Stock2_BackupConfirm"]</button>
                         <button class="btn btn-sm btn-outline-primary" disabled="@_backupBusy" @onclick="BackupNowAsync">@L["Stock2_BackupNow"]</button>
                     </div>
+                    <div class="small d-flex flex-wrap align-items-center gap-2 mt-1">
+                        <span class="text-muted">恢复模式：</span>
+                        <button type="button" class="btn btn-xs @(_restoreMode == "replace" ? "btn-primary" : "btn-outline-secondary")" disabled="@_backupBusy" @onclick="SetRestoreReplace">整本替换</button>
+                        <button type="button" class="btn btn-xs @(_restoreMode == "merge" ? "btn-primary" : "btn-outline-secondary")" disabled="@_backupBusy" @onclick="SetRestoreMerge">合并补缺</button>
+                        @if (_restoreMode == "merge")
+                        {
+                            <span class="text-muted">同键不同值：</span>
+                            <button type="button" class="btn btn-xs @(_onConflict == "keep" ? "btn-primary" : "btn-outline-secondary")" disabled="@_backupBusy" @onclick="SetConflictKeep">库里优先</button>
+                            <button type="button" class="btn btn-xs @(_onConflict == "overwrite" ? "btn-warning" : "btn-outline-secondary")" disabled="@_backupBusy" @onclick="SetConflictOverwrite">备份覆盖</button>
+                        }
+                    </div>
                     @if (_backupList != null)
                     {
                         <div class="small text-muted mt-1">
@@ -920,6 +931,27 @@
                     @if (!string.IsNullOrEmpty(_backupMessage))
                     {
                         <div class="small mt-1 @(_backupOk ? "text-success" : "text-danger")">@_backupMessage</div>
+                    }
+                    @if (_previewConflicts.Count > 0)
+                    {
+                        <div class="small mt-2">
+                            <div class="fw-semibold">同键不同值（@(_onConflict == "overwrite" ? "确认后按备份覆盖" : "确认后保留库里")）：</div>
+                            <div class="table-responsive mt-1">
+                                <table class="table table-sm table-bordered mb-0">
+                                    <thead><tr><th>表</th><th>键</th><th>字段</th><th>库里</th><th>备份</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var c in _previewConflicts.Take(50))
+                                        {
+                                            <tr><td>@c.Table</td><td>@c.Key</td><td>@c.Field</td><td>@c.DbValue</td><td>@c.BackupValue</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                            @if (_previewConflicts.Count > 50)
+                            {
+                                <div class="text-muted">仅显示前 50 条，共 @_previewConflicts.Count 条</div>
+                            }
+                        </div>
                     }
                 </div>
             }
@@ -1344,6 +1376,9 @@ else
     private bool _backupOk;
     private string? _backupMessage;
     private string? _backupFileName;
+    private string _restoreMode = "replace";
+    private string _onConflict = "keep";
+    private List<StockLedgerConflictDto> _previewConflicts = new();
     private StockLedgerExportDto? _pendingLedger;
     private StockBackupListDto? _backupList;
     private bool _showReplay;
@@ -1915,6 +1950,11 @@ else
         }
     }
 
+    private void SetRestoreReplace() => _restoreMode = "replace";
+    private void SetRestoreMerge() => _restoreMode = "merge";
+    private void SetConflictKeep() => _onConflict = "keep";
+    private void SetConflictOverwrite() => _onConflict = "overwrite";
+
     private async Task OnLedgerFileSelected(InputFileChangeEventArgs e)
     {
         _backupBusy = true;
@@ -1923,6 +1963,7 @@ else
         _backupConfirming = false;
         _pendingLedger = null;
         _backupFileName = null;
+        _previewConflicts = new();
         try
         {
             var file = e.File;
@@ -1955,10 +1996,11 @@ else
             // 先预检（Confirm=false），把「将写入多少条」摆出来，再让用户点确认
             var preview = await ApiService.RestoreStockLedgerAsync(new StockLedgerRestoreRequest
             {
-                Mode = "replace", Confirm = false, Ledger = ledger
+                Mode = _restoreMode, OnConflict = _onConflict, Confirm = false, Ledger = ledger
             });
             _backupOk = preview.Success;
             _backupMessage = preview.Message;
+            _previewConflicts = preview.Conflicts;
             if (preview.Success)
             {
                 _pendingLedger = ledger;
@@ -1984,7 +2026,7 @@ else
         {
             var result = await ApiService.RestoreStockLedgerAsync(new StockLedgerRestoreRequest
             {
-                Mode = "replace", Confirm = true, Ledger = _pendingLedger
+                Mode = _restoreMode, OnConflict = _onConflict, Confirm = true, Ledger = _pendingLedger
             });
             _backupOk = result.Success;
             _backupMessage = result.Success
@@ -1995,6 +2037,7 @@ else
 
             _backupConfirming = false;
             _pendingLedger = null;
+            _previewConflicts = new();
             if (result.Success)
             {
                 await LoadPortfolioAsync();
