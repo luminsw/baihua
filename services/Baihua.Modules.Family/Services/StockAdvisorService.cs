@@ -40,6 +40,9 @@ public class StockAdvisorService
     /// <summary>日 K 缓存。可选依赖：传 null 时每次都打外部接口（单测/离线场景）。</summary>
     private readonly StockKlineCache? _klineCache;
 
+    /// <summary>可观测指标。可选依赖：单测直接 new 时不打点，行为不变。</summary>
+    private readonly StockMetricsService? _metrics;
+
     private static readonly TimeSpan QuoteCacheTtl = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RecCacheTtl = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan EvalCacheTtl = TimeSpan.FromMinutes(5);
@@ -57,7 +60,8 @@ public class StockAdvisorService
         IDistributedCache cache,
         ILogger<StockAdvisorService> logger,
         IDbContextFactory<FamilyDbContext>? dbFactory = null,
-        StockKlineCache? klineCache = null)
+        StockKlineCache? klineCache = null,
+        StockMetricsService? metrics = null)
     {
         _aiClient = aiClient;
         _aiSettings = aiSettings;
@@ -66,6 +70,7 @@ public class StockAdvisorService
         _logger = logger;
         _dbFactory = dbFactory;
         _klineCache = klineCache;
+        _metrics = metrics;
     }
 
     #region 候选池（A 股各行业龙头，供 AI 筛选）
@@ -161,7 +166,11 @@ public class StockAdvisorService
         var key = "stock:quotes:" + string.Join(',', codes.Distinct().OrderBy(x => x, StringComparer.Ordinal));
         var cached = await _cache.GetStringAsync(key, ct);
         if (cached != null)
+        {
+            _metrics?.RecordCache("quote", hit: true);
             return JsonSerializer.Deserialize<List<StockQuote>>(cached) ?? new List<StockQuote>();
+        }
+        _metrics?.RecordCache("quote", hit: false);
 
         var result = await FetchQuotesCoreAsync(codes, ct);
         if (result.Count > 0)
@@ -178,12 +187,20 @@ public class StockAdvisorService
 
         // 主源：东财。它返回空就说明这批代码一条行情都没拿到（网络不通或接口变了），
         // 而不是「这些票都停牌」——停牌的票仍会出现在 diff 里，只是 f2 非数字。
+        var eastmoneyWatch = System.Diagnostics.Stopwatch.StartNew();
         var fromEastmoney = await FetchEastmoneyQuotesAsync(list, ct);
+        eastmoneyWatch.Stop();
+        _metrics?.RecordQuote("eastmoney", fromEastmoney.Count == 0,
+            eastmoneyWatch.Elapsed.TotalMilliseconds, fromEastmoney.Count);
         if (fromEastmoney.Count > 0) return fromEastmoney;
 
         // 备源：腾讯。没有它的话，行情一挂，选股/持仓市值/规则触发/卖出评估会同时失效，
         // AI 建议也就一条样本都留不下来。
+        var tencentWatch = System.Diagnostics.Stopwatch.StartNew();
         var fromTencent = await FetchTencentQuotesAsync(list, ct);
+        tencentWatch.Stop();
+        _metrics?.RecordQuote("tencent", fromTencent.Count == 0,
+            tencentWatch.Elapsed.TotalMilliseconds, fromTencent.Count);
         if (fromTencent.Count > 0)
             _logger.LogInformation("行情改用腾讯源: 请求 {Count} 只，返回 {Got} 只有效", list.Count, fromTencent.Count);
         return fromTencent;
@@ -333,7 +350,11 @@ public class StockAdvisorService
     public async Task<List<string>?> FetchKlineAsync(string code, int days, CancellationToken ct)
     {
         if (_klineCache != null && _klineCache.TryGet(code, days, out var cached))
+        {
+            _metrics?.RecordCache("kline", hit: true);
             return cached;
+        }
+        _metrics?.RecordCache("kline", hit: false);
 
         var symbol = StockKlineSources.ToTencentSymbol(code);
         var attempts = new (string Source, string Url, bool Eastmoney)[]
@@ -345,6 +366,9 @@ public class StockAdvisorService
 
         foreach (var (source, url, eastmoney) in attempts)
         {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var succeeded = false;
+            var rowCount = 0;
             try
             {
                 using var resp = await SharedHttp.GetAsync(url, ct);
@@ -355,6 +379,8 @@ public class StockAdvisorService
                     : StockKlineSources.ParseTencent(json, symbol);
                 if (rows is { Count: > 0 })
                 {
+                    succeeded = true;
+                    rowCount = rows.Count;
                     if (!eastmoney)
                         _logger.LogInformation("K 线改用{Source}源: {Code} 请求 {Days} 日，返回 {Rows} 行", source, code, days, rows.Count);
                     _klineCache?.Set(code, days, rows);
@@ -364,6 +390,13 @@ public class StockAdvisorService
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "{Source} K 线不可用: {Code} {Url}", source, code, url);
+            }
+            finally
+            {
+                // 放在 finally：上面 return 命中时也要把这次成功记下来，
+                // 否则指标里只有失败、没有成功，成功率会算成 0。
+                watch.Stop();
+                _metrics?.RecordKline(source, failed: !succeeded, watch.Elapsed.TotalMilliseconds, rowCount);
             }
         }
         return null;

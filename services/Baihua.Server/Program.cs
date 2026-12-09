@@ -340,7 +340,7 @@ var openobserveEnabled = builder.Configuration.GetValue<bool?>("OpenObserve:Enab
 var ooBaseUrl = string.IsNullOrWhiteSpace(ooConfig.WebUrl) ? "http://localhost:5082" : ooConfig.WebUrl.TrimEnd('/');
 builder.Services.AddOpenObserveTelemetry(
     serviceName: "Baihua.Server",
-    meterNames: new[] { AiMetricsService.MeterName, ServiceMetrics.MeterName },
+    meterNames: new[] { AiMetricsService.MeterName, ServiceMetrics.MeterName, StockMetricsService.MeterName },
     webUrl: ooBaseUrl,
     user: ooConfig.User,
     password: ooConfig.Password,

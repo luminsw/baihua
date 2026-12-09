@@ -1,0 +1,96 @@
+using System.Diagnostics;
+using System.Diagnostics.Metrics;
+
+namespace Baihua.Modules.Family.Services;
+
+/// <summary>
+/// 股票模块的可观测指标：接口耗时、行情源成功率、K 线源成功率、缓存命中。
+///
+/// 为什么单开一个 Meter，而不是复用 <c>ServiceMetrics</c>：
+/// 现有的 <c>ServiceMetricsMiddleware</c> 只记「总耗时 + 是否错误」，**没有端点标签**，
+/// 所以查不到「是复盘慢还是行情慢」。这里用标签区分端点与数据源，
+/// 才能在 OpenObserve 上直接按 <c>outcome=failure</c> 聚合出「东财今天挂了几成」。
+///
+/// 指标名统一以 <c>stock.</c> 开头，与既有的 <c>http.*</c> / <c>ai.*</c> 不冲突。
+/// </summary>
+public sealed class StockMetricsService : IDisposable
+{
+    public const string MeterName = "Baihua.Stock";
+
+    private readonly Meter _meter;
+
+    private readonly Histogram<double> _apiDuration;
+    private readonly Counter<long> _apiRequests;
+    private readonly Histogram<double> _quoteDuration;
+    private readonly Counter<long> _quoteRequests;
+    private readonly Counter<long> _quoteRecords;
+    private readonly Histogram<double> _klineDuration;
+    private readonly Counter<long> _klineAttempts;
+    private readonly Counter<long> _klineRecords;
+    private readonly Counter<long> _cacheRequests;
+
+    public StockMetricsService()
+    {
+        _meter = new Meter(MeterName, "1.0.0");
+
+        _apiDuration = _meter.CreateHistogram<double>(
+            "stock.api.duration_ms", unit: "ms", description: "股票接口耗时（按端点区分）");
+        _apiRequests = _meter.CreateCounter<long>(
+            "stock.api.requests", unit: "{request}", description: "股票接口请求数（按端点与结果区分）");
+
+        _quoteDuration = _meter.CreateHistogram<double>(
+            "stock.quote.duration_ms", unit: "ms", description: "实时行情拉取耗时（按数据源区分）");
+        _quoteRequests = _meter.CreateCounter<long>(
+            "stock.quote.requests", unit: "{request}", description: "实时行情拉取次数（按数据源与成败区分）");
+        _quoteRecords = _meter.CreateCounter<long>(
+            "stock.quote.records", unit: "{quote}", description: "行情返回条数（区分「一条没拿到」与「只缺几只」）");
+
+        _klineDuration = _meter.CreateHistogram<double>(
+            "stock.kline.duration_ms", unit: "ms", description: "日 K 拉取耗时（按数据源区分）");
+        _klineAttempts = _meter.CreateCounter<long>(
+            "stock.kline.attempts", unit: "{attempt}", description: "日 K 拉取尝试次数（按数据源与成败区分）");
+        _klineRecords = _meter.CreateCounter<long>(
+            "stock.kline.records", unit: "{bar}", description: "日 K 返回行数");
+
+        _cacheRequests = _meter.CreateCounter<long>(
+            "stock.cache.requests", unit: "{request}", description: "股票模块进程内缓存查询（hit / miss）");
+    }
+
+    /// <summary>记录一次股票接口调用。endpoint 用「Controller.Action」，便于直接按端点聚合。</summary>
+    public void RecordApi(string endpoint, bool isError, double elapsedMs)
+    {
+        var outcome = isError ? "error" : "ok";
+        var tags = new TagList { { "endpoint", endpoint }, { "outcome", outcome } };
+        _apiDuration.Record(elapsedMs, tags);
+        _apiRequests.Add(1, tags);
+    }
+
+    /// <summary>
+    /// 记录一次行情拉取。<paramref name="failed"/> 为 true 表示这次没拿到任何一条有效行情
+    /// （网络不通 / 接口改版），而不是「这批票都停牌」——停牌票仍会出现在返回里。
+    /// </summary>
+    public void RecordQuote(string source, bool failed, double elapsedMs, int count)
+    {
+        var outcome = failed ? "failure" : "success";
+        var tags = new TagList { { "source", source }, { "outcome", outcome } };
+        _quoteDuration.Record(elapsedMs, tags);
+        _quoteRequests.Add(1, tags);
+        if (count > 0) _quoteRecords.Add(count, new TagList { { "source", source } });
+    }
+
+    /// <summary>记录一次 K 线源尝试。三个源会依次重试，所以成功前会有若干条 failure。</summary>
+    public void RecordKline(string source, bool failed, double elapsedMs, int rows)
+    {
+        var outcome = failed ? "failure" : "success";
+        var tags = new TagList { { "source", source }, { "outcome", outcome } };
+        _klineDuration.Record(elapsedMs, tags);
+        _klineAttempts.Add(1, tags);
+        if (rows > 0) _klineRecords.Add(rows, new TagList { { "source", source } });
+    }
+
+    /// <summary>记录缓存查询。<paramref name="kind"/> 取 quote / kline。</summary>
+    public void RecordCache(string kind, bool hit)
+        => _cacheRequests.Add(1, new TagList { { "kind", kind }, { "result", hit ? "hit" : "miss" } });
+
+    public void Dispose() => _meter.Dispose();
+}

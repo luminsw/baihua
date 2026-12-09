@@ -199,7 +199,9 @@
 - `/api/stock/portfolio/*` 统一加耗时埋点（超过 2s 记 warn），行情失败率单独计数，便于判断「慢是行情慢还是算法慢」。
 - 备份目录与 `db` 同盘：建议支持 `Stock:BackupDirectory` 指向另一块盘 / NAS，并在 `GET /portfolio/backups` 回显「备份与库是否同盘」。
 
-**工作量**：1 天。
+**2026-12-09 完成（第九轮）**：① 纠正一处事实——`ServiceMetricsMiddleware` 已经在给全站计时，缺的是**维度**（没有路径/端点标签），所以慢在哪查不出来；新增 `StockMetricsService`（Meter `Baihua.Stock`），按 `endpoint`/`source`/`outcome` 出序列，行情与 K 线三源各自计成功率，缓存命中单独计；② `StockTimingFilter` 只挂 `StockPortfolioController`，超 `Stock:SlowRequestMs`（默认 2000ms）记 warn，指标记录放 `finally`（否则成功路径不计、成功率算成 0），错误判定取「状态码 ≥ 400 或 Exception 未处理」；③ `GET /portfolio/backups` 回显 `layout.sameVolume`（same/different/**unknown**）+ 人话 hint，前端同盘时用警示色；Linux 上路径都是 `/` 分不出挂载点，宁可给 unknown 也不猜；④ `bh build` 在 publish 前后比对 `appsettings.json` 指纹，被模板顶掉就还原并另存 `.new`。单测 17 个，反向验证三次都变红；全量 1735。**未做到**：本机 OpenObserve 没开（:5082 不可达），指标导出没有端到端验证。
+
+**工作量**：1 天（本轮约半天）。
 
 ### 14. 文档与 API 参考
 

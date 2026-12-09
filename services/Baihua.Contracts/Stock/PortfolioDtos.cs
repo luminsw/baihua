@@ -1300,6 +1300,21 @@ public class StockBackupListDto
     public int Keep { get; set; }
     public bool Enabled { get; set; }
     public List<StockBackupFileDto> Files { get; set; } = new();
+
+    /// <summary>库与备份的落盘关系。备份和库在同一块盘上时，这块盘坏了两者一起丢。</summary>
+    public StockStorageLayoutDto Layout { get; set; } = new();
+}
+
+/// <summary>
+/// 数据库与备份目录的位置关系。<see cref="SameVolume"/> 取 same / different / unknown：
+/// Linux 上所有挂载点在路径上都表现为 "/"，不额外调用就分辨不出来，宁可知不道也不给假结论。
+/// </summary>
+public class StockStorageLayoutDto
+{
+    public string DatabasePath { get; set; } = "";
+    public string BackupDirectory { get; set; } = "";
+    public string SameVolume { get; set; } = "unknown";
+    public string Hint { get; set; } = "";
 }
 
 /// <summary>逐日回放里的一天：重建出来的持仓结构与最大权重</summary>

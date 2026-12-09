@@ -10,6 +10,7 @@ namespace Baihua.Modules.Family.Controllers.Stock;
 /// </summary>
 [ApiController]
 [Route("api/stock")]
+[ServiceFilter(typeof(StockTimingFilter))]
 public class StockPortfolioController : ControllerBase
 {
     private readonly StockPortfolioService _portfolio;
@@ -372,7 +373,8 @@ public class StockPortfolioController : ControllerBase
                 Directory = _backup.Directory,
                 Keep = _backup.Keep,
                 Enabled = _backup.Enabled,
-                Files = _backup.ListFiles()
+                Files = _backup.ListFiles(),
+                Layout = _backup.DescribeStorage()
             });
         }
         catch (Exception ex)

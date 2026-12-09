@@ -43,6 +43,9 @@ public sealed class FamilyModule : IBaihuaModule
         services.AddSingleton<AiFunctionService>();
         // 日 K 缓存：单例，全站共用（持仓/复盘/回放/交易计划/选股都经同一个抓取出口）
         services.AddSingleton<StockKlineCache>();
+        services.AddSingleton<StockMetricsService>();
+        // 计时器按请求解析（ActionFilter 每次从 DI 取），用 Scoped 与 MVC 生命周期一致
+        services.AddScoped<Controllers.Stock.StockTimingFilter>();
         services.AddSingleton<StockAdvisorService>();
         services.AddSingleton<StockPortfolioService>();
         services.AddSingleton<StockFeeSettingsService>();

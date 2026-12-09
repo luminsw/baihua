@@ -952,6 +952,13 @@
                                 <span> · @L["Stock2_BackupNone"]</span>
                             }
                         </div>
+                        @* 同盘时用警示色：这种情况下备份防得住误删，防不住盘坏，而用户通常默认「有备份就安全」 *@
+                        @if (!string.IsNullOrEmpty(_backupList.Layout.Hint))
+                        {
+                            <div class="small mt-1 @(_backupList.Layout.SameVolume == "same" ? "text-warning-emphasis" : "text-muted")">
+                                <i class="bi bi-hdd-stack me-1"></i>@_backupList.Layout.Hint
+                            </div>
+                        }
                     }
                     @if (_backupFileName != null)
                     {

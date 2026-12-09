@@ -739,3 +739,94 @@ warnings：流水比台账多 1,900 股
 - 导出的 **DTO 构建**仍是全量 `ToList`，流式只省掉了「序列化出来的字符串」；要做到「边查边写」得把七张表改成 `IAsyncEnumerable` 并手写 JSON writer，收益在十万级记录时才明显；
 - 增量档没有 UI 入口（当前只能拼 URL），因为手工备份的价值主要在「整本带走」；
 - `bh start` 在 `bh build` 刚结束时偶发失败一次（apphost 报 framework 版本不匹配），再执行一次即恢复——与本文改动无关，已记入待办观察。
+
+---
+
+## 十八、运维与可观测（同日第九轮，待办第 13 条）
+
+### 18.1 先纠正一处事实
+
+待办第 13 条写「`/api/stock/portfolio/*` 统一加耗时埋点」。读代码发现**已经有一半**：`ServiceMetricsMiddleware` 对全站每个请求都计时，写进 `http.request.duration_ms`。它的问题不是没有，而是**没有维度**——只有「耗时 + 是否错误」，没有路径/端点标签。于是「今天复盘页加载慢」这件事在指标里和「登录慢」是同一串数字，查不出结论。
+
+所以这一轮不是「加埋点」，而是「加维度」：端点、数据源、成败各成一条可聚合的序列。
+
+### 18.2 `Baihua.Stock` 这套指标
+
+新增 `StockMetricsService`（Meter 名 `Baihua.Stock`，与既有 `Baihua.AI` / `baihua.family` 并列，已登记进 `Program.cs` 的 `meterNames`）：
+
+| 指标 | 类型 | 标签 | 用来回答 |
+|---|---|---|---|
+| `stock.api.duration_ms` | Histogram | `endpoint` `outcome` | 哪个端点慢 |
+| `stock.api.requests` | Counter | `endpoint` `outcome` | 各端点错误率 |
+| `stock.quote.duration_ms` | Histogram | `source` `outcome` | 东财/腾讯谁慢 |
+| `stock.quote.requests` | Counter | `source` `outcome` | **行情源失败率** |
+| `stock.quote.records` | Counter | `source` | 一次拿到多少条行情 |
+| `stock.kline.duration_ms` | Histogram | `source` `outcome` | 三个 K 线源各自状态 |
+| `stock.kline.attempts` | Counter | `source` `outcome` | 一次拉 K 线重试了几次 |
+| `stock.kline.records` | Counter | `source` | 返回多少根 |
+| `stock.cache.requests` | Counter | `kind` `result` | 进程内缓存命中率 |
+
+两个刻意的设计：
+
+1. **失败/成功是标签，不是两个指标名。** 拆成 `stock.quote.success` / `stock.quote.failure` 之后，算比率还得在两个名字间对齐时间窗；同一指标按 `outcome` 分组是一条查询就能出的事。
+2. **`records` 单独记条数，而不是塞进 Histogram 的 value。** 「请求成功但只回来 3 条」和「一条没回来」在业务上完全不同（前者可能是部分停牌/代码写错，后者是源挂了），只有条数能区分。`count == 0` 时不记，否则「0 条」会被平均进正常批次，反而看不出来。
+
+打点位置在 `StockAdvisorService` 的一级取数层：`FetchQuotesCoreAsync` 里分别给东财、腾讯计时（**只在真正打到外部接口时计**，缓存命中走 `stock.cache` 那条），`FetchKlineAsync` 的三源尝试逐个计。
+
+### 18.3 慢请求告警放在 `finally` 里
+
+`StockTimingFilter`（`IAsyncActionFilter`，只挂在 `StockPortfolioController`）超过阈值写一条 warn：
+
+```
+[17:24:22 WRN] 股票接口慢请求：StockPortfolio.ListBackups 2ms（status=200）
+```
+
+三个细节：
+
+- **指标记录放在 `finally`。** 成功路径 `return` 也要计，否则只有失败进指标，成功率会算成 0——这和 K 线打点是同一个坑。
+- **错误判定不只看状态码。** 本项目多数端点自己 `try/catch` 后返回 500，此时 `Response.StatusCode` 是 500，能捕获；但「异常已被上游处理、状态仍是 200」的情况只有 `ActionExecutedContext.Exception` 看得出来，两者取或。
+- **阈值可配（`Stock:SlowRequestMs`，默认 2000）。** 不只是为了运维调参：测试要验证「超阈值会告警」，若不开放配置，单测就得真等两秒。
+
+端点名用 `Controller.Action`（如 `StockPortfolio.GetTradePlans`）而不是原始路径——路径里带查询参数会变成高基数标签，直接把指标存储打爆。
+
+### 18.4 备份与库是否同盘
+
+`GET /portfolio/backups` 新增 `layout`：
+
+```json
+{ "databasePath": "C:\\Users\\lumin\\.baihua\\db\\baihua.db",
+  "backupDirectory": "C:\\Users\\lumin\\.baihua\\backups",
+  "sameVolume": "same",
+  "hint": "备份与数据库在同一块盘：盘坏了两者一起丢，建议把 Stock:BackupDirectory 指到另一块盘或 NAS。" }
+```
+
+`sameVolume` 取 `same` / `different` / `unknown`。**`unknown` 是必要的一档，不是偷懒**：Linux 上所有挂载点在路径上都表现为 `/`，只比较 `Path.GetPathRoot` 分不出来，要分辨得 `stat` 设备号。这种场景下给出 `same` 是错的（可能吓人），给 `different` 更糟（让人以为安全）——只能说不知道。判定逻辑抽成 `ClassifyVolume(dbRoot, backupRoot)` 的纯函数，专门为了能脱离文件系统测三态。
+
+前端在备份目录行下面加一行提示，`same` 时用警示色。这件事必须让用户看见：备份防的是误删和误操作，防不了盘坏，而多数人默认「有备份就安全」。
+
+### 18.5 `bh build` 会顶掉发布目录里的配置
+
+待办写「本仓踩过」，机制值得记清楚：`dotnet publish` 对 `appsettings.json` 是内容文件 + `PreserveNewest`，比的是 **mtime**。`git pull` 或重新 checkout 都会把源文件的 mtime 刷新成「现在」，于是下一次 `bh build` 就会用模板覆盖用户改过的端口、密钥、备份目录——而且是静默的。
+
+改法（`tools/bh/win/native/bh.ps1`）：publish **前**把目标 `appsettings.json` 的 SHA256 存下来，publish **后**比对；不一致就把新版本另存为 `appsettings.json.new`、把原文件写回，并打一条 warning。
+
+为什么不是「直接 `--keep-config` 跳过复制」：那样 `git pull` 带来的**新增**配置项（如本轮之前的 `Stock:BackupDirectory`）就永远进不了发布目录。现在的做法是「保住用户的、留下模板的、让他自己合并」，代价是用户得看一眼 warning。
+
+实测（`bh.ps1` 含中文，改完确认 UTF-8 BOM 仍在）：往发布目录的配置里塞一个 `BuildConfigProbe: keep-me`，`touch` 源文件让 mtime 变新，再跑 `bh build`——warning 如期出现，probe 仍在，`.new` 已生成。
+
+### 18.6 验证
+
+- 新增 `StockObservabilityTests` 17 个用例：六条指标的标签与数值、`count == 0` 不记 rows、慢/快请求的告警取舍、未处理异常记为 error、`ClassifyVolume` 七种组合（含 Windows 大小写、UNC、Linux 双 `/`、空根）。
+- **反向验证三次**（每次都确认变红后再还原）：
+  - 去掉 `count > 0` 守卫 → `RecordQuote_AllSourcesFailed_RecordsFailureWithoutRows` 红；
+  - 去掉 Linux 双 `/` 特判 → `ClassifyVolume` 的 `("/","/") → unknown` 红（返回了 `same`，正是「给假结论」）；
+  - 去掉 `executed.Exception` 判定 → `UnhandledException_MarksOutcomeError` 红。
+- 全量单测 **1735/1735**。
+- 真实服务：`/portfolio/backups` 返回 `sameVolume=same` 且 hint 正确；把 `Stock:SlowRequestMs` 临时设为 1 后重启，日志出现 `股票接口慢请求：StockPortfolio.ListBackups 2ms（status=200）`，随后恢复配置。
+- 前端：Playwright 打开备份面板，提示行可见、警示色、无截断（截图核对）。
+
+### 18.7 没做到的
+
+- **OTel 导出未端到端验证**：本机 OpenObserve（:5082）没运行（`http=000`），指标只在进程内聚合。`Baihua.Stock` 已登记进 `meterNames`，走的是与 `Baihua.AI` 完全相同的导出路径，但「在 OpenObserve 里能看到 `stock.api.duration_ms`」这句话现在还不能说。
+- `ServiceMetricsMiddleware` 仍然不带路径标签。给它加 `http.route` 是通用改进（不止股票），但会影响既有看板与指标基数的算法，没在本轮顺手改。
+- 慢请求只写日志，没有告警通道（邮件/IM）。日志能被日志采集捞到，对单机部署够用。
