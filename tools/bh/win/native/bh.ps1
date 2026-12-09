@@ -138,6 +138,11 @@ function Repair-LowIntegrityLabel([string]$path, [switch]$Quiet) {
     }
 }
 
+function Get-BytesFingerprint([byte[]]$bytes) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($bytes)) } finally { $sha.Dispose() }
+}
+
 function Invoke-Build {
     param([string[]]$Names = @())
     if ($IsPackageLayout) {
@@ -160,16 +165,32 @@ function Invoke-Build {
     foreach ($svc in $targets) {
         Write-Host "[build] $($svc.Name) ..."
         $proj = Join-Path $Root $svc.Project
+        $svcOut = Join-Path $OutDir $svc.Name
+        # 发布目录里的 appsettings.json 是用户真正在用的那份（端口、密钥、备份目录都在里面）。
+        # dotnet publish 对内容文件默认 PreserveNewest：只要源文件比目标新——git pull、重新 checkout
+        # 都会让 mtime 变新——用户改过的配置就被模板静默顶掉。本仓踩过一次，这里先存指纹，事后比对。
+        $cfgPath = Join-Path $svcOut 'appsettings.json'
+        $cfgBefore = $null
+        if (Test-Path $cfgPath) { $cfgBefore = [System.IO.File]::ReadAllBytes($cfgPath) }
         # ⚠ PowerShell 5.1 在 $ErrorActionPreference='Stop' 下会把「2>&1 重定向进来的原生 stderr」
         # 当成终止性错误（NativeCommandError）—— dotnet 一条警告就能让整次 build 半路炸掉。
         # 所以这类调用必须局部放宽 EAP，只按退出码判成败。
         $prevEap = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
-            $out = & dotnet publish $proj -c Release -r win-x64 --self-contained false -o (Join-Path $OutDir $svc.Name) 2>&1 | ForEach-Object { Write-Host $_; $_ }
+            $out = & dotnet publish $proj -c Release -r win-x64 --self-contained false -o $svcOut 2>&1 | ForEach-Object { Write-Host $_; $_ }
             $publishCode = $LASTEXITCODE
         } finally { $ErrorActionPreference = $prevEap }
         if ($publishCode -ne 0) { throw "publish failed: $($svc.Name)`n$($out | Select-Object -Last 6)" }
+        # 配置被顶掉就还原，并把模板版本另存一份，让用户自己决定要不要合并
+        if (($null -ne $cfgBefore) -and (Test-Path $cfgPath)) {
+            $cfgAfter = [System.IO.File]::ReadAllBytes($cfgPath)
+            if ((Get-BytesFingerprint $cfgBefore) -ne (Get-BytesFingerprint $cfgAfter)) {
+                Copy-Item $cfgPath "$cfgPath.new" -Force
+                [System.IO.File]::WriteAllBytes($cfgPath, $cfgBefore)
+                Write-Warning "[$($svc.Name)] 发布自带的 appsettings.json 与发布目录里的不一致，已恢复原配置；新版本另存为 appsettings.json.new，核对后再覆盖"
+            }
+        }
         # 发布后立刻校正完整性标签：产物若继承到 Low 标签，exe 会以 Low IL 启动（能读不能写）
         Repair-LowIntegrityLabel (Join-Path $OutDir $svc.Name)
     }
