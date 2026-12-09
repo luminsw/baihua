@@ -1345,6 +1345,167 @@ public class StockPortfolioService
         return result;
     }
 
+    /// <summary>
+    /// 持仓 ⇄ 流水对账：把「持仓台账（券商快照）」与「流水（手工登记）」两套账逐笔重放后对比。
+    /// 只比对，不自动改数：差异可能来自导入（导入不生成流水）或手工修正，谁对谁错需要人判断。
+    /// </summary>
+    public async Task<StockReconciliationDto> GetReconciliationAsync(CancellationToken ct = default)
+    {
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+
+        var holdings = await db.StockHoldings.AsNoTracking().ToListAsync(ct);
+        var trades = await db.StockTrades.AsNoTracking()
+            .OrderBy(t => t.TradeDate).ThenBy(t => t.Id)
+            .ToListAsync(ct);
+
+        // 按 (账户, 代码) 分组，先按时间顺序重放：买/送股/配股/台账修正加股，卖减股
+        var groups = trades
+            .GroupBy(t => (t.Account ?? "", t.Code))
+            .Select(g => (Key: g.Key, Trades: g.ToList()))
+            .ToList();
+
+        var items = new List<StockReconciliationItemDto>();
+
+        foreach (var (key, list) in groups)
+        {
+            var account = key.Item1;
+            var code = key.Item2;
+            var replayShares = 0m;
+            var replayCost = 0m;
+
+            foreach (var t in list)
+            {
+                var side = (t.Side ?? "").ToLowerInvariant();
+                switch (side)
+                {
+                    case "buy":
+                        replayShares += t.Shares;
+                        replayCost += t.Shares * t.Price + t.Fee;
+                        break;
+                    case "bonus":
+                        // 送股/转增：成本总额不变，成本价被摊薄
+                        replayShares += t.Shares;
+                        break;
+                    case "rights":
+                        replayShares += t.Shares;
+                        replayCost += t.Shares * t.Price;
+                        break;
+                    case "adjust":
+                        // 台账修正：股数与成本总额按记录方向同步调整（Price 即修正时的成本价）
+                        replayShares += t.Shares;
+                        replayCost += t.Shares * t.Price;
+                        break;
+                    case "sell":
+                        // 卖出按「卖出前的移动加权成本」结转：卖出越多，剩余成本越少
+                        if (replayShares > 0)
+                        {
+                            var unitCost = replayCost / replayShares;
+                            var cut = Math.Min(t.Shares, replayShares);
+                            replayCost -= unitCost * cut;
+                        }
+                        replayShares -= t.Shares;
+                        break;
+                    default:
+                        // dividend：只影响现金，不改股数与成本
+                        break;
+                }
+
+                if (replayShares < 0) { replayShares = 0; replayCost = 0; }
+            }
+
+            replayShares = decimal.Round(replayShares, 2, MidpointRounding.AwayFromZero);
+            replayCost = Math.Max(0m, replayCost);
+
+            var holding = holdings.FirstOrDefault(h => h.Code == code && h.Account == account);
+            // 完全清仓（台账无持仓、流水重放也归零）：对得上，不进列表
+            if (holding == null && replayShares <= 0) continue;
+
+            var holdingShares = holding?.Shares ?? 0m;
+            var holdingCost = holding?.CostPrice ?? 0m;
+            var ledgerCost = replayShares > 0
+                ? (decimal?)decimal.Round(replayCost / replayShares, 6, MidpointRounding.AwayFromZero)
+                : null;
+            var shareDiff = decimal.Round(holdingShares - replayShares, 2, MidpointRounding.AwayFromZero);
+            var costDiff = ledgerCost.HasValue ? Math.Abs(holdingCost - ledgerCost.Value) : 0m;
+
+            var item = new StockReconciliationItemDto
+            {
+                Account = account,
+                Code = code,
+                Name = holding?.Name ?? list.Select(t => t.Code).FirstOrDefault() ?? "",
+                HoldingShares = holdingShares,
+                LedgerShares = replayShares,
+                ShareDiff = shareDiff,
+                HoldingCostPrice = holdingCost,
+                LedgerCostPrice = ledgerCost
+            };
+
+            if (holding == null)
+            {
+                item.Status = "holding_missing";
+                item.Note = $"流水重放后仍有 {replayShares:N0} 股，但台账里没有这条持仓；若只是删掉了记录，请用「卖出」登记一次清仓";
+            }
+            else if (shareDiff == 0 && costDiff <= 0.01m)
+            {
+                item.Status = "ok";
+            }
+            else if (shareDiff != 0)
+            {
+                item.Status = "shares";
+                item.Note = shareDiff > 0
+                    ? $"台账比流水多 {shareDiff:N0} 股（导入/手工改数量不会进流水），以此为准的话不用管，否则补登记"
+                    : $"流水比台账多 {-shareDiff:N0} 股（可能有卖出/送股只记了流水没更新持仓），建议按券商实际数量修正持仓";
+            }
+            else
+            {
+                item.Status = "cost";
+                item.Note = $"股数一致但成本价差 {costDiff:F4}（手工改过成本价，流水不会跟着变）；以券商对账单为准重新导入可对齐";
+            }
+
+            items.Add(item);
+        }
+
+        // 只有持仓、完全没有流水的（多半来自导入或早期手录）：单独列出，说明为什么算不出成本
+        foreach (var h in holdings)
+        {
+            if (groups.Any(g => g.Key.Item1 == h.Account && g.Key.Item2 == h.Code)) continue;
+            items.Add(new StockReconciliationItemDto
+            {
+                Account = h.Account,
+                Code = h.Code,
+                Name = h.Name,
+                HoldingShares = h.Shares,
+                LedgerShares = 0m,
+                ShareDiff = h.Shares,
+                HoldingCostPrice = h.CostPrice,
+                LedgerCostPrice = null,
+                Status = "no_ledger",
+                Note = "这条持仓没有任何流水（导入/手录不生成流水），成本只能以台账为准，无法核验"
+            });
+        }
+
+        // 差异优先，其次按账户/代码
+        items = items.OrderBy(i => i.Status == "ok" ? 1 : 0)
+            .ThenBy(i => i.Account).ThenBy(i => i.Code)
+            .ToList();
+
+        var diffCount = items.Count(i => i.Status != "ok");
+        var summary = items.Count == 0
+            ? "还没有可比对的持仓与流水"
+            : diffCount == 0
+                ? $"{items.Count} 组持仓与流水完全对得上"
+                : $"{items.Count} 组里有 {diffCount} 组对不上，先看差异条目再决定改哪边";
+
+        return new StockReconciliationDto
+        {
+            GeneratedAt = DateTime.Now,
+            CheckedCount = items.Count,
+            DiffCount = diffCount,
+            Summary = summary,
+            Items = items
+        };
+    }
+
     #region 写入
 
     /// <summary>录入持仓。同代码同账户重复录入按加权成本合并，不同账户分别建仓。</summary>
@@ -1456,11 +1617,68 @@ public class StockPortfolioService
             if (clash) return Fail($"账户「{account}」已存在 {holding.Code} 的持仓，不能重复");
         }
 
+        var oldShares = holding.Shares;
+        var oldCost = holding.CostPrice;
+        var oldAccount = holding.Account;
+
         holding.Shares = req.Shares;
         holding.CostPrice = req.CostPrice;
         holding.Account = account;
         holding.Note = (req.Note ?? holding.Note).Trim();
         if (req.OpenDate.HasValue) holding.OpenDate = req.OpenDate.Value;
+
+        // 改动股数/账户就留「台账修正」流水：否则持仓台账与流水会静默漂移，
+        // 半年后没人说得清这多出来的 200 股是买来的还是手改的。
+        var accountChanged = !string.Equals(account, oldAccount, StringComparison.Ordinal);
+        if (accountChanged)
+        {
+            // 账户变了：老账户出一笔「转出」把流水归零，新账户进一笔「转入」，两边账都能对上
+            db.StockTrades.Add(new StockTrade
+            {
+                Code = holding.Code,
+                Account = oldAccount,
+                Side = "adjust",
+                Shares = -oldShares,
+                Price = oldCost,
+                Fee = 0m,
+                RealizedPnl = 0m,
+                TradeDate = DateTime.Today,
+                Note = $"台账修正：账户「{oldAccount}」→「{account}」转出（非成交）",
+                CreatedAt = DateTime.UtcNow
+            });
+            db.StockTrades.Add(new StockTrade
+            {
+                Code = holding.Code,
+                Account = account,
+                Side = "adjust",
+                Shares = req.Shares,
+                Price = req.CostPrice,
+                Fee = 0m,
+                RealizedPnl = 0m,
+                TradeDate = DateTime.Today,
+                Note = $"台账修正：账户「{oldAccount}」→「{account}」转入（非成交）",
+                CreatedAt = DateTime.UtcNow
+            });
+        }
+        else if (req.Shares != oldShares)
+        {
+            // Price 取「成本金额差 / 股数差」，保证重放后的成本总额与台账完全一致
+            var deltaShares = req.Shares - oldShares;
+            var deltaCost = req.Shares * req.CostPrice - oldShares * oldCost;
+            db.StockTrades.Add(new StockTrade
+            {
+                Code = holding.Code,
+                Account = account,
+                Side = "adjust",
+                Shares = deltaShares,
+                Price = deltaCost / deltaShares,
+                Fee = 0m,
+                RealizedPnl = 0m,
+                TradeDate = DateTime.Today,
+                Note = $"台账修正：{oldShares:N0} → {req.Shares:N0} 股（非成交，按券商快照对齐）",
+                CreatedAt = DateTime.UtcNow
+            });
+        }
 
         await db.SaveChangesAsync(ct);
         return new StockMutationResult { Success = true, Id = holding.Id, Message = "已更新" };
@@ -1547,6 +1765,23 @@ public class StockPortfolioService
         using var db = await _dbFactory.CreateDbContextAsync(ct);
         var holding = await db.StockHoldings.FirstOrDefaultAsync(h => h.Id == id, ct);
         if (holding == null) return Fail("持仓不存在");
+
+        // 删行同时记一笔反向「台账修正」，否则流水里留着买入、台账里没有持仓，
+        // 对账永远差一条，且「已实现盈亏」会凭空少掉一段成本。
+        db.StockTrades.Add(new StockTrade
+        {
+            Code = holding.Code,
+            Account = holding.Account,
+            Side = "adjust",
+            Shares = -holding.Shares,
+            Price = holding.CostPrice,
+            Fee = 0m,
+            RealizedPnl = 0m,
+            TradeDate = DateTime.Today,
+            Note = "台账修正：删除持仓记录（非成交）",
+            CreatedAt = DateTime.UtcNow
+        });
+
         db.StockHoldings.Remove(holding);
         await db.SaveChangesAsync(ct);
         return new StockMutationResult { Success = true, Message = "已删除" };

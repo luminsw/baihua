@@ -264,6 +264,22 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>持仓 ⇄ 流水对账：逐笔重放流水，与持仓台账比对股数与成本</summary>
+    [HttpGet("portfolio/reconciliation")]
+    [ProducesResponseType(typeof(StockReconciliationDto), 200)]
+    public async Task<IActionResult> GetReconciliation(CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.GetReconciliationAsync(ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "流水对账失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>集中度阈值敏感性：换不同阈值各会点名多少、被点名的标的后市如何</summary>
     [HttpGet("portfolio/rule-tuning")]
     [ProducesResponseType(typeof(StockRuleTuningDto), 200)]

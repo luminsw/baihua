@@ -359,6 +359,7 @@
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleReviewPanel">@L["Stock2_ReviewEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleTuningPanel">@L["Stock2_TuneEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleDiagPanel">@L["Stock2_DiagEdit"]</button>
+                <button class="btn btn-sm btn-link p-0" @onclick="ToggleReconPanel">@L["Stock2_ReconEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleFeePanel">@L["Stock2_FeeEdit"]</button>
             </div>
 
@@ -737,8 +738,57 @@
                 </div>
             }
 
-            @if (_showFees)
+            @if (_showRecon)
             {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_ReconHint"]</div>
+                    @if (_reconLoading)
+                    {
+                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
+                    }
+                    else
+                    {
+                        <div class="small text-muted mb-1">
+                            @L["Stock2_ReconStats"] @_recon.CheckedCount · @L["Stock2_ReconDiff"] @_recon.DiffCount
+                            · @_recon.Summary
+                        </div>
+                        @foreach (var r in _recon.Items)
+                        {
+                            <div class="border rounded px-2 py-1 mb-1">
+                                <div class="small">
+                                    @if (r.Status == "ok")
+                                    {
+                                        <span class="badge bg-success me-1">@L["Stock2_DiagOk"]</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge bg-warning text-dark me-1">@L["Stock2_ReconDiffLabel"]</span>
+                                    }
+                                    <span class="fw-semibold">@r.Code @r.Name</span>
+                                    <span class="text-muted">· @(string.IsNullOrEmpty(r.Account) ? "默认账户" : r.Account)</span>
+                                </div>
+                                <div class="small text-muted">
+                                    @L["Stock2_ReconHolding"] @r.HoldingShares.ToString("N0") · @L["Stock2_ReconLedger"] @r.LedgerShares.ToString("N0")
+                                    @if (r.ShareDiff != 0)
+                                    {
+                                        <span class="text-danger"> · @L["Stock2_ReconShareDiff"] @r.ShareDiff.ToString("N0")</span>
+                                    }
+                                    @if (r.LedgerCostPrice.HasValue)
+                                    {
+                                        <span> · @L["Stock2_ReconCost"] @r.HoldingCostPrice.ToString("F2") / @r.LedgerCostPrice.Value.ToString("F2")</span>
+                                    }
+                                </div>
+                                @if (!string.IsNullOrEmpty(r.Note))
+                                {
+                                    <div class="small text-muted">→ @r.Note</div>
+                                }
+                            </div>
+                        }
+                    }
+                </div>
+            }
+
+            @if (_showFees)            {
                 <div class="p-2 bg-light rounded mt-2">
                     <div class="small text-muted mb-1">@L["Stock2_FeeHint"]</div>
                     <div class="d-flex flex-wrap align-items-end gap-2">
@@ -1083,6 +1133,10 @@ else
     private bool _showDiag;
     private bool _diagLoading;
     private StockDiagnosticsDto _diag = new();
+    // 持仓 ⇄ 流水对账
+    private bool _showRecon;
+    private bool _reconLoading;
+    private StockReconciliationDto _recon = new();
     private bool _showFees;
     private bool _feeSaving;
     private string? _feeMessage;
@@ -1447,6 +1501,26 @@ else
         finally
         {
             _diagLoading = false;
+        }
+    }
+
+    private async Task ToggleReconPanel()
+    {
+        _showRecon = !_showRecon;
+        _panelError = null;
+        if (!_showRecon) return;
+        _reconLoading = true;
+        try
+        {
+            _recon = await ApiService.GetStockReconciliationAsync();
+        }
+        catch (Exception ex)
+        {
+            _panelError = ex.Message;
+        }
+        finally
+        {
+            _reconLoading = false;
         }
     }
 

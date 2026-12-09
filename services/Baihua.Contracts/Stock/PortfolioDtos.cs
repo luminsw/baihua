@@ -612,3 +612,48 @@ public class StockDiagnosticsDto
     /// <summary>最近 90 天有快照的天数</summary>
     public int SnapshotDays { get; set; }
 }
+
+/// <summary>一条持仓 ⇄ 流水对账结果（同一 代码+账户）</summary>
+public class StockReconciliationItemDto
+{
+    public string Account { get; set; } = "";
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+
+    /// <summary>持仓台账里的股数（券商快照，0 = 台账里没有这条）</summary>
+    public decimal HoldingShares { get; set; }
+
+    /// <summary>按流水逐笔重放推出的股数（买 + 送股 + 配股 + 台账修正 − 卖）</summary>
+    public decimal LedgerShares { get; set; }
+
+    /// <summary>HoldingShares − LedgerShares</summary>
+    public decimal ShareDiff { get; set; }
+
+    public decimal HoldingCostPrice { get; set; }
+
+    /// <summary>流水重放得出的移动加权成本价（重放后无剩余股数时为空）</summary>
+    public decimal? LedgerCostPrice { get; set; }
+
+    /// <summary>ok / shares（股数不一致）/ cost（成本价不一致）/ no_ledger（持仓完全没有流水）/ holding_missing（有流水但台账没有）</summary>
+    public string Status { get; set; } = "ok";
+
+    /// <summary>差异的成因与修法（一句话）</summary>
+    public string? Note { get; set; }
+}
+
+/// <summary>持仓 ⇄ 流水对账：让「两套账」的漂移可见，而不是假装一致</summary>
+public class StockReconciliationDto
+{
+    public DateTime GeneratedAt { get; set; } = DateTime.Now;
+
+    /// <summary>参与对账的 (代码,账户) 数量</summary>
+    public int CheckedCount { get; set; }
+
+    /// <summary>有差异的数量</summary>
+    public int DiffCount { get; set; }
+
+    public string Summary { get; set; } = "";
+
+    /// <summary>按差异优先排序（有差异的在前）</summary>
+    public List<StockReconciliationItemDto> Items { get; set; } = new();
+}

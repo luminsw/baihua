@@ -6899,6 +6899,33 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_DiagOk" xml:space="preserve">
     <value>正常</value>
   </data>
+  <data name="Stock2_ReconEdit" xml:space="preserve">
+    <value>流水对账 →</value>
+  </data>
+  <data name="Stock2_ReconHint" xml:space="preserve">
+    <value>把买入/卖出/送股/台账修正逐笔重放，和持仓台账比股数与成本。只比对不改数：谁对谁错看得自己判断。</value>
+  </data>
+  <data name="Stock2_ReconStats" xml:space="preserve">
+    <value>比对组数</value>
+  </data>
+  <data name="Stock2_ReconDiff" xml:space="preserve">
+    <value>对不上</value>
+  </data>
+  <data name="Stock2_ReconDiffLabel" xml:space="preserve">
+    <value>有差异</value>
+  </data>
+  <data name="Stock2_ReconHolding" xml:space="preserve">
+    <value>台账</value>
+  </data>
+  <data name="Stock2_ReconLedger" xml:space="preserve">
+    <value>流水重放</value>
+  </data>
+  <data name="Stock2_ReconShareDiff" xml:space="preserve">
+    <value>差</value>
+  </data>
+  <data name="Stock2_ReconCost" xml:space="preserve">
+    <value>成本</value>
+  </data>
   <data name="Stock2_ReviewHint" xml:space="preserve">
     <value>把历史规则信号和之后 5/20 个交易日的真实涨跌对齐，用来看规则到底准不准。</value>
   </data>
