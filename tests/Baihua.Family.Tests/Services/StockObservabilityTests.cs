@@ -229,6 +229,30 @@ public class StockObservabilityTests
         Assert.Equal(2, all.Count(x => Equals(x.Tags["result"], "miss")));
     }
 
+    /// <summary>
+    /// 被冷却跳过的尝试必须单独一条计数，不能混进 quote / kline 的 outcome。
+    /// 混进 failure 会让可用性 <c>success / (success + failure)</c> 被自己制造的重试次数拉低，
+    /// 混进 success 则是谎报——它只回答「退避挡掉了多少次无谓的外部请求」。
+    /// </summary>
+    [Fact]
+    public void RecordCooldownSkip_IsSeparateFromOutcomeSeries()
+    {
+        using var capture = new MetricCapture();
+        using var metrics = new StockMetricsService();
+
+        metrics.RecordCooldownSkip("eastmoney");
+        metrics.RecordCooldownSkip("东财");
+
+        var skips = capture.Of("stock.source.cooldown_skips");
+        Assert.Equal(2, skips.Count);
+        Assert.Equal(new[] { "eastmoney", "东财" }, skips.Select(x => x.Tags["source"]).ToArray());
+        // 不得产生任何 outcome 序列，否则成功率的分母被污染
+        Assert.Empty(capture.Of("stock.quote.requests"));
+        Assert.Empty(capture.Of("stock.kline.attempts"));
+        Assert.Empty(capture.Of("stock.quote.duration_ms"));
+        Assert.Empty(capture.Of("stock.kline.duration_ms"));
+    }
+
     // ── 慢请求告警 ──────────────────────────────────────────────────────
 
     private static StockTimingFilter BuildFilter(StockMetricsService metrics, ListLogger<StockTimingFilter> logger,

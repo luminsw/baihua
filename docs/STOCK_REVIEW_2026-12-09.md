@@ -1245,3 +1245,56 @@ System.InvalidOperationException: Synchronous operations are disallowed. Call Wr
 - `bh start` 不会自动拉起 openobserve（可选组件，靠容器 `--restart always`）。
 - **东财限流没有做主动退避**：现在靠腾讯兜底硬扛，若腾讯也挂则行情全失。真正的解法是给东财加冷却窗口，但那属于新功能而非本轮验收范围。
 - 聚合端点仍全量内存聚合；WebUI 导出仍前端重新序列化；`capital` 破坏性变更无兼容开关；21 处 BL0016 待逐处处理。
+
+---
+
+## 二十六、源冷却（主动退避）：把「每次都先撞一次必挂的源」停掉
+
+### 26.1 原本的欠账
+
+第二十五节末尾留了一句「东财限流没有做主动退避：现在靠腾讯兜底硬扛」。真实后果比「慢一点」严重：
+
+| 症状 | 具体表现 |
+|---|---|
+| 延迟白翻一倍 | 这台机器上东财 `push2` / `push2his` 都关闭了 TLS 握手，于是**每一次**行情 / K 线请求都要先撞一次必然失败的东财，才落到腾讯 |
+| 指标自我污染 | `stock.quote.requests{source=eastmoney,outcome=failure}` 每次 +1。这个指标的意义是回答「东财今天挂了几成」，可挂的次数变成了「我们问了几次」——源确实挂着，但数字是我们自己刷出来的 |
+| 腾讯也挂就全失 | 没有任何退避，等于把全部可用性押在腾讯一条腿上 |
+
+### 26.2 做法
+
+新增 `StockSourceCooldown`（`Services/Stock/`，单例）：
+
+| 口径 | 规则 | 为什么 |
+|---|---|---|
+| 什么开冷却 | **只有 `failure`** | `nodata`（源正常、这只票没数据）必须立刻解冻并清零——否则填错一个代码就把好端端的源冻十分钟 |
+| 冷却时长 | 首次 60s；连续失败 60→120→240s 翻倍，**封顶 10 分钟** | 够把一串请求挡在门外，又不至于让源恢复后长期被冷落；封顶是因为超过 10 分钟该配告警，而不是继续躲 |
+| 复位 | `success` / `nodata` 立即清零（含退避计数） | 恢复后再挂一次应从 60s 重新起算，而不是直接跳到长冷却 |
+| 跳过条件 | 冷却中的源**只有在还有别的源不在冷却时**才跳过 | 全部冷却一律全试——冷却只是少打几次，不是放弃；写反了会让行情在一次网络抖动后永久消失 |
+| 时钟回拨 | 保守当**不冷却** | 多打一次只是慢，把源永久冻住是错 |
+| 维度 | 「源 + 端点」 | 实测行情（push2）与 K 线（push2his）会各自独立地挂，所以 `eastmoney` 与 `东财` 是两个互不影响的 key |
+| 被跳过的尝试 | 记 `stock.source.cooldown_skips{source}`，**不记 outcome** | 混进 failure 会拉低可用性分母，混进 success 是谎报 |
+
+接入点三处（都在 `StockAdvisorService`）：行情 `FetchQuotesCoreAsync`（东财可跳，腾讯是最后一站**不参与跳过**）、K 线 `FetchKlineAsync`（三源经 `Plan` 选序）、两处的 `finally` 里 `Report` 上报定性。
+
+刻意保留的取舍：**冷却期内若其余源都拿不到数据，本次返回空，而不是回头再撞冷却源**——与「过期 K 线宁可返回空也不回旧值」是同一条底线。
+
+### 26.3 验证
+
+| 项 | 结果 |
+|---|---|
+| 编译 / 单测 | Release 全量 Rebuild 0 警告 0 错误；新增 18 条（冷却）+ 1 条（指标），**1825/1825** |
+| 反向验证 | 两轮共 4 处改坏、**每轮 3 条变红**：① `nodata` 当失败 + 去掉退避封顶 → `NoData_NeitherOpensNorKeepsCooldown` / `UnknownSourceOrOutcome_IsIgnoredSafely` / `Backoff_IsCappedAtMax`（实测冷却时长跑成 `728.04:16:00`）；② `ShouldSkip` 忽略「有无备源」+ 去掉时钟回拨保护 → `ShouldSkip_OnlyWhenAnotherSourceIsUsable` / `Plan_TriesEverySourceWhenAllAreCooling`（实测 plan 变成空数组，即「全部冷却就不试」）/ `ClockRollback_DoesNotFreezeSource`。还原后强制 `-t:Rebuild` |
+| 真实行情 | 探明此刻东财行情与 K 线都不可达、腾讯两个都可达。造 2 条持仓后：第一次 `/portfolio` **646ms**（撞东财失败 → 腾讯兜底 → 开冷却），加第二只票后再拉 **53ms**；`trade-plan` 第一次 792ms、第二批两只 **202ms** |
+| 日志 | `东财行情源冷却中（剩余 00:00:55），本次直接走腾讯`；`东财 K 线源冷却中（剩余 00:00:59），本次跳过: 000001 / 600036` |
+| 指标落地 | `cooldown_skips{source=eastmoney}=2`、`{source=东财}=2`；`quote.requests{eastmoney,failure}=1`（**只有第一次真撞了**，后两次被跳过不再污染）、`{tencent,success}=3`；`kline.attempts{东财,failure}=1`、`{腾讯,success}=3` |
+| 清库 | 股票八表逐表 `count=0`；备份目录 0 文件；空账本 `/portfolio` 正常返回；服务 5/5 |
+
+顺带纠正一处查询姿势：OpenObserve 的 root 用户名是 **`root@localhost.com`** 而不是 `root`（`bh.ps1` 里的 `$OpenObserveUser`），用 `root` 查 PromQL 会一直 401，很容易误判成「指标没导出」。
+
+### 26.4 边界与没做的
+
+- **进程内状态**：多实例部署下各算各的（与账本写闸门同一条限制）。
+- **冷却期内可能返回空**：若其余源都拿不到数据，本次就是空，不回头撞冷却源。缺数据显形优先于「想办法凑一个值」。
+- 冷却参数是常量（60s / 10min），没有做成 `Stock:*` 配置键——真要调再说。
+- 告警规则仍未预置（OpenObserve 里仍只有原始指标），所以「东财恢复」这件事目前只能靠 `cooldown_skips` 停止增长来观察。
+- 聚合端点仍全量内存聚合；WebUI 导出仍前端重新序列化；`capital` 破坏性变更无兼容开关；21 处 BL0016 待逐处处理。

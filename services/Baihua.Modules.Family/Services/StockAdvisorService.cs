@@ -43,6 +43,12 @@ public class StockAdvisorService
     /// <summary>可观测指标。可选依赖：单测直接 new 时不打点，行为不变。</summary>
     private readonly StockMetricsService? _metrics;
 
+    /// <summary>
+    /// 源冷却（主动退避）。可选依赖：传 null 时每次都按顺序把源试一遍（单测/离线场景）。
+    /// 见 <see cref="StockSourceCooldown"/>：只有 failure 才开冷却，且全部源冷却时仍全试。
+    /// </summary>
+    private readonly StockSourceCooldown? _cooldown;
+
     private static readonly TimeSpan QuoteCacheTtl = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RecCacheTtl = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan EvalCacheTtl = TimeSpan.FromMinutes(5);
@@ -61,7 +67,8 @@ public class StockAdvisorService
         ILogger<StockAdvisorService> logger,
         IDbContextFactory<FamilyDbContext>? dbFactory = null,
         StockKlineCache? klineCache = null,
-        StockMetricsService? metrics = null)
+        StockMetricsService? metrics = null,
+        StockSourceCooldown? cooldown = null)
     {
         _aiClient = aiClient;
         _aiSettings = aiSettings;
@@ -71,6 +78,7 @@ public class StockAdvisorService
         _dbFactory = dbFactory;
         _klineCache = klineCache;
         _metrics = metrics;
+        _cooldown = cooldown;
     }
 
     #region 候选池（A 股各行业龙头，供 AI 筛选）
@@ -185,22 +193,41 @@ public class StockAdvisorService
     {
         var list = codes.Distinct().ToList();
 
-        // 主源：东财。它返回空就说明这批代码一条行情都没拿到（网络不通或接口变了），
-        // 而不是「这些票都停牌」——停牌的票仍会出现在 diff 里，只是 f2 非数字。
-        var eastmoneyWatch = System.Diagnostics.Stopwatch.StartNew();
-        var em = await FetchEastmoneyQuotesAsync(list, ct);
-        eastmoneyWatch.Stop();
-        _metrics?.RecordQuote("eastmoney", em.Outcome,
-            eastmoneyWatch.Elapsed.TotalMilliseconds, em.Quotes.Count);
-        if (em.Quotes.Count > 0) return em.Quotes;
+        // 主动退避：东财刚失败过、且腾讯还活着时，本次直接跳过东财。
+        // 否则每次请求都要先撞一次必然失败的东财（这台机器上它关闭了 TLS 握手），
+        // 延迟白翻一倍，指标里的 failure 也会被自己制造的重试次数污染。
+        // 两个源都在冷却时**一律全试**：冷却只是少打几次，绝不能因此让行情彻底消失。
+        var tencentCooling = _cooldown?.IsCooling("tencent") ?? false;
+        var skipEastmoney = _cooldown?.ShouldSkip("eastmoney", hasAlternative: !tencentCooling) ?? false;
+
+        if (skipEastmoney)
+        {
+            // 被跳过的尝试既没成功也没失败：不记 outcome（否则成功率分母被污染），单独记一条跳过计数
+            _metrics?.RecordCooldownSkip("eastmoney");
+            _logger.LogInformation("东财行情源冷却中（剩余 {Remaining}），本次直接走腾讯", _cooldown!.Remaining("eastmoney"));
+        }
+        else
+        {
+            // 主源：东财。它返回空就说明这批代码一条行情都没拿到（网络不通或接口变了），
+            // 而不是「这些票都停牌」——停牌的票仍会出现在 diff 里，只是 f2 非数字。
+            var eastmoneyWatch = System.Diagnostics.Stopwatch.StartNew();
+            var em = await FetchEastmoneyQuotesAsync(list, ct);
+            eastmoneyWatch.Stop();
+            _metrics?.RecordQuote("eastmoney", em.Outcome,
+                eastmoneyWatch.Elapsed.TotalMilliseconds, em.Quotes.Count);
+            _cooldown?.Report("eastmoney", em.Outcome);
+            if (em.Quotes.Count > 0) return em.Quotes;
+        }
 
         // 备源：腾讯。没有它的话，行情一挂，选股/持仓市值/规则触发/卖出评估会同时失效，
         // AI 建议也就一条样本都留不下来。
+        // 它是**最后一站**，所以不参与跳过：跳了就没有任何源可用了。
         var tencentWatch = System.Diagnostics.Stopwatch.StartNew();
         var tc = await FetchTencentQuotesAsync(list, ct);
         tencentWatch.Stop();
         _metrics?.RecordQuote("tencent", tc.Outcome,
             tencentWatch.Elapsed.TotalMilliseconds, tc.Quotes.Count);
+        _cooldown?.Report("tencent", tc.Outcome);
         if (tc.Quotes.Count > 0)
             _logger.LogInformation("行情改用腾讯源: 请求 {Count} 只，返回 {Got} 只有效", list.Count, tc.Quotes.Count);
         return tc.Quotes;
@@ -387,7 +414,24 @@ public class StockAdvisorService
             ("腾讯 proxy", StockKlineSources.BuildTencentProxyUrl(code, days), false)
         };
 
-        foreach (var (source, url, eastmoney) in attempts)
+        // 主动退避：冷却中的源在「还有别的源可用」时跳过，省掉一次必然失败的往返。
+        // 三个源都在冷却时一律全试——冷却只是少打几次，不是放弃。
+        // 取舍：冷却期内若其余源都拿不到数据，本次就返回空，而不是回头再撞冷却源；
+        // 这与「过期 K 线宁可返回空也不回旧值」是同一条底线（缺数据必须显形）。
+        var plan = attempts;
+        if (_cooldown != null)
+        {
+            plan = _cooldown.Plan(attempts, a => a.Source, out var skipped);
+            foreach (var s in skipped)
+            {
+                // 被跳过的尝试既没成功也没失败：不记 outcome（否则成功率分母被污染），单独记跳过计数
+                _metrics?.RecordCooldownSkip(s.Source);
+                _logger.LogInformation("{Source} K 线源冷却中（剩余 {Remaining}），本次跳过: {Code}",
+                    s.Source, _cooldown.Remaining(s.Source), code);
+            }
+        }
+
+        foreach (var (source, url, eastmoney) in plan)
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var outcome = StockSourceOutcome.Failure;
@@ -427,6 +471,7 @@ public class StockAdvisorService
                 // 否则指标里只有失败、没有成功，成功率会算成 0。
                 watch.Stop();
                 _metrics?.RecordKline(source, outcome, watch.Elapsed.TotalMilliseconds, rowCount);
+                _cooldown?.Report(source, outcome);
             }
         }
         return null;

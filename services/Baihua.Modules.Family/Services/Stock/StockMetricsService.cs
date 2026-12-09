@@ -29,6 +29,7 @@ public sealed class StockMetricsService : IDisposable
     private readonly Counter<long> _klineAttempts;
     private readonly Counter<long> _klineRecords;
     private readonly Counter<long> _cacheRequests;
+    private readonly Counter<long> _cooldownSkips;
 
     public StockMetricsService()
     {
@@ -55,6 +56,10 @@ public sealed class StockMetricsService : IDisposable
 
         _cacheRequests = _meter.CreateCounter<long>(
             "stock.cache.requests", unit: "{request}", description: "股票模块进程内缓存查询（hit / miss）");
+
+        _cooldownSkips = _meter.CreateCounter<long>(
+            "stock.source.cooldown_skips", unit: "{attempt}",
+            description: "因源冷却被跳过的尝试次数（不计入成功率分母）");
     }
 
     /// <summary>记录一次股票接口调用。endpoint 用「Controller.Action」，便于直接按端点聚合。</summary>
@@ -93,6 +98,16 @@ public sealed class StockMetricsService : IDisposable
     /// <summary>记录缓存查询。<paramref name="kind"/> 取 quote / kline。</summary>
     public void RecordCache(string kind, bool hit)
         => _cacheRequests.Add(1, new TagList { { "kind", kind }, { "result", hit ? "hit" : "miss" } });
+
+    /// <summary>
+    /// 记录一次「因冷却被跳过」的尝试。
+    ///
+    /// 为什么单独一条而不是塞进 <c>outcome</c>：被跳过的尝试既没成功也没失败，
+    /// 记成 failure 会让可用性 <c>success / (success + failure)</c> 被自己制造的重试次数拉低，
+    /// 记成 success 则是谎报。它只回答「退避挡掉了多少次无谓的外部请求」。
+    /// </summary>
+    public void RecordCooldownSkip(string source)
+        => _cooldownSkips.Add(1, new TagList { { "source", source } });
 
     public void Dispose() => _meter.Dispose();
 }

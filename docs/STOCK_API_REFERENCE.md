@@ -15,6 +15,7 @@
 | 写操作 | 返回 `StockMutationResult { Success, Message }`；失败不是抛异常就是 `Success=false`，**不会静默成功** |
 | 慢请求 | `StockTimingFilter` 只挂本控制器，超过 `Stock:SlowRequestMs`（默认 2000ms）记 warn；指标由 `StockMetricsService` 按 `endpoint` / `outcome` 出序列 |
 | 行情/K 线指标 | `stock.quote.requests` / `stock.kline.attempts` 的 `outcome` 是**三态**：`success`（拿到数据）/ `nodata`（源正常但这只票没数据：代码不存在、停牌、区间无交易日）/ `failure`（源不可用：传输失败、非 2xx、结构改版）。**只有 `failure` 该拉低成功率**——可用性 = `success / (success + failure)`，`nodata` 不进分母。计数是 `CUMULATIVE`，进程重启后归零，前后快照直接相减会出现负数，看趋势要用 `rate()` 或看绝对值 |
+| 源冷却（主动退避） | 某个源连续 `failure` 后进入冷却（首次 60s，连续失败按 60s→120s→240s 翻倍，封顶 10 分钟）；`success` / `nodata` **立刻解冻并清零**。冷却中的源只有在「还有别的源不在冷却」时才跳过，**全部冷却时一律全试**。被跳过的尝试记 `stock.source.cooldown_skips{source}`，**不记 outcome**（既不算成功也不算失败，否则可用性分母被自己制造的重试次数污染）。维度是「源 + 端点」：行情的 `eastmoney` 与 K 线的 `东财` 互不影响（实测 push2 与 push2his 会各自独立地挂）。进程内状态，多实例各算各的 |
 | 错误 | 500 时返回 `{ "error": "..." }`；导出已开始写流后失败只能记日志（HTTP 状态码已发出，表现为「文件不完整」） |
 
 ## 二、`Stock` 配置段

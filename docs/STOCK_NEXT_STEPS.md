@@ -234,6 +234,8 @@
 
 **工作量**：1 天（本轮约半天）。
 
+> **2026-12-09 补齐（第十七轮）**：第二十五节留的「东财限流没有主动退避」已落地。新增 `StockSourceCooldown`（`Services/Stock/`，单例）：**只有 `failure` 开冷却**（`nodata` 立刻解冻，否则填错一个代码就冻住好源）、首次 60s 且连续失败按 60→120→240s 翻倍封顶 10 分钟、`success`/`nodata` 立即清零（含退避计数）、**全部源冷却时一律全试**（写反会让行情在一次抖动后永久消失）、时钟回拨保守放行；维度是「源 + 端点」，行情的 `eastmoney` 与 K 线的 `东财` 互不影响（实测 push2 与 push2his 会各自独立地挂）。接入行情与 K 线两处，被跳过的尝试单独记 `stock.source.cooldown_skips{source}`、**不记 outcome**（混进 failure 会让可用性分母被自己制造的重试次数污染）。实测（东财此刻确实不可达、腾讯可达）：`/portfolio` 646ms → 53ms，`trade-plan` 792ms → 202ms；`quote.requests{eastmoney,failure}` 只记 1 次而不是 3 次。单测 **1825/1825**，反向验证两轮各 3 条变红。详见 `STOCK_REVIEW_2026-12-09.md` 第二十六节。**仍未做**：OpenObserve 告警规则与仪表板未预置、冷却参数未做成配置键。
+
 **2026-12-09 补齐（第十一轮）：`bh` 启停健壮性**。第十轮收尾时记录了一个未修的竞态（`bh stop webui` 后立刻 `start`，`Start-One` 见端口未释放就跳过，服务已死却报成功、pid 文件写成空值）。本轮先做 6 次连续停启均通过，确认它是 1~2s 的窄窗口，于是从代码路径找**与时序无关也成立**的确定性缺陷：端口被外来进程占用时 `Start-One` 仍 `return $true`、`Wait-StartedService` 只看端口开、`Update-RealPid` 在 `$conn` 为空时写出空 pid 文件、单服务 `stop` 没等端口释放就打印 `done`。统一改为：新增 `Get-PortOwnerInfo` 分类 `closed/ours/dotnetrun/foreign`（枚举全部监听者并优先认 `bh-*`，因为 Windows 允许 `0.0.0.0` 与 `127.0.0.1` 同时绑同端口）；外来进程占位 → start 报失败、stop 不越权杀它；本服务但 pid 未登记 → 等 5s 后认领而不误杀；`stop` 一律等到端口真正释放才报 `done`。验证矩阵含外来 `node` 独占 5177、删 pid 文件后认领、幂等快路径、单服务/全服务 stop/start/restart，以及真实接口 200；全量单测 1735/1735。详见 `docs/STOCK_REVIEW_2026-12-09.md` 第二十节、`tools/bh/README.md`「启停语义」。
 
 > 该轮只改 `tools/bh/win/native/bh.ps1` 与文档，未动 C# 代码；linux/mac 的 native 脚本是另一套，未同步。
