@@ -725,6 +725,15 @@
                         <div class="small mb-1">
                             @(_tuning.Source == "holdings" ? L["Stock2_TuneSourceHoldings"] : L["Stock2_TuneSourceSignals"])
                             <span class="text-muted">· @L["Stock2_TuneSampleCount"] @_tuning.SampleCount</span>
+                            @if (_tuning.QualityCounts.Count > 0)
+                            {
+                                <span class="text-muted">
+                                    · @L["Stock2_TuneQuality"]
+                                    high @_tuning.QualityCounts.GetValueOrDefault("high")
+                                    / medium @_tuning.QualityCounts.GetValueOrDefault("medium")
+                                    / low @_tuning.QualityCounts.GetValueOrDefault("low")
+                                </span>
+                            }
                         </div>
                     }
                     @if (_tuningLoading)
@@ -750,6 +759,9 @@
                                         <th class="text-end">@L["Stock2_ReviewF20"]</th>
                                         <th class="text-end">@L["Stock2_TuneDownRate"]</th>
                                         <th class="text-end">@L["Stock2_TuneEdge"]</th>
+                                        <th class="text-end" title="只用 high 档样本（快照分母 + 股数被快照明细校验过）重算">@L["Stock2_TuneHighOnly"] · @L["Stock2_TuneFlagged"]</th>
+                                        <th class="text-end">@L["Stock2_TuneHighOnly"] · @L["Stock2_ReviewF20"]</th>
+                                        <th class="text-end">@L["Stock2_TuneHighOnly"] · @L["Stock2_TuneEdge"]</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -775,6 +787,25 @@
                                             <td class="text-end">@(g.Baseline.DownRate20 * 100m).ToString("F0")%</td>
                                         }
                                         <td class="text-end">—</td>
+                                        @if (g.Baseline.HighOnly is { } hb)
+                                        {
+                                            <td class="text-end">@hb.FlaggedCount</td>
+                                            @if (hb.Measured == 0)
+                                            {
+                                                <td class="text-end" title="high 档没有走满 20 个交易日的样本">—</td>
+                                            }
+                                            else
+                                            {
+                                                <td class="text-end">@hb.AvgForward20Pct.ToString("F2")%</td>
+                                            }
+                                            <td class="text-end">—</td>
+                                        }
+                                        else
+                                        {
+                                            <td class="text-end">—</td>
+                                            <td class="text-end">—</td>
+                                            <td class="text-end">—</td>
+                                        }
                                     </tr>
                                     @foreach (var c in g.Candidates)
                                     {
@@ -811,6 +842,32 @@
                                             }
                                             else
                                             {
+                                                <td class="text-end">—</td>
+                                            }
+                                            @if (c.HighOnly is { } h)
+                                            {
+                                                <td class="text-end">@h.FlaggedCount</td>
+                                                @if (h.Measured == 0)
+                                                {
+                                                    <td class="text-end" title="high 档没有走满 20 个交易日的样本">—</td>
+                                                }
+                                                else
+                                                {
+                                                    <td class="text-end">@h.AvgForward20Pct.ToString("F2")%</td>
+                                                }
+                                                @if (h.Edge20Pct is { } hedge)
+                                                {
+                                                    <td class="text-end @(hedge <= 0 ? "text-success" : "text-danger")">@hedge.ToString("F2")%</td>
+                                                }
+                                                else
+                                                {
+                                                    <td class="text-end" title="high 档基准或候选没有完整 20 日样本">—</td>
+                                                }
+                                            }
+                                            else
+                                            {
+                                                <td class="text-end">—</td>
+                                                <td class="text-end">—</td>
                                                 <td class="text-end">—</td>
                                             }
                                         </tr>
@@ -1048,6 +1105,15 @@
                         <div class="small mb-1">
                             @L["Stock2_ReplayDays"] @_replay.DayCount · @L["Stock2_ReplaySamples"] @_replay.SampleCount
                             · @L["Stock2_ReplayFlagged"] @_replay.FlaggedCount
+                            @if (_replay.QualityCounts.Count > 0)
+                            {
+                                <span class="text-muted">
+                                    · @L["Stock2_TuneQuality"]
+                                    high @_replay.QualityCounts.GetValueOrDefault("high")
+                                    / medium @_replay.QualityCounts.GetValueOrDefault("medium")
+                                    / low @_replay.QualityCounts.GetValueOrDefault("low")
+                                </span>
+                            }
                             @if (_replay.AvgForward20Pct.HasValue)
                             {
                                 <span> · 20 日 @FmtOptPct(_replay.AvgForward20Pct)（基准 @FmtOptPct(_replay.BaselineAvgForward20Pct)）</span>
@@ -1055,6 +1121,20 @@
                             else
                             {
                                 <span class="text-muted"> · 20 日 —（无走满 20 日的样本；基准 @FmtOptPct(_replay.BaselineAvgForward20Pct)）</span>
+                            }
+                            @if (_replay.HighSampleCount > 0)
+                            {
+                                <span>
+                                    · @L["Stock2_TuneHighOnly"] @_replay.HighFlaggedCount 条
+                                    @if (_replay.HighAvgForward20Pct.HasValue)
+                                    {
+                                        <span>20 日 @FmtOptPct(_replay.HighAvgForward20Pct)（基准 @FmtOptPct(_replay.HighBaselineAvgForward20Pct)）</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">20 日 —</span>
+                                    }
+                                </span>
                             }
                             @if (_replay.Measured20 == 0 && _replay.Measured20Short > 0)
                             {
@@ -1073,6 +1153,7 @@
                                         <th class="text-end">@L["Stock2_ReplayMv"]</th>
                                         <th>@L["Stock2_ReplayTop"]</th>
                                         <th class="text-end">@L["Stock2_ReplayTopPct"]</th>
+                                        <th class="text-end">@L["Stock2_TuneQuality"]</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -1083,6 +1164,7 @@
                                             <td class="text-end">@d.MarketValue.ToString("N0")</td>
                                             <td>@d.TopCode</td>
                                             <td class="text-end @(d.TopWeight > _replay.Threshold ? "text-danger" : "")">@((d.TopWeight * 100).ToString("F1"))%</td>
+                                            <td class="text-end @(d.Quality == "low" ? "text-danger" : d.Quality == "medium" ? "text-warning" : "text-success")">@d.Quality</td>
                                         </tr>
                                     }
                                 </tbody>

@@ -6887,6 +6887,12 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_TuneSampleCount" xml:space="preserve">
     <value>样本</value>
   </data>
+  <data name="Stock2_TuneHighOnly" xml:space="preserve">
+    <value>只用 high 样本</value>
+  </data>
+  <data name="Stock2_TuneQuality" xml:space="preserve">
+    <value>可信度</value>
+  </data>
   <data name="Stock2_TuneCurrentValue" xml:space="preserve">
     <value>当前</value>
   </data>

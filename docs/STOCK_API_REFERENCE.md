@@ -80,8 +80,8 @@
 | `GET /portfolio/performance` | — | `StockPerformanceDto` | 区间收益 / 净值 |
 | `GET /portfolio/rule-review` | `days`（默认 60） | `StockRuleReviewDto` | `days` 钳到 **5..365**；信号最多 **500** 条，超出时 `Truncated=true` + `Notes` 说明（见 §五） |
 | `GET /portfolio/ai-review` | `days`（默认 90） | `StockAiReviewDto` | `days` 钳到 **5..365**；建议最多 **500** 条、K 线最多 **40** 个代码；`Notes` 会列出截断与样本不足 |
-| `GET /portfolio/rule-tuning` | `days` / `thresholds`（逗号分隔）/ `minHoldings` | `StockRuleTuningDto` | `days` 钳到 **30..730**；信号最多 **1000** 条、快照明细最多 **3000** 条，超出时 `Truncated=true` + `Notes` |
-| `GET /portfolio/trade-replay` | `days=120` / `threshold=0.40` / `windowAnchor` | `StockTradeReplayDto` | 逐日回放；窗口起点股数反推为负的代码会**当天不计入**并在 `Notes` 显形 |
+| `GET /portfolio/rule-tuning` | `days` / `thresholds`（逗号分隔）/ `minHoldings` | `StockRuleTuningDto` | `days` 钳到 **30..730**；信号最多 **1000** 条、快照明细最多 **3000** 条，超出时 `Truncated=true` + `Notes`；`QualityCounts` 给 high/medium/low 三档样本数，每个候选档与基准都带 `HighOnly`（只用 high 样本重算，**只嵌一层**） |
+| `GET /portfolio/trade-replay` | `days=120` / `threshold=0.40` / `windowAnchor` | `StockTradeReplayDto` | 逐日回放；窗口起点股数反推为负的代码会**当天不计入**并在 `Notes` 显形；`QualityCounts` + 逐日 `Quality` + high 档六项统计（`HighSampleCount` / `HighFlaggedCount` / `HighMeasured20` / `HighAvgForward20Pct` / `HighBaselineAvgForward20Pct` / `HighDownRate20`） |
 | `GET /trade-plan` | `codes`（逗号分隔）/ `maxPositionPct` | `StockTradePlanResponse` | **路径不在 `/portfolio/` 下**；代码数有上限 `MaxPlanCodes` |
 | `GET /portfolio/diagnostics` | — | `StockDiagnosticsDto` | 数据体检（现金缺失、流水缺失等） |
 | `GET /portfolio/pnl-attribution` | — | `StockPnlAttributionDto` | 盈亏归因 |
@@ -131,6 +131,22 @@
 
 判定方式是「按 `max+1` 取数，多出一条才算截断」——**恰好等于上限时不能误报**（以前 `ai-review` 用 `>=` 判断，恰好 500 条会谎称只统计了最近 500 条）。
 看结论时先看 `Truncated` / `Notes`：为 `true` 时结论只覆盖最近一批样本，不能当全量复盘。
+
+## 五·五、样本可信度分档（`rule-tuning` / `trade-replay`）
+
+两个端点共用 `StockSampleQuality.Of(weightBase, sharesVerified, anchorReliable, sharesMismatch)`：
+
+| 档 | 判定 |
+|---|---|
+| `high` | 分母是当天快照总资产 **且** 股数被快照明细校验过（对得上） |
+| `medium` | 快照分母但当天没明细可校验；或缺现金但股数对得上 |
+| `low` | 现金为负 / 只有早期信号（分母不可考）/ **股数对不上** / 窗口锚点反推为负 |
+
+- **「对不上」比「没校验」更低一档**：已知股数是错的，比不知道更不可信。
+- 调参的 high 档**只由分母口径决定**（样本股数直接取自快照明细，天然可信）；回放才引入「股数是否被校验」。两个端点的 high 口径因此不完全等价。
+- 调参候选的 `HighOnly` **只嵌一层**（内层 `HighOnly=null`），避免序列化无限递归；high 的 `Edge20Pct` 减的是 **high 档自己的基准**，不是全样本基准。
+- high 档无样本时计数为 `0`、均值与超额为 `null`（显示「—」），**不用 0 冒充**「涨跌恰好为 0」。
+- 真实账本里 high 档通常极少（回放日历含全部 K 线日，没有快照明细的日子一律未校验）。**high 样本 < 10 条时只当方向参考**，`Notes` 会显式提示。
 
 ## 六、仍然没有做的
 

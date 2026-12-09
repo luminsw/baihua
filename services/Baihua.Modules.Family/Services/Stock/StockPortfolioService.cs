@@ -1216,7 +1216,8 @@ public class StockPortfolioService
         // 权重样本：优先用快照日的逐条持仓明细回放（每天每码一个样本），
         // 早期版本只存了聚合快照，才退回「规则信号」那批样本
         // CostRatio = 快照价 / 摊薄成本，只在明细模式下有值，用于止损线调参
-        var samples = new List<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio, string WeightBase)>();
+        // Quality = 样本可信度档：调参样本的股数直接取自快照明细（天然可信），所以只由分母口径决定
+        var samples = new List<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio, string WeightBase, string Quality)>();
         if (details.Count > 0)
         {
             foreach (var group in details.GroupBy(d => (d.SnapshotDate, d.Account)))
@@ -1229,17 +1230,19 @@ public class StockPortfolioService
                 // 现金为负时仍用含负现金的总资产做分母（不截断），权重可能 >100%，单独标记为上限值
                 var weightBase = hasSnap && snapCash < 0m ? StockWeightBase.CashNegative
                     : hasSnap ? StockWeightBase.Snapshot : StockWeightBase.CashMissing;
+                var quality = StockSampleQuality.Of(weightBase, sharesVerified: true);
                 foreach (var d in group)
                     samples.Add((d.SnapshotDate, d.Account ?? "", d.Code, d.MarketValue / equity,
-                        d.CostPrice > 0 && d.Price > 0 ? d.Price / d.CostPrice : null, weightBase));
+                        d.CostPrice > 0 && d.Price > 0 ? d.Price / d.CostPrice : null, weightBase, quality));
             }
             result.Source = "holdings";
         }
         else
         {
-            // 信号模式只有权重，没有成本价，止损线调参自动跳过
+            // 信号模式只有权重，没有成本价，止损线调参自动跳过；分母不可考 → 一律 low
             foreach (var s in signals)
-                samples.Add((s.SignalDate, s.Account ?? "", s.Code, s.Weight, null, StockWeightBase.Signal));
+                samples.Add((s.SignalDate, s.Account ?? "", s.Code, s.Weight, null,
+                    StockWeightBase.Signal, StockSampleQuality.Of(StockWeightBase.Signal, sharesVerified: false)));
             result.Source = "signals";
         }
 
@@ -1283,15 +1286,29 @@ public class StockPortfolioService
             [StockWeightBase.CashNegative] = samples.Count(s => s.WeightBase == StockWeightBase.CashNegative),
             [StockWeightBase.Signal] = samples.Count(s => s.WeightBase == StockWeightBase.Signal)
         };
+        result.QualityCounts = new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            [StockSampleQuality.High] = samples.Count(s => s.Quality == StockSampleQuality.High),
+            [StockSampleQuality.Medium] = samples.Count(s => s.Quality == StockSampleQuality.Medium),
+            [StockSampleQuality.Low] = samples.Count(s => s.Quality == StockSampleQuality.Low)
+        };
         var wbMissing = result.WeightBaseCounts[StockWeightBase.CashMissing];
         var wbNegative = result.WeightBaseCounts[StockWeightBase.CashNegative];
         if (wbMissing + wbNegative > 0)
             result.Notes.Add($"{wbMissing + wbNegative} 条样本权重分母不完整（{wbMissing} 条无现金记录、{wbNegative} 条现金为负）：这些权重是上限值、不代表真实集中度，阈值结论请据此打折；补录现金/本金后再调参更准");
+        var qHigh = result.QualityCounts[StockSampleQuality.High];
+        var qMedium = result.QualityCounts[StockSampleQuality.Medium];
+        var qLow = result.QualityCounts[StockSampleQuality.Low];
+        result.Notes.Add($"样本可信度分档：high {qHigh} 条（分母来自快照总资产）、medium {qMedium} 条（分母不完整但仍可用）、low {qLow} 条（现金为负或只有早期信号，权重不可信）；每个候选档都附了「只用 high 样本」的对照列，结论在 high 档上仍成立才算稳");
+        if (qHigh == 0)
+            result.Notes.Add("high 档一条样本都没有：没有任何一天同时具备「快照总资产做分母」，「只用 high 样本」列会全空；先补录现金/本金并让日终快照跑起来");
+        else if (qHigh < 10)
+            result.Notes.Add($"high 档只有 {qHigh} 条样本（少于 10 条），「只用 high 样本」列只能当方向参考，不能当结论");
 
         var klines = await LoadKlinesAsync(samples.Select(s => s.Code).Distinct().Take(20), result.Days, ct);
 
         // 对给定样本集合统计其后 5/20 日表现
-        (int measured, int measured5, decimal f5, decimal f20, decimal down, int shortCount, decimal shortAvg) Measure(IEnumerable<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio, string WeightBase)> sel)
+        (int measured, int measured5, decimal f5, decimal f20, decimal down, int shortCount, decimal shortAvg) Measure(IEnumerable<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio, string WeightBase, string Quality)> sel)
         {
             var f5s = new List<decimal>();
             var f20s = new List<decimal>();
@@ -1319,16 +1336,52 @@ public class StockPortfolioService
         }
 
         var baselineStat = Measure(samples);
-        var baseline = new StockThresholdCandidateDto
+        var highSamples = samples.Where(s => s.Quality == StockSampleQuality.High).ToList();
+        var highBaselineStat = Measure(highSamples);
+
+        // 候选档统一构造：全样本结果 + 「只用 high 样本」的同结构对照（HighOnly 只嵌一层）。
+        // Edge 必须各自对本档基准算：high 档候选减 high 档基准，不能减全样本基准（那是两个样本集的均值之差）。
+        StockThresholdCandidateDto BuildCandidate(
+            decimal threshold,
+            IEnumerable<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio, string WeightBase, string Quality)> flaggedSel,
+            (int measured, int measured5, decimal f5, decimal f20, decimal down, int shortCount, decimal shortAvg) stat)
         {
-            Threshold = -1m,   // -1 = 全样本基准（不做筛选）
-            FlaggedCount = samples.Count,
-            Measured = baselineStat.measured,
-            Measured5 = baselineStat.measured5,
-            AvgForward5Pct = baselineStat.f5,
-            AvgForward20Pct = baselineStat.f20,
-            DownRate20 = baselineStat.down
-        };
+            var flagged = flaggedSel as IList<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio, string WeightBase, string Quality)>
+                          ?? flaggedSel.ToList();
+            var highFlagged = flagged.Where(s => s.Quality == StockSampleQuality.High).ToList();
+            var highStat = Measure(highFlagged);
+            return new StockThresholdCandidateDto
+            {
+                Threshold = threshold,
+                FlaggedCount = flagged.Count,
+                Measured = stat.measured,
+                Measured5 = stat.measured5,
+                AvgForward5Pct = stat.f5,
+                AvgForward20Pct = stat.f20,
+                DownRate20 = stat.down,
+                MeasuredShort = stat.shortCount,
+                AvgForward20ShortPct = stat.shortAvg,
+                Edge20Pct = baselineStat.measured > 0 && stat.measured > 0 ? stat.f20 - baselineStat.f20 : null,
+                HighOnly = new StockThresholdCandidateDto
+                {
+                    Threshold = threshold,
+                    FlaggedCount = highFlagged.Count,
+                    Measured = highStat.measured,
+                    Measured5 = highStat.measured5,
+                    AvgForward5Pct = highStat.f5,
+                    AvgForward20Pct = highStat.f20,
+                    DownRate20 = highStat.down,
+                    MeasuredShort = highStat.shortCount,
+                    AvgForward20ShortPct = highStat.shortAvg,
+                    Edge20Pct = highBaselineStat.measured > 0 && highStat.measured > 0
+                        ? highStat.f20 - highBaselineStat.f20
+                        : null,
+                    HighOnly = null   // 只嵌一层，避免序列化时无限递归
+                }
+            };
+        }
+
+        var baseline = BuildCandidate(-1m, samples, baselineStat);   // -1 = 全样本基准（不做筛选）
 
         // ---- 规则 1：集中度上限（权重 > 阈值 = 会被点名减仓）----
         var concentrationThresholds = (thresholds ?? new[] { 0.30m, 0.35m, 0.40m, 0.45m, 0.50m })
@@ -1346,20 +1399,7 @@ public class StockPortfolioService
         foreach (var t in concentrationThresholds)
         {
             var flagged = samples.Where(s => s.Weight > t);
-            var stat = Measure(flagged);
-            concentration.Candidates.Add(new StockThresholdCandidateDto
-            {
-                Threshold = t,
-                FlaggedCount = flagged.Count(),
-                Measured = stat.measured,
-                Measured5 = stat.measured5,
-                AvgForward5Pct = stat.f5,
-                AvgForward20Pct = stat.f20,
-                DownRate20 = stat.down,
-                MeasuredShort = stat.shortCount,
-                AvgForward20ShortPct = stat.shortAvg,
-                Edge20Pct = baselineStat.measured > 0 && stat.measured > 0 ? stat.f20 - baseline.AvgForward20Pct : null
-            });
+            concentration.Candidates.Add(BuildCandidate(t, flagged, Measure(flagged)));
         }
         result.Groups.Add(concentration);
 
@@ -1378,20 +1418,7 @@ public class StockPortfolioService
             foreach (var t in stopLosses)
             {
                 var flagged = withCost.Where(s => s.CostRatio!.Value <= t);
-                var stat = Measure(flagged);
-                stopGroup.Candidates.Add(new StockThresholdCandidateDto
-                {
-                    Threshold = t,
-                    FlaggedCount = flagged.Count(),
-                    Measured = stat.measured,
-                    Measured5 = stat.measured5,
-                    AvgForward5Pct = stat.f5,
-                    AvgForward20Pct = stat.f20,
-                    DownRate20 = stat.down,
-                    MeasuredShort = stat.shortCount,
-                    AvgForward20ShortPct = stat.shortAvg,
-                    Edge20Pct = baselineStat.measured > 0 && stat.measured > 0 ? stat.f20 - baseline.AvgForward20Pct : null
-                });
+                stopGroup.Candidates.Add(BuildCandidate(t, flagged, Measure(flagged)));
             }
             result.Groups.Add(stopGroup);
         }
@@ -1419,20 +1446,7 @@ public class StockPortfolioService
                 // 同一口径：只有「持仓够多」的日子、且单票权重 > 当前上限 才判超配。
                 // 必须用筛选后的 samples（与 baseline 同源）：用未筛选全集会让 Edge20 变成两个不同样本集的均值之差。
                 var flagged = samples.Where(s => eligible.Contains((s.Date, s.Account)) && s.Weight > MaxSingleWeight).ToList();
-                var stat = Measure(flagged);
-                minGroup.Candidates.Add(new StockThresholdCandidateDto
-                {
-                    Threshold = m,
-                    FlaggedCount = flagged.Count,
-                    Measured = stat.measured,
-                    Measured5 = stat.measured5,
-                    AvgForward5Pct = stat.f5,
-                    AvgForward20Pct = stat.f20,
-                    DownRate20 = stat.down,
-                    MeasuredShort = stat.shortCount,
-                    AvgForward20ShortPct = stat.shortAvg,
-                    Edge20Pct = baselineStat.measured > 0 && stat.measured > 0 ? stat.f20 - baseline.AvgForward20Pct : null
-                });
+                minGroup.Candidates.Add(BuildCandidate(m, flagged, Measure(flagged)));
             }
             result.Groups.Add(minGroup);
             result.Notes.Add($"最小持仓数只会「少判超配」不会「多判」：持仓 {maxDayCount} 只是历史最大值，门槛设到 {maxDayCount + 1} 就永远不判超配；当前用的 {MinHoldingsForConcentration} 只有在持仓 ≥{MinHoldingsForConcentration} 只的日子才生效");
@@ -1624,10 +1638,37 @@ public class StockPortfolioService
             ledgerAt[day] = new Dictionary<string, decimal>(ledgerRunning, StringComparer.Ordinal);
         }
 
-        var samples = new List<(DateTime Date, string Code, decimal Weight, string WeightBase)>();
+        // Drift 对照：纯流水倒推的股数 vs 当天快照明细。
+        // 提到主循环之前算，样本打档（quality）才能用同一份结论——原来只在循环末尾统计，
+        // 样本已经加完了，「这条样本的股数到底有没有被校验过」反而拿不到。
+        var verifiedKeys = new HashSet<(DateTime Date, string Key)>();
+        var mismatchKeys = new HashSet<(DateTime Date, string Key)>();
         var driftChecked = 0;
         var driftMismatch = 0;
         decimal driftMax = 0m;
+        foreach (var d in details)
+        {
+            var dDay = d.SnapshotDate.Date;
+            if (!ledgerAt.TryGetValue(dDay, out var ledgerOfDay)) continue;
+            var dk = Key(d.Account, d.Code);
+            driftChecked++;
+            var diff = Math.Abs(ledgerOfDay.GetValueOrDefault(dk) - d.Shares);
+            if (diff > 0)
+            {
+                driftMismatch++;
+                mismatchKeys.Add((dDay, dk));
+                if (diff > driftMax) driftMax = diff;
+            }
+            else
+            {
+                verifiedKeys.Add((dDay, dk));
+            }
+        }
+
+        // 窗口锚点反推为负的代码：整天起点股数不可信，样本一律 low
+        var unreliableSet = result.AnchorUnreliableCodes.ToHashSet(StringComparer.Ordinal);
+
+        var samples = new List<(DateTime Date, string Code, decimal Weight, string WeightBase, string Quality)>();
         var dayRows = new List<StockReplayDayDto>();
 
         foreach (var day in calendar)
@@ -1690,6 +1731,7 @@ public class StockPortfolioService
             decimal topWeight = 0m;
             var baseFromSnapshot = false;
             var dayBases = new List<string>();
+            var dayQualities = new List<string>();
             foreach (var row in costRows)
             {
                 var hasSnap = equities.TryGetValue((day, row.Account), out var e);
@@ -1704,7 +1746,15 @@ public class StockPortfolioService
                 var weight = codeMvByAccount[Key(row.Account, row.Code)] / baseValue;
                 if (weightBase == StockWeightBase.Snapshot) baseFromSnapshot = true;
                 dayBases.Add(weightBase);
-                samples.Add((day, row.Code, weight, weightBase));
+                // 可信度：分母口径 × 当天该代码股数与快照明细的关系（对得上=verified、对不上=mismatch、
+                // 当天没明细=未校验）；窗口锚点反推为负的代码一律 low。
+                var rowKey = Key(row.Account, row.Code);
+                var sharesVerified = verifiedKeys.Contains((day, rowKey));
+                var sharesMismatch = mismatchKeys.Contains((day, rowKey));
+                var quality = StockSampleQuality.Of(weightBase, sharesVerified,
+                    anchorReliable: !unreliableSet.Contains(row.Code), sharesMismatch: sharesMismatch);
+                dayQualities.Add(quality);
+                samples.Add((day, row.Code, weight, weightBase, quality));
                 if (weight > topWeight) { topWeight = weight; topCode = row.Code; }
             }
 
@@ -1714,6 +1764,10 @@ public class StockPortfolioService
                 var dayBase = dayBases.Contains(StockWeightBase.CashNegative) ? StockWeightBase.CashNegative
                     : dayBases.Contains(StockWeightBase.CashMissing) ? StockWeightBase.CashMissing
                     : StockWeightBase.Snapshot;
+                // 可信度同理取当天最差的一档：low > medium > high
+                var dayQuality = dayQualities.Contains(StockSampleQuality.Low) ? StockSampleQuality.Low
+                    : dayQualities.Contains(StockSampleQuality.Medium) ? StockSampleQuality.Medium
+                    : StockSampleQuality.High;
                 dayRows.Add(new StockReplayDayDto
                 {
                     Date = day,
@@ -1721,21 +1775,10 @@ public class StockPortfolioService
                     MarketValue = decimal.Round(totalMv, 2, MidpointRounding.AwayFromZero),
                     WeightBaseFromSnapshot = baseFromSnapshot,
                     WeightBase = dayBase,
+                    Quality = dayQuality,
                     TopCode = topCode,
                     TopWeight = decimal.Round(topWeight, 4, MidpointRounding.AwayFromZero)
                 });
-            }
-
-            // 与当天快照明细比对股数（只在对得上的日子可校验）。对照值是「纯流水倒推」，
-            // 快照锚点只修市值、不能把流水缺口洗白，所以这里不读 shares。
-            var ledgerOfDay = ledgerAt.GetValueOrDefault(day);
-            foreach (var d in details.Where(x => x.SnapshotDate.Date == day))
-            {
-                var k = Key(d.Account, d.Code);
-                driftChecked++;
-                var diff = Math.Abs((ledgerOfDay?.GetValueOrDefault(k) ?? 0m) - d.Shares);
-                if (diff > 0) driftMismatch++;
-                if (diff > driftMax) driftMax = diff;
             }
         }
 
@@ -1798,11 +1841,54 @@ public class StockPortfolioService
             [StockWeightBase.CashMissing] = samples.Count(s => s.WeightBase == StockWeightBase.CashMissing),
             [StockWeightBase.CashNegative] = samples.Count(s => s.WeightBase == StockWeightBase.CashNegative)
         };
+        result.QualityCounts = new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            [StockSampleQuality.High] = samples.Count(s => s.Quality == StockSampleQuality.High),
+            [StockSampleQuality.Medium] = samples.Count(s => s.Quality == StockSampleQuality.Medium),
+            [StockSampleQuality.Low] = samples.Count(s => s.Quality == StockSampleQuality.Low)
+        };
         var snapDays = result.WeightBaseCounts[StockWeightBase.Snapshot];
         var missingDays = result.WeightBaseCounts[StockWeightBase.CashMissing];
         var negativeDays = result.WeightBaseCounts[StockWeightBase.CashNegative];
+        var qHigh = result.QualityCounts[StockSampleQuality.High];
+        var qMedium = result.QualityCounts[StockSampleQuality.Medium];
+        var qLow = result.QualityCounts[StockSampleQuality.Low];
         var over100 = samples.Count(s => s.Weight > 1m);
+
+        // high 档结论：只在「快照分母 + 股数校验过」的样本上重算一遍，回答「结论在干净样本上还成立吗」
+        var highSamples = samples.Where(s => s.Quality == StockSampleQuality.High).ToList();
+        var highFlagged = highSamples.Where(s => s.Weight > result.Threshold).ToList();
+        var highGot20 = new List<decimal>();
+        foreach (var s in highFlagged)
+        {
+            var b = ForwardReturn(klines.GetValueOrDefault(s.Code), s.Date, 20);
+            if (b.HasValue) highGot20.Add(b.Value);
+        }
+        var highBase20 = new List<decimal>();
+        foreach (var s in highSamples)
+        {
+            var b = ForwardReturn(klines.GetValueOrDefault(s.Code), s.Date, 20);
+            if (b.HasValue) highBase20.Add(b.Value);
+        }
+        result.HighSampleCount = highSamples.Count;
+        result.HighFlaggedCount = highFlagged.Count;
+        result.HighMeasured20 = highGot20.Count;
+        result.HighAvgForward20Pct = highGot20.Count > 0
+            ? decimal.Round(highGot20.Average(), 2, MidpointRounding.AwayFromZero) : null;
+        result.HighBaselineAvgForward20Pct = highBase20.Count > 0
+            ? decimal.Round(highBase20.Average(), 2, MidpointRounding.AwayFromZero) : null;
+        result.HighDownRate20 = highGot20.Count > 0
+            ? decimal.Round(highGot20.Count(x => x < 0) / (decimal)highGot20.Count, 4, MidpointRounding.AwayFromZero) : 0m;
+
         result.Notes.Add($"逐日回放 {result.DayCount} 个有持仓的交易日（窗口 {result.FromDate:yyyy-MM-dd} ~ {result.ToDate:yyyy-MM-dd}），{result.SampleCount} 条「日 × 账户 × 代码」样本、{result.CodeCount} 个代码；其中 {snapDays} 条用当天快照总资产做分母（snapshot），{missingDays} 条无现金记录只用市值（cashMissing，权重偏高），{negativeDays} 条现金为负（cashNegative，权重是上限值）");
+        result.Notes.Add($"样本可信度分档：high {qHigh} 条（快照分母 + 股数被快照明细校验过）、medium {qMedium} 条（分母或股数有一项不完整）、low {qLow} 条（现金为负、股数对不上或锚点不可信）；结论只在 high 档上仍成立才算稳");
+        if (qHigh == 0)
+            result.Notes.Add("high 档一条样本都没有：没有任何一天同时具备「快照总资产做分母 + 股数与快照明细对得上」，high 档结论为空；先补录现金并让日终快照跑起来");
+        else if (result.HighMeasured20 == 0)
+            result.Notes.Add($"high 档有 {qHigh} 条样本、{result.HighFlaggedCount} 条被点名，但没一条走满 20 个交易日，high 档 20 日结论为空");
+        else if (result.AvgForward20Pct.HasValue
+                 && Math.Sign(result.HighAvgForward20Pct!.Value) != Math.Sign(result.AvgForward20Pct.Value))
+            result.Notes.Add($"⚠️ 全样本结论（{result.AvgForward20Pct:F2}%）与 high 档结论（{result.HighAvgForward20Pct:F2}%）方向相反：全样本结论是被脏样本带出来的，请以 high 档为准");
         if (missingDays + negativeDays > 0)
             result.Notes.Add($"有 {missingDays + negativeDays} 条样本的分母口径不完整（缺现金或现金为负），它们的权重是上限值，不代表真实集中度；集中度调参结论请据此打折");
         if (over100 > 0)

@@ -13,6 +13,46 @@ public static class StockWeightBase
     public const string Signal = "signal";
 }
 
+/// <summary>
+/// 样本可信度分档。同一批样本里，「有快照总资产做分母 + 股数被快照明细校验过」的最可信，
+/// 「市值做分母 + 倒推股数对不上」的几乎不可信——把两者混在一起算均值，结论会被脏样本带跑。
+/// 调参与回放共用同一套判定，避免两个接口各打各的档。
+/// </summary>
+public static class StockSampleQuality
+{
+    /// <summary>分母是当天快照总资产，且股数被快照明细校验过（对得上）</summary>
+    public const string High = "high";
+
+    /// <summary>分母或股数有一项不完整：快照分母但当天没明细可校验，或缺现金但股数对得上</summary>
+    public const string Medium = "medium";
+
+    /// <summary>分母不可信（现金为负 / 只有早期信号）或股数对不上、或窗口锚点反推为负</summary>
+    public const string Low = "low";
+
+    /// <summary>
+    /// 按「分母口径 + 股数是否被快照明细校验过」定档。
+    /// <paramref name="sharesVerified"/> / <paramref name="sharesMismatch"/> 只在回放里有意义
+    /// （样本股数是倒推的，需要明细校验）；调参样本直接取自快照明细，股数天然可信，传 verified: true。
+    /// 「对不上」必须比「没校验」更低一档：已知股数是错的，比不知道更不可信。
+    /// </summary>
+    public static string Of(string weightBase, bool sharesVerified, bool anchorReliable = true,
+        bool sharesMismatch = false)
+    {
+        if (!anchorReliable || sharesMismatch) return Low;
+        return weightBase switch
+        {
+            StockWeightBase.Signal => Low,           // 早期信号样本，分母不可考
+            StockWeightBase.CashNegative => Low,     // 权重是上限值，可能 >100%
+            StockWeightBase.Snapshot => sharesVerified ? High : Medium,
+            StockWeightBase.CashMissing => sharesVerified ? Medium : Low,
+            _ => Low
+        };
+    }
+
+    /// <summary>三档按可信度从低到高排序，用于计数与展示</summary>
+    public static readonly string[] All = { High, Medium, Low };
+}
+
 /// <summary>录入/修改持仓的请求（P1：不做交易撮合，只记成本与数量）</summary>
 public class StockHoldingRequest
 {
@@ -971,6 +1011,13 @@ public class StockThresholdCandidateDto
 
     /// <summary>短窗样本的平均涨跌幅（截断值，方向参考，不等于 20 日结果）</summary>
     public decimal AvgForward20ShortPct { get; set; }
+
+    /// <summary>
+    /// 只用 high 档样本重算的同一档结果（结构与本 DTO 相同）。
+    /// 用来回答「结论在干净样本上是否还成立」：全样本结论与 high 档结论方向相反时，
+    /// 说明结论是被脏样本带出来的。high 档一条都没有时各计数为 0、超额为 null（显示「—」，不用 0 冒充）。
+    /// </summary>
+    public StockThresholdCandidateDto? HighOnly { get; set; }
 }
 
 /// <summary>一条规则的阈值敏感性（规则名 + 当前值 + 基准 + 各档候选）</summary>
@@ -1014,6 +1061,9 @@ public class StockRuleTuningDto
 
     /// <summary>各档权重分母的样本条数（snapshot / cashMissing / cashNegative / signal）</summary>
     public Dictionary<string, int> WeightBaseCounts { get; set; } = new();
+
+    /// <summary>各可信度档的样本条数（high / medium / low）</summary>
+    public Dictionary<string, int> QualityCounts { get; set; } = new();
 
     /// <summary>各规则的阈值敏感性（集中度、止损线…）</summary>
     public List<StockRuleTuningGroupDto> Groups { get; set; } = new();
@@ -1487,6 +1537,8 @@ public class StockReplayDayDto
     public bool WeightBaseFromSnapshot { get; set; }
     /// <summary>当天权重分母口径（snapshot / cashMissing / cashNegative）</summary>
     public string WeightBase { get; set; } = StockWeightBase.CashMissing;
+    /// <summary>当天样本的可信度档（取当天各样本里最需要提醒的一档：low &gt; medium &gt; high）</summary>
+    public string Quality { get; set; } = StockSampleQuality.Low;
     public string TopCode { get; set; } = "";
     public decimal TopWeight { get; set; }
 }
@@ -1522,6 +1574,22 @@ public class StockTradeReplayDto
 
     /// <summary>各档权重分母的样本条数（snapshot / cashMissing / cashNegative）</summary>
     public Dictionary<string, int> WeightBaseCounts { get; set; } = new();
+
+    /// <summary>各可信度档的样本条数（high / medium / low）</summary>
+    public Dictionary<string, int> QualityCounts { get; set; } = new();
+
+    /// <summary>high 档样本条数（分母来自快照总资产、且股数被快照明细校验过）</summary>
+    public int HighSampleCount { get; set; }
+    /// <summary>high 档里权重超过阈值的样本数</summary>
+    public int HighFlaggedCount { get; set; }
+    /// <summary>high 档被点名样本里走满 20 个交易日的条数</summary>
+    public int HighMeasured20 { get; set; }
+    /// <summary>high 档被点名样本的 20 日平均涨跌 %；没有走满 20 日的样本时为 null</summary>
+    public decimal? HighAvgForward20Pct { get; set; }
+    /// <summary>high 档全样本（不筛选）的 20 日平均涨幅，作为 high 档自己的对照；无样本时为 null</summary>
+    public decimal? HighBaselineAvgForward20Pct { get; set; }
+    /// <summary>high 档被点名样本 20 日下跌的占比</summary>
+    public decimal HighDownRate20 { get; set; }
     /// <summary>权重超过阈值的样本数（会被点名减仓）</summary>
     public int FlaggedCount { get; set; }
     public int Measured20 { get; set; }
