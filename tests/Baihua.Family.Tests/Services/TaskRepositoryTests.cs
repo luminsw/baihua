@@ -204,6 +204,7 @@ public class TaskRepositoryTests
         _repository.UpdateStatus("test-1", "Running", null, null, 0, "开始执行", now, null);
 
         var updated = _repository.GetTaskById("test-1");
+        Assert.NotNull(updated);
         Assert.Equal("Running", updated.Status);
         Assert.Equal("开始执行", updated.ProgressMessage);
         Assert.NotNull(updated.StartedAt);
@@ -217,6 +218,7 @@ public class TaskRepositoryTests
         _repository.UpdateProgress("test-1", 50, "进行中", DateTime.UtcNow);
 
         var updated = _repository.GetTaskById("test-1");
+        Assert.NotNull(updated);
         Assert.Equal(50, updated.Progress);
         Assert.Equal("进行中", updated.ProgressMessage);
         Assert.Equal("Running", updated.Status); // startedAt 非 null 时应自动设为 Running
@@ -230,6 +232,7 @@ public class TaskRepositoryTests
         _repository.UpdateProgress("test-1", 30, "30%", null);
 
         var updated = _repository.GetTaskById("test-1");
+        Assert.NotNull(updated);
         Assert.Equal(30, updated.Progress);
         Assert.Equal("Pending", updated.Status); // 保持原状态
     }

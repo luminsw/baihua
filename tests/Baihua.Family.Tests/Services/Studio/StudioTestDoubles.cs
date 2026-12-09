@@ -25,7 +25,6 @@ internal sealed class FakeComfyServer : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
     private readonly object _sync = new();
-    private readonly int _concurrent;
     private int _ready = 1;
     private bool _disposed;
 
@@ -211,7 +210,7 @@ internal sealed class FakeOvmsServer : IAsyncDisposable
     public int FailStatus;
 
     /// <summary>非空时原样返回该响应体（模拟畸形响应）。</summary>
-    public volatile string? RawResponse;
+    public volatile string? RawResponse = null;
 
     public int ProbeCount => Volatile.Read(ref _probeCount);
     private int _probeCount;

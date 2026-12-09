@@ -142,7 +142,7 @@ public class StockLedgerBackupServiceTests
         var r = await svc.CreateAsync("manual");
 
         Assert.True(r.Success);
-        Assert.Equal(1, r.Removed.Count);
+        Assert.Single(r.Removed);
         Assert.Equal(2, r.KeptCount);
         Assert.Equal(2, svc.ListFiles().Count);
     }

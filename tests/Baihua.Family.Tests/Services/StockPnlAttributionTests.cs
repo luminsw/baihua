@@ -161,8 +161,8 @@ public class StockPnlAttributionTests
         var r = await svc.GetPnlAttributionAsync();
 
         Assert.Equal(-150m, r.Variance);
-        Assert.Contains("分红", Assert.Single(r.Items).Note);
-        Assert.Equal(1, r.Items.Count);
+        var item = Assert.Single(r.Items);
+        Assert.Contains("分红", item.Note);
     }
 
     [Fact]

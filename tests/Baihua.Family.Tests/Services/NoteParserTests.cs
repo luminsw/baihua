@@ -4,11 +4,10 @@ using Microsoft.Extensions.Localization;
 using Baihua.Core.Localization;
 using Moq;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace Baihua.Family.Tests.Services;
 
-public class NoteParserTests(ITestOutputHelper output)
+public class NoteParserTests
 {
     private readonly ILogger<NoteParser> _logger = LoggerFactory.Create(builder => builder.AddConsole()).CreateLogger<NoteParser>();
     private static readonly IStringLocalizer<SharedResources> _loc = TestLocalizer.Instance;

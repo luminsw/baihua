@@ -163,9 +163,7 @@ public class DataEncryptionServiceTests
         using var rng = RandomNumberGenerator.Create();
         rng.GetBytes(salt);
 
-        using var pbkdf2 = new System.Security.Cryptography.Rfc2898DeriveBytes(
-            password, salt, 100000, HashAlgorithmName.SHA256);
-        aes.Key = pbkdf2.GetBytes(32);
+        aes.Key = Rfc2898DeriveBytes.Pbkdf2(password, salt, 100000, HashAlgorithmName.SHA256, 32);
         aes.GenerateIV();
 
         using var encryptor = aes.CreateEncryptor(aes.Key, aes.IV);

@@ -129,7 +129,7 @@ public class StudyRecordMigrationTests : IDisposable
         await svc.MigrateAsync();
         await svc.MigrateAsync(); // 二次执行：库中已有记录 → 整体跳过
 
-        Assert.Equal(1, (await GetActivitiesAsync()).Count);
+        Assert.Single(await GetActivitiesAsync());
     }
 
     [Fact]

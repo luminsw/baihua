@@ -87,13 +87,13 @@ public class StockLedgerBackupTests
         var e = await svc.GetExportAsync();
 
         Assert.Equal("baihua-stock-ledger", e.Source);
-        Assert.Equal(1, e.Holdings.Count);
-        Assert.Equal(2, e.Trades.Count);
-        Assert.Equal(1, e.Cashes.Count);
-        Assert.Equal(1, e.CapitalFlows.Count);
-        Assert.Equal(1, e.Snapshots.Count);
-        Assert.Equal(1, e.SnapshotHoldings.Count);
-        Assert.Equal(1, e.RuleSignals.Count);
+        Assert.Single(e.Holdings);
+        Assert.Collection(e.Trades, _ => { }, _ => { });
+        Assert.Single(e.Cashes);
+        Assert.Single(e.CapitalFlows);
+        Assert.Single(e.Snapshots);
+        Assert.Single(e.SnapshotHoldings);
+        Assert.Single(e.RuleSignals);
         Assert.Equal(8, e.Counts.Values.Sum());
         Assert.Equal("招商银行", e.Holdings[0].Name);
         Assert.Equal(993.47m, e.Trades.Single(t => t.Side == "sell").RealizedPnl);
@@ -116,7 +116,7 @@ public class StockLedgerBackupTests
         var e = await svc.GetExportAsync();
 
         Assert.Contains(e.Warnings, w => w.Contains("导出自体检") && w.Contains("没有任何流水"));
-        Assert.Equal(1, e.Holdings.Count);   // 提醒不阻断导出
+        Assert.Single(e.Holdings);   // 提醒不阻断导出
     }
 
     [Fact]

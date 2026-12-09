@@ -897,7 +897,7 @@
                 {
                     Id = provider.Id,
                     Name = provider.Name,
-                    BaseUrl = provider.BaseUrl,
+                    BaseUrl = baseUrl,
                     AnthropicBaseUrl = provider.AnthropicBaseUrl ?? "",
                     IsMain = provider.IsMain,
                     Models = updatedModels.Select(m => new AiModelRequest

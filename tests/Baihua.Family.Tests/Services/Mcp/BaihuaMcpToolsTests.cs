@@ -199,7 +199,10 @@ public class BaihuaMcpToolsTests : IDisposable
 
         Assert.True(json.TryGetProperty("vaults", out var vaults));
         Assert.Equal(2, vaults.GetArrayLength());
-        var names = vaults.EnumerateArray().Select(v => v.GetProperty("name").GetString()).ToHashSet();
+        var names = vaults.EnumerateArray()
+            .Select(v => v.GetProperty("name").GetString()
+                ?? throw new InvalidOperationException("Vault name must be a string."))
+            .ToHashSet();
         Assert.Equal(new HashSet<string> { "中医库", "通用库" }, names);
     }
 

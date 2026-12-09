@@ -156,7 +156,7 @@ public class WikiLinkResolverTests
     {
         var titleToPath = new Dictionary<string, string>();
 
-        var result = WikiLinkResolver.ResolveLinkToPath(null, titleToPath);
+        var result = WikiLinkResolver.ResolveLinkToPath(null!, titleToPath);
 
         Assert.Null(result);
     }

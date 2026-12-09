@@ -191,9 +191,12 @@ public static class DatabaseInitializer
         {
             try
             {
-                // ExecuteSqlRaw 会把 {} 当格式占位符：脚本里可能有 DEFAULT '{}' 之类的字面量
+                // The DDL is generated from the EF model, not user input; identifiers cannot be parameterized.
+                // ExecuteSqlRaw treats {} as format placeholders, so escape literal braces in defaults.
                 var escaped = sql.Replace("{", "{{").Replace("}", "}}");
+#pragma warning disable EF1003 // Generated schema DDL is trusted and cannot be parameterized.
                 await context.Database.ExecuteSqlRawAsync(escaped + ";", cancellationToken);
+#pragma warning restore EF1003
                 if (tableStatements.Contains(sql)) createdTables++;
             }
             catch (Exception ex)

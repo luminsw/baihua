@@ -187,6 +187,7 @@ public class TaskManagerTests
         var manager = CreateManager();
         var taskId = manager.CreateTask("test");
         var task = manager.GetTask(taskId);
+        Assert.NotNull(task);
         Assert.Equal("任务已创建", task.Progress.Message);
         Assert.Equal(0, task.Progress.Current);
         Assert.Equal(1, task.Progress.Total);
@@ -249,6 +250,7 @@ public class TaskManagerTests
 
         // 再次获取，应该从内存取到 Running 状态（而非数据库的 Pending）
         var task2 = manager.GetTask("cache-me");
+        Assert.NotNull(task2);
         Assert.Equal(RunnerTaskStatus.Running, task2.Status);
     }
 
@@ -601,6 +603,7 @@ public class TaskManagerTests
 
         await manager.UpdateStatus(taskId, RunnerTaskStatus.Success, data: new { ok = true });
         var task = manager.GetTask(taskId);
+        Assert.NotNull(task);
 
         Assert.NotNull(task.Result);
         Assert.True(task.Result.Success);
@@ -615,6 +618,7 @@ public class TaskManagerTests
         await manager.UpdateStatus(taskId, RunnerTaskStatus.Failed, "出错了");
 
         var task = manager.GetTask(taskId);
+        Assert.NotNull(task);
         Assert.Equal(RunnerTaskStatus.Failed, task.Status);
         Assert.False(task.Result?.Success);
         Assert.Equal("出错了", task.Result?.Error);
@@ -628,6 +632,7 @@ public class TaskManagerTests
 
         await manager.UpdateStatus(taskId, RunnerTaskStatus.Failed, "错误");
         var task = manager.GetTask(taskId);
+        Assert.NotNull(task);
         Assert.Contains("失败", task.Progress.Message);
     }
 
@@ -641,6 +646,7 @@ public class TaskManagerTests
         await manager.UpdateStatus(taskId, RunnerTaskStatus.Success, data: data);
 
         var task = manager.GetTask(taskId);
+        Assert.NotNull(task);
         Assert.NotNull(task.Result?.Data);
     }
 
@@ -678,11 +684,13 @@ public class TaskManagerTests
         var taskId = manager.CreateTask("test");
 
         var taskBefore = manager.GetTask(taskId);
+        Assert.NotNull(taskBefore);
         Assert.Equal(RunnerTaskStatus.Pending, taskBefore.Status);
 
         await manager.UpdateProgress(taskId, 1, 10, "处理中...");
 
         var taskAfter = manager.GetTask(taskId);
+        Assert.NotNull(taskAfter);
         Assert.Equal(RunnerTaskStatus.Running, taskAfter.Status);
         Assert.Equal(10.0, taskAfter.Progress.Percentage);
         Assert.Equal("处理中...", taskAfter.Progress.Message);
@@ -696,6 +704,7 @@ public class TaskManagerTests
 
         await manager.UpdateProgress(taskId, 0, 0, "无进度");
         var task = manager.GetTask(taskId);
+        Assert.NotNull(task);
 
         Assert.Equal(0, task.Progress.Percentage);
     }
@@ -708,6 +717,7 @@ public class TaskManagerTests
 
         await manager.UpdateProgress(taskId, 3, 4, "75%");
         var task = manager.GetTask(taskId);
+        Assert.NotNull(task);
 
         Assert.Equal(75.0, task.Progress.Percentage);
         Assert.Equal(3, task.Progress.Current);
@@ -839,6 +849,7 @@ public class TaskManagerTests
         var taskId = manager.CreateTask("null-params", null);
         Assert.NotNull(taskId);
         var task = manager.GetTask(taskId);
+        Assert.NotNull(task);
         Assert.Null(task.Parameters);
     }
 
@@ -849,6 +860,7 @@ public class TaskManagerTests
         var taskId = manager.CreateTask("empty-params", new Dictionary<string, string>());
         Assert.NotNull(taskId);
         var task = manager.GetTask(taskId);
+        Assert.NotNull(task);
         Assert.NotNull(task.Parameters);
         Assert.Empty(task.Parameters);
     }

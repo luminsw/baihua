@@ -88,7 +88,7 @@ public sealed class StudioServiceHintsTests
 
         Assert.DoesNotContain(suggestions, s => s.Key == "text2image");
         // :8189 的图生图/视频生成是同一个实例，只提示一次
-        Assert.Single(suggestions.Where(s => s.Port == 8189));
+        Assert.Single(suggestions, s => s.Port == 8189);
         Assert.Contains(suggestions, s => s.Key == "vision");
     }
 

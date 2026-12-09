@@ -160,7 +160,7 @@ public class Fam01TimeConsistencyTests : IDisposable
     }
 
     [Fact]
-    public void WeeklyLeaderboard_WithBeijingFixedClock_DoesNotFlipBeforeSundayEnd()
+    public async Task WeeklyLeaderboard_WithBeijingFixedClock_DoesNotFlipBeforeSundayEnd()
     {
         // 固定"现在"= 北京 08-07（周五）。本周 = 北京 08-03(周一) 00:00 起。
         // 插入 UTC 08-02T20:00 的学习记录 = 北京 08-03 04:00（本周一清晨）→ 应计入本周（期望 CardsStudied == 1）
@@ -168,7 +168,7 @@ public class Fam01TimeConsistencyTests : IDisposable
         AddLearnerAndActivities((new DateTime(2026, 8, 2, 20, 0, 0, DateTimeKind.Utc), "remember"));
 
         var svc = CreateLeaderboardService();
-        var entries = svc.GetWeeklyLeaderboardAsync().GetAwaiter().GetResult();
+        var entries = await svc.GetWeeklyLeaderboardAsync();
 
         var entry = Assert.Single(entries);
         Assert.Equal(1, entry.CardsStudied);

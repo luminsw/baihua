@@ -56,6 +56,7 @@ public class QuizGenerateJobServiceTests
         {
             progress?.Report(new QuizGenerateProgress(1, 2, "已完成第 1/2 批"));
             var running = captured!.Get(jobId!);
+            Assert.NotNull(running);
             Assert.Equal("running", running.Status);
             Assert.Equal(50, running.ProgressPercent);
 
@@ -117,6 +118,7 @@ public class QuizGenerateJobServiceTests
         await service.ExecuteAsync(jobId, CancellationToken.None);
 
         var job = service.Get(jobId);
+        Assert.NotNull(job);
         Assert.Equal("failed", job.Status);
         Assert.Equal("boom", job.Error);
     }

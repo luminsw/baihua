@@ -12,7 +12,7 @@ public class VaultNameResolverTests
     [Fact]
     public void ToSafeDirectoryName_NullOrEmpty_ReturnsDefault()
     {
-        Assert.Equal("未命名", _resolver.ToSafeDirectoryName(null));
+        Assert.Equal("未命名", _resolver.ToSafeDirectoryName(null!));
         Assert.Equal("未命名", _resolver.ToSafeDirectoryName(""));
         Assert.Equal("未命名", _resolver.ToSafeDirectoryName("   "));
     }
@@ -58,7 +58,7 @@ public class VaultNameResolverTests
     [Fact]
     public void InferNameFromPath_NullOrEmpty_ReturnsDefault()
     {
-        Assert.Equal("未命名", _resolver.InferNameFromPath(null));
+        Assert.Equal("未命名", _resolver.InferNameFromPath(null!));
         Assert.Equal("未命名", _resolver.InferNameFromPath(""));
         Assert.Equal("未命名", _resolver.InferNameFromPath("   "));
     }

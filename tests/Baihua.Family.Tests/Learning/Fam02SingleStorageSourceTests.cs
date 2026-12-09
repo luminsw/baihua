@@ -112,13 +112,13 @@ public class Fam02SingleStorageSourceTests : IDisposable
     }
 
     [Fact]
-    public void RecordAnswer_FileWriteFailure_DbRemainsAuthoritative()
+    public async Task RecordAnswer_FileWriteFailure_DbRemainsAuthoritative()
     {
         // 回归锚：vault 未配置（文件路径解析为空 → 文件写入必然失败）时，
         // DB 写入仍成功，GetTodayProgress 必须返回 DB 的进度（Completed == 1）。
         // 当前实现 DB 正常时读 DB → 绿。锁定"DB 为权威源"的正面行为。
         var svc = CreateService();
-        var result = svc.RecordAnswerAsync(VaultId, "card-1", "remember").GetAwaiter().GetResult();
+        var result = await svc.RecordAnswerAsync(VaultId, "card-1", "remember");
         Assert.True(result, "文件写入失败不应导致整体失败（DB 仍成功）");
 
         var progress = svc.GetTodayProgress(VaultId);

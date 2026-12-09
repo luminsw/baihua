@@ -190,7 +190,7 @@ public class ComfyController : ControllerBase
         });
     }
 
-    private async Task<AiComfyArtworkDto?> SaveVideoRecordAsync(
+    private async Task<AiComfyArtworkDto> SaveVideoRecordAsync(
         GenerateVideoRequest req, string promptId, bool success, string? error, double duration, ComfyOutputFile? file)
     {
         return await _artworks.CreateAsync(new SaveAiComfyArtworkRequest
@@ -269,7 +269,7 @@ public class ComfyController : ControllerBase
         return ok ? Ok(new { ok = true }) : NotFound();
     }
 
-    private async Task<AiComfyArtworkDto?> SaveRecordAsync(
+    private async Task<AiComfyArtworkDto> SaveRecordAsync(
         GenerateImageRequest req, string kind, string model, string promptId,
         bool success, string? error, double duration, int seed, ComfyOutputFile? file)
     {

@@ -98,10 +98,10 @@ public class Fam12LearnerValidationTests : IDisposable
     // ============ 回归锚：正常输入 → 创建成功 ============
 
     [Fact]
-    public void ValidNameAndEmoji_CreatesLearner()
+    public async Task ValidNameAndEmoji_CreatesLearner()
     {
         var svc = CreateService();
-        var learner = svc.CreateAsync("小明", "🙂", "#007bff").GetAwaiter().GetResult();
+        var learner = await svc.CreateAsync("小明", "🙂", "#007bff");
 
         Assert.NotNull(learner);
         Assert.Equal("小明", learner.Name);

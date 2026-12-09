@@ -52,7 +52,7 @@ public enum VaultErrorCode
     Failure
 }
 
-/// <summary>知识库操作异常：<see cref="Message"/> 已是面向用户的中文文案</summary>
+/// <summary>知识库操作异常：<see cref="Exception.Message"/> 已是面向用户的中文文案</summary>
 public sealed class VaultQueryException(VaultErrorCode code, string message) : Exception(message)
 {
     /// <summary>失败原因</summary>

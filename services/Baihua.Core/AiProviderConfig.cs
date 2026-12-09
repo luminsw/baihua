@@ -13,7 +13,6 @@ namespace Baihua.Core.Models
         public string Name { get; set; } = "";
 
         /// <summary>
-
         /// 是否为主模型（默认使用）
         /// </summary>
         public bool IsMain { get; set; }

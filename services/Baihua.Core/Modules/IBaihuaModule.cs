@@ -11,7 +11,7 @@ namespace Baihua.Core.Modules;
 /// 约定：
 /// - 宿主 <c>Baihua.Server</c> 只依赖本接口按顺序装配模块，不直接 new 模块内部类型；
 /// - 模块之间<b>禁止</b>互相引用实现（不得 using 另一个模块的命名空间），
-///   跨模块能力一律经本命名空间下的接口（如 <see cref="IAiConfigService"/>、<see cref="IVaultQueryService"/>）
+///   跨模块能力一律经本命名空间下的接口（如 <see cref="Baihua.Core.Services.IAiConfigService"/>、<see cref="IVaultQueryService"/>）
 ///   由宿主注入，实现类归各自模块所有——即接口隔离 + 依赖倒置；
 /// - 模块自带自己的 DbContext/表结构，数据库只有一个（见 <c>Baihua.Data.DbConnections</c>）。
 /// </summary>

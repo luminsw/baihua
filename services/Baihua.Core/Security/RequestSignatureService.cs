@@ -244,6 +244,10 @@ public class RequestSignatureService
     /// 计算 HMAC-SHA256 签名
     /// 签名字符串格式: {timestamp}\n{method}\n{path}\n{sha256(body)}
     /// </summary>
+    /// <param name="method">HTTP 方法</param>
+    /// <param name="path">请求路径</param>
+    /// <param name="body">请求体；为空时签名中不包含请求体摘要</param>
+    /// <param name="timestamp">签名时间戳</param>
     /// <param name="key">签名密钥；为空时使用根共享密钥（兼容旧调用/测试）</param>
     public string ComputeSignature(string method, string path, string? body, long timestamp, string? key = null)
     {

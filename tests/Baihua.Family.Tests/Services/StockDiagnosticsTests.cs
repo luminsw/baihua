@@ -102,7 +102,7 @@ public class StockDiagnosticsTests
 
         var result = await svc.GetDiagnosticsAsync();
 
-        var negative = Assert.Single(result.Items.Where(i => i.Code == "CASH_NEGATIVE"));
+        var negative = Assert.Single(result.Items, i => i.Code == "CASH_NEGATIVE");
         Assert.Equal("warn", negative.Level);
         Assert.Contains("2,000.00", negative.Detail);
         Assert.DoesNotContain("CASH_MISSING", result.Items.Select(i => i.Code));
