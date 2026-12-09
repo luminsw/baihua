@@ -328,6 +328,49 @@ public class StockTradeReplayTests
         Assert.Equal(2, loose.FlaggedCount);   // 各 50%，都超 40%
     }
 
+    [Fact]
+    public async Task NoFull20DaySample_ReturnsNullNotZero()
+    {
+        // 只有 3 根 K 线：20 日涨跌一条都算不出来。此时 AvgForward20Pct 与基准必须是 null，
+        // 前端显示「—」。若返回 0，界面会出现「20 日 0.00%」，而备注同时说结论为空，自相矛盾。
+        static string Line(DateTime d, decimal close)
+            => $"{d:yyyy-MM-dd},0,{close.ToString(CultureInfo.InvariantCulture)},0,0,0,0,0";
+        var rows = new List<string>
+        {
+            Line(Today.AddDays(-3), 10m), Line(Today.AddDays(-2), 11m), Line(Today.AddDays(-1), 12m)
+        };
+
+        var factory = await NewDbAsync(db => db.StockHoldings.Add(Holding("600036", 1000m, 8m)));
+        var svc = new KlinePortfolioService(factory, new() { ["600036"] = rows });
+
+        var r = await svc.GetTradeReplayAsync(days: 30);
+
+        Assert.True(r.FlaggedCount > 0);      // 满仓 100% 必然被点名，确保样本不是空的
+        Assert.Equal(0, r.Measured20);
+        Assert.Null(r.AvgForward20Pct);
+        Assert.Null(r.BaselineAvgForward20Pct);
+    }
+
+    [Fact]
+    public async Task Full20DaySamples_ReturnsValue()
+    {
+        // 反向保护：有完整 20 日样本时必须给出数值，避免「无脑返回 null」也能把上一条测试混过去
+        static string Line(DateTime d, decimal close)
+            => $"{d:yyyy-MM-dd},0,{close.ToString(CultureInfo.InvariantCulture)},0,0,0,0,0";
+        var rows = Enumerable.Range(0, 80)
+            .Select(i => Line(Today.AddDays(-79 + i), 10m + i * 0.1m))
+            .ToList();
+
+        var factory = await NewDbAsync(db => db.StockHoldings.Add(Holding("600036", 1000m, 8m)));
+        var svc = new KlinePortfolioService(factory, new() { ["600036"] = rows });
+
+        var r = await svc.GetTradeReplayAsync(days: 60);
+
+        Assert.True(r.Measured20 > 0);
+        Assert.NotNull(r.AvgForward20Pct);
+        Assert.NotNull(r.BaselineAvgForward20Pct);
+    }
+
     /// <summary>用注入的 K 线替掉真实行情，验证取价与排序口径</summary>
     private sealed class KlinePortfolioService : StockPortfolioService
     {

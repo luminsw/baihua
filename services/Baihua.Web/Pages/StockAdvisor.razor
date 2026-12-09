@@ -780,8 +780,16 @@
                                         <td>@L["Stock2_TuneBaseline"]</td>
                                         <td class="text-end">@g.Baseline.FlaggedCount</td>
                                         <td class="text-end">@g.Baseline.AvgForward5Pct.ToString("F2")%</td>
-                                        <td class="text-end">@g.Baseline.AvgForward20Pct.ToString("F2")%</td>
-                                        <td class="text-end">@(g.Baseline.DownRate20 * 100m).ToString("F0")%</td>
+                                        @if (g.Baseline.Measured == 0)
+                                        {
+                                            <td class="text-end" title="没有走满 20 个交易日的样本，无法计算">—</td>
+                                            <td class="text-end">—</td>
+                                        }
+                                        else
+                                        {
+                                            <td class="text-end">@g.Baseline.AvgForward20Pct.ToString("F2")%</td>
+                                            <td class="text-end">@(g.Baseline.DownRate20 * 100m).ToString("F0")%</td>
+                                        }
                                         <td class="text-end">—</td>
                                     </tr>
                                     @foreach (var c in g.Candidates)
@@ -796,8 +804,16 @@
                                             </td>
                                             <td class="text-end">@c.FlaggedCount</td>
                                             <td class="text-end">@c.AvgForward5Pct.ToString("F2")%</td>
-                                            <td class="text-end">@c.AvgForward20Pct.ToString("F2")%</td>
-                                            <td class="text-end">@(c.DownRate20 * 100m).ToString("F0")%</td>
+                                            @if (c.Measured == 0)
+                                            {
+                                                <td class="text-end" title="没有走满 20 个交易日的样本，无法计算">—</td>
+                                                <td class="text-end">—</td>
+                                            }
+                                            else
+                                            {
+                                                <td class="text-end">@c.AvgForward20Pct.ToString("F2")%</td>
+                                                <td class="text-end">@(c.DownRate20 * 100m).ToString("F0")%</td>
+                                            }
                                             @if (c.Edge20Pct is { } edge)
                                             {
                                                 <td class="text-end @(edge <= 0 ? "text-success" : "text-danger")">@edge.ToString("F2")%</td>
@@ -1042,7 +1058,15 @@
                     {
                         <div class="small mb-1">
                             @L["Stock2_ReplayDays"] @_replay.DayCount · @L["Stock2_ReplaySamples"] @_replay.SampleCount
-                            · @L["Stock2_ReplayFlagged"] @_replay.FlaggedCount · 20 日 @_replay.AvgForward20Pct.ToString("F2")%（基准 @_replay.BaselineAvgForward20Pct.ToString("F2")%）
+                            · @L["Stock2_ReplayFlagged"] @_replay.FlaggedCount
+                            @if (_replay.AvgForward20Pct.HasValue)
+                            {
+                                <span> · 20 日 @FmtOptPct(_replay.AvgForward20Pct)（基准 @FmtOptPct(_replay.BaselineAvgForward20Pct)）</span>
+                            }
+                            else
+                            {
+                                <span class="text-muted"> · 20 日 —（无走满 20 日的样本；基准 @FmtOptPct(_replay.BaselineAvgForward20Pct)）</span>
+                            }
                             @if (_replay.Measured20 == 0 && _replay.Measured20Short > 0)
                             {
                                 <span class="text-muted"> · 短窗（平均 @_replay.AvgShortWindowDays.ToString("F1") 日）@_replay.AvgForward20ShortPct.ToString("F2")% · @_replay.Measured20Short 条</span>
@@ -1972,6 +1996,10 @@ else
         => string.Equals(rule, "minholdings", StringComparison.OrdinalIgnoreCase)
             ? value.ToString("F0") + " 只"
             : (value * 100m).ToString("F0") + "%";
+
+    /// <summary>可为空的涨跌幅：无样本显示「—」，不能渲染成 0.00%（会被读成「恰好没涨没跌」）</summary>
+    private static string FmtOptPct(decimal? value)
+        => value.HasValue ? value.Value.ToString("F2") + "%" : "—";
 
     private async Task ToggleDiagPanel()
     {

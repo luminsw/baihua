@@ -1136,7 +1136,11 @@ public class StockTradeReplayDto
     public int FlaggedCount { get; set; }
     public int Measured20 { get; set; }
     public decimal AvgForward5Pct { get; set; }
-    public decimal AvgForward20Pct { get; set; }
+    /// <summary>
+    /// 被点名样本的 20 日平均涨跌 %；没有一条走满 20 个交易日时为 null，显示「—」。
+    /// 不能用 0 冒充，否则会被读成「涨跌幅恰好为 0」——这和无样本是两件事。
+    /// </summary>
+    public decimal? AvgForward20Pct { get; set; }
     /// <summary>不足 20 个交易日、按当前最新价折算的「短窗」样本数（与 Measured20 互斥）</summary>
     public int Measured20Short { get; set; }
     /// <summary>短窗样本的平均涨跌幅（截断值，不等于 20 日结果）</summary>
@@ -1144,8 +1148,8 @@ public class StockTradeReplayDto
     /// <summary>短窗样本平均实际走了多少个交易日</summary>
     public decimal AvgShortWindowDays { get; set; }
     public decimal DownRate20 { get; set; }
-    /// <summary>全样本（不筛选）20 日平均涨幅，作为对照</summary>
-    public decimal BaselineAvgForward20Pct { get; set; }
+    /// <summary>全样本（不筛选）20 日平均涨幅，作为对照；没有完整 20 日样本时为 null</summary>
+    public decimal? BaselineAvgForward20Pct { get; set; }
 
     public List<StockReplayDayDto> RecentDays { get; set; } = new();
     public List<string> Notes { get; set; } = new();

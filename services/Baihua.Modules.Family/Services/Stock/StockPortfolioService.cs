@@ -1615,9 +1615,10 @@ public class StockPortfolioService
         }
         result.Measured20 = got20.Count;
         result.AvgForward5Pct = got5.Count > 0 ? decimal.Round(got5.Average(), 2, MidpointRounding.AwayFromZero) : 0m;
-        result.AvgForward20Pct = got20.Count > 0 ? decimal.Round(got20.Average(), 2, MidpointRounding.AwayFromZero) : 0m;
+        // 20 日样本缺失时返回 null（显示「—」），不用 0 冒充：0% 会被读成「涨跌幅恰好为 0」
+        result.AvgForward20Pct = got20.Count > 0 ? decimal.Round(got20.Average(), 2, MidpointRounding.AwayFromZero) : null;
         result.DownRate20 = got20.Count > 0 ? decimal.Round(got20.Count(x => x < 0) / (decimal)got20.Count, 4, MidpointRounding.AwayFromZero) : 0m;
-        result.BaselineAvgForward20Pct = f20s.Count > 0 ? decimal.Round(f20s.Average(), 2, MidpointRounding.AwayFromZero) : 0m;
+        result.BaselineAvgForward20Pct = f20s.Count > 0 ? decimal.Round(f20s.Average(), 2, MidpointRounding.AwayFromZero) : null;
 
         // 不足 20 个交易日的样本：用「窗口内最后一根 K 线」折算一个截断值，单独标记，不和完整 20 日混在一起
         var got20Short = new List<decimal>();
