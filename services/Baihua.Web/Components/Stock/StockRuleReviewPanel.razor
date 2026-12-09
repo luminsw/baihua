@@ -1,0 +1,152 @@
+@inject IApiService ApiService
+@inject IStringLocalizer<SharedResources> L
+
+@if (Visible)
+{
+    <div class="p-2 bg-light rounded mt-2">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+            <div class="small text-muted mb-1">@L["Stock2_ReviewHint"]</div>
+            @if (!_loading && _review.Items.Count > 0)
+            {
+                <StockCopyButton FileName="规则复盘" Text="复制复盘" Headers="@CsvHeaders" Rows="@CsvRows" />
+            }
+        </div>
+
+        @if (!string.IsNullOrEmpty(_error))
+        {
+            <div class="small text-warning">@_error</div>
+        }
+
+        @if (_loading)
+        {
+            <StockSkeleton Rows="5" />
+        }
+        else if (_review.Items.Count == 0)
+        {
+            <div class="small text-muted">@L["Stock2_ReviewEmpty"]</div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-sm mb-1">
+                    <thead>
+                        <tr class="small">
+                            <th>@L["Stock2_ReviewAction"]</th>
+                            <th class="text-end">@L["Stock2_ReviewCount"]</th>
+                            <th class="text-end">@L["Stock2_ReviewMeasured"]</th>
+                            <th class="text-end">@L["Stock2_ReviewF5"]</th>
+                            <th class="text-end">@L["Stock2_ReviewF20"]</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var s in _review.Summary)
+                        {
+                            <tr class="small">
+                                <td>@StockUiText.ActionLabel(L, s.Action)</td>
+                                <td class="text-end">@s.Count</td>
+                                <td class="text-end">@s.Measured</td>
+                                <td class="text-end" title="@(s.Measured == 0 ? "没有能算出 5 日涨跌的样本" : null)">
+                                    @(s.Measured == 0 ? "—" : s.AvgForward5Pct.ToString("F2") + "%")
+                                </td>
+                                <td class="text-end" title="@(s.Measured20 == 0 ? "没有走满 20 个交易日的样本，无法计算" : null)">
+                                    @(s.Measured20 == 0 ? "—" : s.AvgForward20Pct.ToString("F2") + "%")
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="small text-muted mb-1">@L["Stock2_ReviewNote"]</div>
+            <div style="max-height:220px;overflow:auto">
+                <table class="table table-sm mb-0">
+                    <thead>
+                        <tr class="small">
+                            <th>@L["Stock2_NavDate"]</th>
+                            <th>@L["Stock2_ColName"]</th>
+                            <th>@L["Stock2_ReviewAction"]</th>
+                            <th class="text-end">@L["Stock2_ReviewF5"]</th>
+                            <th class="text-end">@L["Stock2_ReviewF20"]</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var i in _review.Items.Take(40))
+                        {
+                            <tr class="small">
+                                <td class="text-nowrap">@i.Date.ToString("MM-dd")</td>
+                                <td>@i.Name <span class="text-muted">@i.Code</span></td>
+                                <td>@StockUiText.ActionLabel(L, i.Action)</td>
+                                <td class="text-end">@StockUiText.Pct(i.Forward5Pct)</td>
+                                <td class="text-end">@StockUiText.Pct(i.Forward20Pct)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    /// <summary>由父页面控制显隐；每次从「隐藏 → 显示」重新拉一次，与拆出去之前的刷新行为一致</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    private StockRuleReviewDto _review = new();
+    private bool _loading;
+    private string? _error;
+    private bool _wasVisible;
+
+    private IReadOnlyList<string> CsvHeaders =>
+    [
+        L["Stock2_ReviewAction"].Value,
+        L["Stock2_ReviewCount"].Value,
+        L["Stock2_ReviewMeasured"].Value,
+        L["Stock2_ReviewF5"].Value,
+        L["Stock2_ReviewF20"].Value
+    ];
+
+    private IReadOnlyList<IReadOnlyList<string>> CsvRows
+        => _review.Summary
+            .Select(s => (IReadOnlyList<string>)new[]
+            {
+                StockUiText.ActionLabel(L, s.Action),
+                s.Count.ToString(),
+                s.Measured.ToString(),
+                s.Measured == 0 ? "—" : s.AvgForward5Pct.ToString("F2") + "%",
+                s.Measured20 == 0 ? "—" : s.AvgForward20Pct.ToString("F2") + "%"
+            })
+            .ToList();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Visible)
+        {
+            _wasVisible = false;
+            return;
+        }
+        // 可见期间父组件会因别的原因重渲染，这里不能重复请求
+        if (_wasVisible) return;
+        _wasVisible = true;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        StateHasChanged();
+        try
+        {
+            _review = await ApiService.GetStockRuleReviewAsync();
+        }
+        catch (Exception ex)
+        {
+            // 自己的错误位：以前几个面板共用一个 _panelError，一个失败会连带别的面板显示错误
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+}

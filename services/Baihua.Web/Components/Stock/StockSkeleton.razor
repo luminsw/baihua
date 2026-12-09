@@ -1,0 +1,15 @@
+@* 加载骨架：比「加载中…」更能说明「这里将来会有内容」，也不会让面板高度反复跳变 *@
+<div class="bh-skeleton" aria-busy="true" aria-live="polite">
+    @for (var i = 0; i < Rows; i++)
+    {
+        <div class="bh-skeleton-line" style="width:@(Widths[i % Widths.Length])%"></div>
+    }
+</div>
+
+@code {
+    /// <summary>占位线条数。表格类面板给 4~5 行，短文本块给 2 行</summary>
+    [Parameter] public int Rows { get; set; } = 3;
+
+    // 宽度故意不等长：等长像进度条，不等长才像「一段内容」
+    private static readonly int[] Widths = [100, 92, 76, 96, 84, 66];
+}

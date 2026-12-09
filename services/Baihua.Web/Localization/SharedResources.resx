@@ -6839,6 +6839,15 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_PerfAll" xml:space="preserve">
     <value>全部</value>
   </data>
+  <data name="Stock2_GroupFunds" xml:space="preserve">
+    <value>资金</value>
+  </data>
+  <data name="Stock2_GroupReview" xml:space="preserve">
+    <value>复盘</value>
+  </data>
+  <data name="Stock2_GroupOps" xml:space="preserve">
+    <value>诊断</value>
+  </data>
   <data name="Stock2_ReviewEdit" xml:space="preserve">
     <value>复盘 →</value>
   </data>

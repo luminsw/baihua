@@ -1,0 +1,30 @@
+/* 用 currentColor + opacity，不写死颜色：亮色/暗色主题下都可见，也不需要 per-theme 覆盖 */
+.bh-skeleton {
+    padding: 0.25rem 0;
+}
+
+.bh-skeleton-line {
+    height: 0.7rem;
+    margin-bottom: 0.45rem;
+    border-radius: 0.25rem;
+    background-color: currentColor;
+    opacity: 0.12;
+    animation: bh-skeleton-pulse 1.2s ease-in-out infinite;
+}
+
+.bh-skeleton-line:last-child {
+    margin-bottom: 0;
+}
+
+@keyframes bh-skeleton-pulse {
+    50% {
+        opacity: 0.22;
+    }
+}
+
+/* 尊重「减少动态效果」：不闪，但骨架仍然占位，避免布局跳动 */
+@media (prefers-reduced-motion: reduce) {
+    .bh-skeleton-line {
+        animation: none;
+    }
+}

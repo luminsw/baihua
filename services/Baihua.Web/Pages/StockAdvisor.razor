@@ -4,6 +4,7 @@
 @using System.Text.Json
 @using Microsoft.AspNetCore.Components.Forms
 @using Baihua.Web.Components
+@using Baihua.Web.Components.Stock
 @inject Baihua.Web.Services.IApiService ApiService
 @inject IJSRuntime JSRuntime
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
@@ -19,12 +20,13 @@
 
 <!-- 我的持仓：全部由规则计算，不调用 AI -->
 <div class="card mb-4">
-    <div class="card-header d-flex justify-content-between align-items-center">
+    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
         <span>@L["Stock2_PortfolioHeader"]</span>
-        <div class="d-flex gap-2">
-            <button class="btn btn-sm btn-outline-primary" @onclick="ToggleImportPanel">@L["Stock2_Import"]</button>
-            <button class="btn btn-sm btn-outline-primary" @onclick="ToggleTradeImportPanel">@L["Stock2_TradeImport"]</button>
-            <button class="btn btn-sm btn-primary" @onclick="ToggleHoldingForm">@L["Stock2_AddHolding"]</button>
+        @* flex-shrink-0 + text-nowrap：窄屏下这三个按钮曾被挤成「粘/贴/导/入」竖排一个字一行 *@
+        <div class="d-flex gap-2 flex-shrink-0">
+            <button class="btn btn-sm btn-outline-primary text-nowrap" @onclick="ToggleImportPanel">@L["Stock2_Import"]</button>
+            <button class="btn btn-sm btn-outline-primary text-nowrap" @onclick="ToggleTradeImportPanel">@L["Stock2_TradeImport"]</button>
+            <button class="btn btn-sm btn-primary text-nowrap" @onclick="ToggleHoldingForm">@L["Stock2_AddHolding"]</button>
         </div>
     </div>
     <div class="card-body">
@@ -167,10 +169,17 @@
         }
         else if (_portfolio == null || _portfolio.Holdings.Count == 0)
         {
-            <div class="text-muted small">@L["Stock2_Empty"]</div>
+            <div class="text-muted small">
+                @L["Stock2_Empty"]
+                <div class="mt-1">录完持仓后，这里会自动算出仓位权重、集中度提示、止损线触发情况与区间收益；也可以用「粘贴导入」把券商 App 的持仓直接粘进来。</div>
+            </div>
         }
         else
         {
+            <div class="d-flex justify-content-end mb-1">
+                <StockCopyButton FileName="持仓表" Text="复制持仓" Headers="@HoldingCsvHeaders" Rows="@HoldingCsvRows" />
+            </div>
+            <div class="table-responsive">
             <table class="table table-sm table-hover align-middle mb-2">
                 <thead>
                     <tr>
@@ -230,6 +239,7 @@
                     }
                 </tbody>
             </table>
+            </div>
 
             @if (_portfolio.CodeExposures.Count(e => e.AccountCount > 1 || e.Overweight) > 0)
             {
@@ -392,19 +402,35 @@
                         <text>（@_portfolio.RealReturnPct.ToString("F2")%）</text>
                     }
                 </span>
-                <button class="btn btn-sm btn-link p-0" @onclick="ToggleCapitalPanel">@L["Stock2_CapitalEdit"]</button>
-                <button class="btn btn-sm btn-link p-0" @onclick="ToggleCashPanel">@L["Stock2_CashEdit"]</button>
-                <button class="btn btn-sm btn-link p-0" @onclick="ToggleNavPanel">@L["Stock2_NavEdit"]</button>
-                <button class="btn btn-sm btn-link p-0" @onclick="TogglePerfPanel">@L["Stock2_PerfEdit"]</button>
-                <button class="btn btn-sm btn-link p-0" @onclick="ToggleReviewPanel">@L["Stock2_ReviewEdit"]</button>
-                <button class="btn btn-sm btn-link p-0" @onclick="ToggleAiReviewPanel">AI 建议复盘</button>
-                <button class="btn btn-sm btn-link p-0" @onclick="ToggleTuningPanel">@L["Stock2_TuneEdit"]</button>
-                <button class="btn btn-sm btn-link p-0" @onclick="ToggleDiagPanel">@L["Stock2_DiagEdit"]</button>
-                <button class="btn btn-sm btn-link p-0" @onclick="ToggleReconPanel">@L["Stock2_ReconEdit"]</button>
-                <button class="btn btn-sm btn-link p-0" @onclick="TogglePnlPanel">@L["Stock2_PnlEdit"]</button>
-                <button class="btn btn-sm btn-link p-0" @onclick="ToggleBackupPanel">@L["Stock2_BackupEntry"]</button>
-                <button class="btn btn-sm btn-link p-0" @onclick="ToggleReplayPanel">@L["Stock2_ReplayEntry"]</button>
-                <button class="btn btn-sm btn-link p-0" @onclick="ToggleFeePanel">@L["Stock2_FeeEdit"]</button>
+            </div>
+
+            @* 入口单独一行并按用途分组：13 个链接和统计数字混排时，窄屏下会连成一片、看不出哪些是一类。
+               每组各包一层 inline-flex，换行以「组」为单位，避免某个按钮孤零零落到行首、看不出属于哪组 *@
+            <div class="d-flex flex-wrap align-items-center gap-2 small mt-2">
+                <span class="bh-entry-group d-inline-flex flex-wrap align-items-center gap-2">
+                    <span class="bh-entry-group-label text-muted">@L["Stock2_GroupFunds"]</span>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleCapitalPanel">@L["Stock2_CapitalEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleCashPanel">@L["Stock2_CashEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleNavPanel">@L["Stock2_NavEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="TogglePerfPanel">@L["Stock2_PerfEdit"]</button>
+                </span>
+                <span class="text-muted opacity-50 d-none d-md-inline">|</span>
+                <span class="bh-entry-group d-inline-flex flex-wrap align-items-center gap-2">
+                    <span class="bh-entry-group-label text-muted">@L["Stock2_GroupReview"]</span>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleReviewPanel">@L["Stock2_ReviewEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleAiReviewPanel">AI 建议复盘</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleReplayPanel">@L["Stock2_ReplayEntry"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleTuningPanel">@L["Stock2_TuneEdit"]</button>
+                </span>
+                <span class="text-muted opacity-50 d-none d-md-inline">|</span>
+                <span class="bh-entry-group d-inline-flex flex-wrap align-items-center gap-2">
+                    <span class="bh-entry-group-label text-muted">@L["Stock2_GroupOps"]</span>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleDiagPanel">@L["Stock2_DiagEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleReconPanel">@L["Stock2_ReconEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="TogglePnlPanel">@L["Stock2_PnlEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleBackupPanel">@L["Stock2_BackupEntry"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleFeePanel">@L["Stock2_FeeEdit"]</button>
+                </span>
             </div>
 
             @if (_showCapital)
@@ -670,248 +696,9 @@
                 </div>
             }
 
-            @if (_showReview)
-            {
-                <div class="p-2 bg-light rounded mt-2">
-                    <div class="small text-muted mb-1">@L["Stock2_ReviewHint"]</div>
-                    @if (!string.IsNullOrEmpty(_panelError))
-                    {
-                        <div class="small text-warning">@_panelError</div>
-                    }
-                    @if (_reviewLoading)
-                    {
-                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
-                    }
-                    else if (_review.Items.Count == 0)
-                    {
-                        <div class="small text-muted">@L["Stock2_ReviewEmpty"]</div>
-                    }
-                    else
-                    {
-                        <table class="table table-sm mb-1">
-                            <thead>
-                                <tr class="small">
-                                    <th>@L["Stock2_ReviewAction"]</th>
-                                    <th class="text-end">@L["Stock2_ReviewCount"]</th>
-                                    <th class="text-end">@L["Stock2_ReviewMeasured"]</th>
-                                    <th class="text-end">@L["Stock2_ReviewF5"]</th>
-                                    <th class="text-end">@L["Stock2_ReviewF20"]</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach (var s in _review.Summary)
-                                {
-                                    <tr class="small">
-                                        <td>@ActionLabel(s.Action)</td>
-                                        <td class="text-end">@s.Count</td>
-                                        <td class="text-end">@s.Measured</td>
-                                        @if (s.Measured == 0)
-                                        {
-                                            <td class="text-end" title="没有能算出 5 日涨跌的样本">—</td>
-                                        }
-                                        else
-                                        {
-                                            <td class="text-end">@s.AvgForward5Pct.ToString("F2")%</td>
-                                        }
-                                        @if (s.Measured20 == 0)
-                                        {
-                                            <td class="text-end" title="没有走满 20 个交易日的样本，无法计算">—</td>
-                                        }
-                                        else
-                                        {
-                                            <td class="text-end">@s.AvgForward20Pct.ToString("F2")%</td>
-                                        }
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                        <div class="small text-muted mb-1">@L["Stock2_ReviewNote"]</div>
-                        <div style="max-height:220px;overflow:auto">
-                            <table class="table table-sm mb-0">
-                                <thead>
-                                    <tr class="small">
-                                        <th>@L["Stock2_NavDate"]</th>
-                                        <th>@L["Stock2_ColName"]</th>
-                                        <th>@L["Stock2_ReviewAction"]</th>
-                                        <th class="text-end">@L["Stock2_ReviewF5"]</th>
-                                        <th class="text-end">@L["Stock2_ReviewF20"]</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach (var i in _review.Items.Take(40))
-                                    {
-                                        <tr class="small">
-                                            <td>@i.Date.ToString("MM-dd")</td>
-                                            <td>@i.Name <span class="text-muted">@i.Code</span></td>
-                                            <td>@ActionLabel(i.Action)</td>
-                                            <td class="text-end">@(i.Forward5Pct.HasValue ? i.Forward5Pct.Value.ToString("F2") + "%" : "—")</td>
-                                            <td class="text-end">@(i.Forward20Pct.HasValue ? i.Forward20Pct.Value.ToString("F2") + "%" : "—")</td>
-                                        </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        </div>
-                    }
-                </div>
-            }
+            <StockRuleReviewPanel Visible="_showReview" />
 
-            @if (_showAiReview)
-            {
-                <div class="p-2 bg-light rounded mt-2">
-                    <div class="small text-muted mb-1">
-                        AI 建议复盘：每次真实调用模型都会留一批样本（缓存命中的重复查询不记录，所以条数≈实际跑过几次推荐）。
-                        「方向命中」= buy 之后 20 日涨、sell 之后 20 日跌；持平的算没命中。
-                    </div>
-                    @if (!string.IsNullOrEmpty(_aiReviewError))
-                    {
-                        <div class="small text-warning">@_aiReviewError</div>
-                    }
-                    @if (_aiReviewLoading)
-                    {
-                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
-                    }
-                    else if (_aiReview.Items.Count == 0)
-                    {
-                        <div class="small text-muted">
-                            还没有样本：在下面的「分析」卡片跑一次推荐，之后每次真实调用都会自动记录。
-                        </div>
-                    }
-                    else
-                    {
-                        <table class="table table-sm mb-1">
-                            <thead>
-                                <tr class="small">
-                                    <th>方向</th>
-                                    <th class="text-end">批次</th>
-                                    <th class="text-end">建议条数</th>
-                                    <th class="text-end">可测 20 日</th>
-                                    <th class="text-end">平均 5 日</th>
-                                    <th class="text-end">平均 20 日</th>
-                                    <th class="text-end">方向命中率</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach (var s in _aiReview.Summary)
-                                {
-                                    <tr class="small">
-                                        <td>@(s.Direction == "sell" ? "卖出/规避" : "买入")</td>
-                                        <td class="text-end">@s.Batches</td>
-                                        <td class="text-end">@s.Items</td>
-                                        <td class="text-end">@s.Measured20</td>
-                                        @if (s.Measured5 == 0)
-                                        {
-                                            <td class="text-end" title="没有能算出 5 日涨跌的样本">—</td>
-                                        }
-                                        else
-                                        {
-                                            <td class="text-end">@s.AvgForward5Pct.ToString("F2")%</td>
-                                        }
-                                        @if (s.Measured20 == 0)
-                                        {
-                                            <td class="text-end" title="没有走满 20 个交易日的样本，无法计算">—</td>
-                                            <td class="text-end" title="没有走满 20 个交易日的样本，无法计算">—</td>
-                                        }
-                                        else
-                                        {
-                                            <td class="text-end">@s.AvgForward20Pct.ToString("F2")%</td>
-                                            <td class="text-end">@((s.HitRate20!.Value * 100).ToString("F0"))%</td>
-                                        }
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-
-                        <div class="small fw-semibold mt-2 mb-1">按批次（最近 @_aiReview.Batches.Count 批）</div>
-                        <div style="max-height:200px;overflow:auto">
-                            <table class="table table-sm mb-0">
-                                <thead>
-                                    <tr class="small">
-                                        <th>时间</th>
-                                        <th>方向</th>
-                                        <th>模型</th>
-                                        <th>条件</th>
-                                        <th>首位</th>
-                                        <th class="text-end">条数</th>
-                                        <th class="text-end">平均 20 日</th>
-                                        <th class="text-end">命中率</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach (var b in _aiReview.Batches)
-                                    {
-                                        <tr class="small">
-                                            <td>@b.GeneratedAt.ToString("MM-dd HH:mm")</td>
-                                            <td>@(b.Direction == "sell" ? "卖" : "买")</td>
-                                            <td class="text-nowrap">@b.Model</td>
-                                            <td>@ConditionText(b.Strategy, b.Industry, b.Horizon)</td>
-                                            <td>@b.TopName <span class="text-muted">@b.TopCode</span></td>
-                                            <td class="text-end">@b.Items</td>
-                                            @if (b.Measured20 == 0)
-                                            {
-                                                <td class="text-end">—</td>
-                                                <td class="text-end">—</td>
-                                            }
-                                            else
-                                            {
-                                                <td class="text-end">@b.AvgForward20Pct.ToString("F2")%</td>
-                                                <td class="text-end">@((b.HitRate20!.Value * 100).ToString("F0"))%</td>
-                                            }
-                                        </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        </div>
-
-                        <div class="small fw-semibold mt-2 mb-1">明细（最近 40 条）</div>
-                        <div style="max-height:220px;overflow:auto">
-                            <table class="table table-sm mb-0">
-                                <thead>
-                                    <tr class="small">
-                                        <th>时间</th>
-                                        <th>方向</th>
-                                        <th>标的</th>
-                                        <th class="text-end">评分</th>
-                                        <th class="text-end">5 日</th>
-                                        <th class="text-end">20 日</th>
-                                        <th>结果</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach (var i in _aiReview.Items.Take(40))
-                                    {
-                                        <tr class="small">
-                                            <td>@i.Date.ToString("MM-dd")</td>
-                                            <td>@(i.Direction == "sell" ? "卖" : "买")</td>
-                                            <td>@i.Name <span class="text-muted">@i.Code</span></td>
-                                            <td class="text-end">@i.Score</td>
-                                            <td class="text-end">@FmtOptPct(i.Forward5Pct)</td>
-                                            <td class="text-end">@FmtOptPct(i.Forward20Pct)</td>
-                                            <td>
-                                                @if (i.Hit20 == null)
-                                                {
-                                                    <span class="text-muted">待验证</span>
-                                                }
-                                                else if (i.Hit20 == true)
-                                                {
-                                                    <span>命中</span>
-                                                }
-                                                else
-                                                {
-                                                    <span>未命中</span>
-                                                }
-                                            </td>
-                                        </tr>
-                                    }
-                                </tbody>
-                            </table>
-                        </div>
-                        @foreach (var n in _aiReview.Notes)
-                        {
-                            <div class="small text-muted mt-1">→ @n</div>
-                        }
-                    }
-                </div>
-            }
+            <StockAiReviewPanel Visible="_showAiReview" />
 
             @if (_showTuning)
             {
@@ -937,6 +724,7 @@
                         @foreach (var g in _tuning.Groups)
                         {
                             <div class="fw-semibold small mt-1">@g.Label <span class="text-muted">· @L["Stock2_TuneCurrentValue"] @FmtTune(g.CurrentValue, g.Rule)</span></div>
+                            <div class="table-responsive">
                             <table class="table table-sm mb-1">
                                 <thead>
                                     <tr class="small">
@@ -1013,6 +801,7 @@
                                     }
                                 </tbody>
                             </table>
+                            </div>
                         }
                         <div class="small text-muted">
                             @foreach (var n in _tuning.Notes)
@@ -1024,48 +813,7 @@
                 </div>
             }
 
-            @if (_showDiag)
-            {
-                <div class="p-2 bg-light rounded mt-2">
-                    <div class="small text-muted mb-1">@L["Stock2_DiagHint"]</div>
-                    @if (_diagLoading)
-                    {
-                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
-                    }
-                    else
-                    {
-                        <div class="small text-muted mb-1">
-                            @L["Stock2_DiagStats"] @_diag.AccountCount / @_diag.HoldingCount / @_diag.TradeCount / @_diag.SnapshotDays
-                            · @L["Stock2_DiagWarn"] @_diag.WarnCount
-                        </div>
-                        @foreach (var d in _diag.Items)
-                        {
-                            <div class="border rounded px-2 py-1 mb-1">
-                                <div class="small">
-                                    @if (d.Level == "warn")
-                                    {
-                                        <span class="badge bg-danger me-1">@L["Stock2_DiagWarnLabel"]</span>
-                                    }
-                                    else if (d.Level == "ok")
-                                    {
-                                        <span class="badge bg-success me-1">@L["Stock2_DiagOk"]</span>
-                                    }
-                                    else
-                                    {
-                                        <span class="badge bg-secondary me-1">@L["Stock2_DiagInfo"]</span>
-                                    }
-                                    <span class="fw-semibold">@d.Title</span>
-                                </div>
-                                <div class="small text-muted">@d.Detail</div>
-                                @if (!string.IsNullOrEmpty(d.Suggestion))
-                                {
-                                    <div class="small text-muted">→ @d.Suggestion</div>
-                                }
-                            </div>
-                        }
-                    }
-                </div>
-            }
+            <StockDiagnosticsPanel Visible="_showDiag" />
 
             @if (_showRecon)
             {
@@ -1495,6 +1243,7 @@ else
             }
             else
             {
+                <div class="table-responsive">
                 <table class="table table-hover align-middle">
                     <thead>
                         <tr>
@@ -1529,6 +1278,7 @@ else
                         }
                     </tbody>
                 </table>
+                </div>
             }
 
             <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
@@ -1792,14 +1542,10 @@ else
     private bool _showPerf;
     private StockPerformanceDto _perf = new();
     private bool _showReview;
-    private bool _reviewLoading;
-    private StockRuleReviewDto _review = new();
     private bool _showTuning;
     private bool _tuningLoading;
     private StockRuleTuningDto _tuning = new();
     private bool _showDiag;
-    private bool _diagLoading;
-    private StockDiagnosticsDto _diag = new();
     // 持仓 ⇄ 流水对账
     private bool _showRecon;
     private bool _reconLoading;
@@ -1822,11 +1568,8 @@ else
     private bool _showReplay;
     private bool _replayLoading;
     private StockTradeReplayDto? _replay;
-    // AI 建议复盘（历史推荐之后涨了还是跌了）
+    // AI 建议复盘（历史推荐之后涨了还是跌了）：数据与加载状态在 StockAiReviewPanel 内部
     private bool _showAiReview;
-    private bool _aiReviewLoading;
-    private StockAiReviewDto _aiReview = new();
-    private string? _aiReviewError;
 
     /// <summary>买入交易计划（价位 / 股数 / 止损），按需点按钮才算，避免每次加载都多打一次 K 线接口</summary>
     private StockTradePlanResponse? _tradePlan;
@@ -2226,12 +1969,30 @@ else
 
     private string NavPrincipalPolyline() => BuildNavPolyline(p => p.Principal);
 
-    private string ActionLabel(string action) => action switch
-    {
-        "reduce" => L["Stock2_ActionReduce"].Value,
-        "review" => L["Stock2_ActionReview"].Value,
-        _ => L["Stock2_ActionHold"].Value
-    };
+    private string ActionLabel(string action) => StockUiText.ActionLabel(L, action);
+
+    /// <summary>持仓表导出：列顺序与界面一致，方便对照；没有行情时留空而不是填 0</summary>
+    private IReadOnlyList<string> HoldingCsvHeaders =>
+    [
+        "名称", "代码", "账户", "股数", "成本价", "现价", "浮动盈亏", "盈亏%", "仓位权重", "动作"
+    ];
+
+    private IReadOnlyList<IReadOnlyList<string>> HoldingCsvRows
+        => (_portfolio?.Holdings ?? new List<StockHoldingDto>())
+            .Select(h => (IReadOnlyList<string>)new[]
+            {
+                h.Name,
+                h.Code,
+                h.Account ?? "",
+                h.Shares.ToString("0.####"),
+                h.CostPrice.ToString("F3"),
+                h.HasQuote ? h.Price.ToString("F2") : "",
+                h.HasQuote ? h.Pnl.ToString("F2") : "",
+                h.HasQuote ? h.PnlPct.ToString("F2") : "",
+                h.Weight.ToString("P2"),
+                StockUiText.ActionLabel(L, h.Action)
+            })
+            .ToList();
 
     private async Task TogglePerfPanel()
     {
@@ -2248,45 +2009,11 @@ else
         }
     }
 
-    private async Task ToggleReviewPanel()
-    {
-        _showReview = !_showReview;
-        if (!_showReview) return;
-        _reviewLoading = true;
-        try
-        {
-            _review = await ApiService.GetStockRuleReviewAsync();
-        }
-        catch (Exception ex)
-        {
-            _panelError = ex.Message;
-        }
-        finally
-        {
-            _reviewLoading = false;
-        }
-    }
+    /// <summary>规则复盘的请求在 StockRuleReviewPanel 内部，这里只负责开关</summary>
+    private void ToggleReviewPanel() => _showReview = !_showReview;
 
     /// <summary>AI 建议复盘：首次展开才请求（可能要拉几十个代码的 K 线，不适合进页面初始化）</summary>
-    private async Task ToggleAiReviewPanel()
-    {
-        _showAiReview = !_showAiReview;
-        if (!_showAiReview) return;
-        _aiReviewLoading = true;
-        _aiReviewError = null;
-        try
-        {
-            _aiReview = await ApiService.GetStockAiReviewAsync();
-        }
-        catch (Exception ex)
-        {
-            _aiReviewError = ex.Message;
-        }
-        finally
-        {
-            _aiReviewLoading = false;
-        }
-    }
+    private void ToggleAiReviewPanel() => _showAiReview = !_showAiReview;
 
     private async Task ToggleTuningPanel()
     {
@@ -2315,47 +2042,10 @@ else
             : (value * 100m).ToString("F0") + "%";
 
     /// <summary>可为空的涨跌幅：无样本显示「—」，不能渲染成 0.00%（会被读成「恰好没涨没跌」）</summary>
-    private static string FmtOptPct(decimal? value)
-        => value.HasValue ? value.Value.ToString("F2") + "%" : "—";
+    private static string FmtOptPct(decimal? value) => StockUiText.Pct(value);
 
-    /// <summary>AI 批次的筛选条件摘要：没限定就写「综合/全部」，避免表格里一片空白看不出这次跑的是什么</summary>
-    private static string ConditionText(string? strategy, string? industry, string? horizon)
-    {
-        var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(strategy))
-            parts.Add(strategy switch
-            {
-                "value" => "价值",
-                "growth" => "成长",
-                "technical" => "技术",
-                "dividend" => "股息",
-                _ => strategy
-            });
-        if (!string.IsNullOrWhiteSpace(industry)) parts.Add(industry);
-        if (!string.IsNullOrWhiteSpace(horizon))
-            parts.Add(horizon == "short" ? "短期" : horizon == "long" ? "长期" : horizon);
-        return parts.Count == 0 ? "综合/全部" : string.Join(" · ", parts);
-    }
-
-    private async Task ToggleDiagPanel()
-    {
-        _showDiag = !_showDiag;
-        _panelError = null;
-        if (!_showDiag) return;
-        _diagLoading = true;
-        try
-        {
-            _diag = await ApiService.GetStockDiagnosticsAsync();
-        }
-        catch (Exception ex)
-        {
-            _panelError = ex.Message;
-        }
-        finally
-        {
-            _diagLoading = false;
-        }
-    }
+    /// <summary>体检的请求在 StockDiagnosticsPanel 内部，这里只负责开关</summary>
+    private void ToggleDiagPanel() => _showDiag = !_showDiag;
 
     private async Task ToggleReconPanel()
     {
@@ -3257,6 +2947,17 @@ else
 
 <style>
     /* ---------- 股票建议：筛选卡与结果表 ---------- */
+    /* 窄屏下让分组名独占一行：否则一组的按钮换行后，落单的那个会孤零零挂在行首，看不出属于哪组 */
+    @* 注意：style 块里的 @media 必须写成 @@media，否则 Razor 会把它当 C# 表达式解析 *@
+    @@media (max-width: 767.98px) {
+        .bh-entry-group {
+            flex-basis: 100%;
+        }
+
+        .bh-entry-group > .bh-entry-group-label {
+            flex-basis: 100%;
+        }
+    }
     .card.mb-4 {
         background: var(--bh-surface);
         border: 1px solid var(--bh-border);

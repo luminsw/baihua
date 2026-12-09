@@ -1,0 +1,89 @@
+@using System.Text
+@implements IDisposable
+@inject IJSRuntime JS
+
+<button type="button" class="btn btn-sm btn-link p-0" @onclick="CopyAsync" disabled="@_busy"
+        title="@Title">
+    @(_failed ? "复制失败" : _copied ? "已复制" : Text)
+</button>
+
+@code {
+    /// <summary>用于 tooltip 的说明，例如「持仓表」</summary>
+    [Parameter] public string FileName { get; set; } = "表格";
+
+    /// <summary>按钮文案。同一面板里有两个复制按钮时必须区分，否则看不出各自导出什么</summary>
+    [Parameter] public string Text { get; set; } = "复制表格";
+
+    [Parameter] public IReadOnlyList<string> Headers { get; set; } = Array.Empty<string>();
+
+    [Parameter] public IReadOnlyList<IReadOnlyList<string>> Rows { get; set; }
+        = Array.Empty<IReadOnlyList<string>>();
+
+    private bool _busy;
+    private bool _copied;
+    private bool _failed;
+    private bool _disposed;
+    private CancellationTokenSource? _resetCts;
+
+    private string Title => $"复制{FileName}（制表符分隔，可直接粘进 Excel）";
+
+    private async Task CopyAsync()
+    {
+        if (_busy) return;
+        _busy = true;
+        _failed = false;
+        try
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine(string.Join('\t', Headers.Select(StockUiText.EscapeCell)));
+            foreach (var row in Rows)
+            {
+                sb.AppendLine(string.Join('\t', row.Select(StockUiText.EscapeCell)));
+            }
+
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", sb.ToString());
+            _copied = true;
+            ScheduleReset();
+        }
+        catch
+        {
+            // 非安全上下文（http 非 localhost）或权限被拒时剪贴板会失败。
+            // 这里必须显形：静默失败会让人以为已经复制了，粘出来却是空的。
+            _failed = true;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void ScheduleReset()
+    {
+        _resetCts?.Cancel();
+        var cts = _resetCts = new CancellationTokenSource();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(2000, cts.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            if (_disposed) return;
+            await InvokeAsync(() =>
+            {
+                _copied = false;
+                StateHasChanged();
+            });
+        });
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _resetCts?.Cancel();
+        _resetCts?.Dispose();
+    }
+}

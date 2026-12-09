@@ -1,0 +1,71 @@
+using Baihua.Web.Localization;
+using Microsoft.Extensions.Localization;
+
+namespace Baihua.Web.Components.Stock;
+
+/// <summary>
+/// 股票页面共用的展示口径。
+///
+/// 抽出来的理由不是「少写几行」，而是**同一份数据只能有一种写法**：
+/// 规则复盘表和 AI 复盘表都要在「没有样本」时显示「—」，
+/// 如果各自实现，迟早出现一边「—」一边「0.00%」的情形——而 0.00% 会被读成
+/// 「不涨不跌」，实际是「还不知道」。这类错在界面上看不出来，只能靠统一口径防。
+/// </summary>
+public static class StockUiText
+{
+    /// <summary>持仓动作 / 规则动作的中文名（未知动作按「持有」处理，不抛异常）</summary>
+    public static string ActionLabel(IStringLocalizer<SharedResources> l, string? action) => action switch
+    {
+        "reduce" => l["Stock2_ActionReduce"].Value,
+        "review" => l["Stock2_ActionReview"].Value,
+        _ => l["Stock2_ActionHold"].Value
+    };
+
+    /// <summary>
+    /// 可空百分比。没有样本时是「—」，不是「0.00%」：
+    /// 后者把「不知道」说成「不涨不跌」，而这两件事在复盘里含义完全相反。
+    /// </summary>
+    public static string Pct(decimal? value)
+        => value.HasValue ? value.Value.ToString("F2") + "%" : "—";
+
+    /// <summary>命中率（0~1 的小数）转「80%」；null 同样返回「—」</summary>
+    public static string HitRate(decimal? rate)
+        => rate.HasValue ? (rate.Value * 100m).ToString("F0") + "%" : "—";
+
+    /// <summary>推荐条件文本：策略 · 行业 · 周期，全空时写「综合/全部」</summary>
+    public static string ConditionText(string? strategy, string? industry, string? horizon)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(strategy))
+        {
+            parts.Add(strategy switch
+            {
+                "value" => "价值",
+                "growth" => "成长",
+                "technical" => "技术",
+                "dividend" => "股息",
+                _ => strategy
+            });
+        }
+        if (!string.IsNullOrWhiteSpace(industry)) parts.Add(industry);
+        if (!string.IsNullOrWhiteSpace(horizon))
+            parts.Add(horizon == "short" ? "短期" : horizon == "long" ? "长期" : horizon);
+        return parts.Count == 0 ? "综合/全部" : string.Join(" · ", parts);
+    }
+
+    /// <summary>方向文本：buy→买入，sell→卖出/规避</summary>
+    public static string DirectionText(string? direction, bool withAvoid = true)
+        => direction == "sell" ? (withAvoid ? "卖出/规避" : "卖") : "买入";
+
+    /// <summary>
+    /// 单格转义：含制表符/换行/引号时按 CSV 规则包双引号。
+    /// 复制出去的是制表符分隔文本——粘进 Excel / Numbers 会直接分列，
+    /// 而逗号分隔在中文环境下经常要经过「导入向导」才能分列。
+    /// </summary>
+    public static string EscapeCell(string? value)
+    {
+        var v = value ?? string.Empty;
+        if (v.IndexOfAny(['\t', '\n', '\r', '"']) < 0) return v;
+        return "\"" + v.Replace("\"", "\"\"") + "\"";
+    }
+}

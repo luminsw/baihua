@@ -1,0 +1,95 @@
+@inject IApiService ApiService
+@inject IStringLocalizer<SharedResources> L
+
+@if (Visible)
+{
+    <div class="p-2 bg-light rounded mt-2">
+        <div class="small text-muted mb-1">@L["Stock2_DiagHint"]</div>
+
+        @if (!string.IsNullOrEmpty(_error))
+        {
+            <div class="small text-warning">@_error</div>
+        }
+
+        @if (_loading)
+        {
+            <StockSkeleton Rows="4" />
+        }
+        else if (_diag.Items.Count == 0)
+        {
+            <div class="small text-muted">没有可显示的体检项（账本为空时通常是这样，先录入一笔持仓再看）。</div>
+        }
+        else
+        {
+            <div class="small text-muted mb-1">
+                @L["Stock2_DiagStats"] @_diag.AccountCount / @_diag.HoldingCount / @_diag.TradeCount / @_diag.SnapshotDays
+                · @L["Stock2_DiagWarn"] @_diag.WarnCount
+            </div>
+            @foreach (var d in _diag.Items)
+            {
+                <div class="border rounded px-2 py-1 mb-1">
+                    <div class="small">
+                        @if (d.Level == "warn")
+                        {
+                            <span class="badge bg-danger me-1">@L["Stock2_DiagWarnLabel"]</span>
+                        }
+                        else if (d.Level == "ok")
+                        {
+                            <span class="badge bg-success me-1">@L["Stock2_DiagOk"]</span>
+                        }
+                        else
+                        {
+                            <span class="badge bg-secondary me-1">@L["Stock2_DiagInfo"]</span>
+                        }
+                        <span class="fw-semibold">@d.Title</span>
+                    </div>
+                    <div class="small text-muted">@d.Detail</div>
+                    @if (!string.IsNullOrEmpty(d.Suggestion))
+                    {
+                        <div class="small text-muted">→ @d.Suggestion</div>
+                    }
+                </div>
+            }
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+
+    private StockDiagnosticsDto _diag = new();
+    private bool _loading;
+    private string? _error;
+    private bool _wasVisible;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Visible)
+        {
+            _wasVisible = false;
+            return;
+        }
+        if (_wasVisible) return;
+        _wasVisible = true;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        StateHasChanged();
+        try
+        {
+            _diag = await ApiService.GetStockDiagnosticsAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+}
