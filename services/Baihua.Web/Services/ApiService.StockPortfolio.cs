@@ -157,6 +157,16 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<StockRuleReviewDto>(linked.Token) ?? new StockRuleReviewDto();
     }
 
+    /// <summary>AI 建议复盘：历史推荐之后 5/20 日涨跌与方向命中率（K 线最多 40 个代码，超时给足 90 秒）</summary>
+    public async Task<StockAiReviewDto> GetStockAiReviewAsync(int days = 90, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync($"/api/stock/portfolio/ai-review?days={days}", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockAiReviewDto>(linked.Token) ?? new StockAiReviewDto();
+    }
+
     public async Task<StockRuleTuningDto> GetStockRuleTuningAsync(int days = 180, string? thresholds = null, int minHoldings = 0, CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(90));

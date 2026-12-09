@@ -7,8 +7,11 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Baihua.Contracts.Stock;
+using Baihua.Data;
+using Baihua.Data.Entities;
 using Baihua.Modules.Family.Models;
 using Baihua.Modules.Family.Services.Stock;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Logging;
@@ -29,6 +32,11 @@ public class StockAdvisorService
     private readonly IDistributedCache _cache;
     private readonly ILogger<StockAdvisorService> _logger;
 
+    /// <summary>
+    /// 建议落库用的上下文工厂。可选依赖：单测直接 new 时传 null，服务照常分析、只是不记样本。
+    /// </summary>
+    private readonly IDbContextFactory<FamilyDbContext>? _dbFactory;
+
     private static readonly TimeSpan QuoteCacheTtl = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RecCacheTtl = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan EvalCacheTtl = TimeSpan.FromMinutes(5);
@@ -44,13 +52,15 @@ public class StockAdvisorService
         AiSettingsService aiSettings,
         IHttpClientFactory httpFactory,
         IDistributedCache cache,
-        ILogger<StockAdvisorService> logger)
+        ILogger<StockAdvisorService> logger,
+        IDbContextFactory<FamilyDbContext>? dbFactory = null)
     {
         _aiClient = aiClient;
         _aiSettings = aiSettings;
         _httpFactory = httpFactory;
         _cache = cache;
         _logger = logger;
+        _dbFactory = dbFactory;
     }
 
     #region 候选池（A 股各行业龙头，供 AI 筛选）
@@ -159,8 +169,23 @@ public class StockAdvisorService
 
     private async Task<List<StockQuote>> FetchQuotesCoreAsync(IEnumerable<string> codes, CancellationToken ct)
     {
-        // 与缓存 key 一致去重：避免同代码重复请求、重复进入结果
         var list = codes.Distinct().ToList();
+
+        // 主源：东财。它返回空就说明这批代码一条行情都没拿到（网络不通或接口变了），
+        // 而不是「这些票都停牌」——停牌的票仍会出现在 diff 里，只是 f2 非数字。
+        var fromEastmoney = await FetchEastmoneyQuotesAsync(list, ct);
+        if (fromEastmoney.Count > 0) return fromEastmoney;
+
+        // 备源：腾讯。没有它的话，行情一挂，选股/持仓市值/规则触发/卖出评估会同时失效，
+        // AI 建议也就一条样本都留不下来。
+        var fromTencent = await FetchTencentQuotesAsync(list, ct);
+        if (fromTencent.Count > 0)
+            _logger.LogInformation("行情改用腾讯源: 请求 {Count} 只，返回 {Got} 只有效", list.Count, fromTencent.Count);
+        return fromTencent;
+    }
+
+    private async Task<List<StockQuote>> FetchEastmoneyQuotesAsync(List<string> list, CancellationToken ct)
+    {
         var result = new List<StockQuote>();
         // 东财接口单次最多约 100 个 secid
         foreach (var chunk in list.Chunk(80))
@@ -214,7 +239,48 @@ public class StockAdvisorService
     {
         var code = item.TryGetProperty("f12", out var c) ? c.GetString() : null;
         if (string.IsNullOrEmpty(code)) return null;
-        return CandidatePool.FirstOrDefault(x => x.Code == code);
+        return FindMeta(code);
+    }
+
+    /// <summary>按代码查候选池（腾讯源补行业、纠名称用）</summary>
+    private static StockMeta? FindMeta(string code)
+        => CandidatePool.FirstOrDefault(x => x.Code == code);
+
+    private static string IndustryOf(string code) => FindMeta(code)?.Industry ?? "";
+
+    /// <summary>
+    /// 腾讯行情备源：按 60 个一批请求，GBK 解码后解析。
+    /// 候选池内的名称/行业一律用池里的（人工维护，且不受编码影响）；池外代码（如持仓）才用接口名称。
+    /// </summary>
+    private async Task<List<StockQuote>> FetchTencentQuotesAsync(List<string> list, CancellationToken ct)
+    {
+        var result = new List<StockQuote>();
+        foreach (var chunk in list.Chunk(60))
+        {
+            var url = StockQuoteSources.BuildTencentUrl(chunk);
+            try
+            {
+                using var resp = await SharedHttp.GetAsync(url, ct);
+                resp.EnsureSuccessStatusCode();
+                var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
+                var (text, namesUsable) = StockQuoteSources.DecodeGbk(bytes);
+                foreach (var quote in StockQuoteSources.ParseTencent(text, namesUsable, IndustryOf))
+                {
+                    var meta = FindMeta(quote.Code);
+                    if (meta != null)
+                    {
+                        quote.Name = meta.Name;
+                        quote.Industry = meta.Industry;
+                    }
+                    result.Add(quote);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "腾讯行情也不可用: {Url}", url);
+            }
+        }
+        return result;
     }
 
     private static StockQuote ParseQuote(JsonElement item, StockMeta? meta)
@@ -394,9 +460,72 @@ public class StockAdvisorService
             Raw = text
         };
 
+        // 只记真实调用：上面的缓存命中分支已经 return，所以这里一行 = 一次真实的模型输出，
+        // 同一个批次共享 BatchId。落库失败不影响本次结果展示，只写日志。
+        await SaveRecommendationsAsync(response, provider.Id, resolvedModel, ct);
+
         await _cache.SetStringAsync(cacheKey, JsonSerializer.Serialize(response),
             new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = RecCacheTtl }, ct);
         return response;
+    }
+
+    /// <summary>
+    /// 把一批推荐摊成待写入的样本行。
+    /// 纯函数（不碰数据库）便于单测：字段映射、批次号、排名都必须对，
+    /// 否则复盘会把「第 3 名」当成「第 1 名」，命中率也就没意义了。
+    /// </summary>
+    public static List<StockAiRecommendation> BuildAiRecommendationRows(
+        StockRecommendationResponse response, string providerId, string model, string batchId, DateTime generatedAt)
+    {
+        var direction = response.Direction == "sell" ? "sell" : "buy";
+        var rows = new List<StockAiRecommendation>(response.Recommendations.Count);
+        for (var i = 0; i < response.Recommendations.Count; i++)
+        {
+            var r = response.Recommendations[i];
+            rows.Add(new StockAiRecommendation
+            {
+                BatchId = batchId,
+                GeneratedAt = generatedAt,
+                Direction = direction,
+                ProviderId = providerId,
+                Model = model,
+                Strategy = response.Strategy,
+                Industry = response.Industry,
+                Horizon = response.Horizon,
+                Code = r.Code,
+                Name = r.Name,
+                Rank = i + 1,
+                Score = r.Score,
+                Action = r.Action,
+                Reason = r.Reason,
+                CreatedAt = DateTime.UtcNow
+            });
+        }
+        return rows;
+    }
+
+    /// <summary>
+    /// 把一批推荐落成历史样本，供「AI 建议复盘」算方向命中率。
+    /// 解析为空（模型输出不可解析）时不写：写空批次会让「批次命中率」的分母虚高。
+    /// </summary>
+    private async Task SaveRecommendationsAsync(
+        StockRecommendationResponse response, string providerId, string model, CancellationToken ct)
+    {
+        if (_dbFactory == null || response.Recommendations.Count == 0) return;
+
+        var batchId = Guid.NewGuid().ToString("N")[..16];
+        var now = response.GeneratedAt == default ? DateTime.Now : response.GeneratedAt;
+        try
+        {
+            var rows = BuildAiRecommendationRows(response, providerId, model, batchId, now);
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            db.StockAiRecommendations.AddRange(rows);
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "AI 推荐落库失败（不影响本次结果）: {Count} 条", response.Recommendations.Count);
+        }
     }
 
     /// <summary>可用行业列表（候选池去重）</summary>

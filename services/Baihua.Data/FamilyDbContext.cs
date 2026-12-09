@@ -49,6 +49,7 @@ public class FamilyDbContext : DbContext
     public DbSet<StockCapitalFlow> StockCapitalFlows => Set<StockCapitalFlow>();
     public DbSet<StockDailySnapshot> StockDailySnapshots => Set<StockDailySnapshot>();
     public DbSet<StockRuleSignal> StockRuleSignals => Set<StockRuleSignal>();
+    public DbSet<StockAiRecommendation> StockAiRecommendations => Set<StockAiRecommendation>();
     public DbSet<StockSnapshotHolding> StockSnapshotHoldings => Set<StockSnapshotHolding>();
 
     // 家庭病历本：成员档案 + 病历记录 + AI 诊断
@@ -632,6 +633,29 @@ public class FamilyDbContext : DbContext
             entity.Property(e => e.Account).HasMaxLength(50).IsRequired().HasDefaultValue("");
             entity.Property(e => e.Action).HasMaxLength(10).IsRequired().HasDefaultValue("hold");
             entity.Property(e => e.Alert).HasMaxLength(500).HasDefaultValue("");
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        // AI 选股建议日志：一次模型调用一批，同批共享 BatchId；复盘按批统计方向命中率
+        modelBuilder.Entity<StockAiRecommendation>(entity =>
+        {
+            entity.ToTable("StockAiRecommendations");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.BatchId);
+            entity.HasIndex(e => e.GeneratedAt);
+            // 同批同代码只留一行：模型偶发重复输出时由唯一索引兜底，而不是靠调用方去重
+            entity.HasIndex(e => new { e.BatchId, e.Code }).IsUnique();
+            entity.Property(e => e.BatchId).HasMaxLength(32).IsRequired();
+            entity.Property(e => e.Direction).HasMaxLength(8).IsRequired().HasDefaultValue("buy");
+            entity.Property(e => e.ProviderId).HasMaxLength(50).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.Model).HasMaxLength(100).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.Strategy).HasMaxLength(30);
+            entity.Property(e => e.Industry).HasMaxLength(30);
+            entity.Property(e => e.Horizon).HasMaxLength(10);
+            entity.Property(e => e.Code).HasMaxLength(10).IsRequired();
+            entity.Property(e => e.Name).HasMaxLength(50).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.Action).HasMaxLength(20).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.Reason).HasMaxLength(200).IsRequired().HasDefaultValue("");
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });
 

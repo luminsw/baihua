@@ -622,6 +622,101 @@ public class StockRuleReviewDto
     public DateTime GeneratedAt { get; set; } = DateTime.Now;
 }
 
+/// <summary>
+/// AI 建议复盘：按方向汇总。
+/// 「方向命中」= buy 之后 20 日涨、sell 之后 20 日跌；持平的算没命中（既不涨也不跌不能算猜对）。
+/// </summary>
+public class StockAiReviewSummaryDto
+{
+    /// <summary>buy = 选股买入建议 / sell = 卖出或规避建议</summary>
+    public string Direction { get; set; } = "";
+
+    /// <summary>批次数（一次模型调用算一批）</summary>
+    public int Batches { get; set; }
+
+    /// <summary>建议条数（每批最多 10 条）</summary>
+    public int Items { get; set; }
+
+    /// <summary>能算出 5 日涨跌的条数（为 0 时 5 日列显示「—」）</summary>
+    public int Measured5 { get; set; }
+
+    /// <summary>能算出 20 日涨跌的条数（为 0 时 20 日列与命中率显示「—」）</summary>
+    public int Measured20 { get; set; }
+
+    public decimal AvgForward5Pct { get; set; }
+    public decimal AvgForward20Pct { get; set; }
+
+    /// <summary>
+    /// 方向命中率 0–1。没有走满 20 个交易日的样本时为 null（页面显示「—」）。
+    /// 用 nullable 而不是 0：0% 会被读成「一条都没猜对」，与「还看不出来」是两件事。
+    /// </summary>
+    public decimal? HitRate20 { get; set; }
+}
+
+/// <summary>AI 建议复盘：单批次（一次模型调用）</summary>
+public class StockAiReviewBatchDto
+{
+    public string BatchId { get; set; } = "";
+    public DateTime GeneratedAt { get; set; }
+    public string Direction { get; set; } = "";
+    public string ProviderId { get; set; } = "";
+    public string Model { get; set; } = "";
+    public string? Strategy { get; set; }
+    public string? Industry { get; set; }
+    public string? Horizon { get; set; }
+
+    /// <summary>批次内建议条数</summary>
+    public int Items { get; set; }
+
+    /// <summary>能算出 20 日涨跌的条数</summary>
+    public int Measured20 { get; set; }
+
+    public decimal AvgForward20Pct { get; set; }
+
+    /// <summary>该批次的方向命中率；无样本为 null</summary>
+    public decimal? HitRate20 { get; set; }
+
+    /// <summary>批次内排名第一的标的，便于快速认出是哪一次</summary>
+    public string TopCode { get; set; } = "";
+    public string TopName { get; set; } = "";
+}
+
+/// <summary>AI 建议复盘：单条建议 + 之后的真实涨跌</summary>
+public class StockAiRecommendationReviewItemDto
+{
+    public DateTime Date { get; set; }
+    public string BatchId { get; set; } = "";
+    public string Direction { get; set; } = "";
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public int Rank { get; set; }
+    public int Score { get; set; }
+    public string Action { get; set; } = "";
+    public string Reason { get; set; } = "";
+
+    public decimal? Forward5Pct { get; set; }
+    public decimal? Forward20Pct { get; set; }
+
+    /// <summary>方向是否正确；没有 20 日样本时为 null（不是 false）</summary>
+    public bool? Hit20 { get; set; }
+}
+
+/// <summary>AI 建议复盘响应</summary>
+public class StockAiReviewDto
+{
+    public List<StockAiReviewSummaryDto> Summary { get; set; } = new();
+    public List<StockAiReviewBatchDto> Batches { get; set; } = new();
+    public List<StockAiRecommendationReviewItemDto> Items { get; set; } = new();
+
+    /// <summary>样本说明（截断、无样本、还没走满 20 日等）</summary>
+    public List<string> Notes { get; set; } = new();
+
+    /// <summary>回看窗口（天）</summary>
+    public int Days { get; set; }
+
+    public DateTime GeneratedAt { get; set; } = DateTime.Now;
+}
+
 /// <summary>一档阈值的回测结果（集中度与止损线共用同一结构）</summary>
 public class StockThresholdCandidateDto
 {

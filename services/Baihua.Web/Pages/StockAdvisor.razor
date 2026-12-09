@@ -397,6 +397,7 @@
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleNavPanel">@L["Stock2_NavEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="TogglePerfPanel">@L["Stock2_PerfEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleReviewPanel">@L["Stock2_ReviewEdit"]</button>
+                <button class="btn btn-sm btn-link p-0" @onclick="ToggleAiReviewPanel">AI 建议复盘</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleTuningPanel">@L["Stock2_TuneEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleDiagPanel">@L["Stock2_DiagEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleReconPanel">@L["Stock2_ReconEdit"]</button>
@@ -750,6 +751,164 @@
                                 </tbody>
                             </table>
                         </div>
+                    }
+                </div>
+            }
+
+            @if (_showAiReview)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">
+                        AI 建议复盘：每次真实调用模型都会留一批样本（缓存命中的重复查询不记录，所以条数≈实际跑过几次推荐）。
+                        「方向命中」= buy 之后 20 日涨、sell 之后 20 日跌；持平的算没命中。
+                    </div>
+                    @if (!string.IsNullOrEmpty(_aiReviewError))
+                    {
+                        <div class="small text-warning">@_aiReviewError</div>
+                    }
+                    @if (_aiReviewLoading)
+                    {
+                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
+                    }
+                    else if (_aiReview.Items.Count == 0)
+                    {
+                        <div class="small text-muted">
+                            还没有样本：在下面的「分析」卡片跑一次推荐，之后每次真实调用都会自动记录。
+                        </div>
+                    }
+                    else
+                    {
+                        <table class="table table-sm mb-1">
+                            <thead>
+                                <tr class="small">
+                                    <th>方向</th>
+                                    <th class="text-end">批次</th>
+                                    <th class="text-end">建议条数</th>
+                                    <th class="text-end">可测 20 日</th>
+                                    <th class="text-end">平均 5 日</th>
+                                    <th class="text-end">平均 20 日</th>
+                                    <th class="text-end">方向命中率</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var s in _aiReview.Summary)
+                                {
+                                    <tr class="small">
+                                        <td>@(s.Direction == "sell" ? "卖出/规避" : "买入")</td>
+                                        <td class="text-end">@s.Batches</td>
+                                        <td class="text-end">@s.Items</td>
+                                        <td class="text-end">@s.Measured20</td>
+                                        @if (s.Measured5 == 0)
+                                        {
+                                            <td class="text-end" title="没有能算出 5 日涨跌的样本">—</td>
+                                        }
+                                        else
+                                        {
+                                            <td class="text-end">@s.AvgForward5Pct.ToString("F2")%</td>
+                                        }
+                                        @if (s.Measured20 == 0)
+                                        {
+                                            <td class="text-end" title="没有走满 20 个交易日的样本，无法计算">—</td>
+                                            <td class="text-end" title="没有走满 20 个交易日的样本，无法计算">—</td>
+                                        }
+                                        else
+                                        {
+                                            <td class="text-end">@s.AvgForward20Pct.ToString("F2")%</td>
+                                            <td class="text-end">@((s.HitRate20!.Value * 100).ToString("F0"))%</td>
+                                        }
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+
+                        <div class="small fw-semibold mt-2 mb-1">按批次（最近 @_aiReview.Batches.Count 批）</div>
+                        <div style="max-height:200px;overflow:auto">
+                            <table class="table table-sm mb-0">
+                                <thead>
+                                    <tr class="small">
+                                        <th>时间</th>
+                                        <th>方向</th>
+                                        <th>模型</th>
+                                        <th>条件</th>
+                                        <th>首位</th>
+                                        <th class="text-end">条数</th>
+                                        <th class="text-end">平均 20 日</th>
+                                        <th class="text-end">命中率</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var b in _aiReview.Batches)
+                                    {
+                                        <tr class="small">
+                                            <td>@b.GeneratedAt.ToString("MM-dd HH:mm")</td>
+                                            <td>@(b.Direction == "sell" ? "卖" : "买")</td>
+                                            <td class="text-nowrap">@b.Model</td>
+                                            <td>@ConditionText(b.Strategy, b.Industry, b.Horizon)</td>
+                                            <td>@b.TopName <span class="text-muted">@b.TopCode</span></td>
+                                            <td class="text-end">@b.Items</td>
+                                            @if (b.Measured20 == 0)
+                                            {
+                                                <td class="text-end">—</td>
+                                                <td class="text-end">—</td>
+                                            }
+                                            else
+                                            {
+                                                <td class="text-end">@b.AvgForward20Pct.ToString("F2")%</td>
+                                                <td class="text-end">@((b.HitRate20!.Value * 100).ToString("F0"))%</td>
+                                            }
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div class="small fw-semibold mt-2 mb-1">明细（最近 40 条）</div>
+                        <div style="max-height:220px;overflow:auto">
+                            <table class="table table-sm mb-0">
+                                <thead>
+                                    <tr class="small">
+                                        <th>时间</th>
+                                        <th>方向</th>
+                                        <th>标的</th>
+                                        <th class="text-end">评分</th>
+                                        <th class="text-end">5 日</th>
+                                        <th class="text-end">20 日</th>
+                                        <th>结果</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var i in _aiReview.Items.Take(40))
+                                    {
+                                        <tr class="small">
+                                            <td>@i.Date.ToString("MM-dd")</td>
+                                            <td>@(i.Direction == "sell" ? "卖" : "买")</td>
+                                            <td>@i.Name <span class="text-muted">@i.Code</span></td>
+                                            <td class="text-end">@i.Score</td>
+                                            <td class="text-end">@FmtOptPct(i.Forward5Pct)</td>
+                                            <td class="text-end">@FmtOptPct(i.Forward20Pct)</td>
+                                            <td>
+                                                @if (i.Hit20 == null)
+                                                {
+                                                    <span class="text-muted">待验证</span>
+                                                }
+                                                else if (i.Hit20 == true)
+                                                {
+                                                    <span>命中</span>
+                                                }
+                                                else
+                                                {
+                                                    <span>未命中</span>
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                        @foreach (var n in _aiReview.Notes)
+                        {
+                            <div class="small text-muted mt-1">→ @n</div>
+                        }
                     }
                 </div>
             }
@@ -1564,6 +1723,11 @@ else
     private bool _showReplay;
     private bool _replayLoading;
     private StockTradeReplayDto? _replay;
+    // AI 建议复盘（历史推荐之后涨了还是跌了）
+    private bool _showAiReview;
+    private bool _aiReviewLoading;
+    private StockAiReviewDto _aiReview = new();
+    private string? _aiReviewError;
     private bool _showFees;
     private bool _feeSaving;
     private string? _feeMessage;
@@ -1999,6 +2163,27 @@ else
         }
     }
 
+    /// <summary>AI 建议复盘：首次展开才请求（可能要拉几十个代码的 K 线，不适合进页面初始化）</summary>
+    private async Task ToggleAiReviewPanel()
+    {
+        _showAiReview = !_showAiReview;
+        if (!_showAiReview) return;
+        _aiReviewLoading = true;
+        _aiReviewError = null;
+        try
+        {
+            _aiReview = await ApiService.GetStockAiReviewAsync();
+        }
+        catch (Exception ex)
+        {
+            _aiReviewError = ex.Message;
+        }
+        finally
+        {
+            _aiReviewLoading = false;
+        }
+    }
+
     private async Task ToggleTuningPanel()
     {
         _showTuning = !_showTuning;
@@ -2028,6 +2213,25 @@ else
     /// <summary>可为空的涨跌幅：无样本显示「—」，不能渲染成 0.00%（会被读成「恰好没涨没跌」）</summary>
     private static string FmtOptPct(decimal? value)
         => value.HasValue ? value.Value.ToString("F2") + "%" : "—";
+
+    /// <summary>AI 批次的筛选条件摘要：没限定就写「综合/全部」，避免表格里一片空白看不出这次跑的是什么</summary>
+    private static string ConditionText(string? strategy, string? industry, string? horizon)
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(strategy))
+            parts.Add(strategy switch
+            {
+                "value" => "价值",
+                "growth" => "成长",
+                "technical" => "技术",
+                "dividend" => "股息",
+                _ => strategy
+            });
+        if (!string.IsNullOrWhiteSpace(industry)) parts.Add(industry);
+        if (!string.IsNullOrWhiteSpace(horizon))
+            parts.Add(horizon == "short" ? "短期" : horizon == "long" ? "长期" : horizon);
+        return parts.Count == 0 ? "综合/全部" : string.Join(" · ", parts);
+    }
 
     private async Task ToggleDiagPanel()
     {

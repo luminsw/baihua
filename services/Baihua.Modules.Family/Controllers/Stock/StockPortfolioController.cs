@@ -284,6 +284,25 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>
+    /// AI 建议复盘：历史推荐之后 5/20 个交易日的真实涨跌与方向命中率。
+    /// 样本只来自真实的模型调用（缓存命中不落库），所以条数 = 实际跑过几次推荐 × 每次最多 10 条。
+    /// </summary>
+    [HttpGet("portfolio/ai-review")]
+    [ProducesResponseType(typeof(StockAiReviewDto), 200)]
+    public async Task<IActionResult> GetAiReview([FromQuery] int days, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.GetAiReviewAsync(days <= 0 ? 90 : days, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "AI 建议复盘失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>逐日回放：用成交流水把每个交易日的持仓重演一遍，给阈值调参补样本</summary>
     [HttpGet("portfolio/trade-replay")]
     [ProducesResponseType(typeof(StockTradeReplayDto), 200)]

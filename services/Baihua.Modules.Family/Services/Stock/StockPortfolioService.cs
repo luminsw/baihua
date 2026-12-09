@@ -28,6 +28,15 @@ public class StockPortfolioService
     /// <summary>集中度规则的最小持仓数：少于 3 只时「占比高」是结构必然，不判超配</summary>
     private const int MinHoldingsForConcentration = 3;
 
+    /// <summary>AI 建议复盘最多统计的记录数（防止几十批之后接口变慢）</summary>
+    private const int MaxAiReviewRows = 500;
+
+    /// <summary>AI 建议复盘最多拉多少个代码的 K 线：每个代码一次外部请求，40 个约 8 秒</summary>
+    private const int MaxAiReviewCodes = 40;
+
+    /// <summary>批次列表最多显示多少批</summary>
+    private const int MaxAiReviewBatches = 20;
+
     /// <summary>
     /// 账本写操作的进程内闸门（单实例部署）。
     ///
@@ -1011,6 +1020,133 @@ public class StockPortfolioService
     }
 
     /// <summary>
+    /// AI 建议复盘：把历史上的推荐和之后 5/20 个交易日的真实涨跌对上，算「方向命中率」。
+    /// buy 之后涨、sell 之后跌才算命中；持平的算没命中（既不涨也不跌不能算猜对）。
+    /// 缓存只是 10 分钟内的结果复用，不落库，所以样本只来自真实的模型调用。
+    /// </summary>
+    public async Task<StockAiReviewDto> GetAiReviewAsync(int days = 90, CancellationToken ct = default)
+    {
+        var result = new StockAiReviewDto { GeneratedAt = DateTime.Now, Days = Math.Clamp(days, 5, 365) };
+        var cutoff = DateTime.Today.AddDays(-result.Days);
+
+        List<StockAiRecommendation> rows;
+        using (var db = await _dbFactory.CreateDbContextAsync(ct))
+            rows = await db.StockAiRecommendations
+                .Where(r => r.GeneratedAt >= cutoff)
+                .OrderByDescending(r => r.GeneratedAt)
+                .ThenBy(r => r.Rank)
+                .Take(MaxAiReviewRows)
+                .ToListAsync(ct);
+
+        if (rows.Count == 0)
+        {
+            result.Notes.Add("还没有 AI 建议记录：先在「分析」卡片跑一次推荐，之后每次真实调用都会自动留样本");
+            return result;
+        }
+        if (rows.Count >= MaxAiReviewRows)
+            result.Notes.Add($"只统计最近 {MaxAiReviewRows} 条建议（更早的样本不在本次窗口内）");
+
+        var codes = rows.Select(r => r.Code).Distinct(StringComparer.Ordinal).ToList();
+        var klines = await LoadKlinesAsync(codes, result.Days, ct, MaxAiReviewCodes);
+        if (codes.Count > MaxAiReviewCodes)
+            result.Notes.Add($"共 {codes.Count} 个代码，K 线只取了前 {MaxAiReviewCodes} 个，其余按「无行情」处理");
+
+        foreach (var r in rows)
+        {
+            var k = klines.GetValueOrDefault(r.Code);
+            var f5 = ForwardReturn(k, r.GeneratedAt.Date, 5);
+            var f20 = ForwardReturn(k, r.GeneratedAt.Date, 20);
+            result.Items.Add(new StockAiRecommendationReviewItemDto
+            {
+                Date = r.GeneratedAt,
+                BatchId = r.BatchId,
+                Direction = r.Direction,
+                Code = r.Code,
+                Name = r.Name,
+                Rank = r.Rank,
+                Score = r.Score,
+                Action = r.Action,
+                Reason = r.Reason,
+                Forward5Pct = f5,
+                Forward20Pct = f20,
+                Hit20 = IsDirectionHit(r.Direction, f20)
+            });
+        }
+
+        foreach (var group in result.Items.GroupBy(i => i.Direction).OrderBy(g => g.Key, StringComparer.Ordinal))
+            result.Summary.Add(SummarizeAiReview(group.Key, group));
+
+        var itemsByBatch = result.Items
+            .GroupBy(i => i.BatchId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+        foreach (var group in rows.GroupBy(r => r.BatchId, StringComparer.Ordinal)
+                     .OrderByDescending(g => g.Max(r => r.GeneratedAt))
+                     .Take(MaxAiReviewBatches))
+        {
+            var first = group.OrderBy(r => r.Rank).First();
+            var stat = SummarizeAiReview(first.Direction, itemsByBatch[group.Key]);
+            result.Batches.Add(new StockAiReviewBatchDto
+            {
+                BatchId = group.Key,
+                GeneratedAt = first.GeneratedAt,
+                Direction = first.Direction,
+                ProviderId = first.ProviderId,
+                Model = first.Model,
+                Strategy = first.Strategy,
+                Industry = first.Industry,
+                Horizon = first.Horizon,
+                Items = stat.Items,
+                Measured20 = stat.Measured20,
+                AvgForward20Pct = stat.AvgForward20Pct,
+                HitRate20 = stat.HitRate20,
+                TopCode = first.Code,
+                TopName = first.Name
+            });
+        }
+
+        if (result.Items.All(i => !i.Forward20Pct.HasValue))
+            result.Notes.Add("目前没有一条建议走满 20 个交易日，命中率暂时为空（这是「还看不出来」，不是 0%）");
+        else if (result.Items.Count(i => !i.Forward20Pct.HasValue) > 0)
+            result.Notes.Add($"{result.Items.Count(i => !i.Forward20Pct.HasValue)} 条建议还没走满 20 个交易日（或行情缺失），不计入命中率");
+
+        return result;
+    }
+
+    /// <summary>
+    /// 一键判断方向对不对：buy 要涨、sell 要跌。没有样本返回 null（与「猜错」区分开）。
+    /// public static 便于纯函数单测。
+    /// </summary>
+    public static bool? IsDirectionHit(string direction, decimal? forwardPct)
+    {
+        if (forwardPct == null) return null;
+        return string.Equals(direction, "sell", StringComparison.OrdinalIgnoreCase)
+            ? forwardPct.Value < 0
+            : forwardPct.Value > 0;
+    }
+
+    /// <summary>按方向/批次汇总：平均涨跌用计数判空（Measured 为 0 时页面显示「—」），命中率没有独立计数才用 null</summary>
+    private static StockAiReviewSummaryDto SummarizeAiReview(
+        string direction, IEnumerable<StockAiRecommendationReviewItemDto> items)
+    {
+        var list = items as IList<StockAiRecommendationReviewItemDto> ?? items.ToList();
+        var f5 = list.Where(i => i.Forward5Pct.HasValue).Select(i => i.Forward5Pct!.Value).ToList();
+        var f20 = list.Where(i => i.Forward20Pct.HasValue).Select(i => i.Forward20Pct!.Value).ToList();
+        var hits = list.Count(i => i.Hit20 == true);
+
+        return new StockAiReviewSummaryDto
+        {
+            Direction = direction,
+            Batches = list.Select(i => i.BatchId).Distinct(StringComparer.Ordinal).Count(),
+            Items = list.Count,
+            Measured5 = f5.Count,
+            Measured20 = f20.Count,
+            AvgForward5Pct = f5.Count > 0 ? f5.Average() : 0m,
+            AvgForward20Pct = f20.Count > 0 ? f20.Average() : 0m,
+            HitRate20 = f20.Count > 0 ? (decimal)hits / f20.Count : null
+        };
+    }
+
+    /// <summary>
     /// 阈值敏感性：拿历史快照时落下的「权重信号」，分别按不同集中度阈值重新判定「会不会触发减仓」，
     /// 再看这些被点名的标的后 5/20 个交易日是涨还是跌。跌的比例越高，说明阈值越有用；
     /// 它不能证明「改阈值一定更好」（样本只有记快照的日子），只用来回答「40% 是不是太松/太紧」。
@@ -1678,13 +1814,17 @@ public class StockPortfolioService
     protected virtual Task<List<string>?> FetchKlineRawAsync(string code, int days, CancellationToken ct)
         => _market?.FetchKlineAsync(code, days, ct) ?? Task.FromResult<List<string>?>(null);
 
-    /// <summary>按给定代码批量拉前复权日 K（最多 20 个代码，避免一次打几十个接口）</summary>
+    /// <summary>
+    /// 按给定代码批量拉前复权日 K。
+    /// maxCodes 默认 20（规则复盘够用）；AI 建议覆盖面更宽，调用方显式放宽到 40，
+    /// 每多一个代码就多一次外部请求，所以仍然设上限，不能一次性打几十上百个。
+    /// </summary>
     private async Task<Dictionary<string, List<(DateTime Date, decimal Close)>>> LoadKlinesAsync(
-        IEnumerable<string> codeList, int days, CancellationToken ct)
+        IEnumerable<string> codeList, int days, CancellationToken ct, int maxCodes = 20)
     {
         var klines = new Dictionary<string, List<(DateTime Date, decimal Close)>>(StringComparer.Ordinal);
 
-        var codes = codeList.Distinct(StringComparer.Ordinal).Take(20).ToList();
+        var codes = codeList.Distinct(StringComparer.Ordinal).Take(maxCodes).ToList();
         foreach (var code in codes)
         {
             try

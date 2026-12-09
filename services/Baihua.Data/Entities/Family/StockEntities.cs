@@ -174,6 +174,53 @@ public class StockRuleSignal
 }
 
 /// <summary>
+/// AI 选股建议日志：每次真实的模型调用落一批（同一次推荐最多 10 行，共享 <see cref="BatchId"/>）。
+/// 没有它就只能看到「今天推了哪 10 只」，永远无法回答「上次推的那批后来涨了没有」——
+/// 缓存只是 10 分钟的结果复用，不是可回测的历史样本。
+/// 只记录模型真实输出，缓存命中不写，避免一次刷新变成 N 份重复样本。
+/// </summary>
+public class StockAiRecommendation
+{
+    [Key]
+    [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
+    public int Id { get; set; }
+
+    /// <summary>批次号（同一次推荐共享，用于按批统计命中率）</summary>
+    public string BatchId { get; set; } = "";
+
+    /// <summary>生成时间（模型返回时刻，不是 K 线日期）</summary>
+    public DateTime GeneratedAt { get; set; }
+
+    /// <summary>建议方向：buy 选股买入 / sell 建议卖出或规避</summary>
+    public string Direction { get; set; } = "buy";
+
+    /// <summary>模型供应商标识与模型名（换模型后样本要能分开看）</summary>
+    public string ProviderId { get; set; } = "";
+    public string Model { get; set; } = "";
+
+    /// <summary>分析条件：策略 / 行业 / 周期（null 表示未限定）</summary>
+    public string? Strategy { get; set; }
+    public string? Industry { get; set; }
+    public string? Horizon { get; set; }
+
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+
+    /// <summary>批次内排名（1 = 建议度最高）</summary>
+    public int Rank { get; set; }
+
+    /// <summary>建议度 / 卖出紧迫度 0–100</summary>
+    public int Score { get; set; }
+
+    /// <summary>模型给出的动作（买入/关注/观望/卖出…，原样保存）</summary>
+    public string Action { get; set; } = "";
+
+    public string Reason { get; set; } = "";
+
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>
 /// 账户可用现金（可选）。有了它，权重分母才是「账户总资产 = 持仓市值 + 现金」，
 /// 5 万本金里只买 1 万股票才不会被误判成 100% 集中度；没记录现金时退回「占持仓市值」的老口径。
 /// </summary>

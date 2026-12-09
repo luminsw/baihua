@@ -87,6 +87,7 @@ namespace Baihua.Web.Services
         Task<StockMutationResult> TransferStockCapitalAsync(StockCapitalTransferRequest request, CancellationToken cancellationToken = default);
         Task<StockPerformanceDto> GetStockPerformanceAsync(CancellationToken cancellationToken = default);
         Task<StockRuleReviewDto> GetStockRuleReviewAsync(int days = 60, CancellationToken cancellationToken = default);
+        Task<StockAiReviewDto> GetStockAiReviewAsync(int days = 90, CancellationToken cancellationToken = default);
         Task<StockRuleTuningDto> GetStockRuleTuningAsync(int days = 180, string? thresholds = null, int minHoldings = 0, CancellationToken cancellationToken = default);
         Task<StockDiagnosticsDto> GetStockDiagnosticsAsync(CancellationToken cancellationToken = default);
         Task<StockReconciliationDto> GetStockReconciliationAsync(CancellationToken cancellationToken = default);
