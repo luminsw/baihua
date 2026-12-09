@@ -104,7 +104,7 @@ namespace Baihua.Web.Services
         Task<StockFeeSettings> GetStockFeesAsync(CancellationToken cancellationToken = default);
         Task<StockFeeSettings> SaveStockFeesAsync(StockFeeSettings settings, CancellationToken cancellationToken = default);
         Task<StockFeeSettings> ResetStockFeesAsync(CancellationToken cancellationToken = default);
-        Task<List<StockTradeDto>> GetStockTradesAsync(string? code = null, CancellationToken cancellationToken = default);
+        Task<StockTradePageDto> GetStockTradesAsync(StockTradeQuery? query = null, CancellationToken cancellationToken = default);
         Task<StockMutationResult> AddStockHoldingAsync(StockHoldingRequest request, CancellationToken cancellationToken = default);
         Task<StockMutationResult> UpdateStockHoldingAsync(int id, StockHoldingRequest request, CancellationToken cancellationToken = default);
         Task<StockMutationResult> DeleteStockHoldingAsync(int id, CancellationToken cancellationToken = default);

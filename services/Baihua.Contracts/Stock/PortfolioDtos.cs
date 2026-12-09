@@ -189,6 +189,104 @@ public class StockTradeDto
     public string Note { get; set; } = "";
 }
 
+/// <summary>
+/// 流水查询条件：四维过滤 + 分页。字段全可空，不传就是不限。
+/// 日期按 <see cref="StockTradeDto.TradeDate"/> 的日历日闭区间过滤（传 12-05 含 12-05 全天），
+/// 因为用户说「到 12 月 5 日」时想的是含 5 日，而不是 5 日零点之前。
+/// </summary>
+public class StockTradeQuery
+{
+    /// <summary>默认每页条数（一屏能扫完，又够看出一周的操作）</summary>
+    public const int DefaultPageSize = 100;
+
+    /// <summary>每页上限：再大就不是「翻页」而是「导数据」，该走导出</summary>
+    public const int MaxPageSize = 500;
+
+    public string? Code { get; set; }
+    public string? Account { get; set; }
+    public DateTime? From { get; set; }
+    public DateTime? To { get; set; }
+    public int Page { get; set; } = 1;
+    public int PageSize { get; set; } = DefaultPageSize;
+
+    /// <summary>
+    /// 归一化非法入参：page&lt;1 归 1、pageSize 钳到 1..MaxPageSize、区间反了就换回来。
+    /// 静默纠正比抛 400 好——翻页翻到头、手抖写反日期都是常见操作，不该让整页报错。
+    /// 纠正了什么会写进 <see cref="StockTradePageDto.Hint"/>，不让用户以为查的是原始条件。
+    /// </summary>
+    public (StockTradeQuery Query, string? Hint) Normalize()
+    {
+        var hints = new List<string>();
+        var page = Page;
+        if (page < 1) { page = 1; hints.Add("页码从 1 开始，已按第 1 页查"); }
+
+        var pageSize = PageSize;
+        if (pageSize <= 0)
+        {
+            pageSize = DefaultPageSize;
+            hints.Add($"每页条数无效，已按默认 {DefaultPageSize} 条");
+        }
+        else if (pageSize > MaxPageSize)
+        {
+            pageSize = MaxPageSize;
+            hints.Add($"每页最多 {MaxPageSize} 条，已钳到上限（要拿全量请用导出）");
+        }
+
+        var from = From;
+        var to = To;
+        if (from.HasValue && to.HasValue && from.Value.Date > to.Value.Date)
+        {
+            (from, to) = (to, from);
+            hints.Add($"起止日期反了（{From:yyyy-MM-dd} → {To:yyyy-MM-dd}），已自动对调");
+        }
+
+        return (new StockTradeQuery
+        {
+            Code = string.IsNullOrWhiteSpace(Code) ? null : Code.Trim(),
+            Account = string.IsNullOrWhiteSpace(Account) ? null : Account.Trim(),
+            From = from?.Date,
+            To = to?.Date,
+            Page = page,
+            PageSize = pageSize
+        }, hints.Count == 0 ? null : string.Join("；", hints));
+    }
+}
+
+/// <summary>
+/// 交易流水分页结果。汇总字段（买入额/卖出额/手续费/已实现盈亏）按**过滤后的全量**算，
+/// 不是本页——否则翻到第 3 页手续费就变了，看着像账错了。
+/// </summary>
+public class StockTradePageDto
+{
+    public List<StockTradeDto> Items { get; set; } = new();
+
+    /// <summary>命中过滤条件的总条数（不是本页条数）</summary>
+    public int Total { get; set; }
+
+    public int Page { get; set; } = 1;
+    public int PageSize { get; set; } = StockTradeQuery.DefaultPageSize;
+
+    public int TotalPages => PageSize <= 0 ? 0 : (Total + PageSize - 1) / PageSize;
+    public bool HasPrev => Page > 1;
+    public bool HasNext => Page < TotalPages;
+
+    /// <summary>买入成交额（股数 × 价格，不含费用）</summary>
+    public decimal BuyAmount { get; set; }
+
+    /// <summary>卖出成交额（股数 × 价格，不含费用）</summary>
+    public decimal SellAmount { get; set; }
+
+    public decimal Fee { get; set; }
+
+    /// <summary>已实现盈亏（卖出结转，含分红则为正数）</summary>
+    public decimal RealizedPnl { get; set; }
+
+    /// <summary>入参被纠正过时的说明（日期对调、pageSize 钳制等）</summary>
+    public string? Hint { get; set; }
+
+    public DateTime GeneratedAt { get; set; } = DateTime.Now;
+}
+
 /// <summary>写操作结果（把校验失败的原因带回前端，而不是抛 500）</summary>
 public class StockMutationResult
 {
@@ -1075,6 +1173,13 @@ public class StockRuleSignalExportRow
     public DateTime CreatedAt { get; set; }
 }
 
+/// <summary>导出模式取值，避免 "full" 这类字符串散落在服务、控制器和测试里</summary>
+public static class ExportModes
+{
+    public const string Full = "full";
+    public const string Incremental = "incremental";
+}
+
 /// <summary>账本备份：七张表 + 费率设置，一整个 JSON 文件，可跨机器恢复</summary>
 public class StockLedgerExportDto
 {
@@ -1085,6 +1190,15 @@ public class StockLedgerExportDto
     public int Version { get; set; } = 1;
 
     public DateTime ExportedAt { get; set; } = DateTime.Now;
+
+    /// <summary>
+    /// full = 整本账本（能单独恢复）；incremental = 只含 since 之后新增的记录。
+    /// 增量档**必须**叠加在 since 之前的全量档上用 merge 恢复，单独 replace 会删掉历史。
+    /// </summary>
+    public string Mode { get; set; } = ExportModes.Full;
+
+    /// <summary>增量起点（UTC，含）。仅 Mode=incremental 时有值，用来证明「增量档挂在哪个时点之后」</summary>
+    public DateTime? Since { get; set; }
 
     public List<StockHoldingExportRow> Holdings { get; set; } = new();
     public List<StockTradeExportRow> Trades { get; set; } = new();

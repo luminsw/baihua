@@ -2354,26 +2354,70 @@ public class StockPortfolioService
             r.Alerts.Add($"持仓市值低于 {minTicketValue:N0} 元，最低佣金 {minCommission:F2} 元摊薄约 {(minCommission / r.MarketValue * 100m):F2}%");
     }
 
-    /// <summary>交易流水（按时间倒序，最多 200 条；对外只暴露 DTO）</summary>
-    public async Task<List<StockTradeDto>> GetTradesAsync(string? code = null, CancellationToken ct = default)
+    /// <summary>
+    /// 交易流水分页：四维过滤（代码/账户/起止日期）+ 汇总。
+    /// 汇总按**过滤后的全量**算而不是本页——否则翻页时手续费跟着变，用户会以为账错了。
+    /// </summary>
+    public async Task<StockTradePageDto> GetTradesPageAsync(StockTradeQuery? query, CancellationToken ct = default)
     {
+        var (q, hint) = (query ?? new StockTradeQuery()).Normalize();
+
         using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var query = db.StockTrades.AsQueryable();
-        if (!string.IsNullOrWhiteSpace(code)) query = query.Where(t => t.Code == code);
-        var trades = await query.OrderByDescending(t => t.TradeDate).ThenByDescending(t => t.Id).Take(200).ToListAsync(ct);
-        return trades.Select(t => new StockTradeDto
+        var filtered = db.StockTrades.AsNoTracking().AsQueryable();
+        if (q.Code is { Length: > 0 }) filtered = filtered.Where(t => t.Code == q.Code);
+        if (q.Account is { Length: > 0 }) filtered = filtered.Where(t => t.Account == q.Account);
+        if (q.From is { } from) filtered = filtered.Where(t => t.TradeDate >= from);
+        // to 是闭区间：用「< 次日零点」而不是「<= to」，否则 to 当天 09:30 的成交会被漏掉
+        if (q.To is { } to) filtered = filtered.Where(t => t.TradeDate < to.AddDays(1));
+
+        // 总数与四个汇总一次聚合拿完；GroupBy(_ => 1) 在 SQLite 上翻译成单个聚合查询
+        var agg = await filtered
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Total = g.Count(),
+                BuyAmount = g.Sum(t => t.Side == "buy" ? t.Shares * t.Price : 0m),
+                SellAmount = g.Sum(t => t.Side == "sell" ? t.Shares * t.Price : 0m),
+                Fee = g.Sum(t => t.Fee),
+                RealizedPnl = g.Sum(t => t.RealizedPnl)
+            })
+            .FirstOrDefaultAsync(ct);
+
+        var result = new StockTradePageDto
         {
-            Id = t.Id,
-            Code = t.Code,
-            Account = t.Account,
-            Side = t.Side,
-            Shares = t.Shares,
-            Price = t.Price,
-            Fee = t.Fee,
-            RealizedPnl = t.RealizedPnl,
-            TradeDate = t.TradeDate,
-            Note = t.Note
-        }).ToList();
+            Page = q.Page,
+            PageSize = q.PageSize,
+            Total = agg?.Total ?? 0,
+            BuyAmount = decimal.Round(agg?.BuyAmount ?? 0m, 2, MidpointRounding.AwayFromZero),
+            SellAmount = decimal.Round(agg?.SellAmount ?? 0m, 2, MidpointRounding.AwayFromZero),
+            Fee = decimal.Round(agg?.Fee ?? 0m, 2, MidpointRounding.AwayFromZero),
+            RealizedPnl = decimal.Round(agg?.RealizedPnl ?? 0m, 2, MidpointRounding.AwayFromZero),
+            Hint = hint
+        };
+
+        // 页码翻过末页时直接给空页，别让 Skip 去算一个天文数字的 offset
+        var offset = (long)(q.Page - 1) * q.PageSize;
+        if (result.Total == 0 || offset >= result.Total) return result;
+
+        result.Items = await filtered
+            .OrderByDescending(t => t.TradeDate).ThenByDescending(t => t.Id)
+            .Skip((int)offset).Take(q.PageSize)
+            .Select(t => new StockTradeDto
+            {
+                Id = t.Id,
+                Code = t.Code,
+                Account = t.Account,
+                Side = t.Side,
+                Shares = t.Shares,
+                Price = t.Price,
+                Fee = t.Fee,
+                RealizedPnl = t.RealizedPnl,
+                TradeDate = t.TradeDate,
+                Note = t.Note
+            })
+            .ToListAsync(ct);
+
+        return result;
     }
 
     /// <summary>已有账户名（供录入/导入下拉，避免「招行」「招行 」「招商」写成三个账户）</summary>
@@ -3156,17 +3200,34 @@ public class StockPortfolioService
 
     #region 备份 / 恢复
 
-    /// <summary>导出整本账本：七张表 + 费率设置。文件能跨机器恢复，也是升级前的保命手段。</summary>
-    public async Task<StockLedgerExportDto> GetExportAsync(CancellationToken ct = default)
+    /// <summary>
+    /// 导出账本：默认 full（整本七表，能单独恢复）；传 sinceUtc 则只带该时点之后新增的记录（incremental），
+    /// 用于把最近的变动搬到另一台机器——这种档**必须**用 merge 恢复，replace 会把 since 之前的历史删掉。
+    /// 持仓与现金代表「当前状态」，增量时仍取全量，否则恢复出来是个残缺账本。
+    /// </summary>
+    public async Task<StockLedgerExportDto> GetExportAsync(DateTime? sinceUtc = null, CancellationToken ct = default)
     {
+        var cutoff = sinceUtc?.ToUniversalTime() ?? DateTime.MinValue;
+        var incremental = sinceUtc.HasValue;
+
         using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var dto = new StockLedgerExportDto { ExportedAt = DateTime.Now, Fees = Fees };
+        var dto = new StockLedgerExportDto
+        {
+            ExportedAt = DateTime.Now,
+            Fees = Fees,
+            Mode = incremental ? ExportModes.Incremental : ExportModes.Full,
+            Since = incremental ? cutoff : null
+        };
 
         // SQLite WAL 下每条查询默认各取快照；显式事务让七张表落在同一时点，
         // 否则可能导出「持仓是新的、流水是旧的」这种恢复后必炸的备份。
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var holdingRows = await db.StockHoldings.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        // 对账要用全量流水：拿增量窗口去对账，会把老持仓全判成「没有对应流水」
         var tradeRows = await db.StockTrades.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        var exportTradeRows = incremental
+            ? tradeRows.Where(t => t.CreatedAt >= cutoff).ToList()
+            : tradeRows;
 
         dto.Holdings = holdingRows
             .Select(h => new StockHoldingExportRow
@@ -3176,7 +3237,7 @@ public class StockPortfolioService
                 CreatedAt = h.CreatedAt, UpdatedAt = h.UpdatedAt
             }).ToList();
 
-        dto.Trades = tradeRows
+        dto.Trades = exportTradeRows
             .Select(t => new StockTradeExportRow
             {
                 Code = t.Code, Account = t.Account, Side = t.Side, Shares = t.Shares, Price = t.Price,
@@ -3187,13 +3248,15 @@ public class StockPortfolioService
             .Select(c => new StockCashExportRow { Account = c.Account, Cash = c.Cash, UpdatedAt = c.UpdatedAt })
             .ToList();
 
-        dto.CapitalFlows = (await db.StockCapitalFlows.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct))
+        dto.CapitalFlows = (await db.StockCapitalFlows.AsNoTracking()
+                .Where(x => x.CreatedAt >= cutoff).OrderBy(x => x.Id).ToListAsync(ct))
             .Select(f => new StockCapitalFlowExportRow
             {
                 Account = f.Account, Type = f.Type, Amount = f.Amount, FlowDate = f.FlowDate, Note = f.Note, CreatedAt = f.CreatedAt
             }).ToList();
 
         dto.Snapshots = (await db.StockDailySnapshots.AsNoTracking()
+                .Where(x => x.CreatedAt >= cutoff)
                 .OrderBy(x => x.SnapshotDate).ThenBy(x => x.Account).ToListAsync(ct))
             .Select(s => new StockSnapshotExportRow
             {
@@ -3203,6 +3266,7 @@ public class StockPortfolioService
             }).ToList();
 
         dto.SnapshotHoldings = (await db.StockSnapshotHoldings.AsNoTracking()
+                .Where(x => x.CreatedAt >= cutoff)
                 .OrderBy(x => x.SnapshotDate).ThenBy(x => x.Account).ThenBy(x => x.Code).ToListAsync(ct))
             .Select(s => new StockSnapshotHoldingExportRow
             {
@@ -3212,6 +3276,7 @@ public class StockPortfolioService
             }).ToList();
 
         dto.RuleSignals = (await db.StockRuleSignals.AsNoTracking()
+                .Where(x => x.CreatedAt >= cutoff)
                 .OrderBy(x => x.SignalDate).ThenBy(x => x.Code).ToListAsync(ct))
             .Select(s => new StockRuleSignalExportRow
             {
@@ -3239,7 +3304,41 @@ public class StockPortfolioService
             dto.Warnings.Add($"导出自体检：{recon.Summary}（{string.Join("；", sample)}）；本备份仍可用，恢复后请先到「对账」面板核对这些条目");
         }
 
+        if (incremental)
+        {
+            dto.Warnings.Insert(0,
+                $"这是增量档：只含 {cutoff.ToLocalTime():yyyy-MM-dd HH:mm} 之后新增的记录，必须用 merge 恢复；" +
+                "若用 replace，此前的流水/快照会被删掉。持仓与现金是当前状态，已按全量带上");
+        }
+
         return dto;
+    }
+
+    /// <summary>
+    /// 备份文件的 JSON 口径：PascalCase + 缩进。**不要**改成 camelCase——
+    /// 备份文件是给「人」和「别的脚本」读的，用最朴素的 JsonSerializer.Deserialize（大小写敏感）
+    /// 读 PascalCase 能直接读出来，读 camelCase 会静默得到一堆空集合，比报错更难发现。
+    /// </summary>
+    public static System.Text.Json.JsonSerializerOptions LedgerFileJson => new()
+    {
+        WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    /// <summary>HTTP 响应的 JSON 口径：camelCase，与页面其它接口保持一致（前端按 Web 默认读，两种都能读）</summary>
+    public static System.Text.Json.JsonSerializerOptions LedgerApiJson => new(System.Text.Json.JsonSerializerDefaults.Web)
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    /// <summary>
+    /// 把账本直接写进目标流（HTTP 响应 / 备份文件），不再在内存里多拼一份完整 JSON 字符串。
+    /// 数据准备（GetExportAsync）先跑完再动流：这样取数失败还能返回 500，而不是写了一半响应才发现。
+    /// </summary>
+    public async Task WriteExportAsync(Stream stream, DateTime? sinceUtc = null, CancellationToken ct = default)
+    {
+        var dto = await GetExportAsync(sinceUtc, ct);
+        await System.Text.Json.JsonSerializer.SerializeAsync(stream, dto, LedgerApiJson, ct);
     }
 
     /// <summary>
@@ -3262,6 +3361,17 @@ public class StockPortfolioService
         if (!string.Equals(result.Mode, "replace", StringComparison.OrdinalIgnoreCase)
             && !string.Equals(result.Mode, "merge", StringComparison.OrdinalIgnoreCase))
             return FailRestore(result, $"不认识恢复模式「{result.Mode}」，只支持 replace（整本替换）与 merge（合并）");
+
+        // 增量档只有「since 之后新增的记录」，replace 会先清空七表再灌——等于把历史删干净。
+        // 这属于文件本身有歧义、用户又改不了的错，直接拒绝，别让人点一次恢复把账本弄丢。
+        if (string.Equals(ledger.Mode, ExportModes.Incremental, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(result.Mode, "merge", StringComparison.OrdinalIgnoreCase))
+        {
+            var start = ledger.Since?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "未知时点";
+            return FailRestore(result,
+                $"这是一份增量备份（只含 {start} 之后新增的记录），只能用「合并」恢复；" +
+                "用「整本替换」会把该时点之前的历史全部删掉。请改用 merge，或改用当时的全量备份");
+        }
 
         // 先做去重与轻校验，宁可少写一条也不让唯一索引把人卡死
         var snapshots = (ledger.Snapshots ?? new()).GroupBy(s => (s.SnapshotDate, s.Account ?? ""))

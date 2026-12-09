@@ -382,19 +382,29 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
-    /// <summary>导出整本账本（七张表 + 费率），跨机器可恢复</summary>
+    /// <summary>
+    /// 导出账本（七张表 + 费率）。不带参数是整本；带 since 得到增量档（只能 merge 恢复）。
+    /// 直接写响应流，不在内存里拼一整份 JSON 字符串——大账本下那份字符串是对象内存的几倍。
+    /// </summary>
     [HttpGet("portfolio/export")]
-    [ProducesResponseType(typeof(StockLedgerExportDto), 200)]
-    public async Task<IActionResult> GetExport(CancellationToken ct)
+    public async Task GetExport([FromQuery] DateTime? since, CancellationToken ct)
     {
         try
         {
-            return Ok(await _portfolio.GetExportAsync(ct));
+            Response.ContentType = "application/json; charset=utf-8";
+            await _portfolio.WriteExportAsync(Response.Body, since, ct);
+        }
+        catch (Exception ex) when (!Response.HasStarted)
+        {
+            _logger.LogError(ex, "导出账本失败");
+            Response.StatusCode = StatusCodes.Status500InternalServerError;
+            await Response.WriteAsJsonAsync(new { error = ex.Message }, ct);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "导出账本失败");
-            return StatusCode(500, new { error = ex.Message });
+            // 已经开始写了，改不了状态码；记日志让调用方看到的是「文件不完整」而不是假的 200
+            _logger.LogError(ex, "导出账本中途失败，响应可能不完整");
+            throw;
         }
     }
 
@@ -530,14 +540,14 @@ public class StockPortfolioController : ControllerBase
     [ProducesResponseType(typeof(StockFeeSettings), 200)]
     public IActionResult ResetFees() => Ok(_fees.Reset());
 
-    /// <summary>交易流水（可按代码过滤）</summary>
+    /// <summary>交易流水（分页 + 代码/账户/起止日期过滤；汇总按过滤后的全量算）</summary>
     [HttpGet("portfolio/trades")]
-    [ProducesResponseType(typeof(List<StockTradeDto>), 200)]
-    public async Task<IActionResult> GetTrades([FromQuery] string? code, CancellationToken ct)
+    [ProducesResponseType(typeof(StockTradePageDto), 200)]
+    public async Task<IActionResult> GetTrades([FromQuery] StockTradeQuery query, CancellationToken ct)
     {
         try
         {
-            return Ok(await _portfolio.GetTradesAsync(code, ct));
+            return Ok(await _portfolio.GetTradesPageAsync(query, ct));
         }
         catch (Exception ex)
         {

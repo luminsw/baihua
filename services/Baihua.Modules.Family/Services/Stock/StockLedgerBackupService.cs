@@ -50,7 +50,7 @@ public class StockLedgerBackupService
         StockLedgerExportDto ledger;
         try
         {
-            ledger = await _portfolio.GetExportAsync(ct);
+            ledger = await _portfolio.GetExportAsync(sinceUtc: null, ct);
         }
         catch (Exception ex)
         {
@@ -81,13 +81,14 @@ public class StockLedgerBackupService
                 fileName = $"{baseName}-{seq}.json";
                 path = Path.Combine(_dir, fileName);
             }
-            var json = System.Text.Json.JsonSerializer.Serialize(ledger, new System.Text.Json.JsonSerializerOptions
+            // 直接写文件流：Serialize 成字符串再落盘，大账本下会同时占「对象 + 整串 JSON」两份内存。
+            // 缩进打开：备份是可读的明文，出事时能直接翻文件确认内容。
+            await using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None,
+                             64 * 1024, useAsync: true))
             {
-                WriteIndented = true,
-                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-            });
-            await File.WriteAllTextAsync(path, json, ct);
-
+                await System.Text.Json.JsonSerializer.SerializeAsync(fs, ledger,
+                    StockPortfolioService.LedgerFileJson, ct);
+            }
             result.Success = true;
             result.FileName = fileName;
             result.Path = path;

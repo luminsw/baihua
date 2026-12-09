@@ -640,3 +640,102 @@ warnings：流水比台账多 1,900 股
 - 剩余 11 个面板的拆分（持仓表、新增/编辑、粘贴导入、成交导入、卖出、分红、送转、出入金、现金、净值、备份、回放、调参、费率）；
 - 面板顺序的「先结论、后诊断」重排（现在只做了分组，顺序基本保持原样）；
 - 复制只覆盖 4 处表格，净值/业绩/调参/回放等表还没加。
+
+---
+
+## 十七、大账本的查询与导出（同日第八轮，待办第 12 条）
+
+### 17.1 先纠正一处事实
+
+待办第 12 条写的是「`GET /portfolio/trades` 一次返回全部流水」。读代码后发现**不准确**：它一直有 `Take(200)`，真正没有上限的是另外两处——
+
+- `GetExportAsync`：七张表各 `ToListAsync()` 全量读进内存；
+- 备份服务 `JsonSerializer.Serialize(ledger)` 再拼出一份**完整 JSON 字符串**才落盘。1000 条流水时文件 200KB，十万条时这份字符串就是几 MB 的额外分配。
+
+所以这一轮的重点从「加个分页」挪到了「分页 + 导出不再双份内存」。
+
+### 17.2 流水分页（`GET /portfolio/trades`）
+
+参数收进 `StockTradeQuery`：`code / account / from / to / page / pageSize`，返回 `StockTradePageDto`。
+
+三个决定值得记：
+
+1. **汇总按「过滤后的全量」算，不是本页**。`buyAmount / sellAmount / fee / realizedPnl` 用一次 `GroupBy(_ => 1)` 聚合出总数与四个和，与分页查询共用同一个 `IQueryable`。若按本页算，翻到第 3 页手续费就变了个数，用户只会得出「账错了」的结论。测试 `Summary_CoversWholeFilteredSet_NotJustCurrentPage` 专门钉这条：250 笔、看第 2 页，汇总仍是全量 250,000。
+2. **`to` 是闭区间**。实现用 `TradeDate < to.AddDays(1)` 而不是 `<= to`——后者会把 `to` 当天 09:30 的成交漏掉，而漏一条成交在 100 行里几乎看不出来。
+3. **非法入参归一化而不是报 400**。`page<1` 归 1、`pageSize` 钳到 1..500、`from>to` 自动对调；纠正了什么写进 `Hint` 字段回显，避免用户以为查的是原始条件。翻页翻过头（`offset >= total`）返回空页但**保留 total**，否则前端会把「翻过头」渲染成「这个条件没有流水」。
+
+`Side` 有四种取值（buy / sell / dividend / adjust）。汇总只把 `buy`、`sell` 计入成交额；`adjust`（送转调整，价格 0）不参与金额但计入总笔数；`dividend` 的金额在 `realizedPnl` 里。
+
+### 17.3 增量导出与它的护栏
+
+`GET /portfolio/export?since=<UTC>` 只带 `CreatedAt >= since` 的记录，响应里多两个字段：`mode`（full / incremental）与 `since`。
+
+- **只过滤「流水型」表**（trades / capitalFlows / snapshots / snapshotHoldings / ruleSignals）；holdings 与 cashes 是「当前状态」，增量时仍取全量，否则恢复出来是一个残缺账本。
+- **对账仍吃全量流水**。`BuildReconciliation(holdingRows, tradeRows)` 里的 `tradeRows` 没有过滤——用增量窗口去对账，会把所有老持仓判成「缺买入流水」，导出的自体检结论就成了噪音。测试 `IncrementalExport_ReconciliationStillSeesOldTrades` 钉这条。
+- **增量档禁止 replace 恢复**。增量档只有一个窗口内的记录，`replace` 会先清空七表再灌——等于把这个时点之前的历史删干净。这不是用户能自己发现并修正的错误，所以直接在 `RestoreCoreAsync` 里拒绝，返回「只能用 merge，或用当时的全量备份」。`Mode` 缺省是 `replace`，所以「不填模式直接点恢复」这条最可能踩的路也被拦住。
+
+不带 `since` 时行为与原来完全一致，`mode=full`，`since=null`。老备份文件里没有 `mode` 字段，反序列化得默认值 `full`，照旧可恢复。
+
+### 17.4 导出改成流式
+
+`WriteExportAsync(Stream)` 内部仍是先 `GetExportAsync()` 取完数据（失败还能回 500），再 `JsonSerializer.SerializeAsync` 直写目标流。备份服务也从「序列化成 string 再 `WriteAllTextAsync`」改成直接写 `FileStream`，省掉一份与文件等大的字符串。
+
+顺带踩到一个**格式口径**的坑：`JsonSerializer` 默认是 PascalCase，而 MVC 的 `Ok(dto)` 输出 camelCase。改成手写流之后，同一个 DTO 在两个通道上长出两种字段名。最后的约定是：
+
+- **HTTP 响应用 camelCase**（`LedgerApiJson`，`JsonSerializerDefaults.Web`），与页面其它接口一致；
+- **备份文件保持 PascalCase**（`LedgerFileJson`）。
+
+后者不是「懒得改」：备份文件是给人和外部脚本读的，用最朴素的 `JsonSerializer.Deserialize`（**大小写敏感**）读 PascalCase 能直接读出来，读 camelCase 会静默得到一堆空集合——静默失败比报错难查得多。这个选择被 `StockLedgerBackupServiceTests.Create_WithData_WritesJson_WithCounts` 意外钉住了：改成 camelCase 后它立刻红（`Holdings[0]` 索引越界），正好当了护栏。
+
+### 17.5 补上「流水只进不出」
+
+分页做好之后发现一个产品缺口：前端**根本没有流水列表**。导入接口有、对账在用，但用户在界面上看不到自己记了哪些成交——账对不上时只能翻数据库。
+
+新增 `Components/Stock/StockTradeListPanel.razor`（独立组件，页面只加一行引用 + 一个入口按钮，仍属「运维」组，与「流水对账」相邻）：账户/代码/日期三组筛选 + 查询/重置 + 汇总行 + 表格 + 翻页 + 每页条数 + 复制为制表符文本。
+
+列头沿用持仓表会出错，所以单独给了三个键：`成交价`（不是「现价」）、`已实现`（不是「浮动盈亏」）、`成交额`。流水里的 `RealizedPnl` 是已实现盈亏，标成「浮动盈亏」是实打实的误导。
+
+**账户下拉用 dropdown 而不是 chip**：项目全局的 `enhanced-select.js` 会把 ≤6 个选项的 `.form-select` 渲染成水平 chip 按钮组。账户名长度不定，chip 平铺会把代码/日期/按钮挤到下一行；`StockAdvisor.razor` 里已有 `data-enhanced-mode="dropdown"` 的先例，这里沿用。另外 `.enhanced-select-wrapper` 是 `width:100%`，宽度必须设在**包裹层**上（select 自己已被脚本 `display:none`）。
+
+### 17.6 顺手修掉一个全局缺陷
+
+点「重置」后数据回到全量（1000 笔），但账户下拉仍显示「华泰」——**数据对、显示错**。用户看到的是「重置没生效」。
+
+根因在 `enhanced-select.js`：Blazor 用 property 改值（`select.value = ""`），既不派发 `change`，也不改 `value` attribute。脚本原来靠 `change` + `MutationObserver(attributes:['value'])` 两种方式感知变化，两条都收不到。
+
+修法是给每个被增强的 select 包一层 `value` setter（`hookValueChange`），程序化赋值后触发一次显示刷新。chip 模式同样受益（程序化改值后 chip 高亮不更新的问题一并解决）。
+
+这不是流水面板的局部问题——所有用了增强下拉的页面，在「重置 / 表单回填 / 联动清空」时都会出现同类错位，只是要盯着界面才看得出来。
+
+### 17.7 实测
+
+压测数据用脚本直接写库造了 1000 条（3 个账户 × 5 只票 × 200 天，之后按 `Note` 前缀精确删除）：
+
+| 场景 | 耗时 | 说明 |
+|---|---|---|
+| 第 1 页（50 条） | 23ms | 含四维过滤 + 汇总聚合 |
+| 第 20 页 | 11ms | 翻到末页 |
+| 第 999 页（越界） | 7ms | 返回空页，total 仍 1000 |
+| 账户筛选 | 23ms | 334 笔 |
+| 11 月区间 | 17ms | 150 笔 |
+
+导出（1000 条流水）：全量 200KB / 79ms；`since` 之后 0 条时 1.6KB / 21ms。加汇总后单页响应体仍在 9KB 量级。
+
+### 17.8 验证
+
+- 新增 `StockTradePaginationTests` 18 个用例：分页边界（空账本 / 末页余数 / 超末页 / page=0 / pageSize=0 / pageSize 超限）、排序（日期倒序 + 同日 Id 倒序）、过滤（账户+代码组合 / 闭区间 / 区间反了）、汇总口径（跨页恒定 / adjust 不计入金额）、增量导出（只带窗口内记录 / 对账仍用全量）、恢复护栏（replace 拒绝 / 缺省模式拒绝 / merge 放行）。
+- **反向验证**（确认这些断言不是摆设）：
+  - `to.AddDays(1)` 改成 `<= to` → 3 红（闭区间、区间对调，外加一条连带）；
+  - 买入额去掉 `Side == "buy"` 判断 → 1 红（adjust 被算进成交额）；
+  - 删掉增量档护栏 → 2 红（replace 与缺省模式都漏过）。
+- 全量单测 **1718/1718**。
+- 接口实测：`?account=招行` 用未编码中文会 400（Kestrel 拒绝非法请求目标），改用 `--data-urlencode` 后正常——是验证脚本的问题，不是接口的。
+- E2E（`tests/e2e/tests/family-mode/stock-trades.spec.ts`，新写且**不依赖数据量**）：有 1000 条时验证 100 行/页、翻页换行、筛选后总数变化、重置后回到原值且下拉显示同步；数据清空后同一条用例走空态分支照样通过。390px 下 `scrollWidth - clientWidth == 0`，分页控件可点击。
+- `enhanced-select.js` 是全局脚本，改完把 `family-mode` 整套 e2e 跑了一遍：16 通过，3 个失败均在 `server-manage.spec.ts`（`/devices` 已 404，属既有失败，与本次无关）。
+
+### 17.9 仍然没做
+
+- `/portfolio/*` 其它列表（出入金、快照、规则信号）仍是全量，部分还有 200 条硬上限，尚未分页；
+- 导出的 **DTO 构建**仍是全量 `ToList`，流式只省掉了「序列化出来的字符串」；要做到「边查边写」得把七张表改成 `IAsyncEnumerable` 并手写 JSON writer，收益在十万级记录时才明显；
+- 增量档没有 UI 入口（当前只能拼 URL），因为手工备份的价值主要在「整本带走」；
+- `bh start` 在 `bh build` 刚结束时偶发失败一次（apphost 报 framework 版本不匹配），再执行一次即恢复——与本文改动无关，已记入待办观察。

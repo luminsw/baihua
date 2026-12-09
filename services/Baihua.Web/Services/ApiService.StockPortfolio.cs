@@ -310,16 +310,25 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<StockFeeSettings>(linked.Token) ?? new StockFeeSettings();
     }
 
-    public async Task<List<StockTradeDto>> GetStockTradesAsync(string? code = null, CancellationToken cancellationToken = default)    {
+    public async Task<StockTradePageDto> GetStockTradesAsync(StockTradeQuery? query = null, CancellationToken cancellationToken = default)
+    {
         using var quick = new CancellationTokenSource(QuickCallTimeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
-        var url = string.IsNullOrWhiteSpace(code)
-            ? "/api/stock/portfolio/trades"
-            : $"/api/stock/portfolio/trades?code={Uri.EscapeDataString(code)}";
+        var q = query ?? new StockTradeQuery();
+        // 只带非空条件：空参数会让后端收到 from=&to= 这类垃圾值，绑定失败就整页 400
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(q.Code)) parts.Add($"code={Uri.EscapeDataString(q.Code.Trim())}");
+        if (!string.IsNullOrWhiteSpace(q.Account)) parts.Add($"account={Uri.EscapeDataString(q.Account.Trim())}");
+        if (q.From is { } from) parts.Add($"from={from:yyyy-MM-dd}");
+        if (q.To is { } to) parts.Add($"to={to:yyyy-MM-dd}");
+        if (q.Page > 0) parts.Add($"page={q.Page}");
+        if (q.PageSize > 0) parts.Add($"pageSize={q.PageSize}");
+        var url = "/api/stock/portfolio/trades" + (parts.Count == 0 ? "" : "?" + string.Join("&", parts));
+
         var response = await GetWithMetricsAsync(url, linked.Token);
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<List<StockTradeDto>>(linked.Token)
-               ?? new List<StockTradeDto>();
+        return await response.Content.ReadFromJsonAsync<StockTradePageDto>(linked.Token)
+               ?? new StockTradePageDto();
     }
 
     public async Task<StockMutationResult> AddStockHoldingAsync(StockHoldingRequest request, CancellationToken cancellationToken = default)
