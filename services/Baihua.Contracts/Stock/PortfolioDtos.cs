@@ -606,6 +606,9 @@ public class StockRuleReviewSummaryDto
     /// <summary>有行情、能算出未来涨跌的条数</summary>
     public int Measured { get; set; }
 
+    /// <summary>其中能算出 20 日涨跌的条数（Measured 是 5 日的条数；为 0 时 20 日列显示「—」）</summary>
+    public int Measured20 { get; set; }
+
     /// <summary>5 日平均涨跌 % / 20 日平均涨跌 %（正值 = 信号之后涨了）</summary>
     public decimal AvgForward5Pct { get; set; }
     public decimal AvgForward20Pct { get; set; }
@@ -630,6 +633,9 @@ public class StockThresholdCandidateDto
 
     /// <summary>能算出 20 日涨跌的条数</summary>
     public int Measured { get; set; }
+
+    /// <summary>能算出 5 日涨跌的条数（通常 ≥ Measured；为 0 时 5 日列显示「—」而不是 0.00%）</summary>
+    public int Measured5 { get; set; }
 
     public decimal AvgForward5Pct { get; set; }
     public decimal AvgForward20Pct { get; set; }

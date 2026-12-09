@@ -1002,6 +1002,7 @@ public class StockPortfolioService
                 Action = group.Key,
                 Count = group.Count(),
                 Measured = f5.Count,
+                Measured20 = f20.Count,
                 AvgForward5Pct = f5.Count > 0 ? f5.Average() : 0m,
                 AvgForward20Pct = f20.Count > 0 ? f20.Average() : 0m
             });
@@ -1139,7 +1140,7 @@ public class StockPortfolioService
         var klines = await LoadKlinesAsync(samples.Select(s => s.Code).Distinct().Take(20), result.Days, ct);
 
         // 对给定样本集合统计其后 5/20 日表现
-        (int measured, decimal f5, decimal f20, decimal down, int shortCount, decimal shortAvg) Measure(IEnumerable<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio, string WeightBase)> sel)
+        (int measured, int measured5, decimal f5, decimal f20, decimal down, int shortCount, decimal shortAvg) Measure(IEnumerable<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio, string WeightBase)> sel)
         {
             var f5s = new List<decimal>();
             var f20s = new List<decimal>();
@@ -1158,7 +1159,7 @@ public class StockPortfolioService
                     if (sh.HasValue && used >= 5) shorts.Add(sh.Value);
                 }
             }
-            return (f20s.Count,
+            return (f20s.Count, f5s.Count,
                 f5s.Count > 0 ? f5s.Average() : 0m,
                 f20s.Count > 0 ? f20s.Average() : 0m,
                 f20s.Count > 0 ? f20s.Count(x => x < 0) / (decimal)f20s.Count : 0m,
@@ -1172,6 +1173,7 @@ public class StockPortfolioService
             Threshold = -1m,   // -1 = 全样本基准（不做筛选）
             FlaggedCount = samples.Count,
             Measured = baselineStat.measured,
+            Measured5 = baselineStat.measured5,
             AvgForward5Pct = baselineStat.f5,
             AvgForward20Pct = baselineStat.f20,
             DownRate20 = baselineStat.down
@@ -1199,6 +1201,7 @@ public class StockPortfolioService
                 Threshold = t,
                 FlaggedCount = flagged.Count(),
                 Measured = stat.measured,
+                Measured5 = stat.measured5,
                 AvgForward5Pct = stat.f5,
                 AvgForward20Pct = stat.f20,
                 DownRate20 = stat.down,
@@ -1230,6 +1233,7 @@ public class StockPortfolioService
                     Threshold = t,
                     FlaggedCount = flagged.Count(),
                     Measured = stat.measured,
+                    Measured5 = stat.measured5,
                     AvgForward5Pct = stat.f5,
                     AvgForward20Pct = stat.f20,
                     DownRate20 = stat.down,
@@ -1270,6 +1274,7 @@ public class StockPortfolioService
                     Threshold = m,
                     FlaggedCount = flagged.Count,
                     Measured = stat.measured,
+                    Measured5 = stat.measured5,
                     AvgForward5Pct = stat.f5,
                     AvgForward20Pct = stat.f20,
                     DownRate20 = stat.down,

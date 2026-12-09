@@ -89,8 +89,10 @@ public class StockRuleTuningTests
         Assert.All(conc.Candidates, c =>
         {
             Assert.Equal(0, c.Measured);
+            Assert.Equal(0, c.Measured5);   // 5 日列也要能判空，否则同样显示成 0.00%
             Assert.Null(c.Edge20Pct);
         });
+        Assert.Equal(0, conc.Baseline.Measured5);
         Assert.Contains(result.Notes, n => n.Contains("K 线"));
     }
 

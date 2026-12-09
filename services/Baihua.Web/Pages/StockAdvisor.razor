@@ -704,8 +704,22 @@
                                         <td>@ActionLabel(s.Action)</td>
                                         <td class="text-end">@s.Count</td>
                                         <td class="text-end">@s.Measured</td>
-                                        <td class="text-end">@s.AvgForward5Pct.ToString("F2")%</td>
-                                        <td class="text-end">@s.AvgForward20Pct.ToString("F2")%</td>
+                                        @if (s.Measured == 0)
+                                        {
+                                            <td class="text-end" title="没有能算出 5 日涨跌的样本">—</td>
+                                        }
+                                        else
+                                        {
+                                            <td class="text-end">@s.AvgForward5Pct.ToString("F2")%</td>
+                                        }
+                                        @if (s.Measured20 == 0)
+                                        {
+                                            <td class="text-end" title="没有走满 20 个交易日的样本，无法计算">—</td>
+                                        }
+                                        else
+                                        {
+                                            <td class="text-end">@s.AvgForward20Pct.ToString("F2")%</td>
+                                        }
                                     </tr>
                                 }
                             </tbody>
@@ -779,7 +793,14 @@
                                     <tr class="small text-muted">
                                         <td>@L["Stock2_TuneBaseline"]</td>
                                         <td class="text-end">@g.Baseline.FlaggedCount</td>
-                                        <td class="text-end">@g.Baseline.AvgForward5Pct.ToString("F2")%</td>
+                                        @if (g.Baseline.Measured5 == 0)
+                                        {
+                                            <td class="text-end" title="没有能算出 5 日涨跌的样本">—</td>
+                                        }
+                                        else
+                                        {
+                                            <td class="text-end">@g.Baseline.AvgForward5Pct.ToString("F2")%</td>
+                                        }
                                         @if (g.Baseline.Measured == 0)
                                         {
                                             <td class="text-end" title="没有走满 20 个交易日的样本，无法计算">—</td>
@@ -803,7 +824,14 @@
                                                 }
                                             </td>
                                             <td class="text-end">@c.FlaggedCount</td>
-                                            <td class="text-end">@c.AvgForward5Pct.ToString("F2")%</td>
+                                            @if (c.Measured5 == 0)
+                                            {
+                                                <td class="text-end" title="没有能算出 5 日涨跌的样本">—</td>
+                                            }
+                                            else
+                                            {
+                                                <td class="text-end">@c.AvgForward5Pct.ToString("F2")%</td>
+                                            }
                                             @if (c.Measured == 0)
                                             {
                                                 <td class="text-end" title="没有走满 20 个交易日的样本，无法计算">—</td>
