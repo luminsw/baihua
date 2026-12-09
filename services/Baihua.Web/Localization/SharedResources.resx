@@ -6831,7 +6831,10 @@ Shift+Enter 换行，Enter 发送</value>
     <value>最大回撤</value>
   </data>
   <data name="Stock2_PerfNote" xml:space="preserve">
-    <value>分母取「期初 + 净入金的一半」，月中入金不会把收益率算虚高。</value>
+    <value>「收益%」分母取「期初 + 净入金的一半」；「时间加权%」把每个快照日的出入金剔掉后逐段连乘，不受入金时点影响，是策略本身的收益。回撤按时间加权净值算。</value>
+  </data>
+  <data name="Stock2_PerfTwr" xml:space="preserve">
+    <value>时间加权%</value>
   </data>
   <data name="Stock2_PerfAll" xml:space="preserve">
     <value>全部</value>

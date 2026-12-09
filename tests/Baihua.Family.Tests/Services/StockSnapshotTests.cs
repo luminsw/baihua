@@ -267,7 +267,12 @@ public class StockSnapshotTests
         Assert.Equal(2000m, all.NetFlow);
         Assert.Equal(1000m, all.Profit);           // 53000 − 50000 − 2000
         Assert.Equal(Math.Round(1000m / 51000m * 100m, 6), Math.Round(all.ReturnPct, 6));
-        Assert.Equal(Math.Round(3000m / 55000m * 100m, 6), Math.Round(all.MaxDrawdownPct, 6));
+        // 回撤改在「净值指数」上算（第十七轮）：入金 2000 不算涨，所以 55000 → 52000 里真正的策略回撤是
+        // 55000 → 50000（剔除 2000 入金）= 5000/55000；旧算法用原始资产会算成 3000/55000 = 5.45%，把亏损算小了。
+        Assert.Equal(Math.Round(5000m / 55000m * 100m, 6), Math.Round(all.MaxDrawdownPct, 6));
+        // TWR：1.0 → 1.1（持平到 -6）→ (52000−2000)/55000 → 53000/52000 ⇒ 约 +1.92%
+        Assert.Equal(Math.Round((55000m / 50000m * ((52000m - 2000m) / 55000m) * (53000m / 52000m) - 1m) * 100m, 6),
+            Math.Round(all.TwrPct, 6));
         Assert.Equal(4, all.PointCount);
     }
 

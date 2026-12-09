@@ -567,6 +567,7 @@
                                     <th class="text-end">@L["Stock2_PerfNetFlow"]</th>
                                     <th class="text-end">@L["Stock2_PerfProfit"]</th>
                                     <th class="text-end">@L["Stock2_PerfReturn"]</th>
+                                    <th class="text-end">@L["Stock2_PerfTwr"]</th>
                                     <th class="text-end">@L["Stock2_PerfDrawdown"]</th>
                                 </tr>
                             </thead>
@@ -579,6 +580,7 @@
                                         <td class="text-end">@p.NetFlow.ToString("N0")</td>
                                         <td class="text-end @(p.Profit >= 0 ? "text-danger" : "text-success")">@p.Profit.ToString("N0")</td>
                                         <td class="text-end @(p.ReturnPct >= 0 ? "text-danger" : "text-success")">@p.ReturnPct.ToString("F2")%</td>
+                                        <td class="text-end fw-semibold @(p.TwrPct >= 0 ? "text-danger" : "text-success")">@p.TwrPct.ToString("F2")%</td>
                                         <td class="text-end">@p.MaxDrawdownPct.ToString("F2")%</td>
                                     </tr>
                                 }

@@ -511,14 +511,60 @@ public class StockPortfolioService
             var baseline = startEquity + netFlow / 2m;
             var returnPct = baseline > 0 ? profit / baseline * 100m : 0m;
 
-            // 最大回撤：只看资产曲线自身，不看入金（入金把曲线抬高不算回撤修复）
-            decimal peak = 0m, maxDd = 0m;
-            foreach (var p in window)
+            // 时间加权收益率：把每个快照日之间的入金/出金从资产里剔掉，再逐段连乘。
+            // 这样「靠入金把资产做大」不会被算成收益，「入金后亏损」也不会被摊薄成小亏。
+            var twrIndex = 1m;
+            var prevEquity = window[0].Equity;
+            var prevDate = window[0].Date;
+            for (var i = 1; i < window.Count; i++)
             {
-                if (p.Equity > peak) peak = p.Equity;
-                if (peak > 0)
+                var cur = window[i];
+                // 落在 (prevDate, cur.Date] 的出入金属于这一段
+                var segFlow = flows
+                    .Where(f => f.FlowDate.Date > prevDate && f.FlowDate.Date <= cur.Date)
+                    .Sum(f => f.Type == "deposit" ? f.Amount : -f.Amount);
+                if (prevEquity > 0)
                 {
-                    var dd = (peak - p.Equity) / peak * 100m;
+                    var sub = (cur.Equity - segFlow) / prevEquity;
+                    if (sub < 0) sub = 0;          // 极端数据（入金记错/资产归零）时不让净值变负
+                    twrIndex *= sub;
+                }
+                prevEquity = cur.Equity;
+                prevDate = cur.Date;
+            }
+            var twrPct = (twrIndex - 1m) * 100m;
+
+            // 最大回撤改在「净值指数」上算：直接用总资产算，入金抬高曲线会让回撤虚高；
+            // 而且入金之后的一次下跌，本来就不是策略亏的那么多。
+            var indexSeq = new List<decimal> { 1m };
+            {
+                var run = 1m;
+                var pe = window[0].Equity;
+                var pd = window[0].Date;
+                for (var i = 1; i < window.Count; i++)
+                {
+                    var cur = window[i];
+                    var segFlow = flows
+                        .Where(f => f.FlowDate.Date > pd && f.FlowDate.Date <= cur.Date)
+                        .Sum(f => f.Type == "deposit" ? f.Amount : -f.Amount);
+                    if (pe > 0)
+                    {
+                        var sub = (cur.Equity - segFlow) / pe;
+                        if (sub < 0) sub = 0;
+                        run *= sub;
+                    }
+                    indexSeq.Add(run);
+                    pe = cur.Equity;
+                    pd = cur.Date;
+                }
+            }
+            decimal idxPeak = 0m, maxDd = 0m;
+            foreach (var v in indexSeq)
+            {
+                if (v > idxPeak) idxPeak = v;
+                if (idxPeak > 0)
+                {
+                    var dd = (idxPeak - v) / idxPeak * 100m;
                     if (dd > maxDd) maxDd = dd;
                 }
             }
@@ -533,6 +579,7 @@ public class StockPortfolioService
                 NetFlow = netFlow,
                 Profit = profit,
                 ReturnPct = returnPct,
+                TwrPct = twrPct,
                 MaxDrawdownPct = maxDd,
                 PointCount = window.Count
             });

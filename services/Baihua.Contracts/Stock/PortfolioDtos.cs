@@ -451,7 +451,14 @@ public class StockPerformancePeriodDto
     /// <summary>区间收益率 %：分母取「期初 + 净入金的在中点算一半」，避免月中入金把分母压太小</summary>
     public decimal ReturnPct { get; set; }
 
-    /// <summary>区间最大回撤 %（基于每日总资产，正数表示回撤幅度）</summary>
+    /// <summary>
+    /// 时间加权收益率 %（TWR）：先把每个快照日的入金/出金从资产里剔掉，再逐段连乘。
+    /// 与 ReturnPct 的区别：ReturnPct 对入金时点做了「月中记一半」的近似，出入金越频繁越失真；
+    /// TWR 在数学上不受入金时点与时点金额影响，是「策略本身赚了多少」的正确口径。
+    /// </summary>
+    public decimal TwrPct { get; set; }
+
+    /// <summary>区间最大回撤 %（基于 TWR 净值指数，正数表示回撤幅度）</summary>
     public decimal MaxDrawdownPct { get; set; }
 
     /// <summary>快照天数；不足 2 天时收益率不可信</summary>
