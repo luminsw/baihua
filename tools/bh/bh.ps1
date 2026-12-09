@@ -8,7 +8,8 @@
     bh dev <command>   → 等价别名（历史保留，转发同一实现）
   wslc 容器形态已退役（2026-11）：bh wslc / bh docker 会明确报错。
   可选容器组件（仍走 WSL3 自带 wslc.exe，不需要 Docker Desktop）：
-    ovms-gpu（本地推理 :8000）、bh-open-webui（AI 对话页 :8080），由 bh ovms / bh open-webui 管理。
+    ovms-gpu（本地推理 :8000）、bh-open-webui（AI 对话页 :8080）、bh-openobserve（指标/日志 :5082），
+    由 bh ovms / bh open-webui / bh openobserve 管理。
   Linux 只有原生 systemd + SQLite 形态（tools/bh/linux/native/bh.sh）。
 
   用法:
@@ -48,6 +49,7 @@ function Show-Help {
     Write-Host '  bh lan [on|off|status]       局域网入口（宿主 :80 -> :8788 portproxy）'
     Write-Host '  bh ovms [status|start|stop|restart|logs [n]]   本地模型服务 OVMS(:8000，wslc 容器 ovms-gpu)'
     Write-Host '  bh open-webui <start|stop|status|install>      AI 对话页（wslc 容器 bh-open-webui）'
+    Write-Host '  bh openobserve <start|stop|status|install>    指标/日志后端（wslc 容器 bh-openobserve，:5082）'
     Write-Host '  bh backup [目录] / restore <zip> [-y]          数据冷备份 / 恢复（~/.baihua）'
     Write-Host '  bh install / uninstall       安装 / 移除 定位器与用户 PATH'
     Write-Host ''
@@ -57,7 +59,7 @@ function Show-Help {
     Write-Host '服务: bh-server 8788（唯一后端，绑 0.0.0.0）、bh-webui 5177（回环）'
     Write-Host '数据: %USERPROFILE%\.baihua（BAIHUA_DATA_HOME 可覆盖；SQLite 单库 db\baihua.db）'
     Write-Host '依赖: .NET SDK 11（开发仓库 bh build 需要；部署包 apps\ 为自包含产物，无需 .NET）'
-    Write-Host '可选: ovms-gpu / bh-open-webui 容器需 WSL >= 2.9.3（wslc.exe），缺失仅本地推理/AI 对话页降级'
+    Write-Host '可选: ovms-gpu / bh-open-webui / bh-openobserve 容器需 WSL >= 2.9.3（wslc.exe），缺失仅本地推理/AI 对话页/观测降级'
     Write-Host ''
     Write-Host '已退役: wslc 容器栈（2026-11）、Docker Desktop 形态、k3s/k8s、PostgreSQL（旧库用 bh db-migrate 迁 SQLite）'
     Write-Host ''
@@ -230,6 +232,12 @@ if ($Arg1 -in @('ovms', 'openvino')) {
 }
 # open-webui：AI 对话页（wslc 容器 bh-open-webui，2026-11-25 起由 native cell 管理）
 if ($Arg1 -eq 'open-webui') {
+    if (-not (Test-Path $nativeScript)) { Write-Error "[bh] 缺少 $nativeScript"; exit 1 }
+    & $nativeScript @CmdArgs
+    exit $LASTEXITCODE
+}
+# openobserve：指标/日志后端（wslc 容器 bh-openobserve，2026-12-09 起）
+if ($Arg1 -eq 'openobserve') {
     if (-not (Test-Path $nativeScript)) { Write-Error "[bh] 缺少 $nativeScript"; exit 1 }
     & $nativeScript @CmdArgs
     exit $LASTEXITCODE

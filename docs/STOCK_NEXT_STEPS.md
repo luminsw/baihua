@@ -199,7 +199,24 @@
 - `/api/stock/portfolio/*` 统一加耗时埋点（超过 2s 记 warn），行情失败率单独计数，便于判断「慢是行情慢还是算法慢」。
 - 备份目录与 `db` 同盘：建议支持 `Stock:BackupDirectory` 指向另一块盘 / NAS，并在 `GET /portfolio/backups` 回显「备份与库是否同盘」。
 
-**2026-12-09 完成（第九轮）**：① 纠正一处事实——`ServiceMetricsMiddleware` 已经在给全站计时，缺的是**维度**（没有路径/端点标签），所以慢在哪查不出来；新增 `StockMetricsService`（Meter `Baihua.Stock`），按 `endpoint`/`source`/`outcome` 出序列，行情与 K 线三源各自计成功率，缓存命中单独计；② `StockTimingFilter` 只挂 `StockPortfolioController`，超 `Stock:SlowRequestMs`（默认 2000ms）记 warn，指标记录放 `finally`（否则成功路径不计、成功率算成 0），错误判定取「状态码 ≥ 400 或 Exception 未处理」；③ `GET /portfolio/backups` 回显 `layout.sameVolume`（same/different/**unknown**）+ 人话 hint，前端同盘时用警示色；Linux 上路径都是 `/` 分不出挂载点，宁可给 unknown 也不猜；④ `bh build` 在 publish 前后比对 `appsettings.json` 指纹，被模板顶掉就还原并另存 `.new`。单测 17 个，反向验证三次都变红；全量 1735。**未做到**：本机 OpenObserve 没开（:5082 不可达），指标导出没有端到端验证。
+**2026-12-09 完成（第九轮）**：① 纠正一处事实——`ServiceMetricsMiddleware` 已经在给全站计时，缺的是**维度**（没有路径/端点标签），所以慢在哪查不出来；新增 `StockMetricsService`（Meter `Baihua.Stock`），按 `endpoint`/`source`/`outcome` 出序列，行情与 K 线三源各自计成功率，缓存命中单独计；② `StockTimingFilter` 只挂 `StockPortfolioController`，超 `Stock:SlowRequestMs`（默认 2000ms）记 warn，指标记录放 `finally`（否则成功路径不计、成功率算成 0），错误判定取「状态码 ≥ 400 或 Exception 未处理」；③ `GET /portfolio/backups` 回显 `layout.sameVolume`（same/different/**unknown**）+ 人话 hint，前端同盘时用警示色；Linux 上路径都是 `/` 分不出挂载点，宁可给 unknown 也不猜；④ `bh build` 在 publish 前后比对 `appsettings.json` 指纹，被模板顶掉就还原并另存 `.new`。单测 17 个，反向验证三次都变红；全量 1735。
+
+**2026-12-09 补齐（第十轮）：指标导出端到端验证**。第九轮留的缺口是「本机 OpenObserve 没开，导出链路没验过」。现在 OpenObserve 也改用 wslc 容器承载（`bh openobserve`，容器 `bh-openobserve`，:5082 → 容器内 5080，数据卷 `bh-openobserve-data`，与 ovms-gpu / bh-open-webui 同一模式），验证结果：
+
+| 检查 | 结果 |
+|---|---|
+| 容器健康 | `GET /healthz` → 200 |
+| 日志导出 | server 日志 `POST /api/default/v1/logs` → 200，OpenObserve `default` 流有记录 |
+| 指标导出 | 落表 34 个，含 `stock_api_requests` / `stock_api_duration_ms{,_sum,_count,_max,_min,_bucket}` |
+| 维度正确 | 打 4 个接口 → 恰好 4 条序列，`endpoint=StockPortfolio.{GetAccounts,GetTrades,ListBackups,GetFees}`、`outcome=ok`、`service_name=Baihua.Server` |
+| 耗时 | GetTrades 136.42ms、GetAccounts 119.63ms（含首调 EF 预热）、GetFees 6.39ms、ListBackups 3.92ms |
+| 反向验证 | 停容器 → `bh doctor` 报 `[WARN] 观测栈 openobserve … OTLP 导出静默失败`、`bh openobserve status` 报「容器未创建」；重启后 34 个流仍在（卷保留） |
+
+过程中踩到两个必须记住的点：① **口令强度**——OpenObserve v1.2.0 要求 root 口令同时含大小写、数字、特殊字符，不满足时容器不是报错退出而是**线程 panic 后反复重启**，而 OTLP 侧只表现为「导出不成功」，极易误判成网络问题；历史 `openobserve-password.txt`（2026-08 生成，24 位无特殊字符）正是这种，已被 `bh` 自动重写。② **口令必须与 `bh-server` 注入的来源同一份**（`%BAIHUA_HOME%\openobserve-password.txt`），否则「服务用 A 推、容器认 B」→ 全 401 而界面无感。
+
+顺带修掉一个既有 bug（不在本条范围内，但被这次重启暴露）：`Resolve-ServiceList` 在**只指定一个服务**时 `return @(x)` 被 PowerShell 展开成单个 hashtable，导致 `$targets.Count` 变成键数 4、`$targets[$i]` 取到 `$null`——`bh stop server` 打印「[stop] done」却什么都没停、`bh restart server` 报「端口 15s 未释放 → 已在运行，跳过」。改为一律 `return ,@(...)` 并同步修正 `Invoke-Build` 里的 `@(Resolve-ServiceList …)` 包裹（否则会变成嵌套数组）。实测 `bh stop server` 真停、webui 不受影响，`bh restart webui` 只重启 webui。
+
+**仍未做**：OpenObserve 的仪表板/告警规则没有预置（现在只有一个空库 + 原始指标）；`bh start` 不会自动拉起 openobserve（与 open-webui 一致，属可选组件，靠容器 `--restart always` 与 WSL 一起活）；`stock.quote.*` / `stock.kline.*` 还没在真实行情调用下验收（本轮接口都是账本类，未触发外部行情源）。
 
 **工作量**：1 天（本轮约半天）。
 

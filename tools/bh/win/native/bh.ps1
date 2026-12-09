@@ -20,6 +20,8 @@
                         本地模型服务 OVMS(:8000)：自动识别 wslc 容器 / Windows 服务 / 外部进程
     open-webui [install|start|stop|restart|status|logs [n]]
                         AI 对话页（wslc 容器 bh-open-webui，:8080；需 WSL >= 2.9.3，缺失仅降级）
+    openobserve [install|start|stop|restart|status|logs [n]]
+                        指标/日志后端（wslc 容器 bh-openobserve，:5082；缺失仅观测降级）
     dashboard           open browser with cli-token auto-login
     open                open browser to http://localhost:5177
     help                this help
@@ -149,7 +151,8 @@ function Invoke-Build {
         throw '[build] 部署包形态（apps\ 自包含产物）无需编译；更新请重新下载部署包并 bh install'
     }
     Ensure-Dotnet
-    $targets = @(Resolve-ServiceList $Names)
+    # 不要再套 @()：Resolve-ServiceList 已保证返回数组，套了会把它变成「1 个元素且该元素是数组」
+    $targets = Resolve-ServiceList $Names
     if ($targets.Count -eq 0) { return }
     if ($targets.Count -eq $Services.Count) {
         Write-Host '[build] all services'
@@ -1263,8 +1266,15 @@ function Resolve-SingleService($name, [ref]$svcRef) {
 }
 
 function Resolve-ServiceList {
+    # ⚠ 三条 return 都必须用一元逗号 `,` 包住：`return @(x)` 会被 PowerShell 展开成单个对象，
+    # 调用方拿到的是 **hashtable 本身**（$Services 的元素是 hashtable），于是
+    #   $targets.Count 变成「键数 4」、$targets[$i] 用整数索引 hashtable 得到 $null，
+    # foreach 则遍历到 DictionaryEntry ——
+    # 表现就是 `bh stop <单个服务>` 打印「[stop] done」却什么都没停、
+    # `bh restart <单个服务>` 报「端口 15s 未释放 → 已在运行，跳过」（2026-12-09 实测）。
+    # 传两个服务时恰好是 object[] 所以正常，只有单服务路径会中招。
     param([string[]]$Names = @())
-    if ($Names.Count -eq 0) { return $Services }
+    if ($Names.Count -eq 0) { return ,$Services }
     $found = @()
     $unknown = @()
     foreach ($n in $Names) {
@@ -1275,8 +1285,8 @@ function Resolve-ServiceList {
     if ($unknown.Count -gt 0) {
         Write-Host "unknown service: $($unknown -join ', ') (server|webui)" -ForegroundColor Yellow
     }
-    if ($found.Count -eq 0) { return @() }
-    return @($Services | Where-Object { $_.Name -in ($found.Name) })
+    if ($found.Count -eq 0) { return ,@() }
+    return ,@($Services | Where-Object { $_.Name -in ($found.Name) })
 }
 
 function Get-ServiceArgs {
@@ -1290,7 +1300,7 @@ function Get-ServiceArgs {
 # 以前 `bh start|stop|restart open-webui` 会走 Resolve-ServiceList → 只打印
 # “unknown service: open-webui (server|webui)” 然后静默什么都不做，
 # 于是设置页卡片上这两个服务的按钮全是空操作（2026-09-17 实测）。
-$SpecialServices = @('open-webui', 'openvino', 'ovms')
+$SpecialServices = @('open-webui', 'openobserve', 'openvino', 'ovms')
 
 function Get-SpecialList {
     param([string[]]$Names = @())
@@ -1305,7 +1315,8 @@ function Get-SpecialList {
 
 function Start-Special($name) {
     switch ($name) {
-        'open-webui' { Invoke-OpenWebUI 'start' }
+        'open-webui'  { Invoke-OpenWebUI 'start' }
+        'openobserve' { Invoke-OpenObserve 'start' }
         'openvino' { Start-Ovms }
         'ovms'     { Start-Ovms }
     }
@@ -1313,7 +1324,8 @@ function Start-Special($name) {
 
 function Stop-Special($name) {
     switch ($name) {
-        'open-webui' { Invoke-OpenWebUI 'stop' }
+        'open-webui'  { Invoke-OpenWebUI 'stop' }
+        'openobserve' { Invoke-OpenObserve 'stop' }
         'openvino' { Stop-Ovms }
         'ovms'     { Stop-Ovms }
     }
@@ -1384,6 +1396,13 @@ function Show-Status {
                  else { 'not installed' }
     $owuiColor = if ($owui.portOpen -and $owui.containerState -eq 'running') { 'Green' } elseif ($owui.containerState) { 'Yellow' } elseif ($owui.portOpen) { 'Yellow' } else { 'DarkGray' }
     Write-Host ("{0,-8} port={1,-5} {2}" -f 'open-webui', $owui.port, $owuiState) -ForegroundColor $owuiColor
+    $oo = Get-OpenObserveStatus
+    $ooState = if ($oo.portOpen -and $oo.containerState -eq 'running') { 'RUNNING (wslc:' + $OpenObserveContainerName + ')' }
+               elseif ($oo.portOpen) { 'PORT-OPEN (容器未运行，:5082 被容器外进程占用？)' }
+               elseif ($oo.containerState) { 'stopped (wslc:' + $OpenObserveContainerName + ' ' + $oo.containerState + ')' }
+               else { 'not installed' }
+    $ooColor = if ($oo.portOpen -and $oo.containerState -eq 'running') { 'Green' } elseif ($oo.containerState) { 'Yellow' } elseif ($oo.portOpen) { 'Yellow' } else { 'DarkGray' }
+    Write-Host ("{0,-8} port={1,-5} {2}" -f 'observe', $oo.port, $ooState) -ForegroundColor $ooColor
     Write-Host ''
     Write-Host 'WebUI  http://localhost:5177      后端  http://127.0.0.1:8788（server 绑 0.0.0.0）'
     Write-Host '下一步  bh dashboard 打开面板 · bh doctor 体检 · bh help 全部命令'
@@ -1452,6 +1471,18 @@ function Show-StatusJson {
         age = ''
         restarts = 0
         phase = $owui.phase
+        imageCommit = $gitHead
+        upToDate = $true
+    }
+    $oo = Get-OpenObserveStatus
+    $entries += [pscustomobject]@{
+        name = $oo.name
+        ready = $oo.ready
+        replicas = 1
+        image = $oo.image
+        age = ''
+        restarts = 0
+        phase = $oo.phase
         imageCommit = $gitHead
         upToDate = $true
     }
@@ -1685,6 +1716,259 @@ function Get-OpenWebUIStatus {
         imageCommit = ''
         upToDate = $true
         port = $OpenWebUiPort
+        portOpen = $portOpen
+        containerState = $state
+    }
+}
+
+# ---- OpenObserve（指标 / 日志后端，wslc 容器 bh-openobserve，:5082）--------------
+# 2026-12-09 起由 wslc 容器承载，与 ovms-gpu / bh-open-webui 同一模式：Windows 侧唯一
+# 允许的容器运行时就是 WSL3 自带的 wslc.exe（AGENTS.md 明确不引入 Docker Desktop），
+# 所以观测栈也走容器，不再考虑「本机装个 exe / 注册个 Windows 服务」那种形态。
+#
+# 端口为什么是 5082：appsettings.json 的 OpenObserve:WebUrl 早就是 http://localhost:5082，
+# 而容器内 OpenObserve 默认 HTTP 监听 5080 → 映射 5082:5080，配置一行都不用改。
+# 只绑回环（127.0.0.1）：指标里带接口路径与错误信息，不对局域网/外网暴露。
+#
+# 密码：bh start 启动 bh-server 时从 %BAIHUA_HOME%\openobserve-password.txt 读出并注入
+# OpenObserve__Password（见 Start-One）。容器首启必须用**同一个密码**建 root，否则
+# 「服务用 A 密码推、容器认 B 密码」→ 导出全 401，而界面与日志里都看不出是密码问题
+# （OTLP exporter 失败只打一条 warning）。所以这里复用同一文件，缺了就生成。
+# ⚠ ZO_ROOT_USER_* 只在**空库首启**时生效：之后改文件或改环境变量都不会改密码，
+#   要换密码要么在 UI 里改 root 密码，要么删卷重来（数据一起没了）。
+$OpenObserveContainerName = 'bh-openobserve'
+$OpenObservePort = 5082
+$OpenObserveContainerPort = 5080
+$OpenObserveVolume = 'bh-openobserve-data'
+$OpenObserveImage = 'openobserve/openobserve:latest'
+$OpenObserveUser = 'root@localhost.com'
+$OpenObservePasswordFile = Join-Path $DataHome 'openobserve-password.txt'
+
+function Test-OpenObservePasswordStrong {
+    # OpenObserve 自己的规则：8-128 位，且必须同时有小写、大写、数字、特殊字符。
+    # 不满足时容器不是「起不来报错」，而是线程 panic 后反复重启——日志里才看得到原因。
+    param([string]$Password)
+    if ([string]::IsNullOrEmpty($Password) -or $Password.Length -lt 8 -or $Password.Length -gt 128) { return $false }
+    return ($Password -cmatch '[a-z]' -and $Password -cmatch '[A-Z]' -and
+            $Password -cmatch '[0-9]' -and $Password -cmatch '[^a-zA-Z0-9]')
+}
+
+function Get-OpenObservePassword {
+    # 复用 bh-server 注入用的同一个口令文件；返回 '' 表示取不到（调用方降级）
+    if (Test-Path $OpenObservePasswordFile) {
+        $p = Get-Content $OpenObservePasswordFile -Raw -ErrorAction SilentlyContinue
+        if ($p) {
+            $p = $p.Trim()
+            if ($p) {
+                if (Test-OpenObservePasswordStrong $p) { return $p }
+                # 历史文件（2026-08 生成，24 位大小写+数字、无特殊字符）过不了 v1.2 的强度校验：
+                # 容器会 panic 重启，而 OTLP 侧只表现为「导出不成功」。这里直接重写。
+                # 重写同时改变 bh-server 下次启动注入的值，两边仍一致；但**已初始化过的库**
+                # 里 root 口令不会跟着变（ZO_ROOT_USER_* 只对空库生效），那种情况要进 UI 改。
+                Write-Warning '[openobserve] 现有口令不满足强度要求（需大小写+数字+特殊字符），已重新生成'
+            }
+        }
+    }
+    # 字符集两处约束同时成立：
+    # ① 只含 ASCII：Start-One 把变量写进 cmd 的 set "K=V"，且 PS 5.1 对无 BOM 文件按 ANSI
+    #    解码，非 ASCII 会解坏 → 「生成时一个口令、注入时另一个口令」，这类错极难查；
+    # ② 特殊字符只取 @ # $ * + - _ ? ~：% 会被 cmd 二次展开、& | < > ^ ( ) 会截断命令、
+    #    " 会破引号、! 在延迟展开下会被吃掉。
+    $chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#$*+-_?~'
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $buf = New-Object byte[] 1
+    $pw = ''
+    while (-not (Test-OpenObservePasswordStrong $pw)) {
+        $sb = New-Object System.Text.StringBuilder
+        while ($sb.Length -lt 32) {
+            $rng.GetBytes($buf)
+            $null = $sb.Append($chars[[int]$buf[0] % $chars.Length])
+        }
+        $pw = $sb.ToString()
+    }
+    $rng.Dispose()
+    try {
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OpenObservePasswordFile) | Out-Null
+        # 无 BOM：带 BOM 时 Get-Content -Raw 会返回 \ufeff 开头的串，Trim() 去不掉
+        [System.IO.File]::WriteAllText($OpenObservePasswordFile, $pw, (New-Object System.Text.UTF8Encoding($false)))
+    } catch {
+        Write-Warning ('[openobserve] 写入口令文件失败：' + $_.Exception.Message)
+        return ''
+    }
+    Write-Host ('[openobserve] 已生成 root 口令 -> ' + $OpenObservePasswordFile + '（与 bh-server 注入共用）')
+    return $pw
+}
+
+function Get-OpenObserveContainerState {
+    # running / exited / created / ...；'' = 没有这个容器或没有 wslc（语义同 Get-OpenWebUiContainerState）
+    if (-not (Get-WslcExe)) { return '' }
+    $r = Invoke-WslcAllowFail @('container', 'inspect', $OpenObserveContainerName)
+    if ($r.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($r.Output)) { return '' }
+    return Get-WslcContainerStateFromInspect $r.Output
+}
+
+function Ensure-OpenObserveImage {
+    # 返回镜像名；wslc 缺失 / 拉取失败返回 ''（调用方降级提示）
+    if (-not (Get-WslcExe)) {
+        Write-Warning '[openobserve] 未找到 wslc.exe（需要 WSL >= 2.9.3，wsl --update）；观测栈可选，不影响核心功能'
+        return ''
+    }
+    if ((Invoke-WslcAllowFail @('image', 'inspect', $OpenObserveImage)).ExitCode -eq 0) { return $OpenObserveImage }
+    # 国内直连 Docker Hub 常被 reset：走 daocloud 镜像站后 retag 成官方名
+    # （本机 ovms-gpu / postgres 也是从这里拉的，镜像内容一致）。
+    $mirror = 'docker.m.daocloud.io/openobserve/openobserve:latest'
+    # 上一轮已经从镜像站拉过（官方名被清掉但镜像站名还在）→ 直接 retag，不再回源等 15s 超时
+    if ((Invoke-WslcAllowFail @('image', 'inspect', $mirror)).ExitCode -eq 0) {
+        $null = Invoke-WslcAllowFail @('tag', $mirror, $OpenObserveImage)
+        return $OpenObserveImage
+    }
+    Write-Host ('[openobserve] 拉取镜像 ' + $OpenObserveImage + ' ...')
+    if ((Invoke-WslcAllowFail @('pull', $OpenObserveImage)).ExitCode -eq 0) { return $OpenObserveImage }
+    Write-Host ('[openobserve] 直连失败，尝试镜像站 ' + $mirror + ' ...')
+    if ((Invoke-WslcAllowFail @('pull', $mirror)).ExitCode -ne 0) {
+        Write-Warning ('[openobserve] 镜像拉取失败：' + $OpenObserveImage + '（网络/代理问题）；稍后重试 bh openobserve install')
+        return ''
+    }
+    $null = Invoke-WslcAllowFail @('tag', $mirror, $OpenObserveImage)
+    return $OpenObserveImage
+}
+
+function New-OpenObserveContainer {
+    param([string]$Image)
+    $pw = Get-OpenObservePassword
+    if (-not $pw) { Write-Warning '[openobserve] 拿不到 root 口令，取消创建'; return $false }
+    if ((Invoke-WslcAllowFail @('volume', 'inspect', $OpenObserveVolume)).ExitCode -ne 0) {
+        Write-Host ('[openobserve] 创建数据卷 ' + $OpenObserveVolume)
+        $null = Invoke-WslcAllowFail @('volume', 'create', $OpenObserveVolume)
+    }
+    # 口令走 -e 会出现在本机进程命令行里（Get-CimInstance Win32_Process 可见）。
+    # 这是单用户开发机上的本机 root 观测台，接受该暴露；不为此引入 --env-file 的路径映射不确定性。
+    $runArgs = @('run', '-d', '--name', $OpenObserveContainerName,
+        '--restart', 'always',
+        '-p', ('127.0.0.1:' + $OpenObservePort + ':' + $OpenObserveContainerPort),
+        '-v', ($OpenObserveVolume + ':/data'),
+        '-e', ('ZO_ROOT_USER_EMAIL=' + $OpenObserveUser),
+        '-e', ('ZO_ROOT_USER_PASSWORD=' + $pw),
+        '-e', 'ZO_DATA_DIR=/data',
+        # 不自报使用遥测。
+        # TZ 只影响容器内系统时区：OpenObserve 自己的日志行仍是 UTC（Rust 侧直接取 UTC，
+        # 2026-12-09 实测 `bh openobserve logs` 输出 `+00:00`），UI 按浏览器时区渲染。
+        '-e', 'ZO_TELEMETRY=false',
+        '-e', 'TZ=Asia/Shanghai',
+        $Image)
+    Write-Host ('[openobserve] 创建容器 ' + $OpenObserveContainerName + ' ...')
+    $r = Invoke-WslcAllowFail $runArgs
+    if ($r.ExitCode -ne 0) {
+        Write-Warning ('[openobserve] 创建容器失败：' + $r.Output.Trim())
+        return $false
+    }
+    return $true
+}
+
+function Start-OpenObserve {
+    if (-not (Get-WslcExe)) {
+        Write-Warning '[openobserve] 未找到 wslc.exe（需要 WSL >= 2.9.3，wsl --update）；观测栈可选，不影响核心功能'
+        return
+    }
+    $state = Get-OpenObserveContainerState
+    if ($state -eq 'running' -and (Test-PortOpen $OpenObservePort)) {
+        Write-Host ('[openobserve] 已在运行 http://127.0.0.1:' + $OpenObservePort)
+        return
+    }
+    if ($state -eq 'running' -and -not (Test-PortOpen $OpenObservePort)) {
+        Write-Warning ('[openobserve] 容器在跑但 :' + $OpenObservePort + ' 未监听（启动中？稍候 bh openobserve status 确认）')
+        return
+    }
+    if (-not $state) {
+        Write-Host '[openobserve] 容器未创建，首次安装（拉镜像 + 建容器）...'
+        $img = Ensure-OpenObserveImage
+        if (-not $img) { return }
+        if (-not (New-OpenObserveContainer $img)) { return }
+    } else {
+        Write-Host ('[openobserve] 启动容器 ' + $OpenObserveContainerName + ' ...')
+        $r = Invoke-WslcAllowFail @('container', 'start', $OpenObserveContainerName)
+        if ($r.ExitCode -ne 0) {
+            Write-Warning ('[openobserve] 启动失败：' + $r.Output.Trim() + '（bh openobserve logs 看日志）')
+            return
+        }
+    }
+    # 首启要建元数据库（SQLite + 默认组织/用户），比 open-webui 慢一些，给 120s
+    if (Wait-Port $OpenObservePort 120) {
+        Write-Host ('[openobserve] 就绪 http://127.0.0.1:' + $OpenObservePort + '（账号 ' + $OpenObserveUser + '，口令见 ' + $OpenObservePasswordFile + '）')
+    } else {
+        Write-Warning ('[openobserve] 120s 内 :' + $OpenObservePort + ' 未就绪（bh openobserve logs 看日志）')
+    }
+}
+
+function Stop-OpenObserve {
+    if (-not (Get-OpenObserveContainerState)) { Write-Host '[openobserve] 容器不存在'; return }
+    $null = Invoke-WslcAllowFail @('container', 'stop', $OpenObserveContainerName)
+    $null = Invoke-WslcAllowFail @('container', 'remove', '-f', $OpenObserveContainerName)
+    Write-Host ('[openobserve] 已停止并移除容器（数据卷 ' + $OpenObserveVolume + ' 保留，重装不丢历史指标）')
+}
+
+function Show-OpenObserveStatus {
+    if (-not (Get-WslcExe)) {
+        Write-Host '[openobserve] 未找到 wslc.exe：观测栈不可用（需要 WSL >= 2.9.3，wsl --update）'
+        return
+    }
+    $state = Get-OpenObserveContainerState
+    $portOpen = Test-PortOpen $OpenObservePort
+    if ($state -eq 'running' -and $portOpen) {
+        Write-Host ('[openobserve] RUNNING http://127.0.0.1:' + $OpenObservePort + '（容器 ' + $OpenObserveContainerName + '，数据卷 ' + $OpenObserveVolume + '）')
+        Write-Host ('[openobserve] 账号 ' + $OpenObserveUser + '，口令文件 ' + $OpenObservePasswordFile)
+    } elseif ($state -eq 'running' -and -not $portOpen) {
+        Write-Host ('[openobserve] 容器 ' + $OpenObserveContainerName + ' 运行中，:' + $OpenObservePort + ' 尚未就绪（启动中）')
+    } elseif ($state) {
+        Write-Host ('[openobserve] 容器 ' + $OpenObserveContainerName + ' 状态 ' + $state + '（bh openobserve start 启动）')
+    } elseif ($portOpen) {
+        Write-Host ('[openobserve] :' + $OpenObservePort + ' 被容器外进程占用（另一个 OpenObserve 实例？）')
+    } else {
+        Write-Host '[openobserve] 容器未创建（bh openobserve install 安装）'
+    }
+}
+
+function Invoke-OpenObserve {
+    param([string]$SubCmd = 'status')
+    switch (($SubCmd + '').ToLower()) {
+        'install' {
+            if (Get-OpenObserveContainerState) { Write-Host ('[openobserve] 容器已存在（' + $OpenObserveContainerName + '），直接 start'); Start-OpenObserve; return }
+            $img = Ensure-OpenObserveImage
+            if (-not $img) { return }
+            if (New-OpenObserveContainer $img) { Start-OpenObserve }
+        }
+        'start'   { Start-OpenObserve }
+        'stop'    { Stop-OpenObserve }
+        'restart' { Stop-OpenObserve; Start-OpenObserve }
+        'open'    { Start-Process ('http://127.0.0.1:' + $OpenObservePort) }
+        'logs'    {
+            $n = 50
+            if ($Arg2) { $n = [int]$Arg2 }
+            $r = Invoke-WslcAllowFail @('logs', '--tail', ($n.ToString()), $OpenObserveContainerName)
+            Write-Host $r.Output
+        }
+        default   { Show-OpenObserveStatus }
+    }
+}
+
+function Get-OpenObserveStatus {
+    # status / status --json / doctor 复用，属性形状对齐 Get-OpenWebUIStatus
+    $portOpen = Test-PortOpen $OpenObservePort
+    $state = Get-OpenObserveContainerState
+    $phase = if ($portOpen) { 'Running' }
+             elseif ($state) { 'Stopped' }
+             else { 'NotInstalled' }
+    return [pscustomobject]@{
+        name = 'openobserve'
+        ready = if ($portOpen) { 1 } else { 0 }
+        replicas = 1
+        image = 'wslc:' + $OpenObserveContainerName
+        age = ''
+        restarts = 0
+        phase = $phase
+        imageCommit = ''
+        upToDate = $true
+        port = $OpenObservePort
         portOpen = $portOpen
         containerState = $state
     }
@@ -2002,6 +2286,22 @@ function Invoke-DoctorChecks {
             Add-DoctorCheck $checks 'AI 对话页 open-webui' 'warn' ('容器 ' + $OpenWebUiContainerName + ' ' + $ow.containerState + '（:8080 未监听）') 'bh open-webui start'
         } else {
             Add-DoctorCheck $checks 'AI 对话页 open-webui' 'warn' '容器未安装（/open-webui 页会空白）' 'bh open-webui install（需 WSL3，可选组件）'
+        }
+    }
+
+    # 观测栈：wslc 容器 bh-openobserve（:5082）。没装不算错——指标只在进程内聚合，日志仍可 tail。
+    if (-not (Get-WslcExe)) {
+        Add-DoctorCheck $checks '观测栈 openobserve' 'warn' '未找到 wslc.exe（需要 WSL >= 2.9.3）' 'wsl --update；观测栈可选，不影响核心功能'
+    } else {
+        $oo = Get-OpenObserveStatus
+        if ($oo.containerState -eq 'running' -and $oo.portOpen) {
+            Add-DoctorCheck $checks '观测栈 openobserve' 'ok' ('RUNNING :5082（容器 ' + $OpenObserveContainerName + '）') ''
+        } elseif ($oo.portOpen) {
+            Add-DoctorCheck $checks '观测栈 openobserve' 'warn' ':5082 被容器外的进程占用' '确认是否另有一个 OpenObserve 实例；bh openobserve status 看容器状态'
+        } elseif ($oo.containerState) {
+            Add-DoctorCheck $checks '观测栈 openobserve' 'warn' ('容器 ' + $OpenObserveContainerName + ' ' + $oo.containerState + '（:5082 未监听）') 'bh openobserve start'
+        } else {
+            Add-DoctorCheck $checks '观测栈 openobserve' 'warn' '容器未安装（股票接口指标查不到，OTLP 导出静默失败）' 'bh openobserve install（需 WSL3，可选组件）'
         }
     }
 
@@ -2540,6 +2840,7 @@ switch ($Command.ToLower()) {
     'dashboard' { Open-Dashboard }
     'open'      { Start-Process 'http://127.0.0.1:5177' }
     'open-webui' { Invoke-OpenWebUI $Arg1 }
+    'openobserve' { Invoke-OpenObserve $Arg1 }
     'help'      { Help-Text }
     default     { Help-Text }
 }

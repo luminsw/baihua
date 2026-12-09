@@ -262,6 +262,7 @@ dotnet build services/BaiHua.slnx -c Release
 | Baihua.Web | 5177 | HTTP Blazor Server（仍是独立进程） |
 | OVMS（本地推理） | 8000 | OpenAI 兼容；Windows 为 wslc 容器 `ovms-gpu`，Linux 用 compose `--profile inference` 的 `openvino` 容器或自行部署 |
 | Open WebUI | 8080 | AI 对话页（独立应用，**可选**）：Windows 统一为 wslc 容器 `bh-open-webui`（数据卷 `bh-openwebui-data`，镜像固定 v0.13.5）；Linux 不在默认部署里，Web 的 `/open-webui` 是入口页（打开链接 + 部署步骤），需要时自行 docker run |
+| OpenObserve（观测） | 5082 | 指标/日志后端（**可选**，缺失仅观测降级）：Windows 为 wslc 容器 `bh-openobserve`（数据卷 `bh-openobserve-data`，容器内 5080 → 宿主回环 5082），`bh openobserve start/stop/status/logs` 管理 |
 | ComfyUI OpenVINO（本机多模态） | 8188 | Windows 文生图；仅按需启动，见 `docs/COMFY_MULTIMODAL.md` |
 | ComfyUI main（本机多模态） | 8189 | Windows 图生图 / 文生视频 / 图生视频；仅按需启动，见 `docs/COMFY_MULTIMODAL.md` |
 | 局域网入口 | 80 | Windows native 用 `bh lan on` 的 portproxy（:80 → 127.0.0.1:8788）/ Linux 系统 nginx（`bh proxy install`） |
@@ -367,6 +368,9 @@ dotnet build services/BaiHua.slnx -c Release
 - `openobserve` 为可选观测栈（compose profile `observability`）；
   `OPENOBSERVE_PASSWORD` **必填**（缺失时 compose 直接报错、不启动该服务），由 `docker/.env` 提供。
 - 历史：native cell 曾由 `bh.ps1(win/native)` 从 `$BAIHUA_HOME\openobserve-password.txt` 注入 —— 该机制已随 native cell 恢复而重新启用。
+- **Windows（2026-12-09 起）**：观测栈由 wslc 容器 `bh-openobserve` 承载，root 口令与 `bh-server` 注入的 `OpenObserve__Password` **共用同一份** `%BAIHUA_HOME%\openobserve-password.txt`。分叉过一次就是「服务用 A 推、容器认 B」→ 全 401 而界面无感。
+  口令必须满足 OpenObserve v1.2 的强度要求（≥8 位，含大小写+数字+特殊字符），不满足时容器**线程 panic 后反复重启**（不是报错退出），`bh openobserve install` 会自动重写不合格的旧口令。
+  `ZO_ROOT_USER_*` 只对**空库首启**生效：之后改文件不会改已初始化库里的口令，要换得进 UI 改或删卷（数据一起丢）。
 
 **例外（名实相符，保留原名）**：
 - `TaskRunner.Cloud` — 官网版（mdyj-cloud 仓库）的真实项目名，与本仓库无关

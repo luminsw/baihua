@@ -65,6 +65,7 @@ bh autostart on                   # 登录自启（不需要管理员）
 |---|---|
 | `bh ovms status\|start\|stop\|restart\|logs [n]` | 本地推理 OVMS(:8000)：自动识别 wslc 容器 / Windows 服务 / 外部进程 |
 | `bh open-webui install\|start\|stop\|restart\|status\|logs [n]` | AI 对话页（wslc 容器 `bh-open-webui`，:8080；镜像固定 v0.13.3，数据卷 `bh-openwebui-data`） |
+| `bh openobserve install\|start\|stop\|restart\|status\|logs [n]` | 指标/日志后端（wslc 容器 `bh-openobserve`，:5082；数据卷 `bh-openobserve-data`；root 口令与 `bh-server` 注入的来源同一份 `%BAIHUA_HOME%\openobserve-password.txt`） |
 
 **局域网入口**
 
@@ -80,7 +81,8 @@ bh autostart on                   # 登录自启（不需要管理员）
   见 `docs/BUG_BH_SERVER_LOG_LOCK.md`）；超过 `BAIHUA_LOG_ROTATE_MB`（默认 64）会在 `bh start` 时轮换成
   `<svc>.<时间戳>.log`（保留 5 份）；日志被别的进程占住时自动改道 `<svc>-<时间戳>.log`，
   当前生效路径见 `logs\active-<svc>.txt`（`bh logs` / `bh status` / `bh doctor` 都读它）
-- 可选组件数据：ovms 模型 `models\`、open-webui 聊天记录在 wslc 卷 `bh-openwebui-data`
+- 可选组件数据：ovms 模型 `models\`、open-webui 聊天记录在 wslc 卷 `bh-openwebui-data`、
+  OpenObserve 指标与日志在 wslc 卷 `bh-openobserve-data`（**删卷 = 历史指标全丢**）
 
 ## 部署包（最终用户）
 

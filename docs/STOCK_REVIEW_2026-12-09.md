@@ -830,3 +830,90 @@ warnings：流水比台账多 1,900 股
 - **OTel 导出未端到端验证**：本机 OpenObserve（:5082）没运行（`http=000`），指标只在进程内聚合。`Baihua.Stock` 已登记进 `meterNames`，走的是与 `Baihua.AI` 完全相同的导出路径，但「在 OpenObserve 里能看到 `stock.api.duration_ms`」这句话现在还不能说。
 - `ServiceMetricsMiddleware` 仍然不带路径标签。给它加 `http.route` 是通用改进（不止股票），但会影响既有看板与指标基数的算法，没在本轮顺手改。
 - 慢请求只写日志，没有告警通道（邮件/IM）。日志能被日志采集捞到，对单机部署够用。
+
+---
+
+## 十九、把 OpenObserve 也交给 wslc，并补上导出链路的端到端验证（同日第十轮）
+
+### 19.1 为什么是 wslc 容器，而不是「装个 exe」
+
+第十八节留的缺口是「本机 :5082 没开，导出链路没验过」。补它的第一条岔路就是形态选择：Windows 上装个 OpenObserve 的 exe / 注册成服务，还是容器。
+
+答案由仓库的既有约束直接决定，不需要重新论证：
+
+- `AGENTS.md` 写明 Windows 侧**只有 native 一种运行形态**（dotnet 进程 + SQLite），**不引入 Docker Desktop**；
+- 但 WSL3 自带的 `wslc.exe` 是允许的运行时——`ovms-gpu`（:8000）与 `bh-open-webui`（:8080）已经这么跑了两年；
+- OpenObserve 是纯服务端组件，没有「必须在本机进程里」的理由。
+
+所以它和 open-webui 完全同构：镜像 + 数据卷 + 回环端口映射 + `--restart always`，由 `bh openobserve` 管。好处是三件事一起拿到：不新增安装形态、不污染 PATH、数据在卷里（删容器不掉历史）。
+
+### 19.2 容器参数里几个不是随手写的
+
+| 参数 | 值 | 为什么 |
+|---|---|---|
+| 端口 | `127.0.0.1:5082:5080` | `appsettings.json` 的 `OpenObserve:WebUrl` 早就是 `http://localhost:5082`，容器内默认监听 5080——映射完**配置一行都不用改**。只绑回环：指标里带端点名与错误信息，不该出现在局域网 |
+| 数据卷 | `bh-openobserve-data:/data` | `ZO_DATA_DIR=/data`。卷在则历史指标在，`stop` 只删容器 |
+| 重启策略 | `always` | 与 open-webui 一致：WSL 起来就跟着活，不依赖 `bh start` |
+| `ZO_TELEMETRY` | `false` | 不自报遥测 |
+| `TZ` | `Asia/Shanghai` | **只影响容器内系统时区**。OpenObserve 自己的日志行仍是 UTC（实测 `bh openobserve logs` 输出 `+00:00`），UI 按浏览器时区渲染——别指望这行能把日志时间掰正 |
+
+`bh openobserve` 子命令与 `bh open-webui` 逐字对齐：`install / start / stop / restart / status / logs [n] / open`，另加 `bh start|stop openobserve` 走同一套 `SpecialServices` 分派。
+
+### 19.3 口令：两个坑，都表现为「导出不成功」而不是「起不来」
+
+**坑一：强度。** OpenObserve v1.2.0 要求 root 口令 8–128 位且**同时含小写、大写、数字、特殊字符**。不满足时容器不是打印错误退出，而是：
+
+```
+thread '<unnamed>' (22) panicked at src/jobs/src/job/mod.rs:513:13:
+ZO_ROOT_USER_PASSWORD is too weak: Password must be 8-128 characters and contain at least one
+lowercase letter, one uppercase letter, one digit, and one special character.
+Error: backend job init failed: channel closed
+```
+
+`--restart always` 让它**反复重启**，而 OTLP 侧只表现为「导出没成功」，很容易误判成网络/端口问题。仓库里那份 `%BAIHUA_HOME%\openobserve-password.txt` 是 2026-08 生成的 24 位「大小写+数字、无特殊字符」——正好不合格。现在 `bh` 读到不合格的口令会**自动重写**并打 warning。
+
+生成字符集也收紧过：只取 `@ # $ * + - _ ? ~` 这几个特殊字符，避开 `%`（cmd 的 `set "K=V"` 会二次展开）、`& | < > ^ ( )`（截断命令）、`"`（破引号）、`!`（延迟展开吞掉）；且只含 ASCII——`Start-One` 把变量写进 cmd 文件，PS 5.1 对无 BOM 文件按 ANSI 解码，一旦非 ASCII 就会「生成时一个口令、注入时另一个」。
+
+**坑二：两边必须是同一份口令。** `bh start` 启动 `bh-server` 时从同一个文件读出注入 `OpenObserve__Password`；容器首启用同一个值建 root。**只要分叉过一次**（比如换了文件里的口令但卷里的 root 没变），就是「服务用 A 推、容器认 B」→ 全部 401，而界面和日志里都看不出是口令问题。所以这里刻意复用同一文件，并在代码里写明 `ZO_ROOT_USER_*` 只对**空库首启**生效：改了文件不会改已初始化库里的口令，要换得进 UI 改或删卷重来。
+
+### 19.4 端到端验证（这一节就是第十八节缺的那句话）
+
+服务重启 → 打 4 个账本接口 → 等一个导出周期（OTLP 指标默认 60s）→ 查 OpenObserve：
+
+| 检查 | 结果 |
+|---|---|
+| 容器健康 | `GET /healthz` → **200** |
+| 认证 | Basic auth 通过，`GET /api/default/streams` 返回 34 个流 |
+| 日志导出 | server 日志 `POST /api/default/v1/logs` → **200**，`default` 流有记录 |
+| 指标导出 | `stock_api_requests`、`stock_api_duration_ms{,_bucket,_count,_max,_min,_sum}` 全部落表 |
+| **维度正确** | 4 个接口 → 恰好 **4 条**序列：`endpoint=StockPortfolio.{GetAccounts,GetTrades,ListBackups,GetFees}`，`outcome=ok`，`service_name=Baihua.Server`，`instrumentation_library_name=Baihua.Stock` |
+| 平均耗时 | GetTrades 136.42ms、GetAccounts 119.63ms（含首调 EF 预热）、GetFees 6.39ms、ListBackups 3.92ms |
+| 反向验证 | 停容器 → `bh doctor` 变 `[WARN] 观测栈 openobserve … OTLP 导出静默失败`，`bh openobserve status` 报「容器未创建」；重启后 **34 个流仍在**（卷保留生效） |
+
+查指标走的是 Prometheus 兼容端点 `/api/{org}/prometheus/api/v1/query`。
+
+这里顺带记一条踩坑记录：`_search` 接口对 metrics 类型的流一律返回 `Search stream not found`（加 `?type=metrics` 也一样），PromQL 路径 `/api/{org}/promql/query` 返回 404 `Organization not found`——只有 `/prometheus/api/v1/query` 能查。想用 SQL 查指标表会白费时间。
+
+### 19.5 顺带修掉：`bh stop <单个服务>` 一直是假成功
+
+这次要「重启 server 让新口令生效」，才发现 `bh restart server` 报「端口 15s 未释放 → 已在运行，跳过」，而 `bh stop server` 打印 `[stop] done: server` 却什么都没停。
+
+根因不在 stop，在参数解析：`$Services` 的元素是 **hashtable**，`Resolve-ServiceList` 的 `return @(...)` 在**只匹配到一个服务**时被 PowerShell 展开成单个 hashtable。于是调用方拿到的是 hashtable 本身：
+
+- `$targets.Count` → hashtable 的**键数 4**（不是 1）；
+- `$targets[$i]` → 用整数索引 hashtable，取到 `$null`；
+- `Stop-One $null` → `Get-PidFile $null` 拼出 `...\pids\.pid` → `Test-Path` false → 静默什么都不做；
+- 但 `$targets.Name` 对单个 hashtable 又能返回 `server`，于是**照样打印「done: server」**。
+
+传两个服务时 `@(...)` 是 object[]，索引正常，所以只有单服务路径中招——这也是它藏了这么久的原因。诊断时加的临时输出正好打了 4 次 `Stop-One name=[]`，和 hashtable 的 4 个键一模一样。
+
+改法：三条 `return` 全部用一元逗号 `return ,@(...)`，让函数**恒定返回数组**；同时把 `Invoke-Build` 里的 `@(Resolve-ServiceList …)` 去掉包裹（外面再套 `@()` 会变成「1 个元素、该元素是数组」的嵌套结构）。
+
+反向验证：修复前 `stop server` 后 `port8788=True`、pid 文件仍在；修复后 `port8788=False`、pid 文件删除、`webui` 仍 `True`；`bh restart webui` 只重启 webui。
+
+### 19.6 没做的
+
+- **没有预置仪表板与告警**。现在是一个空库 + 原始指标，看板要自己搭。`docker/ImportDashboards` 那套是给 compose 形态用的，与 wslc 不是一条路。
+- `bh start` 不自动拉起 openobserve（与 open-webui 一致，属可选组件），靠 `--restart always` 与 WSL 一起活。
+- `stock.quote.*` / `stock.kline.*` 还没在真实行情下验收：本轮打的全是账本类接口，没触发外部行情源。
+- `stop` 会 `remove` 容器（与 open-webui 一致，卷保留）。改口令要「删卷重来」时没有任何守卫，只能靠文档提醒。
