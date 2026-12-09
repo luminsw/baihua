@@ -114,6 +114,31 @@ public partial class ApiService
                ?? new StockMutationResult { Success = false, Message = "服务端无响应" };
     }
 
+    public async Task<StockMutationResult> TransferStockCapitalAsync(
+        StockCapitalTransferRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/portfolio/capital/transfer",
+            JsonContent.Create(request), linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockMutationResult>(linked.Token)
+               ?? new StockMutationResult { Success = false, Message = "服务端无响应" };
+    }
+
+    public async Task<StockSnapshotBackfillResult> BackfillStockSnapshotAsync(
+        StockSnapshotBackfillRequest request, CancellationToken cancellationToken = default)
+    {
+        // 补录要逐只拉历史 K 线，给足时间（与回放同档）
+        using var slow = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, slow.Token);
+        var response = await PostWithMetricsAsync("/api/stock/portfolio/snapshots/backfill",
+            JsonContent.Create(request), linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockSnapshotBackfillResult>(linked.Token)
+               ?? new StockSnapshotBackfillResult { Success = false, Message = "服务端无响应" };
+    }
+
     public async Task<StockPerformanceDto> GetStockPerformanceAsync(CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);

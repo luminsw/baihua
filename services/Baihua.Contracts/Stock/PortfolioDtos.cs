@@ -197,6 +197,69 @@ public class StockMutationResult
     public int? Id { get; set; }
 }
 
+/// <summary>
+/// 账户间资金调拨请求：一次写 transfer_out / transfer_in 两条配对流水。
+/// 与「出金 + 入金」的区别：调拨不计入本金，两边账户收益率都不会被这次搬运改坏。
+/// </summary>
+public class StockCapitalTransferRequest
+{
+    public string FromAccount { get; set; } = "";
+    public string ToAccount { get; set; } = "";
+    public decimal Amount { get; set; }
+    public DateTime? FlowDate { get; set; }
+    public string? Note { get; set; }
+}
+
+/// <summary>
+/// 历史快照补录请求：按指定日期重算每账户的市值/现金/总资产/本金，写回那一天的快照。
+/// 与「立即记录快照」的区别：价格用该日收盘价，持仓按流水倒推，不依赖今天的行情。
+/// </summary>
+public class StockSnapshotBackfillRequest
+{
+    /// <summary>要补的日期（yyyy-MM-dd，只接受今天之前）</summary>
+    public DateTime Date { get; set; }
+
+    /// <summary>只补某个账户；留空 = 全部账户</summary>
+    public string? Account { get; set; }
+
+    /// <summary>只预览不写库</summary>
+    public bool DryRun { get; set; }
+}
+
+/// <summary>补录结果：每个账户一行，外加不可信代码与降级说明</summary>
+public class StockSnapshotBackfillResult
+{
+    public bool Success { get; set; }
+    public string Message { get; set; } = "";
+    public DateTime Date { get; set; }
+    public bool DryRun { get; set; }
+    public int Inserted { get; set; }
+    public int Updated { get; set; }
+    public decimal TotalMarketValue { get; set; }
+    public decimal TotalCash { get; set; }
+    public decimal TotalEquity { get; set; }
+    public decimal TotalPrincipal { get; set; }
+    public List<StockSnapshotBackfillRow> Rows { get; set; } = new();
+    /// <summary>倒推股数为负、当天被跳过的代码（多半是流水不全或窗口外交易）</summary>
+    public List<string> SkippedCodes { get; set; } = new();
+    public List<string> Warnings { get; set; } = new();
+}
+
+public class StockSnapshotBackfillRow
+{
+    public string Account { get; set; } = "";
+    public int HoldingsCount { get; set; }
+    public decimal CostValue { get; set; }
+    public decimal MarketValue { get; set; }
+    public decimal Cash { get; set; }
+    public decimal Equity { get; set; }
+    public decimal Principal { get; set; }
+    public decimal RealProfit { get; set; }
+    public bool CashRecorded { get; set; }
+    /// <summary>当天已有快照（会被覆盖）</summary>
+    public bool Exists { get; set; }
+}
+
 /// <summary>粘贴导入请求：券商客户端「资金股票」列表整块复制</summary>
 public class StockImportRequest
 {
@@ -419,8 +482,9 @@ public class StockSnapshotSeriesDto
 }
 
 /// <summary>
-/// 交易费率口径（国内 A 股）。默认：佣金万 2.5（最低 5 元）+ 过户费 0.001% + 卖出印花税 0.05%。
-/// 免 5 券商把 MinCommission 设 0；ETF/债券免印花税把 StampDutyRate 设 0。
+/// 交易费率口径。默认（A 股主板）：佣金万 2.5（最低 5 元）+ 过户费 0.001% + 卖出印花税 0.05%。
+/// ETF/可转债/港股通各自的费率在 Fund / Bond / HkConnect 里覆盖，不填就沿用主板这套。
+/// 免 5 券商把 MinCommission 设 0。
 /// </summary>
 public class StockFeeSettings
 {
@@ -438,6 +502,33 @@ public class StockFeeSettings
 
     /// <summary>「5 元最低佣金摊薄超过 0.05%」的提醒阈值（元），默认 1 万</summary>
     public decimal MinTicketValue { get; set; } = 10000m;
+
+    /// <summary>ETF/LOF 基金：免印花税、免过户费，佣金按券商（常见仍是万 2.5 且最低 5 元）</summary>
+    public StockFeeBoardSettings Fund { get; set; } = new()
+    {
+        CommissionRate = 0.00025m, MinCommission = 5m, TransferFeeRate = 0m, StampDutyRate = 0m
+    };
+
+    /// <summary>可转债：免印花税、免过户费，佣金更低（常见万 0.5、无 5 元门槛）</summary>
+    public StockFeeBoardSettings Bond { get; set; } = new()
+    {
+        CommissionRate = 0.00005m, MinCommission = 0.1m, TransferFeeRate = 0m, StampDutyRate = 0m
+    };
+
+    /// <summary>港股通：印花税双向 0.1%，另有交易费/结算费等，折算成「其他费率」并入过户费项</summary>
+    public StockFeeBoardSettings HkConnect { get; set; } = new()
+    {
+        CommissionRate = 0.00025m, MinCommission = 5m, TransferFeeRate = 0.000077m, StampDutyRate = 0.001m
+    };
+}
+
+/// <summary>单个板块的费率覆盖</summary>
+public class StockFeeBoardSettings
+{
+    public decimal CommissionRate { get; set; }
+    public decimal MinCommission { get; set; }
+    public decimal TransferFeeRate { get; set; }
+    public decimal StampDutyRate { get; set; }
 }
 
 /// <summary>一个统计区间的收益（用快照计算，并且剔除期间入金/出金的影响）</summary>

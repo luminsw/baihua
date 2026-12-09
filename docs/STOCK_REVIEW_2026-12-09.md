@@ -150,3 +150,20 @@ Edge20Pct = stat.f20 - baseline.AvgForward20Pct // L890：两者相减，基准�
 - 验证：家庭模块全量单测 **1577/1577** 通过（较上轮 +6 条），Web 编译 0 错误。
 - 规划文档 P0（1–4）现已全部落地；未做的只剩 E2E 层：真实并发一致性、三档锚点前端控件、`cashMissing` 随补录现金消失、`merge` 预检清单走真实备份——均已在规划文档标注。
 - 仍需提醒：第 21/22 轮 E2E 的回放与短窗结论是在 P0-A 修取价之前得出的，需基于修复后的口径连真实行情重跑，单测的注入 K 线不能替代这一步。
+
+---
+
+## 九、规划文档 P1-5 / P1-6 / P1-7（同日继续）
+
+| 项 | 改动 | 验证 |
+|---|---|---|
+| P1-5 历史快照补录 | `POST /portfolio/snapshots/backfill`（`date + account + dryRun`）：股数「当前 − 该日之后净变化」倒推、成本价按该日及之前流水正推加权平均、价格取该日或之前最近一根 K 线、现金「当前 − 该日之后买卖/分红/出入金影响」倒推；聚合快照按（日期,账户）upsert、明细整体重写；今天/未来直接拒绝；负锚点进 `SkippedCodes`、成本还原不了计数、缺 K 线按成本估算，全部写进 `Warnings`。Web 净值面板加日期 + 预览/确认补录与账户清单 | 新增 `Backfill_ReversesTradesAndUsesThatDayClose`（1000 股、该日收盘 11、现金 39995、真实收益 995）、`Backfill_DryRun_DoesNotWrite`、`Backfill_RejectsTodayAndFuture`、`Backfill_NegativeAnchor_IsSkippedAndReported`、`Backfill_SameDayTwice_UpsertsInsteadOfDuplicating`、`Backfill_WithoutTrades_FallsBackToCurrentCostWithWarning`、`Backfill_AccountFilter_OnlyTouchesThatAccount`，7 条全过 |
+| P1-6 账户间调拨 | `POST /portfolio/capital/transfer` 写 `transfer_out`/`transfer_in` 两条配对流水；删一条连另一条一起删并双向冲回；`RecordCapitalFlowAsync` 拒绝 transfer 类型并提示走调拨入口；Web 出入金面板加调拨一行 | 新增 5 条（搬现金后两边 `realProfit` 都是 0、组合本金仍 2 万；同账户/超额/负数拒绝；删除成对回滚；出入金总额不含调拨；单笔记账拒绝 transfer）；**修正原验收条件**——账户本金必须跟着调拨走，否则 B 凭空多 4000 收益 |
+| P1-7 费用分板块 | `StockFeeMath.BoardOf` 按代码段识别 ETF/LOF（51/56/58、15/16/18）、可转债（11/12）、港股通（5 位或 `.HK`）；`StockFeeSettings` 加 `Fund/Bond/HkConnect` 覆盖（默认：ETF 免印花税与过户费、可转债万 0.5/最低 0.1、港股通印花税双向 0.1% + 其他 0.0077%）；买入/卖出与「最低佣金摊薄」提示都按有效费率；未填覆盖回退主板 | 新增 `StockFeeMathTests` 22 条（含板块识别 14 组 InlineData、A 股 5.1/10.1、ETF 双向 5、可转债 0.5、港股通双向 15.77、自定义覆盖、空覆盖回退、无代码等价 A 股） |
+
+- 验证：家庭模块全量单测 **1611/1611** 通过（较上轮 +34 条），Web 编译 0 错误。
+- 口径要点（写给未来的自己）：
+  - 补录的现金流倒推依赖「买卖/出入金都记全」，没记现金的账户补出来是 0，`CashRecorded=false` 会显形；规则信号**不重建**。
+  - 本金有两套口径：组合用 `ExternalNetFlow`（只算外部出入金，调拨两条腿抵消），账户用 `AccountNetContribution`（含调拨，保证账户真实收益不失真）。
+  - 费用按代码取有效费率，`ApplyRules` 的佣金摊薄提示也用该板块的最低佣金。
+- 未做（都在规划文档标注）：E2E 层——补 3 天快照看 TWR/回撤变化、调拨后过一遍 `/pnl-attribution`、ETF 与主板各一笔核对券商费用。

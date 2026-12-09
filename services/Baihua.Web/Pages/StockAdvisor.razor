@@ -432,6 +432,26 @@
                         </div>
                         <button class="btn btn-sm btn-success" disabled="@_capSaving" @onclick="SaveCapitalAsync">@L["Stock2_Save"]</button>
                     </div>
+                    <div class="d-flex flex-wrap align-items-end gap-2 mt-2 pt-2 border-top">
+                        <span class="small text-muted">账户间调拨（内部转账，不改本金）：</span>
+                        <div>
+                            <label class="form-label small mb-1">转出</label>
+                            <input class="form-control form-control-sm" list="stockAccounts" style="width:120px" @bind="_trFrom" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">转入</label>
+                            <input class="form-control form-control-sm" list="stockAccounts" style="width:120px" @bind="_trTo" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">金额</label>
+                            <input type="number" step="0.01" min="0.01" class="form-control form-control-sm" style="width:130px" @bind="_trAmount" />
+                        </div>
+                        <button class="btn btn-sm btn-outline-primary" disabled="@_trSaving" @onclick="TransferAsync">调拨</button>
+                    </div>
+                    @if (!string.IsNullOrEmpty(_trMessage))
+                    {
+                        <div class="small text-muted mt-1">@_trMessage</div>
+                    }
                     @if (_capFlows.Count > 0)
                     {
                         <div class="mt-2 small">
@@ -440,7 +460,14 @@
                                 <div class="d-flex align-items-center gap-2">
                                     <span>
                                         @f.FlowDate.ToString("yyyy-MM-dd")
-                                        @(f.Type == "deposit" ? L["Stock2_CapitalDeposit"].Value : L["Stock2_CapitalWithdraw"].Value)
+                                        @(f.Type switch
+                                        {
+                                            "deposit" => L["Stock2_CapitalDeposit"].Value,
+                                            "withdraw" => L["Stock2_CapitalWithdraw"].Value,
+                                            "transfer_in" => "调入",
+                                            "transfer_out" => "调出",
+                                            _ => f.Type
+                                        })
                                         @f.Amount.ToString("N0") 元
                                         @(string.IsNullOrEmpty(f.Account) ? "" : $"· {f.Account}")
                                         @(string.IsNullOrEmpty(f.Note) ? "" : $"· {f.Note}")
@@ -503,6 +530,53 @@
                             <span class="small text-muted">@_navMessage</span>
                         }
                     </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                        <span class="small text-muted">补录历史：</span>
+                        <input type="date" class="form-control form-control-sm" style="width:150px"
+                               max="@DateTime.Today.AddDays(-1).ToString("yyyy-MM-dd")"
+                               @bind="_backfillDate" disabled="@_backfillBusy" />
+                        <button class="btn btn-sm btn-outline-secondary" disabled="@_backfillBusy" @onclick="PreviewBackfillAsync">预览</button>
+                        <button class="btn btn-sm btn-outline-primary" disabled="@(_backfillBusy || _backfillResult == null)" @onclick="ConfirmBackfillAsync">确认补录</button>
+                        @if (_backfillBusy)
+                        {
+                            <span class="small text-muted">正在按该日收盘价重算…</span>
+                        }
+                    </div>
+                    @if (!string.IsNullOrEmpty(_backfillMessage))
+                    {
+                        <div class="small @(_backfillOk ? "text-success" : "text-danger") mb-2">@_backfillMessage</div>
+                    }
+                    @if (_backfillResult is { Rows.Count: > 0 })
+                    {
+                        <table class="table table-sm small mb-2">
+                            <thead>
+                                <tr>
+                                    <th>账户</th><th class="text-end">持仓</th><th class="text-end">市值</th>
+                                    <th class="text-end">现金</th><th class="text-end">总资产</th><th class="text-end">本金</th>
+                                    <th class="text-end">真实收益</th><th>当天</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var r in _backfillResult.Rows)
+                                {
+                                    <tr>
+                                        <td>@(string.IsNullOrEmpty(r.Account) ? "未指定" : r.Account)</td>
+                                        <td class="text-end">@r.HoldingsCount</td>
+                                        <td class="text-end">@r.MarketValue.ToString("N2")</td>
+                                        <td class="text-end">@(_backfillResult.Rows.Any(x => x.CashRecorded) || r.Cash != 0 ? r.Cash.ToString("N2") : "—")</td>
+                                        <td class="text-end">@r.Equity.ToString("N2")</td>
+                                        <td class="text-end">@r.Principal.ToString("N2")</td>
+                                        <td class="text-end">@r.RealProfit.ToString("N2")</td>
+                                        <td>@(r.Exists ? "覆盖" : "新增")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                        @foreach (var w in _backfillResult.Warnings)
+                        {
+                            <div class="small text-warning-emphasis">@w</div>
+                        }
+                    }
                     @if (_snapshots.Points.Count == 0)
                     {
                         <div class="small text-muted">@L["Stock2_NavEmpty"]</div>
@@ -1036,6 +1110,48 @@
                         <button class="btn btn-sm btn-success" disabled="@_feeSaving" @onclick="SaveFeesAsync">@L["Stock2_Save"]</button>
                         <button class="btn btn-sm btn-outline-secondary" disabled="@_feeSaving" @onclick="ResetFeesAsync">@L["Stock2_FeeReset"]</button>
                     </div>
+                    <div class="small text-muted mt-2 mb-1">分板块覆盖（不填就沿用上面这套；ETF/可转债默认免印花税）：</div>
+                    <div class="d-flex flex-wrap align-items-end gap-2">
+                        <div>
+                            <label class="form-label small mb-1">ETF/LOF 佣金率</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_fundCommission" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">ETF 最低佣金</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:100px" @bind="_fundMinCommission" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">ETF 过户/其他</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_fundTransfer" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">可转债 佣金率</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_bondCommission" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">可转债 最低佣金</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:110px" @bind="_bondMinCommission" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">港股通 佣金率</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkCommission" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">港股通 最低佣金</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkMinCommission" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">港股通 印花税</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkStamp" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">港股通 其他费率</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkOther" />
+                        </div>
+                    </div>
+                    <div class="small text-muted mt-1">
+                        示例（买 1 万元）：A 股 ≈ @CurrentBuyFeeExample.ToString("F2") 元 · ETF ≈ @FundBuyExample.ToString("F2") 元 · 可转债 ≈ @BondBuyExample.ToString("F2") 元
+                    </div>
                     <div class="small text-muted mt-1">
                         示例：买 1 万元 ≈ @CurrentBuyFeeExample.ToString("F2") 元，卖 1 万元 ≈ @CurrentSellFeeExample.ToString("F2") 元
                     </div>
@@ -1345,11 +1461,23 @@ else
     private bool _capSaving;
     private string? _capMessage;
     private List<StockCapitalFlowDto> _capFlows = new();
+    // 账户间调拨（内部转账）：不改本金，两边现金一减一加
+    private string _trFrom = "";
+    private string _trTo = "";
+    private decimal? _trAmount;
+    private bool _trSaving;
+    private string? _trMessage;
     // 净值曲线（日终快照）
     private bool _showNav;
     private bool _navSaving;
     private string? _navMessage;
     private StockSnapshotSeriesDto _snapshots = new();
+    // 历史快照补录：只补今天之前（今天的用「立即记录」）
+    private DateTime _backfillDate = DateTime.Today.AddDays(-1);
+    private bool _backfillBusy;
+    private string? _backfillMessage;
+    private bool _backfillOk = true;
+    private StockSnapshotBackfillResult? _backfillResult;
     // 区间收益 / 规则复盘 / 费率
     private bool _showPerf;
     private StockPerformanceDto _perf = new();
@@ -1392,6 +1520,16 @@ else
     private decimal _feeTransferRate = 0.00001m;
     private decimal _feeStampRate = 0.0005m;
     private decimal _feeMinTicket = 10000m;
+    // 分板块覆盖：ETF/LOF、可转债、港股通
+    private decimal _fundCommission = 0.00025m;
+    private decimal _fundMinCommission = 5m;
+    private decimal _fundTransfer = 0m;
+    private decimal _bondCommission = 0.00005m;
+    private decimal _bondMinCommission = 0.1m;
+    private decimal _hkCommission = 0.00025m;
+    private decimal _hkMinCommission = 5m;
+    private decimal _hkStamp = 0.001m;
+    private decimal _hkOther = 0.000077m;
     private string? _panelError;
     private bool _importReplace;
     private bool _importConfirming;
@@ -1720,6 +1858,46 @@ else
         finally
         {
             _navSaving = false;
+        }
+    }
+
+    /// <summary>
+    /// 补录历史快照：先预览（dryRun）看清单，确认后才写库。
+    /// 只补今天之前——今天的用「立即记录」，盘中实时价才有意义。
+    /// </summary>
+    private async Task PreviewBackfillAsync() => await RunBackfillAsync(dryRun: true);
+
+    private async Task ConfirmBackfillAsync() => await RunBackfillAsync(dryRun: false);
+
+    private async Task RunBackfillAsync(bool dryRun)
+    {
+        _backfillMessage = null;
+        var date = _backfillDate.Date;
+        _backfillBusy = true;
+        try
+        {
+            var result = await ApiService.BackfillStockSnapshotAsync(new StockSnapshotBackfillRequest
+            {
+                Date = date.Date, DryRun = dryRun
+            });
+            _backfillOk = result.Success;
+            _backfillMessage = result.Message;
+            _backfillResult = result.Success ? result : null;
+            if (result.Success && !dryRun)
+            {
+                await LoadSnapshotsAsync();
+                await LoadPortfolioAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _backfillOk = false;
+            _backfillMessage = ex.Message;
+            _backfillResult = null;
+        }
+        finally
+        {
+            _backfillBusy = false;
         }
     }
 
@@ -2077,6 +2255,15 @@ else
         _feeTransferRate = f.TransferFeeRate;
         _feeStampRate = f.StampDutyRate;
         _feeMinTicket = f.MinTicketValue;
+        _fundCommission = f.Fund?.CommissionRate ?? 0m;
+        _fundMinCommission = f.Fund?.MinCommission ?? 0m;
+        _fundTransfer = f.Fund?.TransferFeeRate ?? 0m;
+        _bondCommission = f.Bond?.CommissionRate ?? 0m;
+        _bondMinCommission = f.Bond?.MinCommission ?? 0m;
+        _hkCommission = f.HkConnect?.CommissionRate ?? 0m;
+        _hkMinCommission = f.HkConnect?.MinCommission ?? 0m;
+        _hkStamp = f.HkConnect?.StampDutyRate ?? 0m;
+        _hkOther = f.HkConnect?.TransferFeeRate ?? 0m;
     }
 
     private StockFeeSettings FeeFromForm() => new()
@@ -2085,12 +2272,29 @@ else
         MinCommission = _feeMinCommission,
         TransferFeeRate = _feeTransferRate,
         StampDutyRate = _feeStampRate,
-        MinTicketValue = _feeMinTicket
+        MinTicketValue = _feeMinTicket,
+        Fund = new StockFeeBoardSettings
+        {
+            CommissionRate = _fundCommission, MinCommission = _fundMinCommission,
+            TransferFeeRate = _fundTransfer, StampDutyRate = 0m
+        },
+        Bond = new StockFeeBoardSettings
+        {
+            CommissionRate = _bondCommission, MinCommission = _bondMinCommission,
+            TransferFeeRate = 0m, StampDutyRate = 0m
+        },
+        HkConnect = new StockFeeBoardSettings
+        {
+            CommissionRate = _hkCommission, MinCommission = _hkMinCommission,
+            TransferFeeRate = _hkOther, StampDutyRate = _hkStamp
+        }
     };
 
     // 表单里的值实时算一遍示例费用，改参数立刻看到买 1 万要花多少
     private decimal CurrentBuyFeeExample => StockFeeMath.BuyFee(FeeFromForm(), 10000m);
     private decimal CurrentSellFeeExample => StockFeeMath.SellFee(FeeFromForm(), 10000m);
+    private decimal FundBuyExample => StockFeeMath.BuyFee(FeeFromForm(), 10000m, "510300");
+    private decimal BondBuyExample => StockFeeMath.BuyFee(FeeFromForm(), 10000m, "113050");
 
     private async Task SaveFeesAsync()
     {
@@ -2153,6 +2357,47 @@ else
             coords.Add($"{x:F1},{y:F1}");
         }
         return string.Join(" ", coords);
+    }
+
+    /// <summary>账户间调拨：一次写两条配对流水，组合本金不变、两边账户收益率都不失真</summary>
+    private async Task TransferAsync()
+    {
+        _trMessage = null;
+        if (_trAmount is null or <= 0)
+        {
+            _trMessage = "金额必须大于 0";
+            return;
+        }
+        if (_trFrom.Trim() == _trTo.Trim())
+        {
+            _trMessage = "转出与转入不能是同一个账户";
+            return;
+        }
+
+        _trSaving = true;
+        try
+        {
+            var result = await ApiService.TransferStockCapitalAsync(new StockCapitalTransferRequest
+            {
+                FromAccount = _trFrom.Trim(),
+                ToAccount = _trTo.Trim(),
+                Amount = _trAmount.Value
+            });
+            _trMessage = result.Message;
+            if (result.Success)
+            {
+                _trAmount = null;
+                await LoadPortfolioAsync();   // 组合与出入金列表一起刷新
+            }
+        }
+        catch (Exception ex)
+        {
+            _trMessage = ex.Message;
+        }
+        finally
+        {
+            _trSaving = false;
+        }
     }
 
     private async Task SaveCapitalAsync()

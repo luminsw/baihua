@@ -154,6 +154,22 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>账户间资金调拨（内部转账，不改本金）</summary>
+    [HttpPost("portfolio/capital/transfer")]
+    [ProducesResponseType(typeof(StockMutationResult), 200)]
+    public async Task<IActionResult> TransferCapital([FromBody] StockCapitalTransferRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.TransferCapitalAsync(request, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "账户调拨失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>删除出入金记录（现金反向冲回）</summary>
     [HttpDelete("portfolio/capital/{id}")]
     [ProducesResponseType(typeof(StockMutationResult), 200)]
@@ -198,6 +214,23 @@ public class StockPortfolioController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "记录快照失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>补录历史某一天的快照（按该日收盘价与流水倒推，只接受今天之前；dryRun 只预览）</summary>
+    [HttpPost("portfolio/snapshots/backfill")]
+    [ProducesResponseType(typeof(StockSnapshotBackfillResult), 200)]
+    public async Task<IActionResult> BackfillSnapshot(
+        [FromBody] StockSnapshotBackfillRequest req, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.BackfillSnapshotAsync(req, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "补录历史快照失败: {Date}", req.Date);
             return StatusCode(500, new { error = ex.Message });
         }
     }

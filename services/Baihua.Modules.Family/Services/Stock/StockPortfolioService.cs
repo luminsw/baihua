@@ -140,9 +140,12 @@ public class StockPortfolioService
             : 0m;
 
         var cashByAccount = cashes.ToDictionary(c => c.Account, c => c.Cash);
+        // 账户本金 = 该账户视角投入过的钱：外部入金/出金 + 调拨进/出。
+        // 调拨两条腿在组合层面相加为 0（TotalPrincipal 只算外部），但账户层面必须算进去，
+        // 否则「A 转 4000 给 B」会让 A 显示亏 4000、B 凭空赚 4000。
         var principalByAccount = flows
             .GroupBy(f => f.Account)
-            .ToDictionary(g => g.Key, g => g.Sum(f => f.Type == "deposit" ? f.Amount : -f.Amount));
+            .ToDictionary(g => g.Key, g => AccountNetContribution(g));
 
         // 账户集合 = 持仓出现的账户 ∪ 记了现金的账户 ∪ 有出入金的账户。
         // 只清仓没清钱的账户如果不列出来，本金和现金就会从总览里「消失」，真实收益也跟着失真。
@@ -168,7 +171,8 @@ public class StockPortfolioService
             {
                 r.PnlPct = r.CostValue > 0 && r.HasQuote ? (r.Price - r.CostPrice) / r.CostPrice * 100m : 0m;
                 r.Weight = weightBase > 0 ? r.MarketValue / weightBase : 0m;
-                ApplyRules(r, group.Count, cashRecorded, fees.MinTicketValue, fees.MinCommission);
+                ApplyRules(r, group.Count, cashRecorded, fees.MinTicketValue,
+                    StockFeeMath.Effective(fees, r.Code).MinCommission);
                 ApplyReduceTarget(r, weightBase);
             }
 
@@ -367,6 +371,314 @@ public class StockPortfolioService
         };
     }
 
+    /// <summary>
+    /// 补录历史某一天的快照（只接受今天之前）。
+    /// 与「立即记录快照」的区别：价格用该日收盘价，股数按流水倒推、成本价按流水正推，不依赖今天的行情。
+    /// 无法可靠还原的部分不猜：倒推为负的代码跳过并列出，缺 K 线/成本对不上退回近似值并在 Warnings 里显形。
+    /// </summary>
+    public async Task<StockSnapshotBackfillResult> BackfillSnapshotAsync(
+        StockSnapshotBackfillRequest req, CancellationToken ct = default)
+    {
+        var result = new StockSnapshotBackfillResult { Date = req.Date.Date, DryRun = req.DryRun };
+        var day = req.Date.Date;
+        if (day == default) return BackfillFail(result, "请选择要补的日期（yyyy-MM-dd）");
+        if (day > DateTime.Today) return BackfillFail(result, "不能补未来日期的快照");
+        if (day == DateTime.Today)
+            return BackfillFail(result, "今天请用「立即记录快照」——盘中用实时价，收盘后再记一次即可，不必补录");
+
+        var filterAccount = (req.Account ?? "").Trim();
+
+        List<StockHolding> holdings;
+        List<StockAccountCash> cashes;
+        List<StockCapitalFlow> flows;
+        List<StockTrade> trades;
+        List<StockDailySnapshot> existing;
+        using (var db = await _dbFactory.CreateDbContextAsync(ct))
+        {
+            holdings = await db.StockHoldings.AsNoTracking().ToListAsync(ct);
+            cashes = await db.StockAccountCashes.AsNoTracking().ToListAsync(ct);
+            flows = await db.StockCapitalFlows.AsNoTracking().ToListAsync(ct);
+            trades = await db.StockTrades.AsNoTracking().OrderBy(t => t.TradeDate).ThenBy(t => t.Id).ToListAsync(ct);
+            existing = await db.StockDailySnapshots.AsNoTracking()
+                .Where(s => s.SnapshotDate == day).ToListAsync(ct);
+        }
+
+        static string Key(string a, string c) => (a ?? "") + "\u0001" + (c ?? "");
+        static (string Account, string Code) Split(string key)
+        {
+            var i = key.IndexOf('\u0001');
+            return (key[..i], key[(i + 1)..]);
+        }
+
+        // 1) 当前股数（按账户 + 代码）
+        var sharesNow = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        var nameByCode = new Dictionary<string, string>(StringComparer.Ordinal);
+        var costNow = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        foreach (var h in holdings)
+        {
+            var k = Key(h.Account, h.Code);
+            sharesNow[k] = sharesNow.GetValueOrDefault(k) + h.Shares;
+            costNow[k] = h.CostPrice;
+            if (!string.IsNullOrWhiteSpace(h.Name)) nameByCode[h.Code] = h.Name;
+        }
+
+        // 2) 该日之后的流水：股数净变化 + 现金影响（与买入扣款/卖出回款/分红/配股/出入金的实际写入口径一致）
+        var deltaAfter = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        var cashEffectAfter = new Dictionary<string, decimal>(StringComparer.Ordinal);
+        foreach (var t in trades.Where(t => t.TradeDate.Date > day))
+        {
+            var side = (t.Side ?? "").ToLowerInvariant();
+            var k = Key(t.Account, t.Code);
+            var signed = side switch
+            {
+                "buy" or "bonus" or "rights" or "adjust" => t.Shares,
+                "sell" => -t.Shares,
+                _ => 0m
+            };
+            if (signed != 0) deltaAfter[k] = deltaAfter.GetValueOrDefault(k) + signed;
+
+            var acct = t.Account ?? "";
+            var effect = side switch
+            {
+                "buy" => -(t.Shares * t.Price + t.Fee),
+                "sell" => t.Shares * t.Price - t.Fee,
+                "dividend" => t.RealizedPnl,
+                "rights" => -(t.Shares * t.Price),
+                _ => 0m
+            };
+            if (effect != 0) cashEffectAfter[acct] = cashEffectAfter.GetValueOrDefault(acct) + effect;
+        }
+        foreach (var f in flows.Where(f => f.FlowDate.Date > day))
+        {
+            var acct = f.Account ?? "";
+            // 调拨的两条腿也影响各自账户现金，倒推时必须算进去
+            var effect = (f.Type ?? "").ToLowerInvariant() switch
+            {
+                "withdraw" or "transfer_out" => -f.Amount,
+                "deposit" or "transfer_in" => f.Amount,
+                _ => 0m
+            };
+            cashEffectAfter[acct] = cashEffectAfter.GetValueOrDefault(acct) + effect;
+        }
+
+        // 3) 倒推起点股数：当前股数 − 该日之后的净变化。负值说明流水不全（或卖出发生在窗口外却没记录），跳过不猜
+        var positions = new List<(string Account, string Code, decimal Shares)>();
+        var skipped = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var k in sharesNow.Keys.Union(deltaAfter.Keys, StringComparer.Ordinal))
+        {
+            var (acct, code) = Split(k);
+            var shares = sharesNow.GetValueOrDefault(k) - deltaAfter.GetValueOrDefault(k);
+            if (shares < 0) { skipped.Add(code); continue; }
+            if (shares == 0) continue;
+            if (filterAccount.Length > 0 && acct != filterAccount) continue;
+            positions.Add((acct, code, shares));
+        }
+        result.SkippedCodes = skipped.ToList();
+
+        // 4) 成本价：用该日及之前的流水正推加权平均；与倒推股数对不上就退回当前成本价并计数
+        var costApprox = 0;
+        decimal CostAt(string account, string code, decimal target)
+        {
+            decimal sh = 0m, cost = 0m;
+            foreach (var t in trades.Where(t => (t.Account ?? "") == account && t.Code == code && t.TradeDate.Date <= day))
+            {
+                var side = (t.Side ?? "").ToLowerInvariant();
+                var s = t.Shares;
+                switch (side)
+                {
+                    case "buy" when s > 0:
+                        cost = (cost * sh + s * t.Price + t.Fee) / (sh + s);
+                        sh += s;
+                        break;
+                    case "rights" when s > 0:
+                        cost = (cost * sh + s * t.Price) / (sh + s);
+                        sh += s;
+                        break;
+                    case "bonus" or "adjust":
+                        sh += s;          // 成本总额不变，成本价被摊薄
+                        break;
+                    case "sell":
+                        sh -= s;
+                        if (sh < 0) sh = 0m;
+                        break;
+                }
+            }
+            if (sh > 0 && Math.Abs(sh - target) < 0.0001m && cost > 0) return cost;
+            costApprox++;
+            return costNow.GetValueOrDefault(Key(account, code));
+        }
+
+        // 5) 该日收盘价：取 ≤ 该日的最后一根 K 线（缺当日 K 线时退到最近一根，非交易日属正常）
+        var codes = positions.Select(p => p.Code).Distinct(StringComparer.Ordinal).Take(20).ToList();
+        var span = Math.Clamp((DateTime.Today - day).Days + 10, 30, 730);
+        var klines = await LoadKlinesAsync(codes, span, ct);
+        var noQuote = 0;
+        var offDay = 0;
+        decimal PriceAt(string code, decimal fallback)
+        {
+            if (!klines.TryGetValue(code, out var k) || k.Count == 0) { noQuote++; return fallback; }
+            var idx = k.FindLastIndex(x => x.Date <= day);
+            if (idx < 0) { noQuote++; return fallback; }
+            if (k[idx].Date != day) offDay++;
+            return k[idx].Close > 0 ? k[idx].Close : fallback;
+        }
+
+        // 6) 按账户汇总：市值 + 现金（倒推）→ 总资产；本金 = 该日及之前的净入金
+        var cashNow = cashes.GroupBy(c => c.Account ?? "")
+            .ToDictionary(g => g.Key, g => g.Sum(x => x.Cash), StringComparer.Ordinal);
+        var principalToDay = flows
+            .Where(f => f.FlowDate.Date <= day)
+            .GroupBy(f => f.Account ?? "")
+            .ToDictionary(g => g.Key, g => AccountNetContribution(g), StringComparer.Ordinal);
+
+        var accountKeys = positions.Select(p => p.Account)
+            .Union(cashNow.Keys, StringComparer.Ordinal)
+            .Union(principalToDay.Keys, StringComparer.Ordinal)
+            .Where(a => filterAccount.Length == 0 || a == filterAccount)
+            .OrderBy(a => a, StringComparer.Ordinal)
+            .ToList();
+
+        var details = new List<(string Account, StockSnapshotHolding Row)>();
+        foreach (var account in accountKeys)
+        {
+            var rows = positions.Where(p => p.Account == account).ToList();
+            decimal mv = 0m, costValue = 0m;
+            foreach (var p in rows)
+            {
+                var cost = CostAt(account, p.Code, p.Shares);
+                var price = PriceAt(p.Code, cost);
+                var value = price * p.Shares;
+                mv += value;
+                costValue += cost * p.Shares;
+                details.Add((account, new StockSnapshotHolding
+                {
+                    SnapshotDate = day,
+                    Account = account,
+                    Code = p.Code,
+                    Name = nameByCode.GetValueOrDefault(p.Code) ?? p.Code,
+                    Shares = p.Shares,
+                    CostPrice = decimal.Round(cost, 4, MidpointRounding.AwayFromZero),
+                    Price = decimal.Round(price, 4, MidpointRounding.AwayFromZero),
+                    MarketValue = decimal.Round(value, 2, MidpointRounding.AwayFromZero),
+                    CreatedAt = DateTime.UtcNow
+                }));
+            }
+
+            var cashRecorded = cashNow.ContainsKey(account);
+            var cash = cashNow.GetValueOrDefault(account) - cashEffectAfter.GetValueOrDefault(account);
+            var equity = mv + cash;
+            var principal = principalToDay.GetValueOrDefault(account);
+            // 该日还没这个账户的痕迹（无持仓、无现金、无本金）就不写空行
+            if (rows.Count == 0 && equity == 0m && principal == 0m) continue;
+
+            result.Rows.Add(new StockSnapshotBackfillRow
+            {
+                Account = account,
+                HoldingsCount = rows.Count,
+                CostValue = decimal.Round(costValue, 2, MidpointRounding.AwayFromZero),
+                MarketValue = decimal.Round(mv, 2, MidpointRounding.AwayFromZero),
+                Cash = decimal.Round(cash, 2, MidpointRounding.AwayFromZero),
+                Equity = decimal.Round(equity, 2, MidpointRounding.AwayFromZero),
+                Principal = decimal.Round(principal, 2, MidpointRounding.AwayFromZero),
+                RealProfit = decimal.Round(equity - principal, 2, MidpointRounding.AwayFromZero),
+                CashRecorded = cashRecorded,
+                Exists = existing.Any(s => (s.Account ?? "") == account)
+            });
+        }
+
+        result.TotalMarketValue = result.Rows.Sum(r => r.MarketValue);
+        result.TotalCash = result.Rows.Sum(r => r.Cash);
+        result.TotalEquity = result.Rows.Sum(r => r.Equity);
+        result.TotalPrincipal = result.Rows.Sum(r => r.Principal);
+
+        // 7) 说明降级项：宁可看着丑，也不给一个看不出问题的漂亮数字
+        if (skipped.Count > 0)
+            result.Warnings.Add($"{skipped.Count} 个代码（{string.Join("、", skipped.Take(10))}）倒推股数为负，当天不计入——多半是成交流水不全或卖出发生在更早但没记录，请先补流水再补录");
+        if (costApprox > 0)
+            result.Warnings.Add($"{costApprox} 条持仓的成本价无法按流水还原（该日之前缺买入流水或股数对不上），已退回当前成本价，止损线调参请避开这一天");
+        if (noQuote > 0)
+            result.Warnings.Add($"{noQuote} 条持仓没有该日的 K 线（停牌或接口缺数据），市值按成本价估算，权重会偏保守");
+        else if (offDay > 0)
+            result.Warnings.Add($"{offDay} 条持仓用的是 {day:yyyy-MM-dd} 之前最近一根 K 线（当天可能不是交易日）");
+
+        if (result.Rows.Count == 0)
+            return BackfillFail(result, $"{day:yyyy-MM-dd} 没有可还原的持仓/现金，未写入任何数据");
+
+        if (req.DryRun)
+        {
+            result.Success = true;
+            result.Message = $"预览（未写库）：{day:yyyy-MM-dd} 可补 {result.Rows.Count} 个账户，"
+                + $"总资产 {result.TotalEquity:N2}（市值 {result.TotalMarketValue:N2} + 现金 {result.TotalCash:N2}），本金 {result.TotalPrincipal:N2}；"
+                + $"其中 {result.Rows.Count(r => r.Exists)} 个账户当天已有快照会被覆盖";
+            return result;
+        }
+
+        // 8) 落库：聚合快照按（日期, 账户）upsert；持仓明细当天该账户整体重写（与「立即记录快照」保持一致）
+        using (var db = await _dbFactory.CreateDbContextAsync(ct))
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var existingRows = await db.StockDailySnapshots.Where(s => s.SnapshotDate == day).ToListAsync(ct);
+            var byAccount = existingRows.GroupBy(s => s.Account ?? "").ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+
+            foreach (var r in result.Rows)
+            {
+                if (byAccount.TryGetValue(r.Account, out var row))
+                {
+                    row.HoldingCount = r.HoldingsCount;
+                    row.CostValue = r.CostValue;
+                    row.MarketValue = r.MarketValue;
+                    row.Cash = r.Cash;
+                    row.Equity = r.Equity;
+                    row.Principal = r.Principal;
+                    row.RealProfit = r.RealProfit;
+                    row.CreatedAt = DateTime.UtcNow;
+                    result.Updated++;
+                }
+                else
+                {
+                    db.StockDailySnapshots.Add(new StockDailySnapshot
+                    {
+                        SnapshotDate = day,
+                        Account = r.Account,
+                        HoldingCount = r.HoldingsCount,
+                        CostValue = r.CostValue,
+                        MarketValue = r.MarketValue,
+                        Cash = r.Cash,
+                        Equity = r.Equity,
+                        Principal = r.Principal,
+                        RealProfit = r.RealProfit,
+                        CreatedAt = DateTime.UtcNow
+                    });
+                    result.Inserted++;
+                }
+            }
+
+            var accounts = result.Rows.Select(r => r.Account).ToHashSet(StringComparer.Ordinal);
+            var oldDetails = await db.StockSnapshotHoldings
+                .Where(s => s.SnapshotDate == day && accounts.Contains(s.Account))
+                .ToListAsync(ct);
+            if (oldDetails.Count > 0) db.StockSnapshotHoldings.RemoveRange(oldDetails);
+            var newDetails = details.Where(d => accounts.Contains(d.Account)).Select(d => d.Row);
+            db.StockSnapshotHoldings.AddRange(newDetails);
+
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+
+        result.Success = true;
+        result.Message = $"已补录 {day:yyyy-MM-dd} 快照：{result.Inserted} 个账户新增、{result.Updated} 个覆盖；"
+            + $"总资产 {result.TotalEquity:N2}，本金 {result.TotalPrincipal:N2}，真实收益 {result.TotalEquity - result.TotalPrincipal:N2}。"
+            + "规则信号不重建（信号是当天按规则当场判断的结果，事后补算会失真）。";
+        return result;
+    }
+
+    private static StockSnapshotBackfillResult BackfillFail(StockSnapshotBackfillResult r, string message)
+    {
+        r.Success = false;
+        r.Message = message;
+        return r;
+    }
+
     /// <summary>当天聚合快照的写入时间（没记过返回 null）；用于判断「是不是收盘后又记过」</summary>
     public async Task<DateTime?> GetSnapshotCreatedAtAsync(DateTime date, CancellationToken ct = default)
     {
@@ -504,9 +816,8 @@ public class StockPortfolioService
 
             var startEquity = window[0].Equity;
             var endEquity = window[^1].Equity;
-            var netFlow = flows
-                .Where(f => f.FlowDate.Date >= window[0].Date && f.FlowDate.Date <= window[^1].Date)
-                .Sum(f => f.Type == "deposit" ? f.Amount : -f.Amount);
+            var netFlow = ExternalNetFlow(flows
+                .Where(f => f.FlowDate.Date >= window[0].Date && f.FlowDate.Date <= window[^1].Date));
             var profit = endEquity - startEquity - netFlow;
 
             // 分母取「期初 + 净入金的一半」：月中入金不该在收益率上按整月算
@@ -546,9 +857,8 @@ public class StockPortfolioService
                 for (var i = 1; i < window.Count; i++)
                 {
                     var cur = window[i];
-                    var segFlow = flows
-                        .Where(f => f.FlowDate.Date > pd && f.FlowDate.Date <= cur.Date)
-                        .Sum(f => f.Type == "deposit" ? f.Amount : -f.Amount);
+                    var segFlow = ExternalNetFlow(flows
+                        .Where(f => f.FlowDate.Date > pd && f.FlowDate.Date <= cur.Date));
                     if (pe > 0)
                     {
                         var sub = (cur.Equity - segFlow) / pe;
@@ -1522,7 +1832,8 @@ public class StockPortfolioService
     {
         var account = (req.Account ?? "").Trim();
         var type = (req.Type ?? "deposit").Trim().ToLowerInvariant();
-        if (type is not ("deposit" or "withdraw")) return Fail("类型只能是入金（deposit）或出金（withdraw）");
+        if (type is not ("deposit" or "withdraw"))
+            return Fail("类型只能是入金（deposit）或出金（withdraw）；账户间挪钱请用「账户调拨」");
         if (req.Amount <= 0) return Fail("金额必须大于 0");
         if (req.Amount > 1_000_000_000m) return Fail("金额过大，请确认单位是元");
 
@@ -1564,6 +1875,63 @@ public class StockPortfolioService
         return new StockMutationResult { Success = true, Message = $"已记录{acc}{verb} {req.Amount:N0} 元" };
     }
 
+    /// <summary>
+    /// 账户间调拨：一次写两条（transfer_out / transfer_in），两边现金一减一加。
+    /// 不计入本金、也不作为 TWR 的现金流——内部搬运既不是「新投的钱」，也不是「赚到的钱」。
+    /// 用「A 出金 + B 入金」记同一件事会把两边本金都改掉，账户收益率直接失真，所以单独开一条路径。
+    /// </summary>
+    public async Task<StockMutationResult> TransferCapitalAsync(
+        StockCapitalTransferRequest req, CancellationToken ct = default)
+    {
+        var from = (req.FromAccount ?? "").Trim();
+        var to = (req.ToAccount ?? "").Trim();
+        if (from.Length == 0 || to.Length == 0) return Fail("请指定转出账户与转入账户");
+        if (from == to) return Fail("转出与转入是同一个账户，不需要调拨");
+        if (req.Amount <= 0) return Fail("金额必须大于 0");
+        if (req.Amount > 1_000_000_000m) return Fail("金额过大，请确认单位是元");
+
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var fromRow = await db.StockAccountCashes.FirstOrDefaultAsync(c => c.Account == from, ct);
+        var available = fromRow?.Cash ?? 0m;
+        if (available < req.Amount)
+            return Fail($"转出账户「{from}」可用现金不足（记录为 {available:N0} 元），请先核对现金再调拨");
+
+        var date = (req.FlowDate ?? DateTime.Today).Date;
+        var note = (req.Note ?? "").Trim();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        db.StockCapitalFlows.Add(new StockCapitalFlow
+        {
+            Account = from, Type = "transfer_out", Amount = req.Amount, FlowDate = date,
+            Note = note.Length > 0 ? note : $"调拨至「{to}」", CreatedAt = DateTime.UtcNow
+        });
+        db.StockCapitalFlows.Add(new StockCapitalFlow
+        {
+            Account = to, Type = "transfer_in", Amount = req.Amount, FlowDate = date,
+            Note = note.Length > 0 ? note : $"由「{from}」调入", CreatedAt = DateTime.UtcNow
+        });
+
+        fromRow!.Cash -= req.Amount;
+        fromRow.UpdatedAt = DateTime.UtcNow;
+
+        var toRow = await db.StockAccountCashes.FirstOrDefaultAsync(c => c.Account == to, ct);
+        if (toRow == null)
+            db.StockAccountCashes.Add(new StockAccountCash { Account = to, Cash = req.Amount, UpdatedAt = DateTime.UtcNow });
+        else
+        {
+            toRow.Cash += req.Amount;
+            toRow.UpdatedAt = DateTime.UtcNow;
+        }
+
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return new StockMutationResult
+        {
+            Success = true,
+            Message = $"已从「{from}」调拨 {req.Amount:N0} 元到「{to}」：两边现金已更新，本金与真实收益不受影响"
+        };
+    }
+
     /// <summary>删除一条出入金记录，并把金额反向冲回账户现金（记错了用它修，不要直接改库）</summary>
     public async Task<StockMutationResult> DeleteCapitalFlowAsync(int id, CancellationToken ct = default)
     {
@@ -1572,23 +1940,69 @@ public class StockPortfolioService
         if (flow == null) return Fail("记录不存在或已删除");
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var reverse = flow.Type == "deposit" ? -flow.Amount : flow.Amount;
-        var cashRow = await db.StockAccountCashes.FirstOrDefaultAsync(c => c.Account == flow.Account, ct);
-        if (cashRow == null)
-            db.StockAccountCashes.Add(new StockAccountCash { Account = flow.Account, Cash = reverse, UpdatedAt = DateTime.UtcNow });
-        else
+        var legs = new List<StockCapitalFlow> { flow };
+
+        // 调拨是成对写的：删一条就必须连另一条一起删，否则两边现金会一多一少
+        if (flow.Type is "transfer_in" or "transfer_out")
         {
-            cashRow.Cash += reverse;
-            cashRow.UpdatedAt = DateTime.UtcNow;
+            var opposite = flow.Type == "transfer_out" ? "transfer_in" : "transfer_out";
+            var pair = await db.StockCapitalFlows.FirstOrDefaultAsync(f =>
+                f.Id != flow.Id && f.Type == opposite && f.Amount == flow.Amount
+                && f.FlowDate == flow.FlowDate && f.Account != flow.Account, ct);
+            if (pair != null) legs.Add(pair);
         }
 
-        db.StockCapitalFlows.Remove(flow);
+        foreach (var leg in legs)
+        {
+            var reverse = leg.Type is "deposit" or "transfer_in" ? -leg.Amount : leg.Amount;
+            var cashRow = await db.StockAccountCashes.FirstOrDefaultAsync(c => c.Account == leg.Account, ct);
+            if (cashRow == null)
+                db.StockAccountCashes.Add(new StockAccountCash { Account = leg.Account, Cash = reverse, UpdatedAt = DateTime.UtcNow });
+            else
+            {
+                cashRow.Cash += reverse;
+                cashRow.UpdatedAt = DateTime.UtcNow;
+            }
+
+            db.StockCapitalFlows.Remove(leg);
+        }
+
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
-        var verb = flow.Type == "deposit" ? "入金" : "出金";
-        return new StockMutationResult { Success = true, Message = $"已删除{verb} {flow.Amount:N0} 元记录，现金已冲回" };
+        var verb = flow.Type switch
+        {
+            "deposit" => "入金",
+            "withdraw" => "出金",
+            _ => "调拨"
+        };
+        var extra = legs.Count > 1 ? "（调拨的另一条也一并删除）" : "";
+        return new StockMutationResult { Success = true, Message = $"已删除{verb} {flow.Amount:N0} 元记录，现金已冲回{extra}" };
     }
+
+    /// <summary>
+    /// 外部净流入：只算入金/出金。账户间调拨（transfer_in/transfer_out）是账户内部搬运，
+    /// 既不改组合本金、也不进 TWR 的现金流，否则一次转账会被算成「赚钱了」。
+    /// </summary>
+    private static decimal ExternalNetFlow(IEnumerable<StockCapitalFlow> flows)
+        => flows.Sum(f => (f.Type ?? "").ToLowerInvariant() switch
+        {
+            "deposit" => f.Amount,
+            "withdraw" => -f.Amount,
+            _ => 0m
+        });
+
+    /// <summary>
+    /// 账户视角的净投入：外部入金/出金 + 调拨进/出。用于算「该账户的真实收益」——
+    /// 调拨进来的钱对这个账户是「投入」，对组合不是新的钱（两条腿相加为 0）。
+    /// </summary>
+    private static decimal AccountNetContribution(IEnumerable<StockCapitalFlow> flows)
+        => flows.Sum(f => (f.Type ?? "").ToLowerInvariant() switch
+        {
+            "deposit" or "transfer_in" => f.Amount,
+            "withdraw" or "transfer_out" => -f.Amount,
+            _ => 0m
+        });
 
     /// <summary>各账户可用现金（Cash > 0 的记录）</summary>
     public async Task<List<StockCashDto>> GetCashesAsync(CancellationToken ct = default)
@@ -2622,7 +3036,7 @@ public class StockPortfolioService
         // CostPrice 是券商口径的摊薄成本（含买入费用）。流水里倒推出净成交价，
         // 保证「净成交金额 + 费用 = 持仓成本金额」，事后归因不会把买入费算两遍。
         var amount = req.Shares * req.CostPrice;
-        var fee = BuyFee(amount);
+        var fee = BuyFee(amount, code);
         var netPrice = req.Shares > 0 ? Math.Max(0m, (amount - fee) / req.Shares) : 0m;
         db.StockTrades.Add(new StockTrade
         {
@@ -2761,7 +3175,7 @@ public class StockPortfolioService
         }
         if (req.Shares > holding.Shares) return Fail($"卖出数量超过持仓（当前 {holding.Shares} 股）");
 
-        var fee = req.Fee ?? SellFee(req.Shares * req.Price);
+        var fee = req.Fee ?? SellFee(req.Shares * req.Price, holding.Code);
         var realized = (req.Price - holding.CostPrice) * req.Shares - fee;
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -3033,7 +3447,9 @@ public class StockPortfolioService
         // 同一次导入内也要按时间顺序处理，否则先卖后买会判「持仓不足」
         foreach (var row in rows.OrderBy(r => r.TradeDate).ThenBy(r => r.LineNo))
         {
-            var fee = row.Fee ?? (row.Side == "buy" ? BuyFee(row.Shares * row.Price) : SellFee(row.Shares * row.Price));
+            var fee = row.Fee ?? (row.Side == "buy"
+                ? BuyFee(row.Shares * row.Price, row.Code)
+                : SellFee(row.Shares * row.Price, row.Code));
             var sig = TradeImportSignature(row.Code, account, row.Side, row.Shares, row.Price, fee, row.TradeDate);
             if (existingSigs.Contains(sig))
             {
@@ -3256,8 +3672,14 @@ public class StockPortfolioService
     /// <summary>买入费用（按当前费率设置）：佣金 max(费率×金额, 最低佣金) + 过户费</summary>
     public decimal BuyFee(decimal amount) => BuyFee(Fees, amount);
 
+    /// <summary>买入费用（带代码，按板块取费率）</summary>
+    public decimal BuyFee(decimal amount, string? code) => BuyFee(Fees, amount, code);
+
     /// <summary>卖出费用（按当前费率设置）：佣金 + 过户费 + 印花税</summary>
     public decimal SellFee(decimal amount) => SellFee(Fees, amount);
+
+    /// <summary>卖出费用（带代码，按板块取费率）</summary>
+    public decimal SellFee(decimal amount, string? code) => SellFee(Fees, amount, code);
 
     /// <summary>默认口径买入费用（纯函数，便于单测与历史值对照）</summary>
     public static decimal EstimateBuyFee(decimal amount) => BuyFee(new StockFeeSettings(), amount);
@@ -3268,8 +3690,14 @@ public class StockPortfolioService
     /// <summary>按给定费率算买入费用</summary>
     public static decimal BuyFee(StockFeeSettings f, decimal amount) => StockFeeMath.BuyFee(f, amount);
 
+    /// <summary>按给定费率算买入费用（按代码识别板块）</summary>
+    public static decimal BuyFee(StockFeeSettings f, decimal amount, string? code) => StockFeeMath.BuyFee(f, amount, code);
+
     /// <summary>按给定费率算卖出费用</summary>
     public static decimal SellFee(StockFeeSettings f, decimal amount) => StockFeeMath.SellFee(f, amount);
+
+    /// <summary>按给定费率算卖出费用（按代码识别板块）</summary>
+    public static decimal SellFee(StockFeeSettings f, decimal amount, string? code) => StockFeeMath.SellFee(f, amount, code);
 
     private static StockMutationResult Fail(string message) => new() { Success = false, Message = message };
 
