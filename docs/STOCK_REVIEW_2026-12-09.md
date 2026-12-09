@@ -917,3 +917,51 @@ Error: backend job init failed: channel closed
 - `bh start` 不自动拉起 openobserve（与 open-webui 一致，属可选组件），靠 `--restart always` 与 WSL 一起活。
 - `stock.quote.*` / `stock.kline.*` 还没在真实行情下验收：本轮打的全是账本类接口，没触发外部行情源。
 - `stop` 会 `remove` 容器（与 open-webui 一致，卷保留）。改口令要「删卷重来」时没有任何守卫，只能靠文档提醒。
+
+---
+
+## 二十、`bh` 启停健壮性：不再谎报成功、不再越权杀进程
+
+第十九节收尾时留了一个未修的问题：验证 `bh stop webui` 后立刻 `bh start`，撞上端口尚未释放的窗口，`start` 跳过启动，服务实际已死、pid 文件写成空值，而命令照样报成功。这一轮把它连同几个同源缺陷一起处理。
+
+### 20.1 复现先纠正了预期
+
+先连续做 6 次 `stop webui` → `start webui`，**六次全部正常**，pid 文件每次都有值。说明这不是必现 bug，而是 `stop` 后 1~2 秒的窄窗口。于是改为从代码路径找确定性缺陷，而不是继续撞运气。
+
+读代码发现三条**与时序无关也成立**的错误：
+
+| 缺陷 | 旧行为 | 后果 |
+|---|---|---|
+| `Start-One` 端口分支 `else { Write-Warning "already in use, skip"; return $true }` | 外来进程占端口也返回成功 | `bh start` 打印 `ready on 5177`，服务一个没起 |
+| `Wait-StartedService` 只看 `Test-PortOpen` | 端口开着就算就绪 | 同一场景，`status` 却写 `PORT-OPEN (foreign:…)`，同一个工具给出两种结论 |
+| `Update-RealPid` 写 `Set-Content -Value $conn.OwningProcess` | `$conn` 为空写出**空文件** | `status` 判「外部启动」，`stop` 按 pid 找不到人 → 报 `done` 却没停 |
+
+另有一条时序缺陷：单服务 `stop` 分支杀完进程立刻打印 `done`，**没有等端口释放**（全服务 `Stop-Services` 和 `restart` 都等了 15 秒，唯独单服务漏了）。
+
+### 20.2 改法
+
+1. 新增 `Get-PortOwnerInfo`：把端口占用者分成 `closed / ours / dotnetrun / foreign`。**枚举全部监听者**并优先认 `bh-*`——测试时发现 Windows 允许 `0.0.0.0` 与 `127.0.0.1` 同时绑 5177（`bh-webui` + 外来 node 共存），旧 `Get-PortOwnerProcess` 的 `Select -First 1` 取到谁是不确定的。
+2. `Start-One`：
+   - pid 文件记录的 pid == 占用者 → 幂等跳过；
+   - 占用者是本服务但 pid 未登记 → **先等 5 秒**看它是否自行退出（覆盖 stop 后的退出窗口）；仍在则写回真实 pid 并跳过，**不杀**。杀掉会误伤用户从 VS / 另一个终端起的健康实例，注释里本来也明确禁止这一点；
+   - 外来进程 → 报警并 `return $false`，不再谎报。
+3. `Wait-StartedService` 用 `Get-PortOwnerInfo` 复核，`foreign` 一律报「服务并未就绪」。`Update-RealPid` 只在 `ours / dotnetrun` 时写文件，且用 `WriteAllText` 避免空文件。
+4. `Stop-One` 自己 `Wait-PortClosed 15` 并返回真假；**外来进程不杀**（越权），只报「未完全停止」。pid 文件解析改 `[int]::TryParse`，空文件/垃圾内容不会再在 `EAP=Stop` 下抛异常把 stop 半路打断。
+5. 单服务 `stop` 分支按返回值打印 `done` 或告警；`restart` 分支复用 `Wait-StartedService`，未停下的服务明确跳过启动，不再硬起。
+
+### 20.3 验证矩阵
+
+| 场景 | 结果 |
+|---|---|
+| `stop webui` → `start webui` × 3 | 均 `ready on 5177`，pid 文件非空；`stop` 后端口已释放 |
+| 删掉 pid 文件但服务在跑 → `start webui` | 打印「外部启动，pid 未登记，跳过启动」，pid 文件补回正确值，**进程未被杀** |
+| 外来 `node` 独占 5177 → `start webui` | 两行告警「未启动」「服务并未就绪」，**无 `ready`**、无 pid 文件；`status` = `PORT-OPEN (foreign:node)` |
+| 外来 `node` 独占 5177 → `stop webui` | 「bh 不会杀它」+「15s 内未释放」+「未完全停止」，node 仍存活 |
+| `restart webui` / `stop`（全部）/ `start`（全部） | 全部成功；`webui HTTP 200`、`/portfolio/fees 200` |
+
+断言用 `*>&1` 合并全部输出流后做文本匹配——`2>&1` 不包含 PowerShell 的 warning 流，最初两次「告警没打印」是**验证脚本的假阴性**，不是代码问题（这条弯路也值得记）。
+
+### 20.4 没做的
+
+- 没有给 `bh.ps1` 加自动化回归测试：仓库里没有 Pester/单测框架接 PowerShell 脚本，本轮仍靠实机跑命令验证，矩阵写在本节。`windows native` 与 `linux/mac native` 是两套脚本，本次只改了 `tools/bh/win/native/bh.ps1`。
+- `bh launch-v3` 启动器进程在多次启停后会残留（本次观察到 4 个），不占端口、不影响功能，未在本轮处理。

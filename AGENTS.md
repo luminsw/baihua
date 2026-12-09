@@ -319,6 +319,10 @@ dotnet build services/BaiHua.slnx -c Release
   `bh backup [目录]` / `bh restore <zip> [-y]`：数据目录冷备份/恢复（排除 bin/logs/models/open-webui-venv →
   zip + .sha256；restore 把旧目录改名 `.pre-restore-<时间>` 保留，可回滚）；两者都要求先 `bh stop`（SQLite WAL 运行中打包会损坏）。
   局域网入口：`bh lan on` 设置宿主 `:80 -> 127.0.0.1:8788` portproxy（netsh）+ 防火墙。
+  `bh start|stop|restart`（win/native）的启停判定见 `tools/bh/README.md`「启停语义」：端口被外来进程占用时
+  start 明确报失败、stop 不越权杀它；本服务进程但 pid 未登记时等 5s 后认领而非杀掉。
+  改这块逻辑时别退回到「端口开着就算就绪 / 一律 `return $true`」，也别让 `Update-RealPid` 写出空 pid 文件
+  （空文件会让 `status` 误判「外部启动」、stop 找不到人还报 done）。详见 `docs/STOCK_REVIEW_2026-12-09.md` 第二十节。
 - **最终用户部署包**：`scripts/make-deploy-package.ps1` 生成 `dist/baihua-deploy-<ver>.zip`——
   bh CLI + `apps\{server,webui}\`（self-contained win-x64 publish，最终用户**无需 .NET**）+ README.txt/VERSION.txt，
   镜像仓库结构（包根下 `tools\bh\` + `apps\`，native cell 的 `apps\` 检测自动生效）；脚本内文本统一转 CRLF，Linux CI 也能安全打包。

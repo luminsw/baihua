@@ -1024,26 +1024,43 @@ function Initialize-ServiceLog($svc) {
 function Start-One($svc) {
     $exe = Join-Path $OutDir "$($svc.Name)\$($svc.Exe)"
     if (-not (Test-Path $exe)) { throw "not built: $exe (run 'build' first)" }
-    if (Test-PortOpen $svc.Port) {
-        $conn = Get-NetTCPConnection -LocalPort $svc.Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-        $owner = if ($conn) { Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue } else { $null }
-        if ($owner -and $owner.ProcessName -like 'bh-*') {
+    $ownerInfo = Get-PortOwnerInfo $svc.Port
+    if ($ownerInfo.State -ne 'closed') {
+        $pf = Get-PidFile $svc.Name
+        $knownPid = 0
+        if (Test-Path $pf) {
+            # 不能写 [int](Get-Content)：pid 文件可能是空的（历史 Update-RealPid 的坑）或写着垃圾，
+            # 强转在 EAP=Stop 下会抛异常，把启动半路打断。
+            $null = [int]::TryParse((Get-Content $pf -Raw -ErrorAction SilentlyContinue), [ref]$knownPid)
+        }
+        if ($ownerInfo.State -eq 'ours' -and $knownPid -eq $ownerInfo.Pid) {
             # 幂等：端口上是**我们自己记录的那个 pid** ⇒ 服务健康在跑，直接跳过。
             # （以前一律「补杀后重试」：`bh start` 会把正在服务的进程杀掉重起，登录自启也会踩到——
             #   正在处理的请求、内存里的会话全丢。）
-            $pf = Get-PidFile $svc.Name
-            $knownPid = 0
-            if (Test-Path $pf) { $knownPid = [int](Get-Content $pf) }
-            if ($knownPid -eq $owner.Id) {
-                Write-Host "[$($svc.Name)] 已在运行（pid=$($owner.Id), port=$($svc.Port)），跳过"
+            Write-Host "[$($svc.Name)] 已在运行（pid=$($ownerInfo.Pid), port=$($svc.Port)），跳过"
+            return $true
+        }
+        if ($ownerInfo.State -eq 'ours' -or $ownerInfo.State -eq 'dotnetrun') {
+            # 端口上是我们的进程，但 pid 文件没登记（或登记的是旧 pid）。两种来源：
+            #   ① `bh stop` 刚发完 kill，进程还在退出，监听套接字尚未释放（实测有 1~2s 窗口）；
+            #   ② 用户在 VS / 另一个终端里起的实例，本来就没走 bh 的 pid 文件。
+            # 这里既不能「端口被占用 → 跳过」（那会把 ① 变成「服务已死却报成功」，
+            # 2026-12-09 实测：stop 后立刻 start，pid 文件写成空、status 显示外部启动），
+            # 也不该直接杀掉（那会误杀 ② 里健康的实例）。先给一个短窗口看它是否自行退出。
+            if (Wait-PortClosed $svc.Port 5) {
+                Write-Host "[$($svc.Name)] 上一个实例已退出，端口已释放，继续启动"
+            } else {
+                $null = Update-RealPid $svc
+                $who = if ($ownerInfo.State -eq 'dotnetrun') { 'dotnet run / VS 调试' } else { '外部启动，pid 未登记' }
+                Write-Host "[$($svc.Name)] 端口 $($svc.Port) 上已有本服务实例 pid=$($ownerInfo.Pid)（$who），跳过启动（需重启请用 bh restart）"
                 return $true
             }
-            Write-Warning "[$($svc.Name)] port $($svc.Port) 被残留进程 $($owner.ProcessName)($($owner.Id)) 占用，补杀后重试"
-            Stop-Process -Id $owner.Id -Force -ErrorAction SilentlyContinue
-            if (-not (Wait-PortClosed $svc.Port 10)) { Write-Warning "[$($svc.Name)] port $($svc.Port) 仍被占用，跳过"; return $true }
         } else {
-            Write-Warning "[$($svc.Name)] port $($svc.Port) already in use, skip"
-            return $true
+            # 外来进程：以前这里 return $true，于是 `bh start` 打印「ready」而服务一个没起。
+            # 宁可报失败，也不谎报成功。
+            Write-Warning ("[{0}] 端口 {1} 被外来进程 {2}(pid {3}) 占用，不是百花服务，未启动。停掉它或改用其它端口后重试" -f `
+                    $svc.Name, $svc.Port, $ownerInfo.Name, $ownerInfo.Pid)
+            return $false
         }
     }
     # server 是跨机入口（算力池 /mg/*、服务器互联），绑 0.0.0.0；webui 绑回环
@@ -1191,7 +1208,14 @@ function Start-One($svc) {
 # 启动结果统一收口：Start-One 已经自证过（返回 $true），只有它失败时才需要再等 $Timeout 秒。
 function Wait-StartedService($svc, [bool]$StartedOk, [int]$Timeout = 60) {
     if ($StartedOk -or (Wait-Port $svc.Port $Timeout)) {
-        Update-RealPid $svc
+        # 端口开着 ≠ 服务就绪：可能被外来进程占着（Start-One 已判失败）。
+        # 以前这里只看端口，于是外来进程占位时照样打印 "ready on 5177"。
+        $info = Get-PortOwnerInfo $svc.Port
+        if ($info.State -eq 'foreign') {
+            Write-Warning ("[{0}] port {1} 被外来进程 {2}(pid {3}) 占用，服务并未就绪" -f $svc.Name, $svc.Port, $info.Name, $info.Pid)
+            return $false
+        }
+        $null = Update-RealPid $svc
         Write-Host "[$($svc.Name)] ready on $($svc.Port)"
         return $true
     }
@@ -1200,8 +1224,14 @@ function Wait-StartedService($svc, [bool]$StartedOk, [int]$Timeout = 60) {
 }
 
 function Update-RealPid($svc) {
-    $conn = Get-NetTCPConnection -LocalPort $svc.Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($conn) { Set-Content -Path (Get-PidFile $svc.Name) -Value $conn.OwningProcess }
+    # 只在「端口确实由本服务进程监听」时才登记 pid。
+    # 旧实现是 `Set-Content -Value $conn.OwningProcess`：$conn 为空时写出来的是**空文件**，
+    # 之后 status 判成「外部启动」、stop 按 pid 找不到人 → 报 done 却没停（2026-12-09 踩到）。
+    $info = Get-PortOwnerInfo $svc.Port
+    if ($info.State -ne 'ours' -and $info.State -ne 'dotnetrun') { return $false }
+    $pf = Get-PidFile $svc.Name
+    [System.IO.File]::WriteAllText($pf, [string]$info.Pid, (New-Object System.Text.UTF8Encoding($false)))
+    return $true
 }
 
 function Start-Services {
@@ -1229,32 +1259,52 @@ function Start-Services {
 
 function Stop-One($svc) {
     $pf = Get-PidFile $svc.Name
-    $stopped = $false
+    $killed = @()
     if (Test-Path $pf) {
-        $pid2 = [int](Get-Content $pf)
-        $proc = Get-Process -Id $pid2 -ErrorAction SilentlyContinue
-        if ($proc) {
+        $pid2 = 0
+        # pid 文件可能是空的或写着垃圾：TryParse 而不是 [int] 强转（强转在 EAP=Stop 下会抛异常，
+        # 于是 stop 半路中断、调用方照样打印 done）。
+        $null = [int]::TryParse((Get-Content $pf -Raw -ErrorAction SilentlyContinue), [ref]$pid2)
+        if ($pid2 -gt 0 -and (Get-Process -Id $pid2 -ErrorAction SilentlyContinue)) {
             Stop-Process -Id $pid2 -Force -ErrorAction SilentlyContinue
+            $killed += $pid2
             if (-not (Wait-ProcessExit $pid2 10)) { Write-Warning "[$($svc.Name)] pid $pid2 10s 内未退出" }
-            $stopped = $true
         }
         Remove-Item $pf -Force -ErrorAction SilentlyContinue
     }
-    # 端口兜底：bootstrap pid 可能是 cmd，真实服务 pid 不同，必须再按端口确认一次
+    # 端口兜底：pid 文件可能记的是启动器/cmd（真实服务 pid 不同），也可能是外部启动没登记 pid。
+    # 外来进程不动 —— 它可能是用户别的应用，杀掉它是越权；如实报「未完全停止」即可。
     if (Test-PortOpen $svc.Port) {
-        $conn = Get-NetTCPConnection -LocalPort $svc.Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($conn) { Stop-Process -Id $conn.OwningProcess -Force -ErrorAction SilentlyContinue; Write-Host "[$($svc.Name)] stopped by port pid=$($conn.OwningProcess)" }
+        $info = Get-PortOwnerInfo $svc.Port
+        if ($info.State -eq 'foreign') {
+            Write-Warning ("[{0}] port {1} 被外来进程 {2}(pid {3}) 占用，bh 不会杀它" -f $svc.Name, $svc.Port, $info.Name, $info.Pid)
+        } elseif ($info.Pid -gt 0 -and $killed -notcontains $info.Pid) {
+            Write-Host "[$($svc.Name)] stopped by port pid=$($info.Pid)"
+            Stop-Process -Id $info.Pid -Force -ErrorAction SilentlyContinue
+            $null = Wait-ProcessExit $info.Pid 10
+        }
     }
+    # 单服务 stop 以前在这里就 return、由调用方直接打印 "done"：端口实际还要 1~2s 才释放，
+    # 紧跟着的 `bh start` 会看到端口仍开 → 旧逻辑「已占用，跳过」→ 服务死了却报成功。
+    # 现在停完必须等到端口真正关闭，结果也如实返回。
+    if (-not (Wait-PortClosed $svc.Port 15)) {
+        $info = Get-PortOwnerInfo $svc.Port
+        Write-Warning ("[{0}] port {1} 15s 内未释放（当前占用：{2} pid {3}）" -f $svc.Name, $svc.Port, $info.Name, $info.Pid)
+        return $false
+    }
+    return $true
 }
 
 function Stop-Services {
-    for ($i = $Services.Count - 1; $i -ge 0; $i--) { Stop-One $Services[$i] }
-    foreach ($svc in $Services) {
-        if (-not (Wait-PortClosed $svc.Port 15)) {
-            Write-Warning "[$($svc.Name)] port $($svc.Port) 15s 内未释放（有残留进程？请检查）"
-        }
+    $failed = @()
+    for ($i = $Services.Count - 1; $i -ge 0; $i--) {
+        if (-not (Stop-One $Services[$i])) { $failed += $Services[$i].Name }
     }
-    Write-Host '[stop] done'
+    if ($failed.Count -gt 0) {
+        Write-Warning "[stop] 未完全停止：$($failed -join ', ')（端口仍被占用，详见上方告警）"
+    } else {
+        Write-Host '[stop] done'
+    }
 }
 
 function Resolve-SingleService($name, [ref]$svcRef) {
@@ -1335,6 +1385,47 @@ function Get-PortOwnerProcess($port) {
     $conn = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $conn) { return $null }
     return Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue
+}
+
+<#
+    端口占用者分类：Start-One / Stop-One / Wait-StartedService 共用同一套判定。
+
+    State:
+      closed    端口没监听
+      ours      被 bh-*.exe 占着（release 产物）
+      dotnetrun 被 dotnet.exe 的子进程占着（VS F5 / dotnet run 调试）
+      foreign   其它进程 —— **绝不能当成本服务**，也不能被 start 当成功
+
+    为什么单独抽出来：以前三处各写一套「端口开着就算在跑」，于是外来进程占位时
+    `bh start` 打印 ready、`bh status` 却写 PORT-OPEN (foreign)，同一个人看到两种结论。
+#>
+function Get-PortOwnerInfo($port) {
+    if (-not (Test-PortOpen $port)) { return [pscustomobject]@{ State = 'closed'; Pid = 0; Name = '' } }
+    # 枚举**全部**监听者：Windows 允许 0.0.0.0 与 127.0.0.1 同时绑同一端口（实测 bh-webui +
+    # 外来 node 共存），Get-PortOwnerProcess 的 Select -First 1 取到谁是不确定的，
+    # 只看第一个会把外来进程误判成「端口被占」、把自己的实例误判成「没在跑」。
+    $candidates = @()
+    foreach ($c in @(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue)) {
+        $p = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue
+        if ($p) { $candidates += [pscustomobject]@{ Pid = $p.Id; Name = $p.ProcessName } }
+    }
+    if ($candidates.Count -eq 0) { return [pscustomobject]@{ State = 'foreign'; Pid = 0; Name = '?' } }
+    # 自己的产物优先：只要有一个 bh-* 在监听，就说明本服务确实在跑
+    $ours = @($candidates | Where-Object { $_.Name -like 'bh-*' })
+    if ($ours.Count -gt 0) {
+        return [pscustomobject]@{ State = 'ours'; Pid = $ours[0].Pid; Name = $ours[0].Name }
+    }
+    # 只有「不是自己产物」才查父进程（CIM 查询 ~100ms，别拖慢 status）
+    foreach ($c in $candidates) {
+        try {
+            $op = Get-CimInstance Win32_Process -Filter "ProcessId=$($c.Pid)" -ErrorAction Stop
+            $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($op.ParentProcessId)" -ErrorAction Stop
+            if ($parent.Name -eq 'dotnet.exe') {
+                return [pscustomobject]@{ State = 'dotnetrun'; Pid = $c.Pid; Name = $c.Name }
+            }
+        } catch { }
+    }
+    return [pscustomobject]@{ State = 'foreign'; Pid = $candidates[0].Pid; Name = $candidates[0].Name }
 }
 
 function Show-Status {
@@ -2722,8 +2813,8 @@ switch ($Command.ToLower()) {
             if ($targets.Count -gt 0) {
                 $started = @{}
                 foreach ($svc in $targets) {
+                    Write-Host "[start] $($svc.Name) ..."
                     $started[$svc.Name] = [bool](Start-One $svc)
-                    Write-Host "[start] $($svc.Name) starting..."
                 }
                 Write-Host "[start] waiting for health ..."
                 foreach ($svc in $targets) { [void](Wait-StartedService $svc $started[$svc.Name]) }
@@ -2738,8 +2829,15 @@ switch ($Command.ToLower()) {
         if ($regular.Count -gt 0) {
             $targets = Resolve-ServiceList $regular
             if ($targets.Count -gt 0) {
-                for ($i = $targets.Count - 1; $i -ge 0; $i--) { Stop-One $targets[$i] }
-                Write-Host "[stop] done: $($targets.Name -join ', ')"
+                $failed = @()
+                for ($i = $targets.Count - 1; $i -ge 0; $i--) {
+                    if (-not (Stop-One $targets[$i])) { $failed += $targets[$i].Name }
+                }
+                if ($failed.Count -gt 0) {
+                    Write-Warning "[stop] 未完全停止：$($failed -join ', ')（端口仍被占用，详见上方告警）"
+                } else {
+                    Write-Host "[stop] done: $($targets.Name -join ', ')"
+                }
             }
         }
     }
@@ -2753,12 +2851,15 @@ switch ($Command.ToLower()) {
         if ($regular.Count -gt 0) {
             $targets = Resolve-ServiceList $regular
             if ($targets.Count -gt 0) {
-                for ($i = $targets.Count - 1; $i -ge 0; $i--) { Stop-One $targets[$i] }
-                foreach ($svc in $targets) {
-                    if (-not (Wait-PortClosed $svc.Port 15)) { Write-Warning "[$($svc.Name)] port $($svc.Port) 15s 内未释放" }
+                $failed = @()
+                for ($i = $targets.Count - 1; $i -ge 0; $i--) {
+                    if (-not (Stop-One $targets[$i])) { $failed += $targets[$i].Name }
                 }
-                foreach ($svc in $targets) { [void](Start-One $svc) }
                 Write-Host "[restart] restarting: $($targets.Name -join ', ')"
+                foreach ($svc in $targets) {
+                    if ($failed -contains $svc.Name) { Write-Warning "[restart] $($svc.Name) 未停下，跳过启动"; continue }
+                    [void](Wait-StartedService $svc ([bool](Start-One $svc)))
+                }
             }
         }
     }

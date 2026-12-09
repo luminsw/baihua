@@ -220,6 +220,10 @@
 
 **工作量**：1 天（本轮约半天）。
 
+**2026-12-09 补齐（第十一轮）：`bh` 启停健壮性**。第十轮收尾时记录了一个未修的竞态（`bh stop webui` 后立刻 `start`，`Start-One` 见端口未释放就跳过，服务已死却报成功、pid 文件写成空值）。本轮先做 6 次连续停启均通过，确认它是 1~2s 的窄窗口，于是从代码路径找**与时序无关也成立**的确定性缺陷：端口被外来进程占用时 `Start-One` 仍 `return $true`、`Wait-StartedService` 只看端口开、`Update-RealPid` 在 `$conn` 为空时写出空 pid 文件、单服务 `stop` 没等端口释放就打印 `done`。统一改为：新增 `Get-PortOwnerInfo` 分类 `closed/ours/dotnetrun/foreign`（枚举全部监听者并优先认 `bh-*`，因为 Windows 允许 `0.0.0.0` 与 `127.0.0.1` 同时绑同端口）；外来进程占位 → start 报失败、stop 不越权杀它；本服务但 pid 未登记 → 等 5s 后认领而不误杀；`stop` 一律等到端口真正释放才报 `done`。验证矩阵含外来 `node` 独占 5177、删 pid 文件后认领、幂等快路径、单服务/全服务 stop/start/restart，以及真实接口 200；全量单测 1735/1735。详见 `docs/STOCK_REVIEW_2026-12-09.md` 第二十节、`tools/bh/README.md`「启停语义」。
+
+> 该轮只改 `tools/bh/win/native/bh.ps1` 与文档，未动 C# 代码；linux/mac 的 native 脚本是另一套，未同步。
+
 ### 14. 文档与 API 参考
 
 把 `appsettings.json` 的 `Stock` 段（`SnapshotHour/SnapshotMinute/BackupEnabled/BackupKeep/BackupDirectory`）与全部 `/portfolio/*` 端点整理成一页表（路径 / 参数 / 返回要点 / 边界），放进 `docs/`，省掉每次翻代码。
