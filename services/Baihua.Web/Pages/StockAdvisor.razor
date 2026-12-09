@@ -935,13 +935,33 @@
                 <div class="p-2 bg-light rounded mt-2">
                     <div class="small text-muted mb-1">@L["Stock2_BackupHint"]</div>
                     <div class="d-flex flex-wrap align-items-center gap-2">
-                        <button class="btn btn-sm btn-outline-secondary" disabled="@_backupBusy" @onclick="ExportLedgerAsync">@L["Stock2_BackupExport"]</button>
+                        <button id="stock-export-btn" class="btn btn-sm btn-outline-secondary" disabled="@_backupBusy" @onclick="ExportLedgerAsync">@L["Stock2_BackupExport"]</button>
                         <label class="btn btn-sm btn-outline-secondary mb-0 disabled" style="pointer-events:@(_backupBusy ? "none" : "auto")">
                             @L["Stock2_BackupImport"]
                             <InputFile OnChange="OnLedgerFileSelected" accept=".json,application/json" class="d-none" />
                         </label>
                         <button class="btn btn-sm btn-danger" disabled="@(!_backupConfirming || _backupBusy)" @onclick="ConfirmRestoreAsync">@L["Stock2_BackupConfirm"]</button>
                         <button class="btn btn-sm btn-outline-primary" disabled="@_backupBusy" @onclick="BackupNowAsync">@L["Stock2_BackupNow"]</button>
+                    </div>
+                    <div class="small d-flex flex-wrap align-items-center gap-2 mt-1">
+                        <span class="text-muted">导出范围：</span>
+                        <select id="stock-export-scope" class="form-select form-select-sm" style="width:auto" data-enhanced-mode="native" @bind="_exportScope">
+                            <option value="full">整本</option>
+                            <option value="7d">最近 7 天</option>
+                            <option value="30d">最近 30 天</option>
+                            <option value="custom">自定义起点</option>
+                        </select>
+                        @if (_exportScope == "custom")
+                        {
+                            <input id="stock-export-since" type="datetime-local" class="form-control form-control-sm" style="width:auto"
+                                   @bind="_exportSinceLocal" @bind:format="yyyy-MM-ddTHH:mm" />
+                        }
+                        @if (_exportScope != "full")
+                        {
+                            <span class="text-warning-emphasis">
+                                <i class="bi bi-exclamation-triangle me-1"></i>增量档只含该时点之后新增记录，恢复时必须选「合并补缺」，不能用「整本替换」
+                            </span>
+                        }
                     </div>
                     <div class="small d-flex flex-wrap align-items-center gap-2 mt-1">
                         <span class="text-muted">恢复模式：</span>
@@ -981,7 +1001,7 @@
                     }
                     @if (!string.IsNullOrEmpty(_backupMessage))
                     {
-                        <div class="small mt-1 @(_backupOk ? "text-success" : "text-danger")">@_backupMessage</div>
+                        <div id="stock-backup-message" class="small mt-1 @(_backupOk ? "text-success" : "text-danger")">@_backupMessage</div>
                     }
                     @if (_previewConflicts.Count > 0)
                     {
@@ -1594,6 +1614,10 @@ else
     private List<StockLedgerConflictDto> _previewConflicts = new();
     private StockLedgerExportDto? _pendingLedger;
     private StockBackupListDto? _backupList;
+    // 导出范围：full / 7d / 30d / custom。增量档只带 since 之后新增的记录，
+    // 文件名带 -incremental，消息里也提醒「必须 merge 恢复」，避免拿去 replace 把历史删光。
+    private string _exportScope = "full";
+    private DateTime _exportSinceLocal = DateTime.Now.AddDays(-7);
     private bool _showReplay;
     private bool _replayLoading;
     private StockTradeReplayDto? _replay;
@@ -2203,6 +2227,15 @@ else
         }
     }
 
+    /// <summary>导出范围 → UTC 起点。服务端按 CreatedAt(UTC) 过滤；自定义输入按服务器本地时区换算。</summary>
+    private DateTime? GetExportSinceUtc() => _exportScope switch
+    {
+        "7d" => DateTime.UtcNow.AddDays(-7),
+        "30d" => DateTime.UtcNow.AddDays(-30),
+        "custom" => DateTime.SpecifyKind(_exportSinceLocal, DateTimeKind.Local).ToUniversalTime(),
+        _ => null
+    };
+
     private async Task ExportLedgerAsync()
     {
         _backupBusy = true;
@@ -2210,18 +2243,22 @@ else
         _backupOk = false;
         try
         {
-            var ledger = await ApiService.ExportStockLedgerAsync();
+            var ledger = await ApiService.ExportStockLedgerAsync(GetExportSinceUtc());
+            var isIncremental = string.Equals(ledger.Mode, ExportModes.Incremental, StringComparison.OrdinalIgnoreCase);
             var json = JsonSerializer.Serialize(ledger, new JsonSerializerOptions
             {
                 WriteIndented = true,
                 Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
             });
-            var name = $"baihua-stock-ledger-{DateTime.Now:yyyyMMdd-HHmmss}.json";
+            var scopeTag = isIncremental ? "-incremental" : "";
+            var name = $"baihua-stock-ledger-{DateTime.Now:yyyyMMdd-HHmmss}{scopeTag}.json";
             // 走已有的 downloadFile(fileName, dataUrl) 助手，不新增 JS
             await JSRuntime.InvokeVoidAsync("downloadFile", name,
                 "data:application/json;charset=utf-8," + Uri.EscapeDataString(json));
             _backupOk = true;
-            _backupMessage = $"已导出 {ledger.Counts.Values.Sum()} 条数据 → {name}（{json.Length:N0} 字节）";
+            _backupMessage = $"已导出 {ledger.Counts.Values.Sum()} 条数据（{(isIncremental ? "增量档" : "整本")}）→ {name}（{json.Length:N0} 字节）";
+            if (isIncremental)
+                _backupMessage += "；恢复时请选「合并补缺」，不要用「整本替换」";
         }
         catch (Exception ex)
         {

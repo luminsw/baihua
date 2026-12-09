@@ -33,7 +33,9 @@ test('出入金列表分页可用', async ({ page }) => {
   expect(firstPageRowCount).toBeGreaterThan(0);
 
   const next = page.locator('#capitalPageNext');
-  if (!(await next.isDisabled())) {
+  // 不足一页时按钮整块不渲染（@if HasPrev || HasNext），先判存在再取 disabled，
+  // 否则 isDisabled() 会一直等到用例超时——这是「只造了几笔数据」时的既有脆弱点。
+  if (await next.count() > 0 && !(await next.isDisabled())) {
     const firstRow = await rows.first().innerText();
     await next.click();
     await expect(summary).toContainText('第 2/', { timeout: 15000 });

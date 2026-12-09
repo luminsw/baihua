@@ -1,6 +1,6 @@
 # 股票账本 API 与配置参考
 
-> 对应 `STOCK_NEXT_STEPS.md` 第 14 条。代码位置：`services/Baihua.Modules.Family/Controllers/Stock/StockPortfolioController.cs`（638 行）、
+> 对应 `STOCK_NEXT_STEPS.md` 第 14 条。代码位置：`services/Baihua.Modules.Family/Controllers/Stock/StockPortfolioController.cs`、
 > `Services/Stock/StockPortfolioService.cs`、`services/Baihua.Contracts/Stock/PortfolioDtos.cs`。
 > 本文按 2026-12-09 的代码实况整理，改端点时请同步更新。
 
@@ -10,7 +10,7 @@
 |---|---|
 | 路由前缀 | `/api/stock`（控制器 `[Route("api/stock")]`）；**注意 `GET /api/stock/trade-plan` 不在 `/portfolio/` 下** |
 | 认证 | 与其它 API 一致（WebUI 用 `/api/auth/cli-token` 取 token）；本机直连 8788 的只读 GET 可直接调 |
-| JSON | HTTP 响应 camelCase；**备份/导出文件用 PascalCase**（`LedgerFileJson` 与 `LedgerApiJson` 两套序列化口径，别混） |
+| JSON | HTTP 响应 camelCase；**备份/导出文件用 PascalCase**。`GET /portfolio/export` 与 `POST /portfolio/backup` 共用**同一份** `Utf8JsonWriter` 流式实现，口径由 `StockLedgerExportStyle.Api / .File` 切换；字段集合与顺序完全一致，恢复端大小写不敏感，两种都能灌回来（见 §3.5） |
 | 日期 | 查询参数 `yyyy-MM-dd`；`from` / `to` 都是**日历日闭区间**（`to` 当天任意时刻都算，实现是 `< to.AddDays(1)`） |
 | 写操作 | 返回 `StockMutationResult { Success, Message }`；失败不是抛异常就是 `Success=false`，**不会静默成功** |
 | 慢请求 | `StockTimingFilter` 只挂本控制器，超过 `Stock:SlowRequestMs`（默认 2000ms）记 warn；指标由 `StockMetricsService` 按 `endpoint` / `outcome` 出序列 |
@@ -95,9 +95,9 @@
 | 方法 / 路径 | 参数 | 返回 | 边界与坑 |
 |---|---|---|---|
 | `GET /portfolio/trades` | `StockTradeQuery`（见 §四） | `StockTradePageDto` | 四维过滤 + 分页；汇总（买/卖/费用/已实现）按**过滤后全量**算，翻页不变 |
-| `POST /portfolio/backup` | — | `StockBackupResultDto` | 生成一份备份文件 |
+| `POST /portfolio/backup` | — | `StockBackupResultDto` | 写 PascalCase + 缩进的明文备份文件；先写 `.json.tmp` 再原子替换，中途失败不会留下半个可见备份；空账本不写文件 |
 | `GET /portfolio/backups` | — | `StockBackupListDto` | 回显 `layout.sameVolume`（`same` / `different` / `unknown`）+ `hint`；Linux 上路径都是 `/`，分不出挂载点时诚实给 `unknown` |
-| `GET /portfolio/export` | `since`（UTC） | **流式 JSON** | `?since=` 只过滤**流水型表**（持仓 / 现金仍全量）；导出档带 `mode=incremental`，**禁止用 `replace` 恢复增量档**（会删掉此前历史）。直写 `Response.Body`，不拼完整字符串 |
+| `GET /portfolio/export` | `since`（UTC，ISO 8601，**需 URL 编码**） | **流式 JSON（camelCase，无缩进）** | `?since=` 只过滤**流水型表**（持仓 / 现金仍全量）；`mode=incremental` 档**禁止 `replace` 恢复**。事务内逐行写、按 64KB 分批异步落流，内存不再 O(全表)；WebUI「账本备份 → 导出范围」可选整本 / 7 天 / 30 天 / 自定义起点 |
 | `POST /portfolio/restore` | `StockLedgerRestoreRequest` | `StockLedgerRestoreResult` | `Confirm=false` 只预检不改数据；`replace` 会先清空七表 |
 
 ## 四、分页口径（`trades` 与 `capital` 共用）
@@ -135,8 +135,10 @@
 ## 六、仍然没有做的
 
 - `GET /portfolio`（组合总览）、`GET /portfolio/diagnostics`、`reconciliation` 等聚合端点仍是全量内存聚合，没有分页概念，也不适合分页。
-- 导出 DTO 的构建仍是七表全量 `ToList`，流式只省掉了「拼一个巨大 JSON 字符串」这一步。
-- 增量导出（`?since=`）**没有 UI 入口**，目前只能手工调接口。
+- 导出事务内**持仓与全量流水仍需读入内存**（自体检 `BuildReconciliation` 要按 (账户,代码) 分组重放，没法逐行算）；其余五表逐行流式写。流式写入让事务持续时间与输出大小成正比，大账本下写事务会比「先取完再写」占得久，换来的就是内存不再 O(全表)。
 - 分析类端点的采样上限是固定常量，不能通过查询参数调整。
+- `GET /portfolio/capital` 响应由数组变分页对象仍是**破坏性变更**，WebUI 已同步，第三方调用方需改解析；没有做兼容开关。
+
+> 实现提示：`StockPortfolioService.GetExportAsync()` 只是 `WriteExportAsync()` 的薄包装（流式写进 MemoryStream 再反序列化），**生产路径一律走 `WriteExportAsync`**。新增导出字段时只改流式实现一处，测试里的「顶层属性名与 DTO 反射全集比对」会拦住漏同步。
 
 > 本文为代码维护记录，不构成投资建议。

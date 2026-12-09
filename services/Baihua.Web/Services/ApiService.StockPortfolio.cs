@@ -243,11 +243,22 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<StockReconciliationDto>(linked.Token) ?? new StockReconciliationDto();
     }
 
-    public async Task<StockLedgerExportDto> ExportStockLedgerAsync(CancellationToken cancellationToken = default)
+    public async Task<StockLedgerExportDto> ExportStockLedgerAsync(DateTime? sinceUtc = null, CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
-        var response = await GetWithMetricsAsync("/api/stock/portfolio/export", linked.Token);
+        var path = "/api/stock/portfolio/export";
+        if (sinceUtc.HasValue)
+        {
+            // 后端按 UTC 过滤 CreatedAt；带 Z 的 ISO 串能被 [FromQuery] DateTime? 绑成 Kind=Utc。
+            // 用 Uri.EscapeDataString 而不是手拼：Kestrel 会拒绝含空格/未编码冒号的请求目标。
+            var utc = sinceUtc.Value.Kind == DateTimeKind.Utc
+                ? sinceUtc.Value
+                : sinceUtc.Value.ToUniversalTime();
+            path += "?since=" + Uri.EscapeDataString(
+                utc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture));
+        }
+        var response = await GetWithMetricsAsync(path, linked.Token);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<StockLedgerExportDto>(linked.Token) ?? new StockLedgerExportDto();
     }

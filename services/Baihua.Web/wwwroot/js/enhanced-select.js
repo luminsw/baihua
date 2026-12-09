@@ -41,6 +41,10 @@
     function enhanceSelect(originalSelect) {
         if (originalSelect.dataset.enhanced === 'true') return;
         if (originalSelect.closest('.enhanced-select-wrapper')) return;
+        // 显式声明「保留原生 select」：选项少、需要键盘/自动化按原生语义交互时用
+        // （例如账本备份的「导出范围」，4 个短选项）。只影响写了该属性的控件，
+        // 其余 select 一律照旧增强。
+        if (originalSelect.dataset.enhancedMode === 'native') return;
 
         const optionCount = originalSelect.options.length;
         const isDisabled = originalSelect.disabled;

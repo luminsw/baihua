@@ -387,7 +387,7 @@ public class StockPortfolioController : ControllerBase
 
     /// <summary>
     /// 导出账本（七张表 + 费率）。不带参数是整本；带 since 得到增量档（只能 merge 恢复）。
-    /// 直接写响应流，不在内存里拼一整份 JSON 字符串——大账本下那份字符串是对象内存的几倍。
+    /// 直接写响应流：取数与序列化同一趟流式完成，不在内存里拼一整份 DTO + JSON 字符串。
     /// </summary>
     [HttpGet("portfolio/export")]
     public async Task GetExport([FromQuery] DateTime? since, CancellationToken ct)
@@ -395,7 +395,7 @@ public class StockPortfolioController : ControllerBase
         try
         {
             Response.ContentType = "application/json; charset=utf-8";
-            await _portfolio.WriteExportAsync(Response.Body, since, ct);
+            await _portfolio.WriteExportAsync(Response.Body, StockLedgerExportStyle.Api, since, ct);
         }
         catch (Exception ex) when (!Response.HasStarted)
         {

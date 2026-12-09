@@ -1025,3 +1025,64 @@ Expected: 1000  Actual: 1500.0   (Transfers_DoNotCountTowardsNetCapital)
 - 导出 DTO 构建仍是七表全量 `ToList`；流式只省掉了「拼一个巨大 JSON 字符串」。
 - 增量导出（`?since=`）仍无 UI 入口；分析类采样上限仍是固定常量，不能通过参数调。
 - `capital` 是**破坏性变更**（响应从数组变分页对象），WebUI 已同步，第三方调用方需改解析——只在 API 参考文档里标注，没有做兼容开关。
+
+---
+
+## 二十二、导出链路收尾：真流式 + 增量 UI（同日第十三轮）
+
+### 22.1 先纠正遗留里的说法
+
+21.5 写「导出 DTO 构建仍是七表全量 `ToList`；流式只省掉了拼一个巨大 JSON 字符串」——当时的实现确实如此：`WriteExportAsync` = `GetExportAsync()`（事务内七表 `ToListAsync` 成一个 DTO）+ `SerializeAsync(stream, dto)`。直写流省掉了字符串，DTO 还是全量常驻。
+
+本轮把**取数与写 JSON 合成一份流式实现**：`WriteExportAsync` 成为唯一实现，`GetExportAsync` 退化成「写进 MemoryStream 再反序列化」的薄包装（只给既有测试 / 内部调用用）。这消除了双实现字段漂移，但也带来一个必须说清的后果：**薄包装不能再当对照基准**（自己比自己没有意义）。所以新测试改用三重独立断言，见 22.4。
+
+### 22.2 改了什么
+
+| 位置 | 改动 |
+|---|---|
+| `StockPortfolioService.WriteExportAsync` | Serializable 事务内用 `Utf8JsonWriter` 逐行写七表；行对象交给 `JsonSerializer.Serialize(writer, row, options)`，字段命名与 DateTime 格式自动跟口径走，不手写几十个字段名。返回 `StockLedgerExportMeta`（counts / mode / since / warnings），取数方不必再持有整本 DTO |
+| 口径 | 新增 `StockLedgerExportStyle.Api`（camelCase 无缩进）/ `.File`（PascalCase 带缩进）。外层 15 个属性名按口径转换，行内字段靠 options；恢复端大小写不敏感，两种都能灌回来 |
+| `GET /portfolio/export` | 传 `Api` 口径；控制器取值失败仍能返回 500（取数在写流之前），已开始写流后失败按既有分支记日志 |
+| `StockLedgerBackupService.CreateAsync` | 改走同一实现 + `.File` 口径；**先写 `.json.tmp` 再原子替换**——流式是边查边写，中途失败会留下半个 JSON，`.tmp` 不匹配 `ListFiles()` 的 `*.json` 过滤，用户永远看不到不完整备份；失败删 tmp；空账本不写文件 |
+| Web 层 | `IApiService.ExportStockLedgerAsync(DateTime? sinceUtc)`；`since` 用 `Uri.EscapeDataString` 拼 ISO 8601 UTC（Kestrel 会拒绝未编码冒号） |
+| 前端 `StockAdvisor.razor` | 备份卡片加「导出范围」：整本 / 最近 7 天 / 最近 30 天 / 自定义起点（`datetime-local`）；增量时醒目警示「必须选合并补缺，不能用整本替换」；导出消息回显档类型，文件名带 `-incremental` |
+| `enhanced-select.js` | 新增 `data-enhanced-mode="native"` 显式跳过。原脚本接管所有 `select.form-select`，4 个短选项的下拉也会被隐藏，Playwright 无法用 `selectOption`；只对显式声明的控件生效 |
+
+两个例外如实说明：**持仓与全量流水仍需读入内存**（导出自体检 `BuildReconciliation` 要按 (账户,代码) 分组重放，没法逐行算），其余五表尤其按天膨胀的快照明细逐行写。另外流式写入让事务持续时间与输出大小成正比，大账本下写事务会比「先取完再写」占得久——换来的是内存不再 O(全表)。
+
+### 22.3 真实接口才暴露的同步 IO 坑（本轮最值钱的一条）
+
+单测全绿、`bh build/start` 成功，第一次调 `GET /portfolio/export` 却拿到 `The response ended prematurely`。服务端日志：
+
+```
+System.InvalidOperationException: Synchronous operations are disallowed. Call WriteAsync or set AllowSynchronousIO to true instead.
+   at System.Text.Json.Utf8JsonWriter.Flush()
+   at System.Text.Json.JsonSerializer.Serialize[TValue](Utf8JsonWriter writer, ...)
+```
+
+根因：`JsonSerializer.Serialize(Utf8JsonWriter, ...)` 内部会调 **`writer.Flush()`（同步）**。writer 若直接挂在 `Response.Body` 上，Kestrel 默认 `AllowSynchronousIO=false`，直接抛异常；异常处理又撞上 `StatusCode cannot be set because the response has already started`，连接被重置。而单测用 `MemoryStream`（不禁同步 IO），**14 个测试全绿也完全测不出来**。
+
+修法不是给请求开 `AllowSynchronousIO`（那会让每行都同步写流），而是让 writer 挂在 `ArrayBufferWriter<byte>` 上：`Flush()` 只写内存 buffer，再按 64KB 阈值 `await stream.WriteAsync(...)` 分批落目标流，最后 `await stream.FlushAsync(ct)`。这样既保持真流式（内存 O(批)），又全程没有同步 IO；副作用是取数阶段失败时响应还没开始，能正常返回 500，比旧实现更好。
+
+并补了一条专门的回归测试：`SyncIoForbiddenStream` 重写 `Write` / `WriteByte` / `Flush` 直接抛异常，只允许 `WriteAsync` / `FlushAsync`，验证两种口径都能完整写完。以后谁把 writer 改回直接挂流，这条立刻红。
+
+### 22.4 验证矩阵
+
+| 检查 | 结果 |
+|---|---|
+| 编译 / 单测 | 0 警告 0 错误（先修掉 5 个 xUnit2013）；新增 16 个；全量 **1769/1769** |
+| 反向验证 | 3 处改坏全部 `exit=1`：① `"RuleSignals"` → `"RuleSignalsX"`（顶层属性名漏同步）② 去掉出入金 `CreatedAt >= cutoff`（增量过滤失效）③ 增量档 `Mode` 写死 `full`。还原后刷新 `LastWriteTime`，避开第十二轮的增量编译假红 |
+| 单测设计 | 反射比对 DTO 15 个属性与输出顶层字段（两种口径）；文本口径与中文不转义；Counts 与每个数组行数一致；两种口径都能被 `RestoreAsync(Confirm=false)` 接受；增量档 replace 被拒、merge 通过；禁止同步 IO 流回归；备份文件 PascalCase + 无 `.tmp`；空账本不留文件 |
+| 真实接口 | 造两批数据（中间 2 秒窗口）：full `mode=full`、18 条、camelCase、无换行、中文原样、15 个顶层字段；`?since=` 增量 `mode=incremental`、15 条、`capitalFlows` 从 6 降到 3 且只含 `e2e-new-4/5/6`、持仓 2 / 现金 2 仍全量、警示含 merge；备份 PascalCase + 缩进 + 无 `.tmp`；增量档 `replace` 恢复 → 400 |
+| 浏览器 | 新 `stock-export.spec.ts`（整本 / 7 天 / 自定义、警示、消息回显、390px 无溢出）+ `stock-capital.spec.ts` 回归，含有数据与空账本两种状态各跑一遍，2/2 通过 |
+| 清库 | 七表逐表 `count=0`；删掉两份含测试数据的备份，备份目录空；空账本导出仍返回 15 字段 / 0 条，备份正确报「账本还是空的」；服务 5/5 健康 |
+
+顺带修了 `stock-capital.spec.ts` 一个**上一轮留下的脆弱点**：只有 6 笔出入金（不足一页）时 `@if (HasPrev || HasNext)` 整块不渲染翻页按钮，测试无条件调 `isDisabled()` 会一直等到 60 秒超时；改成先判 `count() > 0`。这与本轮改动无关，是「数据量变了就暴露」的假失败。
+
+### 22.5 没做的
+
+- 聚合端点（`GET /portfolio` / `diagnostics` / `reconciliation`）仍是全量内存聚合。
+- 导出事务内持仓与全量流水仍常驻内存（对账重放所需），没有把 `BuildReconciliation` 改成流式累积。
+- `GetExportAsync` 薄包装仍会在内存里持有整份 JSON 字节 + DTO，但生产路径（HTTP / 备份）都不走它。
+- 分析类采样上限仍是固定常量；`capital` 破坏性变更仍无兼容开关。
+- WebUI 导出仍是「拿 DTO → 前端重新序列化成 PascalCase 文件」，没有改成直接下载后端流；前端仍会拼一份完整 JSON 字符串，只是不再影响服务端内存。

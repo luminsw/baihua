@@ -95,7 +95,8 @@ namespace Baihua.Web.Services
         Task<StockDiagnosticsDto> GetStockDiagnosticsAsync(CancellationToken cancellationToken = default);
         Task<StockReconciliationDto> GetStockReconciliationAsync(CancellationToken cancellationToken = default);
         Task<StockPnlAttributionDto> GetStockPnlAttributionAsync(CancellationToken cancellationToken = default);
-        Task<StockLedgerExportDto> ExportStockLedgerAsync(CancellationToken cancellationToken = default);
+        /// <summary>导出账本；传 sinceUtc 得到增量档（只能 merge 恢复）</summary>
+        Task<StockLedgerExportDto> ExportStockLedgerAsync(DateTime? sinceUtc = null, CancellationToken cancellationToken = default);
         Task<StockLedgerRestoreResult> RestoreStockLedgerAsync(StockLedgerRestoreRequest request, CancellationToken cancellationToken = default);
         Task<StockBackupResultDto> CreateStockBackupAsync(CancellationToken cancellationToken = default);
         Task<StockBackupListDto> GetStockBackupsAsync(CancellationToken cancellationToken = default);

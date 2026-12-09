@@ -1307,6 +1307,30 @@ public static class ExportModes
     public const string Incremental = "incremental";
 }
 
+/// <summary>
+/// 导出 JSON 的口径。Api = camelCase 无缩进（HTTP 响应）；File = PascalCase 带缩进（备份文件）。
+/// 两者**只差属性命名与缩进**，字段集合与顺序完全一致，恢复端按大小写不敏感读，两种都能灌回来。
+/// </summary>
+public enum StockLedgerExportStyle
+{
+    Api,
+    File
+}
+
+/// <summary>
+/// 流式导出的附带信息。写完流之后取数方（备份服务 / 测试）只需要条数、模式、警示，
+/// 不必再把整本账本 DTO 留在内存里。
+/// </summary>
+public class StockLedgerExportMeta
+{
+    public Dictionary<string, int> Counts { get; set; } = new();
+    public int Total => Counts.Values.Sum();
+    public DateTime ExportedAt { get; set; }
+    public string Mode { get; set; } = ExportModes.Full;
+    public DateTime? Since { get; set; }
+    public List<string> Warnings { get; set; } = new();
+}
+
 /// <summary>账本备份：七张表 + 费率设置，一整个 JSON 文件，可跨机器恢复</summary>
 public class StockLedgerExportDto
 {

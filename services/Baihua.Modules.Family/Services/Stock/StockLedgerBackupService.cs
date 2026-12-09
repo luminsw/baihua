@@ -108,25 +108,7 @@ public class StockLedgerBackupService
     public async Task<StockBackupResultDto> CreateAsync(string reason = "manual", CancellationToken ct = default)
     {
         var result = new StockBackupResultDto { Reason = reason };
-        StockLedgerExportDto ledger;
-        try
-        {
-            ledger = await _portfolio.GetExportAsync(sinceUtc: null, ct);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "自动备份：读取账本失败");
-            result.Message = "读取账本失败：" + ex.Message;
-            return result;
-        }
-
-        var total = ledger.Counts.Values.Sum();
-        if (total == 0)
-        {
-            result.Message = "账本还是空的，没有可备份的数据";
-            return result;
-        }
-
+        string? tmpPath = null;
         try
         {
             System.IO.Directory.CreateDirectory(_dir);
@@ -142,19 +124,35 @@ public class StockLedgerBackupService
                 fileName = $"{baseName}-{seq}.json";
                 path = Path.Combine(_dir, fileName);
             }
-            // 直接写文件流：Serialize 成字符串再落盘，大账本下会同时占「对象 + 整串 JSON」两份内存。
-            // 缩进打开：备份是可读的明文，出事时能直接翻文件确认内容。
-            await using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None,
+            tmpPath = path + ".tmp";
+
+            // 与 HTTP 导出共用同一份流式实现（PascalCase + 缩进，备份是给人读的明文）。
+            // 先写 .tmp 再原子替换：流式是「边查边写」，中途失败会留下半个 JSON；
+            // .tmp 不匹配 ListFiles 的 *.json 过滤，用户永远不会看到一份不完整的备份。
+            StockLedgerExportMeta meta;
+            await using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None,
                              64 * 1024, useAsync: true))
             {
-                await System.Text.Json.JsonSerializer.SerializeAsync(fs, ledger,
-                    StockPortfolioService.LedgerFileJson, ct);
+                meta = await _portfolio.WriteExportAsync(fs, StockLedgerExportStyle.File, null, ct);
             }
+
+            var total = meta.Total;
+            if (total == 0)
+            {
+                System.IO.File.Delete(tmpPath);
+                tmpPath = null;
+                result.Message = "账本还是空的，没有可备份的数据";
+                return result;
+            }
+
+            System.IO.File.Move(tmpPath, path);
+            tmpPath = null;
+
             result.Success = true;
             result.FileName = fileName;
             result.Path = path;
             result.Bytes = new FileInfo(path).Length;
-            result.Counts = ledger.Counts;
+            result.Counts = meta.Counts;
             result.Removed = Prune();
             result.KeptCount = ListFiles().Count;
             result.Message = $"已备份 {total} 条数据 → {fileName}（{result.Bytes:N0} 字节，保留 {result.KeptCount} 份）";
@@ -166,6 +164,11 @@ public class StockLedgerBackupService
         }
         catch (Exception ex)
         {
+            // 取数或写文件失败：删掉半成品，别让 .tmp 变成看得见的备份
+            if (tmpPath != null)
+            {
+                try { System.IO.File.Delete(tmpPath); } catch { /* 删不掉也只留 .tmp，不会被当备份读 */ }
+            }
             _logger.LogWarning(ex, "自动备份：写文件失败");
             result.Message = "写备份文件失败：" + ex.Message;
             return result;

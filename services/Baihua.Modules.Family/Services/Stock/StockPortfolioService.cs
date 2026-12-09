@@ -3260,117 +3260,21 @@ public class StockPortfolioService
     #region 备份 / 恢复
 
     /// <summary>
-    /// 导出账本：默认 full（整本七表，能单独恢复）；传 sinceUtc 则只带该时点之后新增的记录（incremental），
-    /// 用于把最近的变动搬到另一台机器——这种档**必须**用 merge 恢复，replace 会把 since 之前的历史删掉。
-    /// 持仓与现金代表「当前状态」，增量时仍取全量，否则恢复出来是个残缺账本。
+    /// 导出账本（对象版）。**生产路径不要用它**：它把流式输出先写进 MemoryStream 再反序列化，
+    /// 内存里仍会同时有整份 JSON 字节与整本 DTO。保留它只为让既有测试 / 内部调用拿到 DTO，
+    /// 取数与写 JSON 的唯一实现是 <see cref="WriteExportAsync"/>，避免两套逻辑字段漂移。
+    ///
+    /// 默认 full（整本七表，能单独恢复）；传 sinceUtc 得到增量档（只带该时点之后新增的记录），
+    /// 增量档**必须**用 merge 恢复，replace 会把 since 之前的历史删掉。持仓与现金是当前状态，
+    /// 增量时仍取全量，否则恢复出来是个残缺账本。
     /// </summary>
     public async Task<StockLedgerExportDto> GetExportAsync(DateTime? sinceUtc = null, CancellationToken ct = default)
     {
-        var cutoff = sinceUtc?.ToUniversalTime() ?? DateTime.MinValue;
-        var incremental = sinceUtc.HasValue;
-
-        using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var dto = new StockLedgerExportDto
-        {
-            ExportedAt = DateTime.Now,
-            Fees = Fees,
-            Mode = incremental ? ExportModes.Incremental : ExportModes.Full,
-            Since = incremental ? cutoff : null
-        };
-
-        // SQLite WAL 下每条查询默认各取快照；显式事务让七张表落在同一时点，
-        // 否则可能导出「持仓是新的、流水是旧的」这种恢复后必炸的备份。
-        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-        var holdingRows = await db.StockHoldings.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
-        // 对账要用全量流水：拿增量窗口去对账，会把老持仓全判成「没有对应流水」
-        var tradeRows = await db.StockTrades.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
-        var exportTradeRows = incremental
-            ? tradeRows.Where(t => t.CreatedAt >= cutoff).ToList()
-            : tradeRows;
-
-        dto.Holdings = holdingRows
-            .Select(h => new StockHoldingExportRow
-            {
-                Code = h.Code, Name = h.Name, Shares = h.Shares, CostPrice = h.CostPrice,
-                OpenDate = h.OpenDate, Account = h.Account, Note = h.Note,
-                CreatedAt = h.CreatedAt, UpdatedAt = h.UpdatedAt
-            }).ToList();
-
-        dto.Trades = exportTradeRows
-            .Select(t => new StockTradeExportRow
-            {
-                Code = t.Code, Account = t.Account, Side = t.Side, Shares = t.Shares, Price = t.Price,
-                Fee = t.Fee, RealizedPnl = t.RealizedPnl, TradeDate = t.TradeDate, Note = t.Note, CreatedAt = t.CreatedAt
-            }).ToList();
-
-        dto.Cashes = (await db.StockAccountCashes.AsNoTracking().OrderBy(x => x.Account).ToListAsync(ct))
-            .Select(c => new StockCashExportRow { Account = c.Account, Cash = c.Cash, UpdatedAt = c.UpdatedAt })
-            .ToList();
-
-        dto.CapitalFlows = (await db.StockCapitalFlows.AsNoTracking()
-                .Where(x => x.CreatedAt >= cutoff).OrderBy(x => x.Id).ToListAsync(ct))
-            .Select(f => new StockCapitalFlowExportRow
-            {
-                Account = f.Account, Type = f.Type, Amount = f.Amount, FlowDate = f.FlowDate, Note = f.Note, CreatedAt = f.CreatedAt
-            }).ToList();
-
-        dto.Snapshots = (await db.StockDailySnapshots.AsNoTracking()
-                .Where(x => x.CreatedAt >= cutoff)
-                .OrderBy(x => x.SnapshotDate).ThenBy(x => x.Account).ToListAsync(ct))
-            .Select(s => new StockSnapshotExportRow
-            {
-                SnapshotDate = s.SnapshotDate, Account = s.Account, HoldingCount = s.HoldingCount,
-                CostValue = s.CostValue, MarketValue = s.MarketValue, Cash = s.Cash, Equity = s.Equity,
-                Principal = s.Principal, RealProfit = s.RealProfit, CreatedAt = s.CreatedAt
-            }).ToList();
-
-        dto.SnapshotHoldings = (await db.StockSnapshotHoldings.AsNoTracking()
-                .Where(x => x.CreatedAt >= cutoff)
-                .OrderBy(x => x.SnapshotDate).ThenBy(x => x.Account).ThenBy(x => x.Code).ToListAsync(ct))
-            .Select(s => new StockSnapshotHoldingExportRow
-            {
-                SnapshotDate = s.SnapshotDate, Account = s.Account, Code = s.Code, Name = s.Name,
-                Shares = s.Shares, CostPrice = s.CostPrice, Price = s.Price, MarketValue = s.MarketValue,
-                CreatedAt = s.CreatedAt
-            }).ToList();
-
-        dto.RuleSignals = (await db.StockRuleSignals.AsNoTracking()
-                .Where(x => x.CreatedAt >= cutoff)
-                .OrderBy(x => x.SignalDate).ThenBy(x => x.Code).ToListAsync(ct))
-            .Select(s => new StockRuleSignalExportRow
-            {
-                SignalDate = s.SignalDate, Code = s.Code, Name = s.Name, Account = s.Account,
-                Weight = s.Weight, Price = s.Price, Action = s.Action, Alert = s.Alert, CreatedAt = s.CreatedAt
-            }).ToList();
-
-        dto.Counts = new Dictionary<string, int>
-        {
-            ["holdings"] = dto.Holdings.Count,
-            ["trades"] = dto.Trades.Count,
-            ["cashes"] = dto.Cashes.Count,
-            ["capitalFlows"] = dto.CapitalFlows.Count,
-            ["snapshots"] = dto.Snapshots.Count,
-            ["snapshotHoldings"] = dto.SnapshotHoldings.Count,
-            ["ruleSignals"] = dto.RuleSignals.Count
-        };
-
-        // 备份自带体检结论：不阻断导出，但把「恢复后要先核对什么」写进文件。
-        var recon = BuildReconciliation(holdingRows, tradeRows);
-        if (recon.DiffCount > 0)
-        {
-            var sample = recon.Items.Where(i => i.Status != "ok").Take(3)
-                .Select(i => $"{i.Code} {i.Note}");
-            dto.Warnings.Add($"导出自体检：{recon.Summary}（{string.Join("；", sample)}）；本备份仍可用，恢复后请先到「对账」面板核对这些条目");
-        }
-
-        if (incremental)
-        {
-            dto.Warnings.Insert(0,
-                $"这是增量档：只含 {cutoff.ToLocalTime():yyyy-MM-dd HH:mm} 之后新增的记录，必须用 merge 恢复；" +
-                "若用 replace，此前的流水/快照会被删掉。持仓与现金是当前状态，已按全量带上");
-        }
-
-        return dto;
+        using var ms = new MemoryStream();
+        await WriteExportAsync(ms, StockLedgerExportStyle.Api, sinceUtc, ct);
+        ms.Position = 0;
+        return await System.Text.Json.JsonSerializer.DeserializeAsync<StockLedgerExportDto>(ms, LedgerApiJson, ct)
+               ?? new StockLedgerExportDto();
     }
 
     /// <summary>
@@ -3391,13 +3295,204 @@ public class StockPortfolioService
     };
 
     /// <summary>
-    /// 把账本直接写进目标流（HTTP 响应 / 备份文件），不再在内存里多拼一份完整 JSON 字符串。
-    /// 数据准备（GetExportAsync）先跑完再动流：这样取数失败还能返回 500，而不是写了一半响应才发现。
+    /// 把账本直接写进目标流（HTTP 响应 / 备份文件）——取数与序列化是**同一份流式实现**：
+    /// 七张表在 Serializable 事务里逐行写进 Utf8JsonWriter，内存不再随表大小增长。
+    ///
+    /// 两个例外如实说明：持仓与全量流水仍需读入内存，因为导出自体检
+    /// （<see cref="BuildReconciliation"/>）要按 (账户,代码) 分组重放，没法逐行算；
+    /// 其余五表（尤其按天膨胀的快照明细）逐行写。另外流式写入让事务持续时间与输出大小
+    /// 成正比，大账本下写事务会比「先取完再写」占得久，换来的就是内存不再 O(全表)。
+    ///
+    /// 行对象交给 JsonSerializer 写，字段命名与 DateTime 格式自动跟 options 走，
+    /// 不手写几十个字段名——手写最容易出现「新增字段忘了同步」的静默丢数据。
+    /// 外层 15 个属性名按 style 转换；恢复端大小写不敏感，两种口径都能灌回来。
     /// </summary>
-    public async Task WriteExportAsync(Stream stream, DateTime? sinceUtc = null, CancellationToken ct = default)
+    public async Task<StockLedgerExportMeta> WriteExportAsync(
+        Stream stream,
+        StockLedgerExportStyle style = StockLedgerExportStyle.Api,
+        DateTime? sinceUtc = null,
+        CancellationToken ct = default)
     {
-        var dto = await GetExportAsync(sinceUtc, ct);
-        await System.Text.Json.JsonSerializer.SerializeAsync(stream, dto, LedgerApiJson, ct);
+        var cutoff = sinceUtc?.ToUniversalTime() ?? DateTime.MinValue;
+        var incremental = sinceUtc.HasValue;
+        var isFile = style == StockLedgerExportStyle.File;
+        var options = isFile ? LedgerFileJson : LedgerApiJson;
+        string N(string name) => isFile ? name : System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(name);
+
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        // SQLite WAL 下每条查询默认各取快照；整个写入过程包在一个事务里，
+        // 否则可能导出「持仓是新的、流水是旧的」这种恢复后必炸的备份。
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+
+        var holdingRows = await db.StockHoldings.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        var tradeRows = await db.StockTrades.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        var warnings = BuildExportWarnings(holdingRows, tradeRows, incremental, cutoff);
+        var exportedAt = DateTime.Now;
+        var counts = new Dictionary<string, int>();
+
+        var writerOptions = new System.Text.Json.JsonWriterOptions
+        {
+            Indented = isFile,
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+        };
+        // 关键：writer 挂在 IBufferWriter 上，**不直接挂目标流**。
+        // JsonSerializer.Serialize(writer, ...) 内部会调 writer.Flush()（同步），而 ASP.NET Core 的
+        // Response.Body 默认 AllowSynchronousIO=false —— 直接挂流会抛
+        // "Synchronous operations are disallowed"，且单测用 MemoryStream 不禁同步 IO，测不出来。
+        // 现在 Flush 只写内存 buffer，我们再按批异步 WriteAsync 到目标流：真流式 + 全程无同步 IO。
+        const int FlushThreshold = 64 * 1024;
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>(FlushThreshold);
+        await using var writer = new System.Text.Json.Utf8JsonWriter(buffer, writerOptions);
+
+        async Task DrainAsync(bool force = false)
+        {
+            writer.Flush();   // 只把 writer 内部缓冲提交给 IBufferWriter，不碰目标流
+            if (buffer.WrittenCount > 0 && (force || buffer.WrittenCount >= FlushThreshold))
+            {
+                await stream.WriteAsync(buffer.WrittenMemory, ct);
+                buffer.Clear();
+            }
+        }
+
+        async Task WriteRowAsync<TRow>(TRow row)
+        {
+            System.Text.Json.JsonSerializer.Serialize(writer, row, options);
+            await DrainAsync();
+        }
+
+        async Task WriteValueAsync<T>(string property, T value)
+        {
+            writer.WritePropertyName(N(property));
+            await WriteRowAsync(value);
+        }
+
+        // 已在内存的两张表（对账要用）用同步遍历；其余表用 IAsyncEnumerable 逐行读。
+        async Task<int> WriteListAsync<TEntity, TRow>(string property, IEnumerable<TEntity> source, Func<TEntity, TRow> map)
+        {
+            writer.WritePropertyName(N(property));
+            writer.WriteStartArray();
+            var n = 0;
+            foreach (var e in source) { await WriteRowAsync(map(e)); n++; }
+            writer.WriteEndArray();
+            await DrainAsync();
+            return n;
+        }
+
+        async Task<int> WriteStreamAsync<TEntity, TRow>(
+            string property, IAsyncEnumerable<TEntity> source, Func<TEntity, TRow> map)
+        {
+            writer.WritePropertyName(N(property));
+            writer.WriteStartArray();
+            var n = 0;
+            await foreach (var e in source.WithCancellation(ct)) { await WriteRowAsync(map(e)); n++; }
+            writer.WriteEndArray();
+            await DrainAsync();
+            return n;
+        }
+
+        writer.WriteStartObject();
+        writer.WriteString(N("Source"), "baihua-stock-ledger");
+        writer.WriteNumber(N("Version"), 1);
+        await WriteValueAsync("ExportedAt", exportedAt);
+        writer.WriteString(N("Mode"), incremental ? ExportModes.Incremental : ExportModes.Full);
+        await WriteValueAsync("Since", incremental ? cutoff : (DateTime?)null);
+
+        counts["holdings"] = await WriteListAsync("Holdings", holdingRows, h => new StockHoldingExportRow
+        {
+            Code = h.Code, Name = h.Name, Shares = h.Shares, CostPrice = h.CostPrice,
+            OpenDate = h.OpenDate, Account = h.Account, Note = h.Note,
+            CreatedAt = h.CreatedAt, UpdatedAt = h.UpdatedAt
+        });
+
+        IEnumerable<StockTrade> exportTrades = incremental
+            ? tradeRows.Where(t => t.CreatedAt >= cutoff)
+            : tradeRows;
+        counts["trades"] = await WriteListAsync("Trades", exportTrades, t => new StockTradeExportRow
+        {
+            Code = t.Code, Account = t.Account, Side = t.Side, Shares = t.Shares, Price = t.Price,
+            Fee = t.Fee, RealizedPnl = t.RealizedPnl, TradeDate = t.TradeDate, Note = t.Note, CreatedAt = t.CreatedAt
+        });
+
+        counts["cashes"] = await WriteStreamAsync("Cashes",
+            db.StockAccountCashes.AsNoTracking().OrderBy(x => x.Account).AsAsyncEnumerable(),
+            c => new StockCashExportRow { Account = c.Account, Cash = c.Cash, UpdatedAt = c.UpdatedAt });
+
+        counts["capitalFlows"] = await WriteStreamAsync("CapitalFlows",
+            db.StockCapitalFlows.AsNoTracking().Where(x => x.CreatedAt >= cutoff)
+                .OrderBy(x => x.Id).AsAsyncEnumerable(),
+            f => new StockCapitalFlowExportRow
+            {
+                Account = f.Account, Type = f.Type, Amount = f.Amount, FlowDate = f.FlowDate,
+                Note = f.Note, CreatedAt = f.CreatedAt
+            });
+
+        counts["snapshots"] = await WriteStreamAsync("Snapshots",
+            db.StockDailySnapshots.AsNoTracking().Where(x => x.CreatedAt >= cutoff)
+                .OrderBy(x => x.SnapshotDate).ThenBy(x => x.Account).AsAsyncEnumerable(),
+            s => new StockSnapshotExportRow
+            {
+                SnapshotDate = s.SnapshotDate, Account = s.Account, HoldingCount = s.HoldingCount,
+                CostValue = s.CostValue, MarketValue = s.MarketValue, Cash = s.Cash, Equity = s.Equity,
+                Principal = s.Principal, RealProfit = s.RealProfit, CreatedAt = s.CreatedAt
+            });
+
+        counts["snapshotHoldings"] = await WriteStreamAsync("SnapshotHoldings",
+            db.StockSnapshotHoldings.AsNoTracking().Where(x => x.CreatedAt >= cutoff)
+                .OrderBy(x => x.SnapshotDate).ThenBy(x => x.Account).ThenBy(x => x.Code).AsAsyncEnumerable(),
+            s => new StockSnapshotHoldingExportRow
+            {
+                SnapshotDate = s.SnapshotDate, Account = s.Account, Code = s.Code, Name = s.Name,
+                Shares = s.Shares, CostPrice = s.CostPrice, Price = s.Price,
+                MarketValue = s.MarketValue, CreatedAt = s.CreatedAt
+            });
+
+        counts["ruleSignals"] = await WriteStreamAsync("RuleSignals",
+            db.StockRuleSignals.AsNoTracking().Where(x => x.CreatedAt >= cutoff)
+                .OrderBy(x => x.SignalDate).ThenBy(x => x.Code).AsAsyncEnumerable(),
+            s => new StockRuleSignalExportRow
+            {
+                SignalDate = s.SignalDate, Code = s.Code, Name = s.Name, Account = s.Account,
+                Weight = s.Weight, Price = s.Price, Action = s.Action, Alert = s.Alert, CreatedAt = s.CreatedAt
+            });
+
+        await WriteValueAsync("Fees", Fees);
+        await WriteValueAsync("Counts", counts);
+        await WriteValueAsync("Warnings", warnings);
+        writer.WriteEndObject();
+
+        await DrainAsync(force: true);
+        await stream.FlushAsync(ct);
+        await tx.CommitAsync(ct);
+
+        return new StockLedgerExportMeta
+        {
+            Counts = counts,
+            ExportedAt = exportedAt,
+            Mode = incremental ? ExportModes.Incremental : ExportModes.Full,
+            Since = incremental ? cutoff : null,
+            Warnings = warnings
+        };
+    }
+
+    /// <summary>导出文件的自体检与增量警示：流式与对象版共用同一份口径，避免两处文案分叉</summary>
+    private static List<string> BuildExportWarnings(
+        List<StockHolding> holdings, List<StockTrade> trades, bool incremental, DateTime cutoff)
+    {
+        var warnings = new List<string>();
+        var recon = BuildReconciliation(holdings, trades);
+        if (recon.DiffCount > 0)
+        {
+            var sample = recon.Items.Where(i => i.Status != "ok").Take(3)
+                .Select(i => $"{i.Code} {i.Note}");
+            warnings.Add($"导出自体检：{recon.Summary}（{string.Join("；", sample)}）；本备份仍可用，恢复后请先到「对账」面板核对这些条目");
+        }
+        if (incremental)
+        {
+            warnings.Insert(0,
+                $"这是增量档：只含 {cutoff.ToLocalTime():yyyy-MM-dd HH:mm} 之后新增的记录，必须用 merge 恢复；" +
+                "若用 replace，此前的流水/快照会被删掉。持仓与现金是当前状态，已按全量带上");
+        }
+        return warnings;
     }
 
     /// <summary>

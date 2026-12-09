@@ -193,6 +193,8 @@
 
 **2026-12-09 补齐（第十二轮）**：第 12 条当时只做了 `trades`，其余列表里 `GET /portfolio/capital` 仍是「倒序 `Take(200)`」——**第 201 条起的本金记录会静默消失**，而本金决定真实收益，比丢流水更危险。本轮把它改成与 trades 同风格的分页（`StockCapitalFlowQuery` / `StockCapitalFlowPageDto`），汇总按过滤后全量算，且明确口径：只有 `deposit` / `withdraw` 计本金，`transfer_in` / `transfer_out` 是账户间调拨不计入净入金。前端出入金卡片从「只显示最近 5 条」改成真实翻页 + 总数 + 净入金。同时把 `rule-review` / `ai-review` / `rule-tuning` 的采样上限从「静默截断」改成回显 `Truncated` + `Notes`，并修掉「恰好等于上限也误报截断」的 `>=` 判断；三处共用 `StockPaging` / `StockSampling`，不再各写一套。单测新增 18 个（全量 **1753**），反向验证 3 处变红；真实接口 12 项断言 + Playwright 翻页 E2E（含空账本分支）；七表清到 0、备份目录清空。详见 `STOCK_REVIEW_2026-12-09.md` 第二十一节、`docs/STOCK_API_REFERENCE.md` §四/§五。
 
+**2026-12-09 收尾（第十三轮）**：把第 21.5 节里「导出 DTO 构建仍是七表全量 `ToList`」与「增量导出无 UI 入口」两条一起收掉。① `WriteExportAsync` 改成**取数与写 JSON 同一份流式实现**（Serializable 事务内 `Utf8JsonWriter` 逐行写、按 64KB 分批异步落流），`GetExportAsync` 退化为薄包装消除双实现漂移；HTTP（camelCase）与备份（PascalCase + 缩进）共用，仅口径不同。② 备份改走同一实现 + `.json.tmp` 原子替换（流式是边查边写，中途失败不能留半个可见备份），空账本不写文件。③ Web `ApiService.ExportStockLedgerAsync(sinceUtc)` 暴露 since，备份卡片加「整本 / 7 天 / 30 天 / 自定义起点」与增量档必须 merge 的警示，文件名带 `-incremental`。④ 单测用**反射比对 DTO 属性全集**（防手写外层属性名漏同步）、两种口径 round-trip、以及模拟 Kestrel 的「禁止同步 IO」流回归。**真实接口才暴露的坑**：`JsonSerializer.Serialize(Utf8JsonWriter, ...)` 内部会调 `writer.Flush()`（同步），而 ASP.NET Core 的 `Response.Body` 默认 `AllowSynchronousIO=false` → 导出 500 且响应中断；单测用 `MemoryStream` 完全测不出来，改成 writer 挂 `IBufferWriter<byte>`、再异步分批写目标流才解决。顺带修 `enhanced-select.js`：新增 `data-enhanced-mode="native"` 显式跳过（否则 4 个短选项的下拉也会被增强隐藏），以及 `stock-capital.spec.ts`「不足一页时翻页按钮整块不渲染」导致的超时。全量单测 **1769/1769**；真实接口 full 18 条 / 增量只带第二批 3 笔 / 备份 PascalCase 缩进无 `.tmp` / 增量档 replace 被 400；两条 Playwright E2E（含有数据与空账本）；七表清 0、备份目录空。详见 `STOCK_REVIEW_2026-12-09.md` 第二十二节。
+
 **工作量**：1 天（本轮约半天）。
 
 ### 13. 运维与可观测
