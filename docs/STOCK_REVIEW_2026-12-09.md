@@ -213,3 +213,60 @@ Edge20Pct = stat.f20 - baseline.AvgForward20Pct // L890：两者相减，基准�
 1. **行情与 K 线都可能被网络环境掐断，且是间歇性的**：本轮 12:02 行情通、12:12 起 `ulist` 也连续 000。K 线有腾讯兜底，**实时行情没有兜底**——一旦被拦，市值全部退回成本价、盈亏记 0，只靠 `warnings` 里那句「N 只标的未取到行情」显形。若要再加一层，可照 `StockKlineSources` 的样式补腾讯 `qt.gtimg.cn` 行情源。
 2. `merge` 只增不删：`overwrite` 改写 `holdings.Shares` 不会同步流水，恢复后 `/reconciliation` 会报「流水比台账多 200 股」——这是**正确行为**（对账本来就该点出脱节），但恢复后应先看对账再动手。
 3. `windowAnchor` 三档目前只有接口透传，Web 面板仍固定 auto，没有切换控件。
+
+---
+
+## 十一、E2E 补测（同日第二轮）：把「验收条件写了但没跑」的四项跑掉
+
+第十节跑完六项后，按 `STOCK_NEXT_STEPS.md` 每条末尾的「验收」逐字核对，发现还有四项只是写在文档里、实际没测。补测过程中又抓到一个真 bug。
+
+### 11.1 补测清单
+
+| 验收条件（原文） | 结果 |
+|---|---|
+| P0-4「E2E 用 90 天窗口 + 60 天历史，确认受影响的代码被列出」 | ✅ 造出「窗口内净买入 1000 > 当前持仓 400」→ 三档均返回 `anchorUnreliableCodes=['600036']` 并给出条数说明；补一天快照后 **auto 自动修复（`unreliable=[]` + 「其中 1 个代码已用快照明细股数做锚点修正」）、ledger 仍报、snapshot 裁到 1 天也修复** —— 三档分化符合设计 |
+| P1-6「E2E 验证 `/portfolio` 与 `/pnl-attribution` 都不受影响」 | ✅ 调拨 5000 前后：组合 `totalPrincipal` 110000→110000、`realProfit` 0→0；归因 `principal/realProfit/totalPnl/unrealized/realized/dividend/variance` **七项全为 0 变化**；账户层本金按 `AccountNetContribution` 跟随（N 100000→95000、M 10000→15000），两边 `realProfit` 均为 0 |
+| P0-2「E2E 导出后 `counts` 与 `restore` 回读一致」 | ✅ 导出 `counts={holdings:1,trades:1,cashes:2,capitalFlows:4,...}` → replace 预检（`confirm=false`）返回同一组 counts 且 `applied=false`；`confirm=true` 真恢复后再导出，**counts 与四张表内容逐字段完全一致**（持仓/流水/现金/出入金的键值排序后全等） |
+| 调拨是否污染 TWR（第十节没覆盖，属 P1-6 附带） | ❌→✅ **发现新 bug，见 11.2**。`netFlow=0` 正确，但 `twrPct` 虚增 |
+
+### 11.2 第三个 bug：TWR 把账户间调拨算成净流入
+
+**现象**：补 11-25 / 12-01（调拨日）/ 12-02 三天快照后，`/performance` 返回：
+
+```
+期初 114695 → 期末 113485，netFlow = 0，profit = -1210
+returnPct = -1.055%（对的）      twrPct = +7.637%（错的，方向都反了）
+```
+
+同一区间没有外部资金进出时，TWR 必须与区间收益一致。**+7.637% 是凭空多出来的。**
+
+**根因**：`GetPerformanceAsync` 里 TWR 那段（`for (var i = 1; i < window.Count; i++)`）手写了净流入：
+
+```csharp
+var segFlow = flows
+    .Where(f => f.FlowDate.Date > prevDate && f.FlowDate.Date <= cur.Date)
+    .Sum(f => f.Type == "deposit" ? f.Amount : -f.Amount);   // ← 错在这
+```
+
+`transfer_in` 与 `transfer_out` 都不是 `deposit`，双双落进 else 分支各记 `-Amount`，一次 5000 的调拨让段内净流入变成 **−10000**，于是 `sub = (113835 + 10000) / 114695 = 1.0794`，两天连乘得 +7.61%。
+
+P1-6 做口径修正时，`returnPct` 与回撤净值指数都改成了 `ExternalNetFlow`，**唯独 TWR 这一段漏了**——典型的「同一口径改了两处、漏了第三处」。
+
+**修复**：改用 `ExternalNetFlow`（只算 deposit/withdraw，调拨计 0），并在注释里写明「一次转账会让 TWR 凭空多出 7.9%」。
+
+**验证**：
+- 真实接口复测：`twrPct` 由 **+7.637% → −1.0550%**，与 `returnPct`、`maxDrawdownPct` 三者一致。
+- 新增 `TransferBetweenAccounts_DoesNotChangeTwr`：三天快照总资产不变 + 两条配对调拨流水，断言 `netFlow/profit/twr/mdd` 全为 0。
+- **反向验证防假测试**：把实现临时改回旧写法，该测试报 `Expected 0, Actual 100` 并失败；改回后通过。这条测试不是空跑。
+- 全量单测 **1638/1638**。
+
+### 11.3 仍未测的（诚实说明）
+
+1. **Web 面板没有手工点过**：`/stock` 需要登录（302 → `/login`），本轮所有验证都走 HTTP 接口。补录面板、调拨行、费率三组覆盖、merge 的 keep/overwrite 切换、各面板空态文案，目前只有「编译通过 + 对应接口已验」两层保证，**没有浏览器里的实际点击验证**。
+2. **真实并发写入下的一致性**：P0-2 的单测用两个 DbContext 模拟，真实并发（多请求同时写 + 同时导出）没压过。
+3. **边界参数只覆盖了一部分**：非法 `windowAnchor` 回退、未来日期补录拒绝、转出超额拒绝、`dryRun` 不落库都在单测里，E2E 层只验了 `dryRun`（补录预检）。
+
+### 11.4 本轮造数踩的两个坑（记下来避免重犯）
+
+1. **改持仓股数会自动补 `adjust` 流水**：`POST /portfolio/holdings/{id}` 把 1000 改成 700，服务会写一条 `adjust −300` 保证流水与持仓一致。所以「用改持仓的方式造负锚点」造不出来——净变化同步被抵掉了，必须直接改库模拟「漏记卖出」。
+2. **`SetCash` 与 `deposit` 叠加会重复计现金**：先 `POST /portfolio/cash` 记 100000，再 `POST /portfolio/capital` 入金 100000，现金变 200000，`realProfit` 虚增 76900。`SetCash` 是**绝对值覆盖**、`capital` 是**增量并入**，两者语义不同，造数时只能选一条路。这不是代码 bug，但是用户手动录入时很容易踩的坑。
