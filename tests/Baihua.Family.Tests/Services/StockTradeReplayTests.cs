@@ -260,6 +260,54 @@ public class StockTradeReplayTests
     }
 
     [Fact]
+    public async Task SnapshotMode_DriftStillReplaysTradesBeforeFirstSnapshot()
+    {
+        // 回归：snapshot 模式会把展示日历裁成「只剩快照日」。若 Drift 对照也沿用裁剪后的日历，
+        // 窗口起点到第一个快照日之间的建仓成交就不会被重演，纯流水倒推值停在起点（这里是 0），
+        // 于是一本流水完整的账反而被报成「倒推股数与快照明细全部对不上」。
+        var buyDay = Today.AddDays(-10);     // 建仓：在快照日之前，会被 snapshot 模式从日历里裁掉
+        var snapDay = Today.AddDays(-5);
+        var factory = await NewDbAsync(db =>
+        {
+            db.StockHoldings.Add(Holding("600036", 1000m, 10m));
+            db.StockTrades.Add(Trade("buy", 1000m, 10m, buyDay));
+            db.StockDailySnapshots.Add(Snap(snapDay, "招行", 12000m));
+            db.StockSnapshotHoldings.Add(Detail(snapDay, "招行", "600036", 1000m, 10m, 12m));
+        });
+        var svc = NewService(factory);
+
+        var r = await svc.GetTradeReplayAsync(days: 30, windowAnchor: "snapshot");
+
+        Assert.Equal("snapshot", r.WindowAnchor);
+        Assert.Equal(1, r.DayCount);             // 只剩快照日
+        Assert.Equal(1, r.DriftChecked);
+        Assert.Equal(0, r.DriftMismatch);        // 流水完整 → 不该报不符
+        Assert.Equal(0m, r.DriftMaxShares);
+        Assert.Contains(r.Notes, n => n.Contains("全部对得上"));
+    }
+
+    [Fact]
+    public async Task SnapshotMode_DriftStillDetectsRealGap()
+    {
+        // 反向保护：snapshot 模式下真缺流水时仍要报出来，不能被上面的修复洗白。
+        // 建仓 1000 股（10 天前），快照明细只有 600 股 → 倒推 1000，差 400。
+        var factory = await NewDbAsync(db =>
+        {
+            db.StockHoldings.Add(Holding("600036", 1000m, 10m));
+            db.StockTrades.Add(Trade("buy", 1000m, 10m, Today.AddDays(-10)));
+            db.StockDailySnapshots.Add(Snap(Today.AddDays(-5), "招行", 7200m));
+            db.StockSnapshotHoldings.Add(Detail(Today.AddDays(-5), "招行", "600036", 600m, 10m, 12m));
+        });
+        var svc = NewService(factory);
+
+        var r = await svc.GetTradeReplayAsync(days: 30, windowAnchor: "snapshot");
+
+        Assert.Equal(1, r.DriftChecked);
+        Assert.Equal(1, r.DriftMismatch);
+        Assert.Equal(400m, r.DriftMaxShares);
+    }
+
+    [Fact]
     public async Task Threshold_ChangesFlaggedCount()
     {
         var day = Today.AddDays(-12);

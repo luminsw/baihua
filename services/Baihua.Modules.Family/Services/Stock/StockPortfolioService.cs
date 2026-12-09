@@ -403,7 +403,7 @@ public class StockPortfolioService
                 .Where(s => s.SnapshotDate == day).ToListAsync(ct);
         }
 
-        static string Key(string a, string c) => (a ?? "") + "\u0001" + (c ?? "");
+        static string Key(string? a, string? c) => (a ?? "") + "\u0001" + (c ?? "");
         static (string Account, string Code) Split(string key)
         {
             var i = key.IndexOf('\u0001');
@@ -1302,7 +1302,16 @@ public class StockPortfolioService
             return result;
         }
 
-        static string Key(string a, string c) => (a ?? "") + "|" + (c ?? "");
+        static string Key(string? a, string? c) => (a ?? "") + "|" + (c ?? "");
+
+        // 成交对股数的增量：buy/bonus/rights/adjust 加，sell 减，dividend 不动股数。
+        // 抽成一处：窗口净变化、逐日重演、Drift 对照三处必须用同一套口径，否则又会出现「两个数各算各的」。
+        static decimal ShareDelta(string? side, decimal shares) => (side ?? "").ToLowerInvariant() switch
+        {
+            "buy" or "bonus" or "rights" or "adjust" => shares,
+            "sell" => -shares,
+            _ => 0m
+        };
 
         // 快照明细里的股数是「当天收盘的真实锚点」，比流水倒推更可信。
         // auto/snapshot 模式用它覆盖当天倒推值；ledger 模式完全忽略（保留旧行为）。
@@ -1329,13 +1338,7 @@ public class StockPortfolioService
         foreach (var t in trades)
         {
             var k = Key(t.Account, t.Code);
-            var side = (t.Side ?? "").ToLowerInvariant();
-            var delta = side switch
-            {
-                "buy" or "bonus" or "rights" or "adjust" => t.Shares,
-                "sell" => -t.Shares,
-                _ => 0m
-            };
+            var delta = ShareDelta(t.Side, t.Shares);
             if (delta != 0) netDelta[k] = netDelta.GetValueOrDefault(k) + delta;
         }
 
@@ -1358,8 +1361,6 @@ public class StockPortfolioService
             .OrderBy(c => c, StringComparer.Ordinal)
             .ToList();
         result.AnchorUnreliableCodes = unreliableCodes;
-        // Drift 仍按「纯流水倒推」口径校验：快照锚点修好了市值，但不能把流水缺口洗白。
-        var ledgerShares = new Dictionary<string, decimal>(shares, StringComparer.Ordinal);
         if (unreliableCodes.Count > 0)
             result.Notes.Add($"有 {unreliableCodes.Count} 个代码（{string.Join("、", unreliableCodes.Take(10))}）窗口起点股数反推为负，多半是成交流水不全或买卖跨窗口；这些代码当天不计入回放，请补流水或拉长窗口");
         if (repaired > 0)
@@ -1374,6 +1375,11 @@ public class StockPortfolioService
         foreach (var k in klines.Values)
             foreach (var p in k)
                 if (p.Date >= cutoff && p.Date <= DateTime.Today) calendar.Add(p.Date.Date);
+
+        // Drift 对照用的「纯流水倒推」必须走完整日历：下面 snapshot 模式会把展示日历裁成只剩快照日，
+        // 若沿用裁剪后的日历，窗口起点到第一个快照日之间的成交就不会被重演，倒推股数停在起点值（常见是 0），
+        // 于是流水其实完整也会被报成「全部对不上」。这里先留一份未裁剪的日历。
+        var ledgerCalendar = new SortedSet<DateTime>(calendar);
 
         if (anchorMode == "snapshot")
         {
@@ -1402,6 +1408,25 @@ public class StockPortfolioService
         var tradesByDay = trades.GroupBy(t => t.TradeDate.Date)
             .ToDictionary(g => g.Key, g => g.ToList());
 
+        // 纯流水倒推的逐日股数（只用于 Drift 对照，与展示日历解耦）：
+        // 从窗口起点股数出发，按完整日历把成交重演一遍，记下每个交易日的收盘股数。
+        var ledgerAt = new Dictionary<DateTime, Dictionary<string, decimal>>();
+        var ledgerRunning = new Dictionary<string, decimal>(shares, StringComparer.Ordinal);
+        foreach (var day in ledgerCalendar)
+        {
+            if (tradesByDay.TryGetValue(day, out var ledgerDayTrades))
+            {
+                foreach (var t in ledgerDayTrades)
+                {
+                    var delta = ShareDelta(t.Side, t.Shares);
+                    if (delta == 0) continue;
+                    var k = Key(t.Account, t.Code);
+                    ledgerRunning[k] = ledgerRunning.GetValueOrDefault(k) + delta;
+                }
+            }
+            ledgerAt[day] = new Dictionary<string, decimal>(ledgerRunning, StringComparer.Ordinal);
+        }
+
         var samples = new List<(DateTime Date, string Code, decimal Weight, string WeightBase)>();
         var driftChecked = 0;
         var driftMismatch = 0;
@@ -1415,19 +1440,10 @@ public class StockPortfolioService
             {
                 foreach (var t in dayTrades)
                 {
+                    var delta = ShareDelta(t.Side, t.Shares);
+                    if (delta == 0) continue;
                     var k = Key(t.Account, t.Code);
-                    var side = (t.Side ?? "").ToLowerInvariant();
-                    var delta = side switch
-                    {
-                        "buy" or "bonus" or "rights" or "adjust" => t.Shares,
-                        "sell" => -t.Shares,
-                        _ => 0m
-                    };
-                    if (delta != 0)
-                    {
-                        shares[k] = shares.GetValueOrDefault(k) + delta;
-                        ledgerShares[k] = ledgerShares.GetValueOrDefault(k) + delta;
-                    }
+                    shares[k] = shares.GetValueOrDefault(k) + delta;
                 }
             }
 
@@ -1513,12 +1529,14 @@ public class StockPortfolioService
                 });
             }
 
-            // 与当天快照明细比对股数（只在对得上的日子可校验）
+            // 与当天快照明细比对股数（只在对得上的日子可校验）。对照值是「纯流水倒推」，
+            // 快照锚点只修市值、不能把流水缺口洗白，所以这里不读 shares。
+            var ledgerOfDay = ledgerAt.GetValueOrDefault(day);
             foreach (var d in details.Where(x => x.SnapshotDate.Date == day))
             {
                 var k = Key(d.Account, d.Code);
                 driftChecked++;
-                var diff = Math.Abs(ledgerShares.GetValueOrDefault(k) - d.Shares);
+                var diff = Math.Abs((ledgerOfDay?.GetValueOrDefault(k) ?? 0m) - d.Shares);
                 if (diff > 0) driftMismatch++;
                 if (diff > driftMax) driftMax = diff;
             }
