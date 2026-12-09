@@ -477,42 +477,7 @@ public class StockPortfolioService
                 .ToListAsync(ct);
         if (signals.Count == 0) return result;
 
-        // 只给最近出现的 20 个代码拉 K 线，避免一次复盘打几十个接口
-        var codes = signals.Select(s => s.Code).Distinct().Take(20).ToList();
-        var klines = new Dictionary<string, List<(DateTime Date, decimal Close)>>(StringComparer.Ordinal);
-        foreach (var code in codes)
-        {
-            try
-            {
-                var raw = await _market.FetchKlineAsync(code, days + 60, ct);
-                if (raw == null) continue;
-                var parsed = new List<(DateTime, decimal)>();
-                foreach (var line in raw)
-                {
-                    var parts = line.Split(',');
-                    if (parts.Length < 3) continue;
-                    if (DateTime.TryParse(parts[0], out var d) && decimal.TryParse(parts[2], out var close))
-                        parsed.Add((d.Date, close));
-                }
-                if (parsed.Count > 1) klines[code] = parsed;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "复盘拉取 K 线失败: {Code}", code);
-            }
-        }
-
-        static decimal? ForwardReturn(List<(DateTime Date, decimal Close)>? k, DateTime signalDate, int tradingDays)
-        {
-            if (k == null || k.Count == 0) return null;
-            // 信号当天或之后的第一根 K 线作为基准（信号在收盘后产生，次日开盘才算执行）
-            var idx = k.FindIndex(x => x.Date >= signalDate);
-            if (idx < 0) return null;
-            var target = idx + tradingDays;
-            if (target >= k.Count) return null;
-            if (k[idx].Close <= 0) return null;
-            return (k[target].Close - k[idx].Close) / k[idx].Close * 100m;
-        }
+        var klines = await LoadKlinesAsync(signals, days, ct);
 
         foreach (var s in signals)
         {
@@ -546,6 +511,152 @@ public class StockPortfolioService
             });
         }
         return result;
+    }
+
+    /// <summary>
+    /// 阈值敏感性：拿历史快照时落下的「权重信号」，分别按不同集中度阈值重新判定「会不会触发减仓」，
+    /// 再看这些被点名的标的后 5/20 个交易日是涨还是跌。跌的比例越高，说明阈值越有用；
+    /// 它不能证明「改阈值一定更好」（样本只有记快照的日子），只用来回答「40% 是不是太松/太紧」。
+    /// </summary>
+    public async Task<StockRuleTuningDto> GetRuleTuningAsync(
+        int days = 180,
+        IReadOnlyList<decimal>? thresholds = null,
+        CancellationToken ct = default)
+    {
+        var result = new StockRuleTuningDto
+        {
+            GeneratedAt = DateTime.Now,
+            CurrentThreshold = MaxSingleWeight,
+            Days = Math.Clamp(days, 30, 730)
+        };
+
+        var cutoff = DateTime.Today.AddDays(-result.Days);
+        List<StockRuleSignal> signals;
+        using (var db = await _dbFactory.CreateDbContextAsync(ct))
+            signals = await db.StockRuleSignals
+                .Where(s => s.SignalDate >= cutoff)
+                .OrderBy(s => s.SignalDate)
+                .Take(1000)
+                .ToListAsync(ct);
+
+        result.SignalCount = signals.Count;
+        if (signals.Count == 0)
+        {
+            result.Notes.Add("还没有历史信号：先让日终快照跑几天（每个交易日 15:10 自动记一次），或手动记几天快照再来调参");
+            return result;
+        }
+
+        result.FromDate = signals.Min(s => s.SignalDate);
+        result.ToDate = signals.Max(s => s.SignalDate);
+        result.CodeCount = signals.Select(s => s.Code).Distinct().Count();
+
+        var klines = await LoadKlinesAsync(signals, result.Days, ct);
+
+        // 候选阈值：默认围绕当前值给一组，用户可指定
+        var list = (thresholds ?? new[] { 0.30m, 0.35m, 0.40m, 0.45m, 0.50m })
+            .Select(t => Math.Clamp(t, 0.05m, 0.95m))
+            .Distinct()
+            .OrderBy(t => t)
+            .ToList();
+
+        // 全样本基准：不区分阈值时，所有信号之后 5/20 日的平均涨跌
+        var baseF5 = new List<decimal>();
+        var baseF20 = new List<decimal>();
+        foreach (var s in signals)
+        {
+            var k = klines.GetValueOrDefault(s.Code);
+            var f5 = ForwardReturn(k, s.SignalDate, 5);
+            var f20 = ForwardReturn(k, s.SignalDate, 20);
+            if (f5.HasValue) baseF5.Add(f5.Value);
+            if (f20.HasValue) baseF20.Add(f20.Value);
+        }
+        result.Baseline = new StockThresholdCandidateDto
+        {
+            Threshold = -1m,   // -1 = 全样本基准（不按权重筛）
+            FlaggedCount = signals.Count,
+            Measured = baseF20.Count,
+            AvgForward5Pct = baseF5.Count > 0 ? baseF5.Average() : 0m,
+            AvgForward20Pct = baseF20.Count > 0 ? baseF20.Average() : 0m,
+            DownRate20 = baseF20.Count > 0 ? baseF20.Count(x => x < 0) / (decimal)baseF20.Count : 0m
+        };
+
+        foreach (var t in list)
+        {
+            var flagged = signals.Where(s => s.Weight > t).ToList();
+            var f5 = new List<decimal>();
+            var f20 = new List<decimal>();
+            foreach (var s in flagged)
+            {
+                var k = klines.GetValueOrDefault(s.Code);
+                var a = ForwardReturn(k, s.SignalDate, 5);
+                var b = ForwardReturn(k, s.SignalDate, 20);
+                if (a.HasValue) f5.Add(a.Value);
+                if (b.HasValue) f20.Add(b.Value);
+            }
+
+            result.Candidates.Add(new StockThresholdCandidateDto
+            {
+                Threshold = t,
+                FlaggedCount = flagged.Count,
+                Measured = f20.Count,
+                AvgForward5Pct = f5.Count > 0 ? f5.Average() : 0m,
+                AvgForward20Pct = f20.Count > 0 ? f20.Average() : 0m,
+                DownRate20 = f20.Count > 0 ? f20.Count(x => x < 0) / (decimal)f20.Count : 0m,
+                // 被点名标的后 20 日平均涨跌 − 全样本基准：越负说明「被点名的那批确实更差」
+                Edge20Pct = f20.Count > 0 ? f20.Average() - result.Baseline.AvgForward20Pct : 0m
+            });
+        }
+
+        result.Notes.Add($"样本 = {result.SignalCount} 条信号、{result.CodeCount} 个代码，日期 {result.FromDate:yyyy-MM-dd} ~ {result.ToDate:yyyy-MM-dd}；只在记过快照的日子产生信号，样本量小的时候结论只能当参考");
+        if (klines.Count == 0)
+            result.Notes.Add("本次没取到 K 线（行情接口不可用），只能看「会触发多少条」，涨跌结论为空");
+        else if (baseF20.Count == 0)
+            result.Notes.Add("K 线取到了但信号之后不足 20 个交易日（例如信号太近），20 日结论为空");
+        return result;
+    }
+
+    /// <summary>按信号里出现过的代码批量拉前复权日 K（最多 20 个代码，避免一次打几十个接口）</summary>
+    private async Task<Dictionary<string, List<(DateTime Date, decimal Close)>>> LoadKlinesAsync(
+        List<StockRuleSignal> signals, int days, CancellationToken ct)
+    {
+        var klines = new Dictionary<string, List<(DateTime Date, decimal Close)>>(StringComparer.Ordinal);
+        if (_market == null) return klines;
+
+        var codes = signals.Select(s => s.Code).Distinct().Take(20).ToList();
+        foreach (var code in codes)
+        {
+            try
+            {
+                var raw = await _market.FetchKlineAsync(code, days + 60, ct);
+                if (raw == null) continue;
+                var parsed = new List<(DateTime, decimal)>();
+                foreach (var line in raw)
+                {
+                    var parts = line.Split(',');
+                    if (parts.Length < 3) continue;
+                    if (DateTime.TryParse(parts[0], out var d) && decimal.TryParse(parts[2], out var close))
+                        parsed.Add((d.Date, close));
+                }
+                if (parsed.Count > 1) klines[code] = parsed;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "复盘拉取 K 线失败: {Code}", code);
+            }
+        }
+        return klines;
+    }
+
+    /// <summary>信号日之后第 n 个交易日的涨跌幅；信号当天或之后第一根 K 线为基准</summary>
+    private static decimal? ForwardReturn(List<(DateTime Date, decimal Close)>? k, DateTime signalDate, int tradingDays)
+    {
+        if (k == null || k.Count == 0) return null;
+        var idx = k.FindIndex(x => x.Date >= signalDate);
+        if (idx < 0) return null;
+        var target = idx + tradingDays;
+        if (target >= k.Count) return null;
+        if (k[idx].Close <= 0) return null;
+        return (k[target].Close - k[idx].Close) / k[idx].Close * 100m;
     }
 
     /// <summary>

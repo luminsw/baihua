@@ -357,6 +357,7 @@
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleNavPanel">@L["Stock2_NavEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="TogglePerfPanel">@L["Stock2_PerfEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleReviewPanel">@L["Stock2_ReviewEdit"]</button>
+                <button class="btn btn-sm btn-link p-0" @onclick="ToggleTuningPanel">@L["Stock2_TuneEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleFeePanel">@L["Stock2_FeeEdit"]</button>
             </div>
 
@@ -613,6 +614,69 @@
                                     }
                                 </tbody>
                             </table>
+                        </div>
+                    }
+                </div>
+            }
+
+            @if (_showTuning)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_TuneHint"]</div>
+                    @if (_tuningLoading)
+                    {
+                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
+                    }
+                    else if (_tuning.Candidates.Count == 0)
+                    {
+                        <div class="small text-muted">@L["Stock2_TuneEmpty"]</div>
+                    }
+                    else
+                    {
+                        <table class="table table-sm mb-1">
+                            <thead>
+                                <tr class="small">
+                                    <th>@L["Stock2_TuneThreshold"]</th>
+                                    <th class="text-end">@L["Stock2_TuneFlagged"]</th>
+                                    <th class="text-end">@L["Stock2_ReviewF5"]</th>
+                                    <th class="text-end">@L["Stock2_ReviewF20"]</th>
+                                    <th class="text-end">@L["Stock2_TuneDownRate"]</th>
+                                    <th class="text-end">@L["Stock2_TuneEdge"]</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr class="small text-muted">
+                                    <td>@L["Stock2_TuneBaseline"]</td>
+                                    <td class="text-end">@_tuning.Baseline.FlaggedCount</td>
+                                    <td class="text-end">@_tuning.Baseline.AvgForward5Pct.ToString("F2")%</td>
+                                    <td class="text-end">@_tuning.Baseline.AvgForward20Pct.ToString("F2")%</td>
+                                    <td class="text-end">@(_tuning.Baseline.DownRate20 * 100m).ToString("F0")%</td>
+                                    <td class="text-end">—</td>
+                                </tr>
+                                @foreach (var c in _tuning.Candidates)
+                                {
+                                    <tr class="small @(c.Threshold == _tuning.CurrentThreshold ? "table-warning" : "")">
+                                        <td>
+                                            @(c.Threshold * 100m).ToString("F0")%
+                                            @if (c.Threshold == _tuning.CurrentThreshold)
+                                            {
+                                                <span class="badge bg-secondary ms-1">@L["Stock2_TuneCurrent"]</span>
+                                            }
+                                        </td>
+                                        <td class="text-end">@c.FlaggedCount</td>
+                                        <td class="text-end">@c.AvgForward5Pct.ToString("F2")%</td>
+                                        <td class="text-end">@c.AvgForward20Pct.ToString("F2")%</td>
+                                        <td class="text-end">@(c.DownRate20 * 100m).ToString("F0")%</td>
+                                        <td class="text-end @(c.Edge20Pct <= 0 ? "text-success" : "text-danger")">@c.Edge20Pct.ToString("F2")%</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                        <div class="small text-muted">
+                            @foreach (var n in _tuning.Notes)
+                            {
+                                <div>@n</div>
+                            }
                         </div>
                     }
                 </div>
@@ -958,6 +1022,9 @@ else
     private bool _showReview;
     private bool _reviewLoading;
     private StockRuleReviewDto _review = new();
+    private bool _showTuning;
+    private bool _tuningLoading;
+    private StockRuleTuningDto _tuning = new();
     private bool _showFees;
     private bool _feeSaving;
     private string? _feeMessage;
@@ -1282,6 +1349,26 @@ else
         finally
         {
             _reviewLoading = false;
+        }
+    }
+
+    private async Task ToggleTuningPanel()
+    {
+        _showTuning = !_showTuning;
+        _panelError = null;
+        if (!_showTuning) return;
+        _tuningLoading = true;
+        try
+        {
+            _tuning = await ApiService.GetStockRuleTuningAsync();
+        }
+        catch (Exception ex)
+        {
+            _panelError = ex.Message;
+        }
+        finally
+        {
+            _tuningLoading = false;
         }
     }
 

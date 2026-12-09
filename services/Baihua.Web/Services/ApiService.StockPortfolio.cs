@@ -132,6 +132,17 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<StockRuleReviewDto>(linked.Token) ?? new StockRuleReviewDto();
     }
 
+    public async Task<StockRuleTuningDto> GetStockRuleTuningAsync(int days = 180, string? thresholds = null, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var url = $"/api/stock/portfolio/rule-tuning?days={days}";
+        if (!string.IsNullOrWhiteSpace(thresholds)) url += $"&thresholds={Uri.EscapeDataString(thresholds)}";
+        var response = await GetWithMetricsAsync(url, linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockRuleTuningDto>(linked.Token) ?? new StockRuleTuningDto();
+    }
+
     public async Task<StockFeeSettings> GetStockFeesAsync(CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);

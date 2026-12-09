@@ -507,3 +507,48 @@ public class StockRuleReviewDto
     public List<StockRuleReviewSummaryDto> Summary { get; set; } = new();
     public DateTime GeneratedAt { get; set; } = DateTime.Now;
 }
+
+/// <summary>单个候选阈值的回测结果</summary>
+public class StockThresholdCandidateDto
+{
+    /// <summary>集中度阈值（0–1）；-1 表示全样本基准（不按权重筛）</summary>
+    public decimal Threshold { get; set; } = -1m;
+
+    /// <summary>该阈值下会被点名为超配的信号条数</summary>
+    public int FlaggedCount { get; set; }
+
+    /// <summary>能算出 20 日涨跌的条数</summary>
+    public int Measured { get; set; }
+
+    public decimal AvgForward5Pct { get; set; }
+    public decimal AvgForward20Pct { get; set; }
+
+    /// <summary>被点名标的后 20 日下跌的占比（越高说明这条阈值越能筛出弱票）</summary>
+    public decimal DownRate20 { get; set; }
+
+    /// <summary>相对全样本基准的超额（负值 = 点名的那批之后确实更差）</summary>
+    public decimal Edge20Pct { get; set; }
+}
+
+/// <summary>集中度阈值敏感性：换不同阈值会多抓/少抓多少，抓到的标的后市如何</summary>
+public class StockRuleTuningDto
+{
+    public DateTime GeneratedAt { get; set; } = DateTime.Now;
+
+    /// <summary>当前生效的阈值（0.40 = 40%）</summary>
+    public decimal CurrentThreshold { get; set; } = 0.40m;
+
+    public int Days { get; set; }
+    public int SignalCount { get; set; }
+    public int CodeCount { get; set; }
+    public DateTime? FromDate { get; set; }
+    public DateTime? ToDate { get; set; }
+
+    /// <summary>全样本基准（不按权重筛）</summary>
+    public StockThresholdCandidateDto Baseline { get; set; } = new();
+
+    public List<StockThresholdCandidateDto> Candidates { get; set; } = new();
+
+    /// <summary>样本局限说明（少量快照时不要当成结论）</summary>
+    public List<string> Notes { get; set; } = new();
+}

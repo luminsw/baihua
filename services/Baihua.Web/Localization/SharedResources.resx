@@ -6839,6 +6839,33 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_ReviewEdit" xml:space="preserve">
     <value>复盘 →</value>
   </data>
+  <data name="Stock2_TuneEdit" xml:space="preserve">
+    <value>阈值调参 →</value>
+  </data>
+  <data name="Stock2_TuneHint" xml:space="preserve">
+    <value>拿历史上记过快照时落下的「超配信号」，换不同集中度阈值重新判定，看被点名的标的后 5/20 日涨跌。跌幅越大、下跌占比越高，说明该阈值越能筛出弱票。</value>
+  </data>
+  <data name="Stock2_TuneEmpty" xml:space="preserve">
+    <value>还没有足够的历史信号，先积累几天日终快照再来调参。</value>
+  </data>
+  <data name="Stock2_TuneThreshold" xml:space="preserve">
+    <value>阈值</value>
+  </data>
+  <data name="Stock2_TuneFlagged" xml:space="preserve">
+    <value>点名条数</value>
+  </data>
+  <data name="Stock2_TuneDownRate" xml:space="preserve">
+    <value>20 日下跌占比</value>
+  </data>
+  <data name="Stock2_TuneEdge" xml:space="preserve">
+    <value>相对基准</value>
+  </data>
+  <data name="Stock2_TuneBaseline" xml:space="preserve">
+    <value>全样本基准</value>
+  </data>
+  <data name="Stock2_TuneCurrent" xml:space="preserve">
+    <value>当前</value>
+  </data>
   <data name="Stock2_ReviewHint" xml:space="preserve">
     <value>把历史规则信号和之后 5/20 个交易日的真实涨跌对齐，用来看规则到底准不准。</value>
   </data>

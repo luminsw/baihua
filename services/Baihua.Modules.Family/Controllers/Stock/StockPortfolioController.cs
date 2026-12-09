@@ -248,6 +248,39 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>集中度阈值敏感性：换不同阈值各会点名多少、被点名的标的后市如何</summary>
+    [HttpGet("portfolio/rule-tuning")]
+    [ProducesResponseType(typeof(StockRuleTuningDto), 200)]
+    public async Task<IActionResult> GetRuleTuning(
+        [FromQuery] int days,
+        [FromQuery] string? thresholds,
+        CancellationToken ct)
+    {
+        try
+        {
+            List<decimal>? list = null;
+            if (!string.IsNullOrWhiteSpace(thresholds))
+            {
+                list = new List<decimal>();
+                foreach (var piece in thresholds.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (!decimal.TryParse(piece, out var v)) continue;
+                    // 允许写 0.4 或 40（>1 视为百分数）
+                    if (v > 1m) v /= 100m;
+                    list.Add(v);
+                }
+                if (list.Count == 0) list = null;
+            }
+
+            return Ok(await _portfolio.GetRuleTuningAsync(days <= 0 ? 180 : days, list, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "阈值调参失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>当前费率口径</summary>
     [HttpGet("portfolio/fees")]
     [ProducesResponseType(typeof(StockFeeSettings), 200)]
