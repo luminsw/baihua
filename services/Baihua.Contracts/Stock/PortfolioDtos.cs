@@ -718,3 +718,51 @@ public class StockTradeImportResult
     /// <summary>解析阶段的错误（行号 + 原因）</summary>
     public List<string> Errors { get; set; } = new();
 }
+
+/// <summary>一个账户的收益归因：赚的钱来自哪三处，以及和「真实收益」差多少</summary>
+public class StockPnlAttributionItemDto
+{
+    public string Account { get; set; } = "";
+
+    /// <summary>浮动盈亏 = Σ(市值 − 成本金额)；成本金额已含买入费用</summary>
+    public decimal Unrealized { get; set; }
+
+    /// <summary>已实现盈亏 = Σ 卖出流水的实现盈亏（已扣卖出费用）</summary>
+    public decimal Realized { get; set; }
+
+    /// <summary>累计现金分红（分红流水金额，不含送股/配股）</summary>
+    public decimal Dividend { get; set; }
+
+    /// <summary>三项合计 = 浮动 + 已实现 + 分红</summary>
+    public decimal TotalPnl { get; set; }
+
+    /// <summary>本金（累计净入金）</summary>
+    public decimal Principal { get; set; }
+
+    /// <summary>真实收益 = 总资产 − 本金</summary>
+    public decimal RealProfit { get; set; }
+
+    /// <summary>合计 − 真实收益：应为 0；不为 0 说明有收入/支出没进账（分红未记、出入金漏记、导入成本与流水不一致）</summary>
+    public decimal Variance { get; set; }
+
+    /// <summary>差额成因提示（Variance 接近 0 时为空）</summary>
+    public string? Note { get; set; }
+}
+
+/// <summary>收益归因总览：把「真实收益」拆开，看能不能对上</summary>
+public class StockPnlAttributionDto
+{
+    public DateTime GeneratedAt { get; set; } = DateTime.Now;
+    public List<StockPnlAttributionItemDto> Items { get; set; } = new();
+
+    public decimal Unrealized { get; set; }
+    public decimal Realized { get; set; }
+    public decimal Dividend { get; set; }
+    public decimal TotalPnl { get; set; }
+    public decimal Principal { get; set; }
+    public decimal RealProfit { get; set; }
+    public decimal Variance { get; set; }
+
+    /// <summary>一句话结论</summary>
+    public string Summary { get; set; } = "";
+}

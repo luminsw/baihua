@@ -164,6 +164,15 @@ public partial class ApiService
         return result;
     }
 
+    public async Task<StockPnlAttributionDto> GetStockPnlAttributionAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync("/api/stock/portfolio/pnl-attribution", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockPnlAttributionDto>(linked.Token) ?? new StockPnlAttributionDto();
+    }
+
     public async Task<StockReconciliationDto> GetStockReconciliationAsync(CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);

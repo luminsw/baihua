@@ -1553,6 +1553,88 @@ public class StockPortfolioService
         };
     }
 
+    /// <summary>
+    /// 收益归因：把「真实收益（总资产 − 本金）」拆成「浮动 + 已实现 + 分红」三处，看能不能对上。
+    /// 对不上说明有收入/支出没进账（分红未记、出入金漏记、导入成本与流水不一致），差额本身就是要查的信号。
+    /// </summary>
+    public async Task<StockPnlAttributionDto> GetPnlAttributionAsync(CancellationToken ct = default)
+    {
+        var p = await GetPortfolioAsync(ct);
+        var result = new StockPnlAttributionDto { GeneratedAt = DateTime.Now };
+
+        List<StockTrade> trades;
+        using (var db = await _dbFactory.CreateDbContextAsync(ct))
+            trades = await db.StockTrades.AsNoTracking().ToListAsync(ct);
+
+        // 原因分类：先按账户算出三项，再与账户级「真实收益」比较
+        var accounts = p.Accounts;
+
+        foreach (var a in accounts)
+        {
+            var key = a.Account ?? "";
+            var holdingsRows = p.Holdings.Where(h => (h.Account ?? "") == key).ToList();
+            var unrealized = holdingsRows.Sum(h => h.MarketValue - h.CostValue);
+            var realized = trades
+                .Where(t => (t.Account ?? "") == key && string.Equals(t.Side, "sell", StringComparison.OrdinalIgnoreCase))
+                .Sum(t => t.RealizedPnl);
+            // 分红流水把金额存在 RealizedPnl（股数不为 0 时也按金额记账），送股/配股的 RealizedPnl 为 0
+            var dividend = trades
+                .Where(t => (t.Account ?? "") == key && string.Equals(t.Side, "dividend", StringComparison.OrdinalIgnoreCase))
+                .Sum(t => t.RealizedPnl);
+
+            var total = unrealized + realized + dividend;
+            var item = new StockPnlAttributionItemDto
+            {
+                Account = key,
+                Unrealized = decimal.Round(unrealized, 2, MidpointRounding.AwayFromZero),
+                Realized = decimal.Round(realized, 2, MidpointRounding.AwayFromZero),
+                Dividend = decimal.Round(dividend, 2, MidpointRounding.AwayFromZero),
+                TotalPnl = decimal.Round(total, 2, MidpointRounding.AwayFromZero),
+                Principal = a.Principal,
+                RealProfit = a.RealProfit,
+                // 没记本金的账户，「真实收益 = 总资产」，比对没有意义：差额置 0 并单独说明，
+                // 否则一个漏记本金的账户会把汇总差额拉爆、误报「有收支没进账」
+                Variance = a.Principal > 0
+                    ? decimal.Round(total - a.RealProfit, 2, MidpointRounding.AwayFromZero)
+                    : 0m
+            };
+
+            if (a.Principal == 0)
+            {
+                item.Note = holdingsRows.Count > 0 || item.Unrealized != 0
+                    ? "这个账户没记本金，无法比对差额（真实收益暂按「总资产」计，含本金本身），不计入汇总"
+                    : "这个账户只有现金、没记本金，不参与差额比对";
+            }
+            else if (Math.Abs(item.Variance) > 1m)
+            {
+                item.Note = "差额可能来自：分红没登记、出入金漏记、或手工填过现金/用「导入·手录」建仓（成本与现金没走流水）";
+            }
+
+            result.Items.Add(item);
+        }
+
+        result.Unrealized = result.Items.Sum(i => i.Unrealized);
+        result.Realized = result.Items.Sum(i => i.Realized);
+        result.Dividend = result.Items.Sum(i => i.Dividend);
+        result.TotalPnl = result.Items.Sum(i => i.TotalPnl);
+        result.Principal = result.Items.Sum(i => i.Principal);
+        var skipped = result.Items.Count(i => i.Principal <= 0);
+        // 汇总只统计「有本金」的账户，否则没记本金的账户会把真实收益虚增、把差额报成误报
+        var comparable = result.Items.Where(i => i.Principal > 0).ToList();
+        result.Principal = comparable.Sum(i => i.Principal);
+        result.RealProfit = comparable.Sum(i => i.RealProfit);
+        result.Variance = decimal.Round(comparable.Sum(i => i.Variance), 2, MidpointRounding.AwayFromZero);
+
+        var skippedNote = skipped > 0 ? $"（{skipped} 个账户没记本金，未参与差额）" : "";
+        result.Summary = result.Items.Count == 0
+            ? "还没有持仓，没有可归因的收益"
+            : Math.Abs(result.Variance) <= 1m
+                ? $"浮动 {result.Unrealized:N0} + 已实现 {result.Realized:N0} + 分红 {result.Dividend:N0} 与真实收益对得上{skippedNote}"
+                : $"三处合计 {result.TotalPnl:N0}，真实收益 {result.RealProfit:N0}，差 {result.Variance:N0} 元——有收支没进账{skippedNote}";
+
+        return result;
+    }
+
     #region 写入
 
     /// <summary>录入持仓。同代码同账户重复录入按加权成本合并，不同账户分别建仓。</summary>

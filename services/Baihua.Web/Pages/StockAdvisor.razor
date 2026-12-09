@@ -399,6 +399,7 @@
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleTuningPanel">@L["Stock2_TuneEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleDiagPanel">@L["Stock2_DiagEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleReconPanel">@L["Stock2_ReconEdit"]</button>
+                <button class="btn btn-sm btn-link p-0" @onclick="TogglePnlPanel">@L["Stock2_PnlEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleFeePanel">@L["Stock2_FeeEdit"]</button>
             </div>
 
@@ -829,6 +830,52 @@
                 </div>
             }
 
+            @if (_showPnl)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_PnlHint"]</div>
+                    @if (_pnlLoading)
+                    {
+                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
+                    }
+                    else
+                    {
+                        <table class="table table-sm mb-1">
+                            <thead>
+                                <tr class="small">
+                                    <th>@L["Stock2_PnlAccount"]</th>
+                                    <th class="text-end">@L["Stock2_PnlUnrealized"]</th>
+                                    <th class="text-end">@L["Stock2_PnlRealized"]</th>
+                                    <th class="text-end">@L["Stock2_PnlDividend"]</th>
+                                    <th class="text-end">@L["Stock2_PnlTotal"]</th>
+                                    <th class="text-end">@L["Stock2_RealProfit"]</th>
+                                    <th class="text-end">@L["Stock2_PnlVariance"]</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var i in _pnl.Items)
+                                {
+                                    <tr class="small">
+                                        <td>@(string.IsNullOrEmpty(i.Account) ? "默认账户" : i.Account)</td>
+                                        <td class="text-end">@i.Unrealized.ToString("N0")</td>
+                                        <td class="text-end">@i.Realized.ToString("N0")</td>
+                                        <td class="text-end">@i.Dividend.ToString("N0")</td>
+                                        <td class="text-end fw-semibold">@i.TotalPnl.ToString("N0")</td>
+                                        <td class="text-end">@i.RealProfit.ToString("N0")</td>
+                                        <td class="text-end @(Math.Abs(i.Variance) > 1 ? "text-danger" : "")">@i.Variance.ToString("N0")</td>
+                                    </tr>
+                                    @if (!string.IsNullOrEmpty(i.Note))
+                                    {
+                                        <tr class="small"><td colspan="7" class="text-muted">→ @i.Note</td></tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                        <div class="small text-muted">@_pnl.Summary</div>
+                    }
+                </div>
+            }
+
             @if (_showFees)            {
                 <div class="p-2 bg-light rounded mt-2">
                     <div class="small text-muted mb-1">@L["Stock2_FeeHint"]</div>
@@ -1186,6 +1233,10 @@ else
     private bool _showRecon;
     private bool _reconLoading;
     private StockReconciliationDto _recon = new();
+    // 收益归因
+    private bool _showPnl;
+    private bool _pnlLoading;
+    private StockPnlAttributionDto _pnl = new();
     private bool _showFees;
     private bool _feeSaving;
     private string? _feeMessage;
@@ -1628,6 +1679,26 @@ else
         finally
         {
             _reconLoading = false;
+        }
+    }
+
+    private async Task TogglePnlPanel()
+    {
+        _showPnl = !_showPnl;
+        _panelError = null;
+        if (!_showPnl) return;
+        _pnlLoading = true;
+        try
+        {
+            _pnl = await ApiService.GetStockPnlAttributionAsync();
+        }
+        catch (Exception ex)
+        {
+            _panelError = ex.Message;
+        }
+        finally
+        {
+            _pnlLoading = false;
         }
     }
 

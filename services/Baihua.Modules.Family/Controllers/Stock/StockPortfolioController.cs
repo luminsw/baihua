@@ -264,6 +264,22 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>收益归因：把真实收益拆成浮动/已实现/分红三处，并报差额</summary>
+    [HttpGet("portfolio/pnl-attribution")]
+    [ProducesResponseType(typeof(StockPnlAttributionDto), 200)]
+    public async Task<IActionResult> GetPnlAttribution(CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.GetPnlAttributionAsync(ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "收益归因失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>持仓 ⇄ 流水对账：逐笔重放流水，与持仓台账比对股数与成本</summary>
     [HttpGet("portfolio/reconciliation")]
     [ProducesResponseType(typeof(StockReconciliationDto), 200)]

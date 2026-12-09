@@ -6950,6 +6950,30 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_TradeImportRejected" xml:space="preserve">
     <value>拒绝 {0} 笔</value>
   </data>
+  <data name="Stock2_PnlEdit" xml:space="preserve">
+    <value>收益归因 →</value>
+  </data>
+  <data name="Stock2_PnlHint" xml:space="preserve">
+    <value>把「真实收益」拆成浮动 + 已实现 + 分红三处，看能不能对上；差多少就是没进账的收支。</value>
+  </data>
+  <data name="Stock2_PnlAccount" xml:space="preserve">
+    <value>账户</value>
+  </data>
+  <data name="Stock2_PnlUnrealized" xml:space="preserve">
+    <value>浮动</value>
+  </data>
+  <data name="Stock2_PnlRealized" xml:space="preserve">
+    <value>已实现</value>
+  </data>
+  <data name="Stock2_PnlDividend" xml:space="preserve">
+    <value>分红</value>
+  </data>
+  <data name="Stock2_PnlTotal" xml:space="preserve">
+    <value>合计</value>
+  </data>
+  <data name="Stock2_PnlVariance" xml:space="preserve">
+    <value>差额</value>
+  </data>
   <data name="Stock2_ReviewHint" xml:space="preserve">
     <value>把历史规则信号和之后 5/20 个交易日的真实涨跌对齐，用来看规则到底准不准。</value>
   </data>
