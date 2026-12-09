@@ -301,4 +301,81 @@ public class StockSnapshotTests
         StockPortfolioService.ApplyRules(row2, 1, false, 10000m);
         Assert.Contains(row2.Alerts, a => a.Contains("最低佣金"));
     }
+
+    // ---- 盘中补记：持仓/现金相对最近一次快照是否变化（只读库、不拉行情）----
+
+    private static void SeedOneHolding(FamilyDbContext db, decimal shares = 1000m, decimal cash = 0m)
+    {
+        db.StockHoldings.Add(new StockHolding
+        {
+            Code = "600036", Name = "招商银行", Shares = shares, CostPrice = 10m, Account = "招行",
+            OpenDate = DateTime.Today, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow
+        });
+        if (cash > 0)
+            db.StockAccountCashes.Add(new StockAccountCash { Account = "招行", Cash = cash, UpdatedAt = DateTime.UtcNow });
+    }
+
+    private static void SeedMatchingSnapshot(FamilyDbContext db, decimal shares = 1000m, decimal cash = 0m)
+    {
+        db.StockDailySnapshots.Add(new StockDailySnapshot
+        {
+            SnapshotDate = DateTime.Today.AddDays(-1), Account = "招行", HoldingCount = 1, CostValue = shares * 10m,
+            MarketValue = shares * 10m, Cash = cash, Equity = shares * 10m + cash, Principal = 0m, RealProfit = 0m,
+            CreatedAt = DateTime.UtcNow.AddDays(-1)
+        });
+        db.StockSnapshotHoldings.Add(new StockSnapshotHolding
+        {
+            SnapshotDate = DateTime.Today.AddDays(-1), Account = "招行", Code = "600036", Name = "招商银行",
+            Shares = shares, CostPrice = 10m, Price = 10m, MarketValue = shares * 10m, CreatedAt = DateTime.UtcNow.AddDays(-1)
+        });
+    }
+
+    [Fact]
+    public async Task HasHoldingsChanged_TrueWhenNoSnapshotYet()
+    {
+        var factory = await NewDbAsync(db => SeedOneHolding(db));
+        var svc = NewService(factory);
+
+        Assert.True(await svc.HasHoldingsChangedAsync());
+    }
+
+    [Fact]
+    public async Task HasHoldingsChanged_FalseWhenMatchesLastSnapshot()
+    {
+        var factory = await NewDbAsync(db =>
+        {
+            SeedOneHolding(db, 1000m, 5000m);
+            SeedMatchingSnapshot(db, 1000m, 5000m);
+        });
+        var svc = NewService(factory);
+
+        Assert.False(await svc.HasHoldingsChangedAsync());
+    }
+
+    [Fact]
+    public async Task HasHoldingsChanged_TrueWhenSharesOrCashDiffer()
+    {
+        var sharesChanged = await NewDbAsync(db =>
+        {
+            SeedOneHolding(db, 1200m);
+            SeedMatchingSnapshot(db, 1000m, 0m);
+        });
+        Assert.True(await NewService(sharesChanged).HasHoldingsChangedAsync());
+
+        var cashChanged = await NewDbAsync(db =>
+        {
+            SeedOneHolding(db, 1000m, 8000m);
+            SeedMatchingSnapshot(db, 1000m, 5000m);
+        });
+        Assert.True(await NewService(cashChanged).HasHoldingsChangedAsync());
+    }
+
+    [Fact]
+    public async Task GetSnapshotCreatedAt_ReturnsNullBeforeAnySnapshot()
+    {
+        var factory = await NewDbAsync(db => SeedOneHolding(db));
+        var svc = NewService(factory);
+
+        Assert.Null(await svc.GetSnapshotCreatedAtAsync(DateTime.Today));
+    }
 }

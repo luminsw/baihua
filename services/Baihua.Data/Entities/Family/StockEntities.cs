@@ -137,6 +137,7 @@ public class StockDailySnapshot
     /// <summary>真实收益 = 总资产 − 本金</summary>
     public decimal RealProfit { get; set; }
 
+    /// <summary>最近写入时间（UTC）；盘中补记会被收盘快照覆盖，调度器靠它判断「收盘后是否已重记」</summary>
     public DateTime CreatedAt { get; set; }
 }
 

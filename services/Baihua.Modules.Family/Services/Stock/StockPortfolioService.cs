@@ -299,6 +299,11 @@ public class StockPortfolioService
                 row = new StockDailySnapshot { SnapshotDate = date, Account = account, CreatedAt = DateTime.UtcNow };
                 db.StockDailySnapshots.Add(row);
             }
+            else
+            {
+                // CreatedAt 在这里当「最近写入时间」用：调度器据此判断「收盘后是否已经重记过」
+                row.CreatedAt = DateTime.UtcNow;
+            }
             row.HoldingCount = a.HoldingsCount;
             row.CostValue = a.CostValue;
             row.MarketValue = a.MarketValue;
@@ -358,6 +363,64 @@ public class StockPortfolioService
             Success = true,
             Message = $"已记录 {date:yyyy-MM-dd} 快照：{portfolio.Accounts.Count} 个账户，总资产 {portfolio.TotalAssets:N2}，真实收益 {portfolio.RealProfit:N2}"
         };
+    }
+
+    /// <summary>当天聚合快照的写入时间（没记过返回 null）；用于判断「是不是收盘后又记过」</summary>
+    public async Task<DateTime?> GetSnapshotCreatedAtAsync(DateTime date, CancellationToken ct = default)
+    {
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var times = await db.StockDailySnapshots
+            .Where(s => s.SnapshotDate == date.Date)
+            .Select(s => (DateTime?)s.CreatedAt)
+            .ToListAsync(ct);
+        return times.Count == 0 ? null : times.Min();
+    }
+
+    /// <summary>
+    /// 持仓相对「最近一次快照明细」是否发生了变化（股数/成本/账户/现金）。
+    /// 只读数据库、不拉行情，供调度器高频调用。
+    /// </summary>
+    public async Task<bool> HasHoldingsChangedAsync(CancellationToken ct = default)
+    {
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var holdings = await db.StockHoldings.ToListAsync(ct);
+        if (holdings.Count == 0) return false;
+
+        var lastDate = await db.StockSnapshotHoldings
+            .OrderByDescending(s => s.SnapshotDate)
+            .Select(s => (DateTime?)s.SnapshotDate)
+            .FirstOrDefaultAsync(ct);
+        if (lastDate == null) return true;
+
+        var details = await db.StockSnapshotHoldings
+            .Where(s => s.SnapshotDate == lastDate)
+            .ToListAsync(ct);
+        var snapshotCash = await db.StockDailySnapshots
+            .Where(s => s.SnapshotDate == lastDate)
+            .Select(s => new { s.Account, s.Cash })
+            .ToListAsync(ct);
+        var cashByAccount = snapshotCash.ToDictionary(c => c.Account, c => c.Cash, StringComparer.Ordinal);
+
+        // 条数不同直接算变化
+        if (holdings.Count != details.Count) return true;
+
+        var detailMap = details.ToDictionary(d => (d.Account, d.Code), d => d);
+        foreach (var h in holdings)
+        {
+            var key = (h.Account ?? "", h.Code);
+            var d = detailMap.GetValueOrDefault(key);
+            if (d == null) return true;
+            if (d.Shares != h.Shares || d.CostPrice != h.CostPrice) return true;
+        }
+
+        // 现金变动会改权重，也算变化（未记现金的账户忽略）
+        var cashes = await db.StockAccountCashes.ToListAsync(ct);
+        foreach (var c in cashes)
+        {
+            var recorded = cashByAccount.GetValueOrDefault(c.Account);
+            if (recorded != c.Cash) return true;
+        }
+        return false;
     }
 
     /// <summary>快照序列（按日期升序）：净值曲线与区间收益的数据源</summary>

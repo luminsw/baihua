@@ -6,14 +6,22 @@ namespace Baihua.Modules.Family.Services.Stock;
 
 /// <summary>
 /// 日终快照定时任务：A 股收盘后（默认 15:10）记一次当天快照，供净值曲线与区间收益。
-/// 该日已记过就跳过；服务在收盘后才启动、且当天还没记，则启动后补记（用的是当天行情，口径正确）。
-/// 周末不记（没有行情，记了只会给曲线添平线）。
+/// 另外在盘中每 20 分钟检查一次「持仓/现金相对最近一次快照是否变化」，有变化就补记一次，
+/// 让阈值调参的样本不只落在收盘那一个时点；收盘快照会覆盖当天的盘中快照。
+/// 该日收盘快照已记过就跳过；周末不记（没有行情，记了只会给曲线添平线）。
 /// </summary>
 public class StockSnapshotScheduler : BackgroundService
 {
     private readonly StockPortfolioService _portfolio;
     private readonly ILogger<StockSnapshotScheduler> _logger;
     private readonly TimeOnly _runAt;
+
+    /// <summary>盘中检查「持仓是否变化」的间隔</summary>
+    private static readonly TimeSpan ChangeCheckInterval = TimeSpan.FromMinutes(20);
+
+    /// <summary>A 股连续竞价时段（含尾盘），盘中补记只在这个窗口里做</summary>
+    private static readonly TimeOnly MarketOpen = new(9, 30);
+    private static readonly TimeOnly MarketClose = new(15, 0);
 
     public StockSnapshotScheduler(
         StockPortfolioService portfolio,
@@ -29,7 +37,8 @@ public class StockSnapshotScheduler : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _logger.LogInformation("股票日终快照任务启动，每日 {Time} 执行（周末跳过）", _runAt.ToString("HH:mm"));
+        _logger.LogInformation("股票日终快照任务启动，每日 {Time} 执行（周末跳过，盘中每 {Min} 分钟检查持仓变化）",
+            _runAt.ToString("HH:mm"), ChangeCheckInterval.TotalMinutes);
 
         // 等启动初始化（建表、行情客户端预热）先完成，避免抢资源
         try
@@ -45,14 +54,15 @@ public class StockSnapshotScheduler : BackgroundService
         {
             try
             {
-                await RunIfDueAsync(DateTime.Now, stoppingToken);
+                await TickAsync(DateTime.Now, stoppingToken);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "股票日终快照失败（下个周期重试）");
+                _logger.LogWarning(ex, "股票快照任务失败（下个周期重试）");
             }
 
-            var wait = NextRunAt(DateTime.Now) - DateTime.Now;
+            // 盘中按固定间隔轮询；收盘前等到点；两者取更近的那个
+            var wait = NextWakeUp(DateTime.Now) - DateTime.Now;
             if (wait < TimeSpan.FromMinutes(1)) wait = TimeSpan.FromMinutes(1);
             try
             {
@@ -65,23 +75,45 @@ public class StockSnapshotScheduler : BackgroundService
         }
     }
 
-    /// <summary>到点且当天未记（或补记）才执行</summary>
-    private async Task RunIfDueAsync(DateTime now, CancellationToken ct)
+    /// <summary>每次唤醒做两件事：到点记收盘快照；盘中持仓有变化就补记</summary>
+    private async Task TickAsync(DateTime now, CancellationToken ct)
     {
         if (!IsTradingDay(now)) return;
-        if (TimeOnly.FromDateTime(now) < _runAt) return;
 
-        // 当天已有快照就不再重复（重复跑会覆盖，但会多打一次行情接口）
-        var series = await _portfolio.GetSnapshotsAsync(2, ct);
-        if (series.LastDate is { } last && last.Date == now.Date)
+        var time = TimeOnly.FromDateTime(now);
+        if (time >= _runAt)
         {
-            _logger.LogDebug("今日快照已存在，跳过");
+            // 已经有「收盘后写的」快照就跳过；盘中补记写的那条不算，收盘时要用收盘价覆盖
+            var createdAtUtc = await _portfolio.GetSnapshotCreatedAtAsync(now.Date, ct);
+            var runAtUtc = now.Date.Add(_runAt.ToTimeSpan()).ToUniversalTime();
+            if (createdAtUtc is { } t && t >= runAtUtc)
+            {
+                _logger.LogDebug("今日收盘快照已存在，跳过");
+                return;
+            }
+
+            var result = await _portfolio.TakeSnapshotAsync(ct);
+            if (result.Success) _logger.LogInformation("日终快照完成：{Message}", result.Message);
+            else _logger.LogInformation("日终快照跳过：{Message}", result.Message);
             return;
         }
 
-        var result = await _portfolio.TakeSnapshotAsync(ct);
-        if (result.Success) _logger.LogInformation("日终快照完成：{Message}", result.Message);
-        else _logger.LogInformation("日终快照跳过：{Message}", result.Message);
+        // 盘中：持仓/现金相对最近快照有变化就补记（用当前价，事后会被收盘快照覆盖）
+        if (time < MarketOpen || time > MarketClose) return;
+        if (!await _portfolio.HasHoldingsChangedAsync(ct)) return;
+
+        var intraday = await _portfolio.TakeSnapshotAsync(ct);
+        if (intraday.Success) _logger.LogInformation("盘中持仓变化，已补记快照：{Message}", intraday.Message);
+        else _logger.LogDebug("盘中补记快照跳过：{Message}", intraday.Message);
+    }
+
+    /// <summary>下一次唤醒时刻：盘中按固定间隔，收盘前等到点</summary>
+    private DateTime NextWakeUp(DateTime now)
+    {
+        var runAtToday = now.Date.Add(_runAt.ToTimeSpan());
+        if (now < runAtToday && TimeOnly.FromDateTime(now) >= MarketOpen && TimeOnly.FromDateTime(now) < MarketClose)
+            return now + ChangeCheckInterval;
+        return NextRunAt(now);
     }
 
     /// <summary>周一至周五视为交易日（法定节假日不在本地判断，节假日记的快照是平的，无害）</summary>
