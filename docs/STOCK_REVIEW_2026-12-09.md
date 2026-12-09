@@ -1086,3 +1086,54 @@ System.InvalidOperationException: Synchronous operations are disallowed. Call Wr
 - `GetExportAsync` 薄包装仍会在内存里持有整份 JSON 字节 + DTO，但生产路径（HTTP / 备份）都不走它。
 - 分析类采样上限仍是固定常量；`capital` 破坏性变更仍无兼容开关。
 - WebUI 导出仍是「拿 DTO → 前端重新序列化成 PascalCase 文件」，没有改成直接下载后端流；前端仍会拼一份完整 JSON 字符串，只是不再影响服务端内存。
+
+---
+
+## 二十三、成本价口径统一：唯一推演入口 + 成本总额断言（同日第十四轮）
+
+### 23.1 先纠正待办第 8 条的现状描述
+
+原文写「成本价摊薄靠各写入路径各自处理，风险是同一件事在成本价与已实现盈亏两条线上可能不一致」。核对后，真正的分叉比这更具体，而且**已经能造出确定性的错**：
+
+| 分叉点 | 旧行为 | 后果 |
+|---|---|---|
+| `UpdateCoreAsync` 只改成本价、股数不变 | **完全不写流水**，对账 Note 还写「手工改过成本价，流水不会跟着变」 | 两套账永久漂移、`diffCount` 恒 ≥1；用户按券商对账单修正一次成本，反而被告知账不对 |
+| `BuildReconciliation` 手写 switch 重放 | 各写入路径另写一份加权平均算式 | 三套算式并存，改一处漏两处 |
+| 快照补录 `CostAt` 的 `case "bonus" or "adjust"` | 把 `adjust` 当成「成本总额不变，只加股」 | 与对账里 `adjust`「带成本总额增量」**对同一条流水算出不同成本价**，补完历史快照后回放/调参拿到错的成本基准 |
+| 对账只比单价 `costDiff <= 0.01` | 不核成本总额 | 100 万股差 0.005 元 = 5000 元成本差，被判成「完全对得上」 |
+
+也就是说，第 8 条不是「统一一下写法」的重构，是修一个「按券商快照改个成本价就把账改坏」的真 bug。
+
+### 23.2 改了什么
+
+| 位置 | 改动 |
+|---|---|
+| 新增 `StockCostLedger.cs` | 纯函数唯一入口：`State(Shares, TotalCost)` + `Event(Buy/Sell/Bonus/Rights/Adjust/Dividend)` + `Apply`；`FromTrade` 把落库流水还原成同一个 Event，`ToAdjustFields` 把 Adjust 事件落成 `(Shares, Price)`，`Describe` 生成「成本价 a → b」可追溯文案 |
+| 写入路径 | `AddAsync` / `UpdateAsync` / `DeleteAsync` / `RecordBonusAsync` / `RecordDividendAsync` / `ImportTradesAsync`(buy) 全部改走 `Apply`；录入 / 分红 / 送转 / 配股 / 台账修正五类流水 Note 统一追加 `Describe`（成交导入与删除不追加——前者是成交明细、后者是撤销整组，都已有独立说明） |
+| 纯改成本价 | 新增 `Side=adjust, Shares=0` 流水：`Price` **直接存成本总额增量**（不能再当「增量 / 股数增量」，分母为 0）。`FromTrade` 按 `Shares==0` 特判还原，股数不动、成本总额跟着变 |
+| 对账 | `BuildReconciliation` 删掉手写 switch，改 `Apply(FromTrade(...))`；DTO 新增 `HoldingCostValue` / `LedgerCostValue` / `CostValueDiff`，判定从「只看单价」改成「单价 + 成本总额双口径」 |
+| 快照补录 | `CostAt` 改用同一入口重放，消除 `adjust` 口径分叉 |
+| Web | 对账卡片加「成本总额 X / Y」，差额超 1 分时标红；本地化加 `Stock2_ReconCostValue` |
+
+**重放契约**（改 `FromTrade` 必须同步改写入侧）：`buy` → `Shares/Price/Fee`；`sell` → 按卖出前移动加权成本结转；`bonus` → 只加股、成本总额不变；`rights` → 认购花费进成本总额；`adjust` → `Shares≠0` 时 `Price` 是「成本总额增量 / 股数增量」，`Shares==0` 时 `Price` 就是成本总额增量；`dividend` → 刻意不动成本（现金分红只进现金与已实现）。
+
+**成本总额容差**：`max(0.01, 股数 × 1e-6)`。下限 1 分钱，上限按股数放大，专门覆盖写入时把成本价取整到 6 位带来的噪声（实测 1300 股组合的尾差 0.0004 元）。不能用固定 0.01：100 万股下 6 位取整噪声最多 1 元会被误判；也不能无限放宽，否则 0.004 元/股 × 100 万股的 4000 元真差异又被放过去。
+
+### 23.3 验证矩阵
+
+| 检查 | 结果 |
+|---|---|
+| 编译 / 单测 | Release 全量 Rebuild 0 警告 0 错误；Web 编译 0 警告 0 错误；新增 11 条，全量 **1780/1780** |
+| 反向验证 | 3 处改坏全部变红并还原：① `FromTrade` 的 `Shares==0` 分支改回 `shares*price` → 3 红；② `costOk` 去掉成本总额判定 → 1 红；③ 纯改成本价分支改回 `adjust.Shares != 0` → 1 红。还原后强制 `-t:Rebuild`，避开第十二轮「mtime 未刷新加载坏 DLL」的坑 |
+| 单测覆盖 | 七类事件「写入状态 == 流水重放状态」逐事件精确相等；Adjust 字段 round-trip（含 `Shares=0`）；买入+分红+送股+配股组合 `diffCount=0`；纯改成本价写出 `Shares=0` 的 adjust 且对账闭合；股数+成本同改；单价差 0.005 × 100 万股被成本总额断言抓出；6 位取整噪声不误报；分红 Note 明确「不摊薄成本」 |
+| 真实接口 | `bh stop → build → start` 后 27 项断言全通过：空账本 `checkedCount=0`；买入后 `holdingCostValue=10000`；分红+送股+配股后 1300 股 / 成本总额 10800 / `diffCount=0`；纯改成本价到 9.5 后单价 9.5、总额 12350、`diffCount=0`；5 条流水方向齐全且 Note 都含「成本价 a → b」，`adjust` 为 `Shares=0, Price=1550.0004` |
+| 真实接口反向场景 | 直接把台账成本价改成 9.504（单价只差 0.004，在旧阈值 0.01 内）→ `status=cost`、`costValueDiff=5.1996`、Note「股数一致、单价只差 0.0040，但成本总额差 5.20 元」；旧实现会判 `ok` |
+| 清库 | 股票八表逐表 `count=0`（含 `StockAiRecommendations`）；删掉 E2E 期间自动生成的收盘备份，备份目录 0 个账本文件；空账本对账 `checkedCount=0`；服务 5/5 健康 |
+
+### 23.4 边界与没做的
+
+- **流水格式只能存单价，除不尽时必然有 decimal 尾差**：写入侧把成本价取整到 6 位，重放得到的是未取整的「总额 / 股数」，两者差 ≤ `1e-6 × 股数`。容差覆盖它，但没把尾差彻底消掉——要消得给流水表加 `CostAmount` 列，会牵动七表导出 / 备份 / 恢复，收益不值。
+- `GetTradeReplayAsync` 的股数倒推、`ShareDelta` 仍是独立实现：它们推的是**股数**不是成本，且回放成本价取快照明细，不参与本轮口径。
+- 聚合端点仍是全量内存聚合；导出事务内持仓 / 流水仍常驻内存（对账重放所需）。
+- **待办第 9 条（调参与回放的样本可信度分层）仍未开工**——这是 `STOCK_NEXT_STEPS.md` 里唯一还没动过的一条。
+- WebUI 导出仍走前端重新序列化；`capital` 破坏性变更无兼容开关；21 处 BL0016 待逐处处理。

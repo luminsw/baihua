@@ -6938,6 +6938,9 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_ReconCost" xml:space="preserve">
     <value>成本</value>
   </data>
+  <data name="Stock2_ReconCostValue" xml:space="preserve">
+    <value>成本总额</value>
+  </data>
   <data name="Stock2_TradeImport" xml:space="preserve">
     <value>成交明细导入</value>
   </data>

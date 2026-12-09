@@ -85,7 +85,7 @@
 | `GET /trade-plan` | `codes`（逗号分隔）/ `maxPositionPct` | `StockTradePlanResponse` | **路径不在 `/portfolio/` 下**；代码数有上限 `MaxPlanCodes` |
 | `GET /portfolio/diagnostics` | — | `StockDiagnosticsDto` | 数据体检（现金缺失、流水缺失等） |
 | `GET /portfolio/pnl-attribution` | — | `StockPnlAttributionDto` | 盈亏归因 |
-| `GET /portfolio/reconciliation` | — | `StockReconciliationDto` | 对账（吃七表全量，**不吃 `?since` 增量**） |
+| `GET /portfolio/reconciliation` | — | `StockReconciliationDto` | 对账（吃七表全量，**不吃 `?since` 增量**）；每条 `Items` 带回 `HoldingCostValue` / `LedgerCostValue` / `CostValueDiff`，判定同时核对单价与「成本价 × 股数」，容差 `max(0.01, 股数×1e-6)` |
 | `GET /portfolio/fees` | — | `StockFeeSettings` | A 股主板 / ETF / 可转债 / 港股通四套费率 |
 | `POST /portfolio/fees` | `StockFeeSettings` | `StockFeeSettings` | 保存费率 |
 | `POST /portfolio/fees/reset` | — | `StockFeeSettings` | 恢复默认费率 |

@@ -534,35 +534,18 @@ public class StockPortfolioService
         }
         result.SkippedCodes = skipped.ToList();
 
-        // 4) 成本价：用该日及之前的流水正推加权平均；与倒推股数对不上就退回当前成本价并计数
+        // 4) 成本价：用该日及之前的流水正推；与倒推股数对不上就退回当前成本价并计数。
+        //    这里必须与对账重放走同一个 StockCostLedger.Apply(FromTrade(...))：
+        //    旧写法把 adjust 当成「成本总额不变」，而对账把 adjust 当成「带成本增量」，
+        //    同一条流水两处算出不同成本价，补完历史快照后回放/调参会拿到错的止损基准。
         var costApprox = 0;
         decimal CostAt(string account, string code, decimal target)
         {
-            decimal sh = 0m, cost = 0m;
+            var state = StockCostLedger.State.Empty;
             foreach (var t in trades.Where(t => (t.Account ?? "") == account && t.Code == code && t.TradeDate.Date <= day))
-            {
-                var side = (t.Side ?? "").ToLowerInvariant();
-                var s = t.Shares;
-                switch (side)
-                {
-                    case "buy" when s > 0:
-                        cost = (cost * sh + s * t.Price + t.Fee) / (sh + s);
-                        sh += s;
-                        break;
-                    case "rights" when s > 0:
-                        cost = (cost * sh + s * t.Price) / (sh + s);
-                        sh += s;
-                        break;
-                    case "bonus" or "adjust":
-                        sh += s;          // 成本总额不变，成本价被摊薄
-                        break;
-                    case "sell":
-                        sh -= s;
-                        if (sh < 0) sh = 0m;
-                        break;
-                }
-            }
-            if (sh > 0 && Math.Abs(sh - target) < 0.0001m && cost > 0) return cost;
+                state = StockCostLedger.Apply(state, StockCostLedger.FromTrade(t));
+            if (state.Shares > 0 && Math.Abs(state.Shares - target) < 0.0001m && state.CostPrice > 0)
+                return state.CostPrice;
             costApprox++;
             return costNow.GetValueOrDefault(Key(account, code));
         }
@@ -2775,6 +2758,9 @@ public class StockPortfolioService
         using var db = await _dbFactory.CreateDbContextAsync(ct);
         var holding = await db.StockHoldings.FirstOrDefaultAsync(h => h.Code == code && h.Account == account, ct);
         var shares = holding?.Shares ?? 0m;
+        // 分红刻意不摊薄成本，但也走唯一入口：让「成本价不变」在流水里可追溯，而不是只靠代码注释约定
+        var before = holding != null ? StockCostLedger.State.From(holding) : StockCostLedger.State.Empty;
+        var after = StockCostLedger.Apply(before, StockCostLedger.Dividend());
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         db.StockTrades.Add(new StockTrade
@@ -2788,7 +2774,9 @@ public class StockPortfolioService
             Fee = 0m,
             RealizedPnl = req.Amount,
             TradeDate = DateTime.Today,
-            Note = string.IsNullOrWhiteSpace(req.Note) ? "现金分红（计入可用现金，成本价不变）" : req.Note.Trim(),
+            Note = WithCostNote(
+                string.IsNullOrWhiteSpace(req.Note) ? "现金分红（计入可用现金，成本价不变）" : req.Note.Trim(),
+                StockCostLedger.Describe(before, after, "现金分红，不摊薄成本")),
             CreatedAt = DateTime.UtcNow
         });
 
@@ -3024,6 +3012,10 @@ public class StockPortfolioService
         return BuildReconciliation(holdings, trades);
     }
 
+    /// <summary>把成本价变更说明接到流水备注后面；没有备注时不留前导分隔符。</summary>
+    private static string WithCostNote(string note, string costNote)
+        => string.IsNullOrWhiteSpace(note) ? costNote : $"{note}；{costNote}";
+
     /// <summary>持仓⇄流水重放的唯一实现：对账接口与导出自体检共用，避免两处口径分叉</summary>
     private static StockReconciliationDto BuildReconciliation(List<StockHolding> holdings, List<StockTrade> trades)
     {
@@ -3039,51 +3031,14 @@ public class StockPortfolioService
         {
             var account = key.Item1;
             var code = key.Item2;
-            var replayShares = 0m;
-            var replayCost = 0m;
-
+            // 重放不再手写 switch：与所有写入路径共用 StockCostLedger 的同一份算式。
+            // 以前这里与快照补录各写一套，adjust 在两处被解释成不同的成本口径。
+            var state = StockCostLedger.State.Empty;
             foreach (var t in list)
-            {
-                var side = (t.Side ?? "").ToLowerInvariant();
-                switch (side)
-                {
-                    case "buy":
-                        replayShares += t.Shares;
-                        replayCost += t.Shares * t.Price + t.Fee;
-                        break;
-                    case "bonus":
-                        // 送股/转增：成本总额不变，成本价被摊薄
-                        replayShares += t.Shares;
-                        break;
-                    case "rights":
-                        replayShares += t.Shares;
-                        replayCost += t.Shares * t.Price;
-                        break;
-                    case "adjust":
-                        // 台账修正：股数与成本总额按记录方向同步调整（Price 即修正时的成本价）
-                        replayShares += t.Shares;
-                        replayCost += t.Shares * t.Price;
-                        break;
-                    case "sell":
-                        // 卖出按「卖出前的移动加权成本」结转：卖出越多，剩余成本越少
-                        if (replayShares > 0)
-                        {
-                            var unitCost = replayCost / replayShares;
-                            var cut = Math.Min(t.Shares, replayShares);
-                            replayCost -= unitCost * cut;
-                        }
-                        replayShares -= t.Shares;
-                        break;
-                    default:
-                        // dividend：只影响现金，不改股数与成本
-                        break;
-                }
+                state = StockCostLedger.Apply(state, StockCostLedger.FromTrade(t));
 
-                if (replayShares < 0) { replayShares = 0; replayCost = 0; }
-            }
-
-            replayShares = decimal.Round(replayShares, 2, MidpointRounding.AwayFromZero);
-            replayCost = Math.Max(0m, replayCost);
+            var replayShares = decimal.Round(state.Shares, 2, MidpointRounding.AwayFromZero);
+            var replayCost = Math.Max(0m, state.TotalCost);
 
             var holding = holdings.FirstOrDefault(h => h.Code == code && h.Account == account);
             // 完全清仓（台账无持仓、流水重放也归零）：对得上，不进列表
@@ -3096,6 +3051,13 @@ public class StockPortfolioService
                 : null;
             var shareDiff = decimal.Round(holdingShares - replayShares, 2, MidpointRounding.AwayFromZero);
             var costDiff = ledgerCost.HasValue ? Math.Abs(holdingCost - ledgerCost.Value) : 0m;
+            // 只比单价会漏掉「股数很大、单价只差一点点」：100 万股差 0.005 元就是 5000 元成本。
+            // 容差按股数放大，专门覆盖写入时把成本价取整到 6 位带来的噪声（≤ 1e-6 × 股数）。
+            var holdingCostValue = holdingCost * holdingShares;
+            decimal? ledgerCostValue = replayShares > 0 ? (decimal?)replayCost : null;
+            var costValueDiff = ledgerCostValue.HasValue ? Math.Abs(holdingCostValue - ledgerCostValue.Value) : 0m;
+            var costValueTolerance = Math.Max(0.01m, replayShares * 0.000001m);
+            var costOk = costDiff <= 0.01m && costValueDiff <= costValueTolerance;
 
             var item = new StockReconciliationItemDto
             {
@@ -3106,7 +3068,10 @@ public class StockPortfolioService
                 LedgerShares = replayShares,
                 ShareDiff = shareDiff,
                 HoldingCostPrice = holdingCost,
-                LedgerCostPrice = ledgerCost
+                LedgerCostPrice = ledgerCost,
+                HoldingCostValue = holdingCostValue,
+                LedgerCostValue = ledgerCostValue,
+                CostValueDiff = costValueDiff
             };
 
             if (holding == null)
@@ -3114,7 +3079,7 @@ public class StockPortfolioService
                 item.Status = "holding_missing";
                 item.Note = $"流水重放后仍有 {replayShares:N0} 股，但台账里没有这条持仓；若只是删掉了记录，请用「卖出」登记一次清仓";
             }
-            else if (shareDiff == 0 && costDiff <= 0.01m)
+            else if (shareDiff == 0 && costOk)
             {
                 item.Status = "ok";
             }
@@ -3128,7 +3093,9 @@ public class StockPortfolioService
             else
             {
                 item.Status = "cost";
-                item.Note = $"股数一致但成本价差 {costDiff:F4}（手工改过成本价，流水不会跟着变）；以券商对账单为准重新导入可对齐";
+                item.Note = costDiff > 0.01m
+                    ? $"股数一致但成本价差 {costDiff:F4}（成本总额差 {costValueDiff:N2} 元）；可能是外部直接改库或旧版本留下的未登记修正，以券商对账单为准重新导入可对齐"
+                    : $"股数一致、单价只差 {costDiff:F4}，但成本总额差 {costValueDiff:N2} 元（股数大时小数差会被放大）；请核对「成本价 × 股数」与流水重放结果";
             }
 
             items.Add(item);
@@ -3148,6 +3115,7 @@ public class StockPortfolioService
                 ShareDiff = h.Shares,
                 HoldingCostPrice = h.CostPrice,
                 LedgerCostPrice = null,
+                HoldingCostValue = h.Shares * h.CostPrice,
                 Status = "no_ledger",
                 Note = "这条持仓没有任何流水（导入/手录不生成流水），成本只能以台账为准，无法核验"
             });
@@ -3882,11 +3850,23 @@ public class StockPortfolioService
 
         // 多账户：同一代码在同一账户内合并，不同账户各自成行
         var existing = await db.StockHoldings.FirstOrDefaultAsync(h => h.Code == code && h.Account == account, ct);
+        var before = existing != null ? StockCostLedger.State.From(existing) : StockCostLedger.State.Empty;
+
+        // CostPrice 是券商口径的摊薄成本（含买入费用）。流水里倒推出净成交价，
+        // 保证「净成交金额 + 费用 = 持仓成本金额」，事后归因不会把买入费算两遍。
+        var amount = req.Shares * req.CostPrice;
+        var fee = BuyFee(amount, code);
+        var netPrice = req.Shares > 0 ? Math.Max(0m, (amount - fee) / req.Shares) : 0m;
+        // 成本价由唯一入口推演：写入的 CostPrice 与 buy 流水被重放后的单价同源，
+        // 不再另写一份加权平均算式。取整到 6 位，抹掉净成交价除不尽时的 decimal 尾差。
+        var after = StockCostLedger.Apply(before, StockCostLedger.Buy(req.Shares, netPrice, fee));
+        var newCost = decimal.Round(after.CostPrice, 6, MidpointRounding.AwayFromZero);
+        var costNote = StockCostLedger.Describe(before, after, "买入");
+
         if (existing != null)
         {
-            var totalShares = existing.Shares + req.Shares;
-            existing.CostPrice = (existing.CostPrice * existing.Shares + req.CostPrice * req.Shares) / totalShares;
-            existing.Shares = totalShares;
+            existing.Shares = after.Shares;
+            existing.CostPrice = newCost;
             if (!string.IsNullOrWhiteSpace(name)) existing.Name = name;
             if (req.OpenDate.HasValue && req.OpenDate.Value < existing.OpenDate) existing.OpenDate = req.OpenDate.Value;
         }
@@ -3896,8 +3876,8 @@ public class StockPortfolioService
             {
                 Code = code,
                 Name = name,
-                Shares = req.Shares,
-                CostPrice = req.CostPrice,
+                Shares = after.Shares,
+                CostPrice = newCost,
                 OpenDate = req.OpenDate ?? DateTime.Today,
                 Account = account,
                 Note = (req.Note ?? "").Trim(),
@@ -3907,11 +3887,6 @@ public class StockPortfolioService
             db.StockHoldings.Add(existing);
         }
 
-        // CostPrice 是券商口径的摊薄成本（含买入费用）。流水里倒推出净成交价，
-        // 保证「净成交金额 + 费用 = 持仓成本金额」，事后归因不会把买入费算两遍。
-        var amount = req.Shares * req.CostPrice;
-        var fee = BuyFee(amount, code);
-        var netPrice = req.Shares > 0 ? Math.Max(0m, (amount - fee) / req.Shares) : 0m;
         db.StockTrades.Add(new StockTrade
         {
             Code = code,
@@ -3921,7 +3896,7 @@ public class StockPortfolioService
             Price = netPrice,
             Fee = fee,
             TradeDate = req.OpenDate ?? DateTime.Today,
-            Note = (req.Note ?? "").Trim(),
+            Note = WithCostNote((req.Note ?? "").Trim(), costNote),
             CreatedAt = DateTime.UtcNow
         });
 
@@ -3960,8 +3935,13 @@ public class StockPortfolioService
             if (clash) return Fail($"账户「{account}」已存在 {holding.Code} 的持仓，不能重复");
         }
 
-        var oldShares = holding.Shares;
-        var oldCost = holding.CostPrice;
+        // 成本状态由唯一入口给出；adjust 事件同时驱动「写什么流水」与「重放会算出什么」。
+        var before = StockCostLedger.State.From(holding);
+        var after = new StockCostLedger.State(req.Shares, req.Shares * req.CostPrice);
+        var adjust = StockCostLedger.Adjust(after.Shares - before.Shares, after.TotalCost - before.TotalCost);
+        var costNote = StockCostLedger.Describe(before, after, "按券商快照修正");
+
+        var oldShares = before.Shares;
         var oldAccount = holding.Account;
 
         holding.Shares = req.Shares;
@@ -3970,23 +3950,28 @@ public class StockPortfolioService
         holding.Note = (req.Note ?? holding.Note).Trim();
         if (req.OpenDate.HasValue) holding.OpenDate = req.OpenDate.Value;
 
-        // 改动股数/账户就留「台账修正」流水：否则持仓台账与流水会静默漂移，
-        // 半年后没人说得清这多出来的 200 股是买来的还是手改的。
+        // 改动股数 / 成本价 / 账户都要留「台账修正」流水：否则持仓台账与流水会静默漂移。
+        // 尤其「只改成本价、股数不变」——旧实现完全不写流水，对账只能回一句
+        // 「手工改过成本价，流水不会跟着变」，等于承认两套账修不回来。
         var accountChanged = !string.Equals(account, oldAccount, StringComparison.Ordinal);
         if (accountChanged)
         {
-            // 账户变了：老账户出一笔「转出」把流水归零，新账户进一笔「转入」，两边账都能对上
+            // 账户变了：老账户出一笔「转出」把成本总额归零，新账户进一笔「转入」，两边账都能对上
+            var outFields = StockCostLedger.ToAdjustFields(
+                StockCostLedger.Adjust(-before.Shares, -before.TotalCost));
+            var inFields = StockCostLedger.ToAdjustFields(
+                StockCostLedger.Adjust(after.Shares, after.TotalCost));
             db.StockTrades.Add(new StockTrade
             {
                 Code = holding.Code,
                 Account = oldAccount,
                 Side = "adjust",
-                Shares = -oldShares,
-                Price = oldCost,
+                Shares = outFields.Shares,
+                Price = outFields.Price,
                 Fee = 0m,
                 RealizedPnl = 0m,
                 TradeDate = DateTime.Today,
-                Note = $"台账修正：账户「{oldAccount}」→「{account}」转出（非成交）",
+                Note = WithCostNote($"台账修正：账户「{oldAccount}」→「{account}」转出（非成交）", costNote),
                 CreatedAt = DateTime.UtcNow
             });
             db.StockTrades.Add(new StockTrade
@@ -3994,31 +3979,35 @@ public class StockPortfolioService
                 Code = holding.Code,
                 Account = account,
                 Side = "adjust",
-                Shares = req.Shares,
-                Price = req.CostPrice,
+                Shares = inFields.Shares,
+                Price = inFields.Price,
                 Fee = 0m,
                 RealizedPnl = 0m,
                 TradeDate = DateTime.Today,
-                Note = $"台账修正：账户「{oldAccount}」→「{account}」转入（非成交）",
+                Note = WithCostNote($"台账修正：账户「{oldAccount}」→「{account}」转入（非成交）", costNote),
                 CreatedAt = DateTime.UtcNow
             });
         }
-        else if (req.Shares != oldShares)
+        else if (adjust.Shares != 0m || adjust.CostDelta != 0m)
         {
-            // Price 取「成本金额差 / 股数差」，保证重放后的成本总额与台账完全一致
-            var deltaShares = req.Shares - oldShares;
-            var deltaCost = req.Shares * req.CostPrice - oldShares * oldCost;
+            // Shares==0 是纯改成本价：ToAdjustFields 会把 Price 写成「成本总额增量」，
+            // FromTrade 重放时按同一约定还原，股数不动、成本总额跟着变。
+            var fields = StockCostLedger.ToAdjustFields(adjust);
             db.StockTrades.Add(new StockTrade
             {
                 Code = holding.Code,
                 Account = account,
                 Side = "adjust",
-                Shares = deltaShares,
-                Price = deltaCost / deltaShares,
+                Shares = fields.Shares,
+                Price = fields.Price,
                 Fee = 0m,
                 RealizedPnl = 0m,
                 TradeDate = DateTime.Today,
-                Note = $"台账修正：{oldShares:N0} → {req.Shares:N0} 股（非成交，按券商快照对齐）",
+                Note = WithCostNote(
+                    adjust.Shares == 0m
+                        ? "台账修正：按券商快照只改成本价（股数不变，Price 为成本总额增量）"
+                        : $"台账修正：{oldShares:N0} → {req.Shares:N0} 股（非成交，按券商快照对齐）",
+                    costNote),
                 CreatedAt = DateTime.UtcNow
             });
         }
@@ -4117,13 +4106,16 @@ public class StockPortfolioService
 
         // 删行同时记一笔反向「台账修正」，否则流水里留着买入、台账里没有持仓，
         // 对账永远差一条，且「已实现盈亏」会凭空少掉一段成本。
+        var before = StockCostLedger.State.From(holding);
+        var fields = StockCostLedger.ToAdjustFields(
+            StockCostLedger.Adjust(-before.Shares, -before.TotalCost));
         db.StockTrades.Add(new StockTrade
         {
             Code = holding.Code,
             Account = holding.Account,
             Side = "adjust",
-            Shares = -holding.Shares,
-            Price = holding.CostPrice,
+            Shares = fields.Shares,
+            Price = fields.Price,
             Fee = 0m,
             RealizedPnl = 0m,
             TradeDate = DateTime.Today,
@@ -4362,12 +4354,14 @@ public class StockPortfolioService
             if (row.Side == "buy")
             {
                 var totalCost = row.Shares * row.Price + fee;
+                // 与 AddAsync / 对账重放共用同一份成本推演，不再另写加权平均算式
+                var before = holding != null ? StockCostLedger.State.From(holding) : StockCostLedger.State.Empty;
+                var after = StockCostLedger.Apply(before, StockCostLedger.Buy(row.Shares, row.Price, fee));
+                var newCost = decimal.Round(after.CostPrice, 6, MidpointRounding.AwayFromZero);
                 if (holding != null)
                 {
-                    var newShares = holding.Shares + row.Shares;
-                    holding.CostPrice = decimal.Round(
-                        (holding.CostPrice * holding.Shares + totalCost) / newShares, 6, MidpointRounding.AwayFromZero);
-                    holding.Shares = newShares;
+                    holding.CostPrice = newCost;
+                    holding.Shares = after.Shares;
                     holding.UpdatedAt = DateTime.UtcNow;
                     rowResult.Message = $"加仓 {row.Shares:N0} 股，成本价重算为 {holding.CostPrice:F2}";
                 }
@@ -4377,8 +4371,8 @@ public class StockPortfolioService
                     {
                         Code = row.Code,
                         Name = "",
-                        Shares = row.Shares,
-                        CostPrice = decimal.Round(totalCost / row.Shares, 6, MidpointRounding.AwayFromZero),
+                        Shares = after.Shares,
+                        CostPrice = newCost,
                         OpenDate = row.TradeDate,
                         Account = account,
                         Note = "成交明细导入",
@@ -4512,17 +4506,22 @@ public class StockPortfolioService
         }
 
         var isRights = req.Price > 0;
-        var oldShares = holding.Shares;
-        var oldCost = holding.CostPrice;
-        var newShares = oldShares + req.Shares;
-        // 成本总额：送股不变（成本价摊薄），配股加上认购花费
-        var newTotalCost = oldCost * oldShares + (isRights ? req.Shares * req.Price : 0m);
-        var newCostPrice = newShares > 0 ? newTotalCost / newShares : 0m;
+        // 送股（成本总额不变）/ 配股（认购花费进成本）都由唯一入口推演，
+        // 写出的 bonus/rights 流水被 FromTrade 还原后必须得到同一个状态。
+        var before = StockCostLedger.State.From(holding);
+        var bonusEvent = isRights
+            ? StockCostLedger.Rights(req.Shares, req.Price)
+            : StockCostLedger.Bonus(req.Shares);
+        var after = StockCostLedger.Apply(before, bonusEvent);
+        var oldShares = before.Shares;
+        var newShares = after.Shares;
+        var costNote = StockCostLedger.Describe(before, after,
+            isRights ? "配股（认购花费进成本）" : "送股/转增（成本总额不变，摊薄单价）");
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
         holding.Shares = newShares;
-        holding.CostPrice = decimal.Round(newCostPrice, 6, MidpointRounding.AwayFromZero);
+        holding.CostPrice = decimal.Round(after.CostPrice, 6, MidpointRounding.AwayFromZero);
         holding.UpdatedAt = DateTime.UtcNow;
 
         db.StockTrades.Add(new StockTrade
@@ -4535,9 +4534,11 @@ public class StockPortfolioService
             Fee = 0m,
             RealizedPnl = 0m,
             TradeDate = req.TradeDate ?? DateTime.Today,
-            Note = string.IsNullOrWhiteSpace(req.Note)
-                ? (isRights ? $"配股 {req.Shares:N0} 股 @ {req.Price:F2}（扣款计入成本）" : $"送股/转增 {req.Shares:N0} 股（成本总额不变，成本价摊薄）")
-                : req.Note.Trim(),
+            Note = WithCostNote(
+                string.IsNullOrWhiteSpace(req.Note)
+                    ? (isRights ? $"配股 {req.Shares:N0} 股 @ {req.Price:F2}（扣款计入成本）" : $"送股/转增 {req.Shares:N0} 股（成本总额不变，成本价摊薄）")
+                    : req.Note.Trim(),
+                costNote),
             CreatedAt = DateTime.UtcNow
         });
 
@@ -4553,7 +4554,7 @@ public class StockPortfolioService
         {
             Success = true,
             Id = holding.Id,
-            Message = $"已登记 {code} {kind} {req.Shares:N0} 股（{acc}）：{oldShares:N0} → {newShares:N0} 股，成本价 {oldCost:F2} → {holding.CostPrice:F2}"
+            Message = $"已登记 {code} {kind} {req.Shares:N0} 股（{acc}）：{oldShares:N0} → {newShares:N0} 股，成本价 {before.CostPrice:F2} → {holding.CostPrice:F2}"
         };
     }
 

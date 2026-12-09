@@ -1083,7 +1083,16 @@ public class StockReconciliationItemDto
     /// <summary>流水重放得出的移动加权成本价（重放后无剩余股数时为空）</summary>
     public decimal? LedgerCostPrice { get; set; }
 
-    /// <summary>ok / shares（股数不一致）/ cost（成本价不一致）/ no_ledger（持仓完全没有流水）/ holding_missing（有流水但台账没有）</summary>
+    /// <summary>台账成本总额 = 成本价 × 股数；与 LedgerCostValue 一起构成第二道核对口径</summary>
+    public decimal HoldingCostValue { get; set; }
+
+    /// <summary>流水重放得出的成本总额（重放后无剩余股数时为空）</summary>
+    public decimal? LedgerCostValue { get; set; }
+
+    /// <summary>|HoldingCostValue − LedgerCostValue|；判定容差 max(0.01, 股数 × 1e-6)，覆盖成本价取整到 6 位的噪声</summary>
+    public decimal CostValueDiff { get; set; }
+
+    /// <summary>ok / shares（股数不一致）/ cost（成本价或成本总额不一致）/ no_ledger（持仓完全没有流水）/ holding_missing（有流水但台账没有）</summary>
     public string Status { get; set; } = "ok";
 
     /// <summary>差异的成因与修法（一句话）</summary>

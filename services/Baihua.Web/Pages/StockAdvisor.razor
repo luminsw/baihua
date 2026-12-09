@@ -873,6 +873,14 @@
                                     {
                                         <span> · @L["Stock2_ReconCost"] @r.HoldingCostPrice.ToString("F2") / @r.LedgerCostPrice.Value.ToString("F2")</span>
                                     }
+                                    @if (r.LedgerCostValue.HasValue)
+                                    {
+                                        <span> · @L["Stock2_ReconCostValue"] @r.HoldingCostValue.ToString("N2") / @r.LedgerCostValue.Value.ToString("N2")</span>
+                                        @if (r.CostValueDiff > 0.01m)
+                                        {
+                                            <span class="text-danger"> · @L["Stock2_ReconShareDiff"] @r.CostValueDiff.ToString("N2")</span>
+                                        }
+                                    }
                                 </div>
                                 @if (!string.IsNullOrEmpty(r.Note))
                                 {
