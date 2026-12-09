@@ -889,7 +889,22 @@
                             <InputFile OnChange="OnLedgerFileSelected" accept=".json,application/json" class="d-none" />
                         </label>
                         <button class="btn btn-sm btn-danger" disabled="@(!_backupConfirming || _backupBusy)" @onclick="ConfirmRestoreAsync">@L["Stock2_BackupConfirm"]</button>
+                        <button class="btn btn-sm btn-outline-primary" disabled="@_backupBusy" @onclick="BackupNowAsync">@L["Stock2_BackupNow"]</button>
                     </div>
+                    @if (_backupList != null)
+                    {
+                        <div class="small text-muted mt-1">
+                            @L["Stock2_BackupDir"] @_backupList.Directory · @L["Stock2_BackupKeep"] @_backupList.Keep
+                            @if (_backupList.Files.Count > 0)
+                            {
+                                <span> · @L["Stock2_BackupLatest"] @_backupList.Files[0].FileName（@_backupList.Files.Count 份）</span>
+                            }
+                            else
+                            {
+                                <span> · @L["Stock2_BackupNone"]</span>
+                            }
+                        </div>
+                    }
                     @if (_backupFileName != null)
                     {
                         <div class="small text-muted mt-1">→ @_backupFileName</div>
@@ -1269,6 +1284,7 @@ else
     private string? _backupMessage;
     private string? _backupFileName;
     private StockLedgerExportDto? _pendingLedger;
+    private StockBackupListDto? _backupList;
     private bool _showFees;
     private bool _feeSaving;
     private string? _feeMessage;
@@ -1742,6 +1758,41 @@ else
         _backupConfirming = false;
         _backupFileName = null;
         _pendingLedger = null;
+        if (!_showBackup) return;
+        _ = LoadBackupListAsync();
+    }
+
+    private async Task LoadBackupListAsync()
+    {
+        try
+        {
+            _backupList = await ApiService.GetStockBackupsAsync();
+        }
+        catch (Exception ex)
+        {
+            _backupMessage = ex.Message;
+        }
+    }
+
+    private async Task BackupNowAsync()
+    {
+        _backupBusy = true;
+        _backupMessage = null;
+        try
+        {
+            var r = await ApiService.CreateStockBackupAsync();
+            _backupOk = r.Success;
+            _backupMessage = r.Message;
+            await LoadBackupListAsync();
+        }
+        catch (Exception ex)
+        {
+            _backupMessage = ex.Message;
+        }
+        finally
+        {
+            _backupBusy = false;
+        }
     }
 
     private async Task ExportLedgerAsync()

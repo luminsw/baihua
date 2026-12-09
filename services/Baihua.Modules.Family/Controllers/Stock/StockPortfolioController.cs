@@ -14,15 +14,18 @@ public class StockPortfolioController : ControllerBase
 {
     private readonly StockPortfolioService _portfolio;
     private readonly StockFeeSettingsService _fees;
+    private readonly StockLedgerBackupService _backup;
     private readonly ILogger<StockPortfolioController> _logger;
 
     public StockPortfolioController(
         StockPortfolioService portfolio,
         StockFeeSettingsService fees,
+        StockLedgerBackupService backup,
         ILogger<StockPortfolioController> logger)
     {
         _portfolio = portfolio;
         _fees = fees;
+        _backup = backup;
         _logger = logger;
     }
 
@@ -244,6 +247,44 @@ public class StockPortfolioController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "规则复盘失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>立即把整本账本备份成 JSON（收盘调度也会自动做一份）</summary>
+    [HttpPost("portfolio/backup")]
+    [ProducesResponseType(typeof(StockBackupResultDto), 200)]
+    public async Task<IActionResult> CreateBackup(CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _backup.CreateAsync("manual", ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "手动备份账本失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>列出已有的账本备份文件（新的在前）</summary>
+    [HttpGet("portfolio/backups")]
+    [ProducesResponseType(typeof(StockBackupListDto), 200)]
+    public IActionResult ListBackups()
+    {
+        try
+        {
+            return Ok(new StockBackupListDto
+            {
+                Directory = _backup.Directory,
+                Keep = _backup.Keep,
+                Enabled = _backup.Enabled,
+                Files = _backup.ListFiles()
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "列出账本备份失败");
             return StatusCode(500, new { error = ex.Message });
         }
     }

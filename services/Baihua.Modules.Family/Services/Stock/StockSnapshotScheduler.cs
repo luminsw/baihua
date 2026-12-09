@@ -13,6 +13,7 @@ namespace Baihua.Modules.Family.Services.Stock;
 public class StockSnapshotScheduler : BackgroundService
 {
     private readonly StockPortfolioService _portfolio;
+    private readonly StockLedgerBackupService _backup;
     private readonly ILogger<StockSnapshotScheduler> _logger;
     private readonly TimeOnly _runAt;
 
@@ -26,9 +27,11 @@ public class StockSnapshotScheduler : BackgroundService
     public StockSnapshotScheduler(
         StockPortfolioService portfolio,
         IConfiguration configuration,
-        ILogger<StockSnapshotScheduler> logger)
+        ILogger<StockSnapshotScheduler> logger,
+        StockLedgerBackupService backup)
     {
         _portfolio = portfolio;
+        _backup = backup;
         _logger = logger;
         var hour = Math.Clamp(configuration.GetValue<int?>("Stock:SnapshotHour") ?? 15, 0, 23);
         var minute = Math.Clamp(configuration.GetValue<int?>("Stock:SnapshotMinute") ?? 10, 0, 59);
@@ -95,6 +98,20 @@ public class StockSnapshotScheduler : BackgroundService
             var result = await _portfolio.TakeSnapshotAsync(ct);
             if (result.Success) _logger.LogInformation("日终快照完成：{Message}", result.Message);
             else _logger.LogInformation("日终快照跳过：{Message}", result.Message);
+
+            // 收盘快照成功就顺手备份一份整本账本（失败只记警告，不影响快照已落库的事实）
+            if (result.Success && _backup.Enabled)
+            {
+                try
+                {
+                    var backup = await _backup.CreateAsync("close", ct);
+                    if (!backup.Success) _logger.LogWarning("收盘备份未完成：{Message}", backup.Message);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "收盘备份失败（快照本身已落库）");
+                }
+            }
             return;
         }
 

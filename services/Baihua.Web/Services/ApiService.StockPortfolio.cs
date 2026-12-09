@@ -203,6 +203,26 @@ public partial class ApiService
         return result;
     }
 
+    public async Task<StockBackupResultDto> CreateStockBackupAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/portfolio/backup", JsonContent.Create(new { }), linked.Token);
+        var result = await response.Content.ReadFromJsonAsync<StockBackupResultDto>(linked.Token)
+                     ?? new StockBackupResultDto { Success = false, Message = "服务端无响应" };
+        if (!response.IsSuccessStatusCode) result.Success = false;
+        return result;
+    }
+
+    public async Task<StockBackupListDto> GetStockBackupsAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync("/api/stock/portfolio/backups", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockBackupListDto>(linked.Token) ?? new StockBackupListDto();
+    }
+
     public async Task<StockFeeSettings> GetStockFeesAsync(CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);

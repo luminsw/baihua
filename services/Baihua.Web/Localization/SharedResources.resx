@@ -7106,4 +7106,19 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_BackupDone" xml:space="preserve">
     <value>已恢复</value>
   </data>
+  <data name="Stock2_BackupNow" xml:space="preserve">
+    <value>立即备份到服务器</value>
+  </data>
+  <data name="Stock2_BackupDir" xml:space="preserve">
+    <value>备份目录</value>
+  </data>
+  <data name="Stock2_BackupKeep" xml:space="preserve">
+    <value>保留</value>
+  </data>
+  <data name="Stock2_BackupLatest" xml:space="preserve">
+    <value>最新</value>
+  </data>
+  <data name="Stock2_BackupNone" xml:space="preserve">
+    <value>还没有备份</value>
+  </data>
 </root>

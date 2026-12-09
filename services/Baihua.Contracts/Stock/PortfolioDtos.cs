@@ -908,3 +908,36 @@ public class StockLedgerRestoreResult
     public Dictionary<string, int> Replaced { get; set; } = new();
     public List<string> Warnings { get; set; } = new();
 }
+
+/// <summary>备份文件列表项</summary>
+public class StockBackupFileDto
+{
+    public string FileName { get; set; } = "";
+    public long Bytes { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>自动备份结果</summary>
+public class StockBackupResultDto
+{
+    public bool Success { get; set; }
+    public string Reason { get; set; } = "manual";
+    public string Message { get; set; } = "";
+    public string FileName { get; set; } = "";
+    public string Path { get; set; } = "";
+    public long Bytes { get; set; }
+    /// <summary>本次被轮转删掉的旧文件名</summary>
+    public List<string> Removed { get; set; } = new();
+    /// <summary>轮转后剩余的备份份数</summary>
+    public int KeptCount { get; set; }
+    public Dictionary<string, int> Counts { get; set; } = new();
+}
+
+/// <summary>备份目录概况 + 文件列表</summary>
+public class StockBackupListDto
+{
+    public string Directory { get; set; } = "";
+    public int Keep { get; set; }
+    public bool Enabled { get; set; }
+    public List<StockBackupFileDto> Files { get; set; } = new();
+}

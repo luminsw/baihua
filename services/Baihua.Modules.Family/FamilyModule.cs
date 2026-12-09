@@ -44,6 +44,7 @@ public sealed class FamilyModule : IBaihuaModule
         services.AddSingleton<StockAdvisorService>();
         services.AddSingleton<StockPortfolioService>();
         services.AddSingleton<StockFeeSettingsService>();
+        services.AddSingleton<StockLedgerBackupService>();
         services.AddHostedService<StockSnapshotScheduler>();
         services.AddSingleton<TopicSuggestionService>();
         services.AddSingleton<FamilyBudgetService>();
