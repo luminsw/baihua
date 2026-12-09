@@ -20,8 +20,9 @@
                         本地模型服务 OVMS(:8000)：自动识别 wslc 容器 / Windows 服务 / 外部进程
     open-webui [install|start|stop|restart|status|logs [n]]
                         AI 对话页（wslc 容器 bh-open-webui，:8080；需 WSL >= 2.9.3，缺失仅降级）
-    openobserve [install|start|stop|restart|status|logs [n]]
+    openobserve [install|start|stop|restart|status|logs [n]|preset [目的地]]
                         指标/日志后端（wslc 容器 bh-openobserve，:5082；缺失仅观测降级）
+                        preset = 幂等预置「百花 · 股票模块可观测」仪表板 + 5 条告警
     dashboard           open browser with cli-token auto-login
     open                open browser to http://localhost:5177
     help                this help
@@ -2032,6 +2033,22 @@ function Invoke-OpenObserve {
         'stop'    { Stop-OpenObserve }
         'restart' { Stop-OpenObserve; Start-OpenObserve }
         'open'    { Start-Process ('http://127.0.0.1:' + $OpenObservePort) }
+        'preset'  {
+            # 幂等预置「百花 · 股票模块可观测」仪表板 + 5 条告警（同名更新，不产生第二份）。
+            # 可选第二个参数是告警目的地名：bh openobserve preset <destination>
+            $preset = Join-Path $Root 'tools/observability/openobserve-preset.ps1'
+            if (-not (Test-Path $preset)) { Write-Warning ('[openobserve] 找不到预置脚本：' + $preset); return }
+            if (-not (Test-PortOpen $OpenObservePort)) {
+                Write-Warning ('[openobserve] :' + $OpenObservePort + ' 未监听，先 bh openobserve start')
+                return
+            }
+            # 口令不显式传：预置脚本与 bh 用同一套解析（%BAIHUA_DATA_HOME% 或 %USERPROFILE%\.baihua）。
+            # 参数用显式命名调用而不是数组 splatting——实测 @presetArgs 在这里会把整组参数错位一位
+            # （-BaseUrl 的值落到 -Org 上），显式写不会。
+            $presetUrl = 'http://127.0.0.1:' + $OpenObservePort
+            if ($Arg2) { & $preset -BaseUrl $presetUrl -Destination $Arg2 }
+            else { & $preset -BaseUrl $presetUrl }
+        }
         'logs'    {
             $n = 50
             if ($Arg2) { $n = [int]$Arg2 }

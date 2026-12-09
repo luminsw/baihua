@@ -228,13 +228,19 @@
 
 顺带修掉一个既有 bug（不在本条范围内，但被这次重启暴露）：`Resolve-ServiceList` 在**只指定一个服务**时 `return @(x)` 被 PowerShell 展开成单个 hashtable，导致 `$targets.Count` 变成键数 4、`$targets[$i]` 取到 `$null`——`bh stop server` 打印「[stop] done」却什么都没停、`bh restart server` 报「端口 15s 未释放 → 已在运行，跳过」。改为一律 `return ,@(...)` 并同步修正 `Invoke-Build` 里的 `@(Resolve-ServiceList …)` 包裹（否则会变成嵌套数组）。实测 `bh stop server` 真停、webui 不受影响，`bh restart webui` 只重启 webui。
 
-**仍未做**：OpenObserve 的仪表板/告警规则没有预置（现在只有一个空库 + 原始指标）；`bh start` 不会自动拉起 openobserve（与 open-webui 一致，属可选组件，靠容器 `--restart always` 与 WSL 一起活）。
+**仍未做**：`bh start` 不会自动拉起 openobserve（与 open-webui 一致，属可选组件，靠容器 `--restart always` 与 WSL 一起活）。
+
+> **2026-12-09 补齐（第十八轮）：OpenObserve 预置仪表板 + 告警**。第二十五、二十六节两次留的「告警规则与仪表板未预置」已落地：新增 `tools/observability/openobserve-preset.ps1`，幂等写入「百花 · 股票模块可观测」仪表板（3 个标签页 / 19 个面板：数据源 13、接口 4、缓存 2）与 5 条 PromQL 告警，入口是 `bh openobserve preset [目的地]`。写前逐条真跑 PromQL 校验（24 条），写不进去宁可整体失败也不留一个永远报错的空面板。
+>
+> 本轮最值得记的是**验证面板渲染时抓到的口径缺陷**：v1.2.0 的 `rate()` / `increase()` 配 OTLP CUMULATIVE 计数器**恒为 0**（实测 tencent 成功计数 21:00:34 从 1 跳到 3、原始点每 60s 一个，`sum(rate(...[5m]))` 在跳变后整个窗口仍是 0；唯一出现非零 rate 的时刻是服务重启导致计数器回落——也就是伪增量）。后果是可用性面板恒为 0、「整体不可用」告警在正常时段也会误报。改为**面板用累计值、告警用 `offset` 差分 + `clamp_min`**：实测累计可用性 = 0.75（与「3 成功 / 1 失败」一致），告警表达式在 20:22–20:30 的历史窗口取值 0.5（恰好等于阈值、不误报）、在 20:38–20:46（东财全挂、腾讯仅 nodata）取值 0.0（正确触发）。详见 `STOCK_REVIEW_2026-12-09.md` 第二十七节。
+>
+> **仍未做**：告警未配目的地（规则会在界面里 firing，但**不通知任何人**——需在 OpenObserve 里建好目的地后 `bh openobserve preset <名称>` 挂上）；PromQL 图例模板 `{{label}}` 在 v1.2.0 不生效，所以每个面板只放一条序列、维度写进标题；冷却参数仍未做成配置键。
 
 > **2026-12-09 补齐（第十六轮）**：`stock.quote.*` / `stock.kline.*` 已在真实行情下验收完毕，并修掉一个只有真实行情才能暴露的指标口径缺陷——旧实现按 `count == 0` 判失败，把「代码不存在 / 全部停牌 / 区间无交易日」与「源挂了」压进同一个 `outcome=failure`，导致填错一个代码就让成功率虚报下跌（实测 83.3% 被算成 58.8%）。改为 `success` / `nodata` / `failure` 三态，只有 `failure` 拉低可用性。实测还确认主源东财对本机 IP 关闭 TLS 握手、腾讯兜底完整生效（K 线 262 行、行情 3 只）。新增 11 条单测，全量 **1806/1806**。详见 `STOCK_REVIEW_2026-12-09.md` 第二十五节。**仍未做**：东财限流没有主动退避（靠腾讯硬扛）、告警规则未预置。
 
 **工作量**：1 天（本轮约半天）。
 
-> **2026-12-09 补齐（第十七轮）**：第二十五节留的「东财限流没有主动退避」已落地。新增 `StockSourceCooldown`（`Services/Stock/`，单例）：**只有 `failure` 开冷却**（`nodata` 立刻解冻，否则填错一个代码就冻住好源）、首次 60s 且连续失败按 60→120→240s 翻倍封顶 10 分钟、`success`/`nodata` 立即清零（含退避计数）、**全部源冷却时一律全试**（写反会让行情在一次抖动后永久消失）、时钟回拨保守放行；维度是「源 + 端点」，行情的 `eastmoney` 与 K 线的 `东财` 互不影响（实测 push2 与 push2his 会各自独立地挂）。接入行情与 K 线两处，被跳过的尝试单独记 `stock.source.cooldown_skips{source}`、**不记 outcome**（混进 failure 会让可用性分母被自己制造的重试次数污染）。实测（东财此刻确实不可达、腾讯可达）：`/portfolio` 646ms → 53ms，`trade-plan` 792ms → 202ms；`quote.requests{eastmoney,failure}` 只记 1 次而不是 3 次。单测 **1825/1825**，反向验证两轮各 3 条变红。详见 `STOCK_REVIEW_2026-12-09.md` 第二十六节。**仍未做**：OpenObserve 告警规则与仪表板未预置、冷却参数未做成配置键。
+> **2026-12-09 补齐（第十七轮）**：第二十五节留的「东财限流没有主动退避」已落地。新增 `StockSourceCooldown`（`Services/Stock/`，单例）：**只有 `failure` 开冷却**（`nodata` 立刻解冻，否则填错一个代码就冻住好源）、首次 60s 且连续失败按 60→120→240s 翻倍封顶 10 分钟、`success`/`nodata` 立即清零（含退避计数）、**全部源冷却时一律全试**（写反会让行情在一次抖动后永久消失）、时钟回拨保守放行；维度是「源 + 端点」，行情的 `eastmoney` 与 K 线的 `东财` 互不影响（实测 push2 与 push2his 会各自独立地挂）。接入行情与 K 线两处，被跳过的尝试单独记 `stock.source.cooldown_skips{source}`、**不记 outcome**（混进 failure 会让可用性分母被自己制造的重试次数污染）。实测（东财此刻确实不可达、腾讯可达）：`/portfolio` 646ms → 53ms，`trade-plan` 792ms → 202ms；`quote.requests{eastmoney,failure}` 只记 1 次而不是 3 次。单测 **1825/1825**，反向验证两轮各 3 条变红。详见 `STOCK_REVIEW_2026-12-09.md` 第二十六节。**仍未做**：冷却参数未做成配置键（仪表板与告警已在第十八轮预置）。
 
 **2026-12-09 补齐（第十一轮）：`bh` 启停健壮性**。第十轮收尾时记录了一个未修的竞态（`bh stop webui` 后立刻 `start`，`Start-One` 见端口未释放就跳过，服务已死却报成功、pid 文件写成空值）。本轮先做 6 次连续停启均通过，确认它是 1~2s 的窄窗口，于是从代码路径找**与时序无关也成立**的确定性缺陷：端口被外来进程占用时 `Start-One` 仍 `return $true`、`Wait-StartedService` 只看端口开、`Update-RealPid` 在 `$conn` 为空时写出空 pid 文件、单服务 `stop` 没等端口释放就打印 `done`。统一改为：新增 `Get-PortOwnerInfo` 分类 `closed/ours/dotnetrun/foreign`（枚举全部监听者并优先认 `bh-*`，因为 Windows 允许 `0.0.0.0` 与 `127.0.0.1` 同时绑同端口）；外来进程占位 → start 报失败、stop 不越权杀它；本服务但 pid 未登记 → 等 5s 后认领而不误杀；`stop` 一律等到端口真正释放才报 `done`。验证矩阵含外来 `node` 独占 5177、删 pid 文件后认领、幂等快路径、单服务/全服务 stop/start/restart，以及真实接口 200；全量单测 1735/1735。详见 `docs/STOCK_REVIEW_2026-12-09.md` 第二十节、`tools/bh/README.md`「启停语义」。
 
