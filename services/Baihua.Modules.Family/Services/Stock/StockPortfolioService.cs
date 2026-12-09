@@ -650,6 +650,7 @@ public class StockPortfolioService
     public async Task<StockRuleTuningDto> GetRuleTuningAsync(
         int days = 180,
         IReadOnlyList<decimal>? thresholds = null,
+        int minHoldings = 0,
         CancellationToken ct = default)
     {
         var result = new StockRuleTuningDto
@@ -691,7 +692,7 @@ public class StockPortfolioService
         // 权重样本：优先用快照日的逐条持仓明细回放（每天每码一个样本），
         // 早期版本只存了聚合快照，才退回「规则信号」那批样本
         // CostRatio = 快照价 / 摊薄成本，只在明细模式下有值，用于止损线调参
-        var samples = new List<(DateTime Date, string Code, decimal Weight, decimal? CostRatio)>();
+        var samples = new List<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio)>();
         if (details.Count > 0)
         {
             foreach (var group in details.GroupBy(d => (d.SnapshotDate, d.Account)))
@@ -702,7 +703,7 @@ public class StockPortfolioService
                     : group.Sum(d => d.MarketValue);
                 if (equity <= 0) continue;
                 foreach (var d in group)
-                    samples.Add((d.SnapshotDate, d.Code, d.MarketValue / equity,
+                    samples.Add((d.SnapshotDate, d.Account ?? "", d.Code, d.MarketValue / equity,
                         d.CostPrice > 0 && d.Price > 0 ? d.Price / d.CostPrice : null));
             }
             result.Source = "holdings";
@@ -711,7 +712,7 @@ public class StockPortfolioService
         {
             // 信号模式只有权重，没有成本价，止损线调参自动跳过
             foreach (var s in signals)
-                samples.Add((s.SignalDate, s.Code, s.Weight, null));
+                samples.Add((s.SignalDate, s.Account ?? "", s.Code, s.Weight, null));
             result.Source = "signals";
         }
 
@@ -726,13 +727,38 @@ public class StockPortfolioService
         result.ToDate = samples.Max(s => s.Date);
         result.CodeCount = samples.Select(s => s.Code).Distinct().Count();
 
+        // 每个「日 × 账户」当天的持仓只数（最小持仓数规则的分组依据）
+        var countPerDay = samples.GroupBy(s => (s.Date, s.Account))
+            .ToDictionary(g => g.Key, g => g.Select(x => x.Code).Distinct().Count());
+        var rawSamples = samples;
+
+        // 请求里指定了最小持仓数，就只用「那天持仓 ≥ 这个数」的快照样本去算集中度/止损结论
+        if (minHoldings > 1)
+        {
+            var enough = countPerDay.Where(kv => kv.Value >= minHoldings).Select(kv => kv.Key).ToHashSet();
+            var filtered = samples.Where(s => enough.Contains((s.Date, s.Account))).ToList();
+            if (filtered.Count == 0)
+            {
+                result.Notes.Add($"按「至少 {minHoldings} 只持仓」筛完一条样本都不剩：历史上没有哪天的持仓数达到 {minHoldings} 只，请调小该参数再看");
+                result.SampleCount = 0;
+                return result;
+            }
+            result.Notes.Add($"已按「至少 {minHoldings} 只持仓」筛选：样本 {samples.Count} → {filtered.Count} 条（剩下 {enough.Count} 个「日 × 账户」）");
+            samples = filtered;
+            result.FromDate = samples.Min(s => s.Date);
+            result.ToDate = samples.Max(s => s.Date);
+            result.CodeCount = samples.Select(s => s.Code).Distinct().Count();
+        }
+        result.SampleCount = samples.Count;
+
         var klines = await LoadKlinesAsync(samples.Select(s => s.Code).Distinct().Take(20), result.Days, ct);
 
         // 对给定样本集合统计其后 5/20 日表现
-        (int measured, decimal f5, decimal f20, decimal down) Measure(IEnumerable<(DateTime Date, string Code, decimal Weight, decimal? CostRatio)> sel)
+        (int measured, decimal f5, decimal f20, decimal down, int shortCount, decimal shortAvg) Measure(IEnumerable<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio)> sel)
         {
             var f5s = new List<decimal>();
             var f20s = new List<decimal>();
+            var shorts = new List<decimal>();
             foreach (var s in sel)
             {
                 var k = klines.GetValueOrDefault(s.Code);
@@ -740,11 +766,19 @@ public class StockPortfolioService
                 var b = ForwardReturn(k, s.Date, 20);
                 if (a.HasValue) f5s.Add(a.Value);
                 if (b.HasValue) f20s.Add(b.Value);
+                else
+                {
+                    // 不满 20 个交易日：截断到最新价，单独统计（不与完整 20 日混算）
+                    var sh = ForwardReturnShort(k, s.Date, 20, out var used);
+                    if (sh.HasValue && used >= 5) shorts.Add(sh.Value);
+                }
             }
             return (f20s.Count,
                 f5s.Count > 0 ? f5s.Average() : 0m,
                 f20s.Count > 0 ? f20s.Average() : 0m,
-                f20s.Count > 0 ? f20s.Count(x => x < 0) / (decimal)f20s.Count : 0m);
+                f20s.Count > 0 ? f20s.Count(x => x < 0) / (decimal)f20s.Count : 0m,
+                shorts.Count,
+                shorts.Count > 0 ? shorts.Average() : 0m);
         }
 
         var baselineStat = Measure(samples);
@@ -783,6 +817,8 @@ public class StockPortfolioService
                 AvgForward5Pct = stat.f5,
                 AvgForward20Pct = stat.f20,
                 DownRate20 = stat.down,
+                MeasuredShort = stat.shortCount,
+                AvgForward20ShortPct = stat.shortAvg,
                 Edge20Pct = stat.measured > 0 ? stat.f20 - baseline.AvgForward20Pct : 0m
             });
         }
@@ -812,10 +848,50 @@ public class StockPortfolioService
                     AvgForward5Pct = stat.f5,
                     AvgForward20Pct = stat.f20,
                     DownRate20 = stat.down,
+                MeasuredShort = stat.shortCount,
+                AvgForward20ShortPct = stat.shortAvg,
                     Edge20Pct = stat.measured > 0 ? stat.f20 - baseline.AvgForward20Pct : 0m
                 });
             }
             result.Groups.Add(stopGroup);
+        }
+
+        // ---- 规则 3：最小持仓数（持仓少于 m 只时「占比高」是结构必然，不该判超配）----
+        if (result.Source == "holdings" && countPerDay.Count > 0)
+        {
+            var maxDayCount = countPerDay.Values.Max();
+            var minGroup = new StockRuleTuningGroupDto
+            {
+                Rule = "minholdings",
+                Label = "最小持仓数",
+                CurrentValue = MinHoldingsForConcentration,
+                Baseline = baseline
+            };
+            var candidates = Enumerable.Range(1, Math.Max(4, Math.Min(5, maxDayCount)))
+                .Select(m => (decimal)m)
+                .ToList();
+            foreach (var m in candidates)
+            {
+                var mInt = (int)m;
+                var eligible = countPerDay.Where(kv => kv.Value >= mInt).Select(kv => kv.Key).ToHashSet();
+                // 同一口径：只有「持仓够多」的日子、且单票权重 > 当前上限 才判超配
+                var flagged = rawSamples.Where(s => eligible.Contains((s.Date, s.Account)) && s.Weight > MaxSingleWeight).ToList();
+                var stat = Measure(flagged);
+                minGroup.Candidates.Add(new StockThresholdCandidateDto
+                {
+                    Threshold = m,
+                    FlaggedCount = flagged.Count,
+                    Measured = stat.measured,
+                    AvgForward5Pct = stat.f5,
+                    AvgForward20Pct = stat.f20,
+                    DownRate20 = stat.down,
+                MeasuredShort = stat.shortCount,
+                AvgForward20ShortPct = stat.shortAvg,
+                    Edge20Pct = stat.measured > 0 ? stat.f20 - baseline.AvgForward20Pct : 0m
+                });
+            }
+            result.Groups.Add(minGroup);
+            result.Notes.Add($"最小持仓数只会「少判超配」不会「多判」：持仓 {maxDayCount} 只是历史最大值，门槛设到 {maxDayCount + 1} 就永远不判超配；当前用的 {MinHoldingsForConcentration} 只有在持仓 ≥{MinHoldingsForConcentration} 只的日子才生效");
         }
 
         result.Notes.Add(result.Source == "holdings"
@@ -824,7 +900,9 @@ public class StockPortfolioService
         if (klines.Count == 0)
             result.Notes.Add("本次没取到 K 线（行情接口不可用），只能看「会触发多少条」，涨跌结论为空");
         else if (baselineStat.measured == 0)
-            result.Notes.Add("K 线取到了但样本之后不足 20 个交易日（例如样本太近），20 日结论为空");
+            result.Notes.Add(baselineStat.shortCount > 0
+                ? $"样本之后不足 20 个交易日：完整 20 日结论为空；另有 {baselineStat.shortCount} 条按最新价截断的短窗均值 {baselineStat.shortAvg:F2}%，只能看方向，不能当 20 日结论"
+                : "K 线取到了但样本之后不足 20 个交易日（例如样本太近），20 日结论为空");
         return result;
     }
 
@@ -1060,6 +1138,21 @@ public class StockPortfolioService
         result.DownRate20 = got20.Count > 0 ? decimal.Round(got20.Count(x => x < 0) / (decimal)got20.Count, 4, MidpointRounding.AwayFromZero) : 0m;
         result.BaselineAvgForward20Pct = f20s.Count > 0 ? decimal.Round(f20s.Average(), 2, MidpointRounding.AwayFromZero) : 0m;
 
+        // 不足 20 个交易日的样本：用「窗口内最后一根 K 线」折算一个截断值，单独标记，不和完整 20 日混在一起
+        var got20Short = new List<decimal>();
+        var shortSumDays = 0;
+        foreach (var s in flagged)
+        {
+            if (ForwardReturn(klines.GetValueOrDefault(s.Code), s.Date, 20).HasValue) continue;
+            var b = ForwardReturnShort(klines.GetValueOrDefault(s.Code), s.Date, 20, out var used);
+            if (b.HasValue && used >= 5) { got20Short.Add(b.Value); shortSumDays += used; }
+        }
+        result.Measured20Short = got20Short.Count;
+        result.AvgForward20ShortPct = got20Short.Count > 0
+            ? decimal.Round(got20Short.Average(), 2, MidpointRounding.AwayFromZero) : 0m;
+        result.AvgShortWindowDays = got20Short.Count > 0
+            ? decimal.Round(shortSumDays / (decimal)got20Short.Count, 1, MidpointRounding.AwayFromZero) : 0m;
+
         // 说明：样本从哪来、可信到什么程度
         var snapDays = samples.Count(s => s.BaseFromSnapshot == 1);
         var over100 = samples.Count(s => s.Weight > 1m);
@@ -1069,7 +1162,9 @@ public class StockPortfolioService
         if (klines.Count == 0)
             result.Notes.Add("没取到 K 线：价格退回快照价 / 当前成本价，涨跌结论为空，只可用于看结构变化");
         else if (result.Measured20 == 0)
-            result.Notes.Add("K 线取到但窗口末尾不足 20 个交易日，20 日结论为空");
+            result.Notes.Add(result.Measured20Short > 0
+                ? $"窗口末尾不足 20 个交易日：完整 20 日结论为空；另给了 {result.Measured20Short} 条「截断到最新价」的短窗均值 {result.AvgForward20ShortPct:F2}%（平均只走了 {result.AvgShortWindowDays:F1} 个交易日），只能当方向参考，不等于 20 日结果"
+                : "K 线取到但窗口末尾不足 20 个交易日，20 日结论为空");
         if (driftMismatch > 0)
             result.Notes.Add($"倒推股数与快照明细有 {driftMismatch}/{driftChecked} 天对不上（最大差 {driftMax:N0} 股）：说明窗口内有持仓没有对应的成交流水（导入建仓或手工录），这些日子的回放股数不可信");
         else if (driftChecked > 0)
@@ -1119,6 +1214,24 @@ public class StockPortfolioService
         if (idx < 0) return null;
         var target = idx + tradingDays;
         if (target >= k.Count) return null;
+        if (k[idx].Close <= 0) return null;
+        return (k[target].Close - k[idx].Close) / k[idx].Close * 100m;
+    }
+
+    /// <summary>
+    /// 不足 n 个交易日时的「短窗」版本：用窗口内最后一根 K 线收盘价折算，并回传实际用了几天。
+    /// 只用于「现在还看不到 20 日结果」的样本，避免整段结论为 0；调用方要标明这是截断值。
+    /// </summary>
+    private static decimal? ForwardReturnShort(List<(DateTime Date, decimal Close)>? k, DateTime signalDate,
+        int tradingDays, out int usedDays)
+    {
+        usedDays = 0;
+        if (k == null || k.Count == 0) return null;
+        var idx = k.FindIndex(x => x.Date >= signalDate);
+        if (idx < 0) return null;
+        var target = Math.Min(idx + tradingDays, k.Count - 1);
+        usedDays = target - idx;
+        if (usedDays <= 0) return null;
         if (k[idx].Close <= 0) return null;
         return (k[target].Close - k[idx].Close) / k[idx].Close * 100m;
     }
@@ -1959,8 +2072,8 @@ public class StockPortfolioService
     }
 
     /// <summary>
-    /// 从备份恢复整本账本。只支持 replace（先清空七表再整体写入），且必须 Confirm=true 才真正落地；
-    /// 未确认时只返回「将写入多少条」，不在磁盘上动一个字。
+    /// 从备份恢复账本。支持两种模式：replace（先清空七表再整体写入）、merge（保留库里已有数据，只补不冲突的部分，唯一键与流水签名重复的一律跳过、库里优先）。
+    /// 必须 Confirm=true 才真正落地；未确认时只返回「将写入多少条 / 跳过多少条」，不在磁盘上动一个字。
     /// </summary>
     public async Task<StockLedgerRestoreResult> RestoreAsync(StockLedgerRestoreRequest request, CancellationToken ct = default)
     {
@@ -1972,8 +2085,9 @@ public class StockPortfolioService
             return FailRestore(result, "这份 JSON 不是本系统的账本备份（缺少 source 标识），为安全起见不导入");
         if (ledger.Version is < 1 or > 1)
             return FailRestore(result, $"备份格式版本 {ledger.Version} 不认识，当前只支持 1");
-        if (!string.Equals(result.Mode, "replace", StringComparison.OrdinalIgnoreCase))
-            return FailRestore(result, "只支持 replace（整本替换）；合并模式会与唯一键打架，暂不提供");
+        if (!string.Equals(result.Mode, "replace", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(result.Mode, "merge", StringComparison.OrdinalIgnoreCase))
+            return FailRestore(result, $"不认识恢复模式「{result.Mode}」，只支持 replace（整本替换）与 merge（合并）");
 
         // 先做去重与轻校验，宁可少写一条也不让唯一索引把人卡死
         var snapshots = (ledger.Snapshots ?? new()).GroupBy(s => (s.SnapshotDate, s.Account ?? ""))
@@ -1995,28 +2109,16 @@ public class StockPortfolioService
         if (cashes.Count != (ledger.Cashes?.Count ?? 0))
             result.Warnings.Add($"{ledger.Cashes!.Count - cashes.Count} 条重复账户现金被合并");
 
-        result.Counts = new Dictionary<string, int>
+        var merge = string.Equals(result.Mode, "merge", StringComparison.OrdinalIgnoreCase);
+        var skipped = new Dictionary<string, int>
         {
-            ["holdings"] = holdings.Count,
-            ["trades"] = trades.Count,
-            ["cashes"] = cashes.Count,
-            ["capitalFlows"] = flows.Count,
-            ["snapshots"] = snapshots.Count,
-            ["snapshotHoldings"] = snapshotHoldings.Count,
-            ["ruleSignals"] = signals.Count
+            ["holdings"] = 0, ["trades"] = 0, ["cashes"] = 0, ["capitalFlows"] = 0,
+            ["snapshots"] = 0, ["snapshotHoldings"] = 0, ["ruleSignals"] = 0
         };
 
-        if (!request.Confirm)
-        {
-            result.Success = true;
-            result.Message = $"预检通过：导入后将写入 {holdings.Count} 条持仓、{trades.Count} 条流水、{cashes.Count} 个账户现金、{flows.Count} 条出入金、{snapshots.Count} 条快照、{snapshotHoldings.Count} 条快照明细、{signals.Count} 条规则信号。未确认，未改动任何数据。";
-            return result;
-        }
-
         using var db = await _dbFactory.CreateDbContextAsync(ct);
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
 
-        // 清空七表（条数先记下来，恢复结果里回显「换掉了多少」）
+        // 库里现有数据：replace 要清掉（回显「换掉多少」），merge 用来去重（回显「跳过多少」）
         var oldHoldings = await db.StockHoldings.AsNoTracking().ToListAsync(ct);
         var oldTrades = await db.StockTrades.AsNoTracking().ToListAsync(ct);
         var oldCashes = await db.StockAccountCashes.AsNoTracking().ToListAsync(ct);
@@ -2036,14 +2138,114 @@ public class StockPortfolioService
             ["ruleSignals"] = oldSignals.Count
         };
 
-        db.StockHoldings.RemoveRange(oldHoldings);
-        db.StockTrades.RemoveRange(oldTrades);
-        db.StockAccountCashes.RemoveRange(oldCashes);
-        db.StockCapitalFlows.RemoveRange(oldFlows);
-        db.StockDailySnapshots.RemoveRange(oldSnapshots);
-        db.StockSnapshotHoldings.RemoveRange(oldSnapshotHoldings);
-        db.StockRuleSignals.RemoveRange(oldSignals);
-        await db.SaveChangesAsync(ct);
+        if (merge)
+        {
+            // 唯一键上的冲突一律「库里优先」——备份是补历史用的，不该反过来改掉当前持仓/现金/快照
+            var holdingKeys = oldHoldings.Select(h => ((h.Code ?? "").Trim(), (h.Account ?? "").Trim())).ToHashSet();
+            var cashKeys = oldCashes.Select(c => (c.Account ?? "").Trim()).ToHashSet();
+            var snapshotKeys = oldSnapshots.Select(s => (s.SnapshotDate.Date, (s.Account ?? "").Trim())).ToHashSet();
+            var detailKeys = oldSnapshotHoldings.Select(s => (s.SnapshotDate.Date, (s.Account ?? "").Trim(), (s.Code ?? "").Trim())).ToHashSet();
+            var signalKeys = oldSignals.Select(s => (s.SignalDate.Date, (s.Code ?? "").Trim(), (s.Account ?? "").Trim())).ToHashSet();
+            var tradeSigs = oldTrades.Select(TradeSignature).ToHashSet(StringComparer.Ordinal);
+            var flowSigs = oldFlows.Select(FlowSignature).ToHashSet(StringComparer.Ordinal);
+
+            var keptHoldings = new List<StockHoldingExportRow>();
+            foreach (var h in holdings)
+            {
+                if (holdingKeys.Add(((h.Code ?? "").Trim(), (h.Account ?? "").Trim()))) keptHoldings.Add(h);
+                else skipped["holdings"]++;
+            }
+            holdings = keptHoldings;
+
+            var keptCashes = new List<StockCashExportRow>();
+            foreach (var c in cashes)
+            {
+                if (cashKeys.Add((c.Account ?? "").Trim())) keptCashes.Add(c);
+                else skipped["cashes"]++;
+            }
+            cashes = keptCashes;
+
+            var keptSnapshots = new List<StockSnapshotExportRow>();
+            foreach (var s in snapshots)
+            {
+                if (snapshotKeys.Add((NormalizeDate(s.SnapshotDate), (s.Account ?? "").Trim()))) keptSnapshots.Add(s);
+                else skipped["snapshots"]++;
+            }
+            snapshots = keptSnapshots;
+
+            var keptDetails = new List<StockSnapshotHoldingExportRow>();
+            foreach (var s in snapshotHoldings)
+            {
+                if (detailKeys.Add((NormalizeDate(s.SnapshotDate), (s.Account ?? "").Trim(), (s.Code ?? "").Trim()))) keptDetails.Add(s);
+                else skipped["snapshotHoldings"]++;
+            }
+            snapshotHoldings = keptDetails;
+
+            var keptSignals = new List<StockRuleSignalExportRow>();
+            foreach (var s in signals)
+            {
+                if (signalKeys.Add((NormalizeDate(s.SignalDate), (s.Code ?? "").Trim(), (s.Account ?? "").Trim()))) keptSignals.Add(s);
+                else skipped["ruleSignals"]++;
+            }
+            signals = keptSignals;
+
+            var keptTrades = new List<StockTradeExportRow>();
+            foreach (var t in trades)
+            {
+                if (tradeSigs.Add(TradeSignatureOf(t))) keptTrades.Add(t);
+                else skipped["trades"]++;
+            }
+            trades = keptTrades;
+
+            var keptFlows = new List<StockCapitalFlowExportRow>();
+            foreach (var f in flows)
+            {
+                if (flowSigs.Add(FlowSignatureOf(f))) keptFlows.Add(f);
+                else skipped["capitalFlows"]++;
+            }
+            flows = keptFlows;
+
+            var totalSkipped = skipped.Values.Sum();
+            if (totalSkipped > 0)
+                result.Warnings.Add("合并时跳过 " + totalSkipped + " 条与库里重复的数据（"
+                    + string.Join("、", skipped.Where(kv => kv.Value > 0).Select(kv => kv.Key + " " + kv.Value))
+                    + "），库里的原有值优先");
+        }
+
+        result.Skipped = skipped;
+        result.Counts = new Dictionary<string, int>
+        {
+            ["holdings"] = holdings.Count,
+            ["trades"] = trades.Count,
+            ["cashes"] = cashes.Count,
+            ["capitalFlows"] = flows.Count,
+            ["snapshots"] = snapshots.Count,
+            ["snapshotHoldings"] = snapshotHoldings.Count,
+            ["ruleSignals"] = signals.Count
+        };
+
+        if (!request.Confirm)
+        {
+            result.Success = true;
+            var modeText = merge ? "合并（库里已有的一律保留，不覆盖）" : "整本替换";
+            result.Message = $"预检通过：{modeText}；将写入 {holdings.Count} 条持仓、{trades.Count} 条流水、{cashes.Count} 个账户现金、{flows.Count} 条出入金、{snapshots.Count} 条快照、{snapshotHoldings.Count} 条快照明细、{signals.Count} 条规则信号"
+                + (merge ? $"，跳过 {skipped.Values.Sum()} 条重复" : "") + "。未确认，未改动任何数据。";
+            return result;
+        }
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        if (!merge)
+        {
+            db.StockHoldings.RemoveRange(oldHoldings);
+            db.StockTrades.RemoveRange(oldTrades);
+            db.StockAccountCashes.RemoveRange(oldCashes);
+            db.StockCapitalFlows.RemoveRange(oldFlows);
+            db.StockDailySnapshots.RemoveRange(oldSnapshots);
+            db.StockSnapshotHoldings.RemoveRange(oldSnapshotHoldings);
+            db.StockRuleSignals.RemoveRange(oldSignals);
+            await db.SaveChangesAsync(ct);
+        }
 
         db.StockHoldings.AddRange(holdings.Select(h => new StockHolding
         {
@@ -2101,7 +2303,9 @@ public class StockPortfolioService
 
         result.Success = true;
         result.Applied = true;
-        result.Message = $"已整本替换：清掉 {result.Replaced.Values.Sum()} 条旧数据，写入 {result.Counts.Values.Sum()} 条。";
+        result.Message = merge
+            ? $"已合并：保留库里原有 {result.Replaced.Values.Sum()} 条，写入 {result.Counts.Values.Sum()} 条，跳过 {result.Skipped.Values.Sum()} 条重复。"
+            : $"已整本替换：清掉 {result.Replaced.Values.Sum()} 条旧数据，写入 {result.Counts.Values.Sum()} 条。";
         return result;
     }
 
@@ -2112,6 +2316,28 @@ public class StockPortfolioService
         result.Message = message;
         return result;
     }
+
+    /// <summary>流水「同一笔」的判据：账户、代码、方向、数量、价格、费用、盈亏、日期、备注全一致</summary>
+    private static string TradeSignature(string? code, string? account, string? side, decimal shares,
+        decimal price, decimal fee, decimal realized, DateTime date, string? note)
+        => $"{code?.Trim()}|{account?.Trim()}|{(string.IsNullOrWhiteSpace(side) ? "buy" : side).ToLowerInvariant()}|"
+           + $"{shares:0.######}|{price:0.######}|{fee:0.######}|{realized:0.######}|{date.Date:yyyyMMdd}|{note?.Trim()}";
+
+    private static string TradeSignature(StockTrade t)
+        => TradeSignature(t.Code, t.Account, t.Side, t.Shares, t.Price, t.Fee, t.RealizedPnl, t.TradeDate, t.Note);
+
+    private static string TradeSignatureOf(StockTradeExportRow t)
+        => TradeSignature(t.Code, t.Account, t.Side, t.Shares, t.Price, t.Fee, t.RealizedPnl, t.TradeDate, t.Note);
+
+    private static string FlowSignature(string? account, string? type, decimal amount, DateTime date, string? note)
+        => $"{account?.Trim()}|{(string.IsNullOrWhiteSpace(type) ? "deposit" : type).ToLowerInvariant()}|"
+           + $"{amount:0.######}|{date.Date:yyyyMMdd}|{note?.Trim()}";
+
+    private static string FlowSignature(StockCapitalFlow f)
+        => FlowSignature(f.Account, f.Type, f.Amount, f.FlowDate, f.Note);
+
+    private static string FlowSignatureOf(StockCapitalFlowExportRow f)
+        => FlowSignature(f.Account, f.Type, f.Amount, f.FlowDate, f.Note);
 
     /// <summary>快照/交易日一律归一到当天 00:00（本地时间），跨时区备份也能对齐唯一键</summary>
     private static DateTime NormalizeDate(DateTime value) => value.Date;

@@ -724,3 +724,46 @@ E2E（真实服务 8788）：
 边界（诚实说明）：现金不可回溯，没有快照的日子权重不含现金，是上限值而非真实集中度；倒推依赖「当前持仓 + 完整流水」，导入建仓或手工录的持仓会在 `Drift` 里显形，但回放本身不会自动修正；`days` 上限 730 且 K 线只取 `days + 10`，超出部分日期靠成本价兜底；已清仓的代码在窗口内建仓又清仓时能重演，但若其建仓在窗口外则起点股数会被反推成负值、整天跳过（不报错，只是少了样本）；K 线取不到时价格退回快照价 / 当前成本价，市值是近似值；20 日结论需要窗口末尾之后还有 20 个交易日，当前窗口末尾永远不足 20 天，所以 `measured20` 目前为 0。
 
 第二十一轮之后，「样本稀疏」这条从「只能等」变成「能回填」：有完整成交流水的账户，窗口里每个有持仓的交易日都是一份样本，`DriftMismatch` 同时把「流水不全」这件事量化出来。至此账本链路的已知缺口只剩三类：账本恢复只有 `replace` 没有 `merge`；最小持仓数（3）仍不进调参（单票指标硬套多票门槛没有意义）；以及所有「前瞻收益」类结论都要等真实行情窗口自然走完才有 20 日数字。
+
+## 第二十二轮：补掉上一轮留下的三个缺口
+
+第二十一轮末尾列的三个缺口——账本恢复只有 `replace`、最小持仓数不进调参、前瞻结论必须等时间自然走完——这一轮逐个补。
+
+### 1. 账本恢复 merge 模式
+
+- `RestoreAsync` 现在接受 `mode=replace`（默认）与 `mode=merge`，两者都要 `Confirm=true` 才落盘；预检（`Confirm=false`）对 merge 同样会回显「将写入多少、跳过多少」。
+- merge 的规则是「库里优先」：唯一键冲突一律跳过不覆盖，流水按「账户 + 代码 + 方向 + 数量 + 价格 + 费用 + 盈亏 + 日期 + 备注」全字段签名去重。这样「从旧备份补历史、但不动当前持仓和现金」是安全的。
+- 结果里新增 `Skipped`（各表跳过的条数），`Replaced` 在 merge 下表示「库里原有、保留不动」的条数，`Warnings` 会给一行「合并时跳过 N 条重复」。
+- 未知 mode 直接 400：「只支持 replace（整本替换）与 merge（合并）」。
+
+### 2. 最小持仓数进调参
+
+- `GetRuleTuningAsync` 新增第三组 `minholdings`（`Label=最小持仓数`，`CurrentValue=MinHoldingsForConcentration=3`），候选 1/2/3/4（按历史最大持仓数封顶）：门槛 m 只表示「只有那天持仓 ≥ m 只，才可能判超配」，其余日子一律放过。
+- 同一组里 `Threshold` 直接就是「几只」，UI 里用 `FmtTune` 显示成「3 只」而不是「300%」。
+- 接口新增 `?minHoldings=`：给了就只用「当日持仓 ≥ 该数」的快照样本算集中度与止损结论，全部被筛掉时明确回「一条样本都不剩，请调小参数」。
+- 语义边界（写进 Notes）：最小持仓数只会**少判**超配，不会多判；门槛设到「历史最大持仓 + 1」等于永久关闭这条规则。
+
+### 3. 前瞻收益短窗兜底
+
+- 新增 `ForwardReturnShort`：不满 n 个交易日时用「窗口内最后一根 K 线」折算，并回传实际用了几天；只有 ≥5 个交易日才计入。
+- 逐日回放：新增 `measured20Short / avgForward20ShortPct / avgShortWindowDays`，与完整 20 日的 `measured20` **互斥**，Notes 明确写「截断值，只能当方向参考」。
+- 阈值调参：`StockThresholdCandidateDto` 新增 `MeasuredShort / AvgForward20ShortPct`，每个候选都能同时看到「完整 20 日」与「截断短窗」两种口径。
+- UI 逐日回放在完整 20 日为空、短窗有数时，补一行「短窗（平均 N 日）X% · M 条」。
+
+E2E（真实服务 8788）：
+
+| 步骤 | 结果 |
+|---|---|
+| 造 3 只持仓 + 现金 3000 + 一棵快照后导出 | `counts {holdings 3, trades 5, cashes 1, capitalFlows 1, snapshots 1, snapshotHoldings 3, ruleSignals 3}` |
+| 清库 → `restore mode=merge Confirm=false` | 预检回「合并（库里已有的一律保留）；将写入 17 条，跳过 0 条」，库仍是 0 行 |
+| 同请求 `Confirm=true` | 「已合并：保留库里原有 0 条，写入 17 条，跳过 0 条」，七表逐表回读一致 |
+| 再合并同一份备份 | 「保留 17 条，写入 0 条，跳过 17 条」+ 警告「跳过 17 条与库里重复（holdings 3、trades 5、cashes 1…）」；库内条数不变 |
+| `rule-tuning?days=180` | `groups = concentration, stoploss, minholdings`；`minholdings` 当前值 3，候选 1/2/3/4 → 超配命中 2/2/2/0 |
+| `rule-tuning?minHoldings=4` | `sampleCount=0`、无分组，note「按至少 4 只持仓筛完一条样本都不剩…请调小该参数」 |
+| `rule-tuning?minHoldings=3` | `sampleCount=3`，note「样本 3 → 3 条（剩下 1 个日 × 账户）」 |
+| 清库后用成交流水造 20 天历史 → `trade-replay?days=60` | `dayCount=16`、`sample=16`、`measured20=0`，`measured20Short=11`、短窗均值 **-0.30%**、平均只走 9.3 个交易日、`f5=-1.07%` |
+| 空账本 `trade-replay` | `dayCount=0`，note「还没有持仓，没有可回放的股数」 |
+| 单测 | 新增 `Restore_Merge_KeepsExistingRows_AndSkipsDuplicates`、`Restore_Merge_WithoutConfirm_IsPreviewOnly`、`Tuning_MinHoldingsGroup_ShowsHowThresholdGetsStricter`、`Tuning_MinHoldingsFilter_EmptySelection_Explains`；全库 **1558** 全绿 |
+| 清库 | 七表逐表 count=0，`~/.baihua/backups` 无残留 |
+
+边界（诚实说明）：merge 不做「同键不同值」的冲突解决（库里优先，备份那侧的同键记录直接丢），所以「用备份修正当前持仓/现金」仍然只能走 replace；flow/流水去重靠全字段签名，如果两条流水只差 `CreatedAt` 会被当作同一笔（这是有意的，避免重复导入）；短窗均值只对「≥5 个交易日」的样本计算，样本在最近 5 天内则既没有 20 日也没有短窗值；`minHoldings` 只是筛选口径，不会自动改规则常量，真要改默认值仍需改 `MinHoldingsForConcentration`。

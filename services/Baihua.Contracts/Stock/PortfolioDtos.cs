@@ -535,6 +535,12 @@ public class StockThresholdCandidateDto
 
     /// <summary>相对全样本基准的超额（负值 = 点名的那批之后确实更差）</summary>
     public decimal Edge20Pct { get; set; }
+
+    /// <summary>不满 20 个交易日、截断到最新价的样本条数（与 Measured 互斥）</summary>
+    public int MeasuredShort { get; set; }
+
+    /// <summary>短窗样本的平均涨跌幅（截断值，方向参考，不等于 20 日结果）</summary>
+    public decimal AvgForward20ShortPct { get; set; }
 }
 
 /// <summary>一条规则的阈值敏感性（规则名 + 当前值 + 基准 + 各档候选）</summary>
@@ -904,8 +910,10 @@ public class StockLedgerRestoreResult
     public string Message { get; set; } = "";
     /// <summary>写入（或预检时的「将写入」）各表条数</summary>
     public Dictionary<string, int> Counts { get; set; } = new();
-    /// <summary>恢复前被清掉的条数</summary>
+    /// <summary>恢复前被清掉的条数（merge 模式下是「库里原有、保留不动」的条数）</summary>
     public Dictionary<string, int> Replaced { get; set; } = new();
+    /// <summary>merge 模式下因与库内已有数据重复/冲突被跳过的条数</summary>
+    public Dictionary<string, int> Skipped { get; set; } = new();
     public List<string> Warnings { get; set; } = new();
 }
 
@@ -977,6 +985,12 @@ public class StockTradeReplayDto
     public int Measured20 { get; set; }
     public decimal AvgForward5Pct { get; set; }
     public decimal AvgForward20Pct { get; set; }
+    /// <summary>不足 20 个交易日、按当前最新价折算的「短窗」样本数（与 Measured20 互斥）</summary>
+    public int Measured20Short { get; set; }
+    /// <summary>短窗样本的平均涨跌幅（截断值，不等于 20 日结果）</summary>
+    public decimal AvgForward20ShortPct { get; set; }
+    /// <summary>短窗样本平均实际走了多少个交易日</summary>
+    public decimal AvgShortWindowDays { get; set; }
     public decimal DownRate20 { get; set; }
     /// <summary>全样本（不筛选）20 日平均涨幅，作为对照</summary>
     public decimal BaselineAvgForward20Pct { get; set; }

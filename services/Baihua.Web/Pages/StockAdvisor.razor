@@ -689,7 +689,7 @@
                     {
                         @foreach (var g in _tuning.Groups)
                         {
-                            <div class="fw-semibold small mt-1">@g.Label <span class="text-muted">· @L["Stock2_TuneCurrentValue"] @(g.CurrentValue * 100m).ToString("F0")%</span></div>
+                            <div class="fw-semibold small mt-1">@g.Label <span class="text-muted">· @L["Stock2_TuneCurrentValue"] @FmtTune(g.CurrentValue, g.Rule)</span></div>
                             <table class="table table-sm mb-1">
                                 <thead>
                                     <tr class="small">
@@ -714,7 +714,7 @@
                                     {
                                         <tr class="small @(c.Threshold == g.CurrentValue ? "table-warning" : "")">
                                             <td>
-                                                @(c.Threshold * 100m).ToString("F0")%
+                                                @FmtTune(c.Threshold, g.Rule)
                                                 @if (c.Threshold == g.CurrentValue)
                                                 {
                                                     <span class="badge bg-secondary ms-1">@L["Stock2_TuneCurrent"]</span>
@@ -930,7 +930,10 @@
                         <div class="small mb-1">
                             @L["Stock2_ReplayDays"] @_replay.DayCount · @L["Stock2_ReplaySamples"] @_replay.SampleCount
                             · @L["Stock2_ReplayFlagged"] @_replay.FlaggedCount · 20 日 @_replay.AvgForward20Pct.ToString("F2")%（基准 @_replay.BaselineAvgForward20Pct.ToString("F2")%）
-                            @if (_replay.DriftChecked > 0)
+                            @if (_replay.Measured20 == 0 && _replay.Measured20Short > 0)
+                            {
+                                <span class="text-muted"> · 短窗（平均 @_replay.AvgShortWindowDays.ToString("F1") 日）@_replay.AvgForward20ShortPct.ToString("F2")% · @_replay.Measured20Short 条</span>
+                            }                            @if (_replay.DriftChecked > 0)
                             {
                                 <span> · @L["Stock2_ReplayDrift"] @_replay.DriftMismatch/@_replay.DriftChecked</span>
                             }
@@ -1743,6 +1746,12 @@ else
             _tuningLoading = false;
         }
     }
+
+    /// <summary>调参组里的门槛值怎么显示：百分比规则显示「40%」，最小持仓数显示「3 只」</summary>
+    private string FmtTune(decimal value, string? rule)
+        => string.Equals(rule, "minholdings", StringComparison.OrdinalIgnoreCase)
+            ? value.ToString("F0") + " 只"
+            : (value * 100m).ToString("F0") + "%";
 
     private async Task ToggleDiagPanel()
     {

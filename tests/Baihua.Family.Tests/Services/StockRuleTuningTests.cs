@@ -172,6 +172,43 @@ public class StockRuleTuningTests
     }
 
     [Fact]
+    public async Task Tuning_MinHoldingsGroup_ShowsHowThresholdGetsStricter()
+    {
+        var factory = await NewDbAsync(SeedSnapshotDetails);   // 2 个快照日，每天 3 只
+        var svc = NewService(factory);
+
+        var result = await svc.GetRuleTuningAsync(180, new[] { 0.30m, 0.40m, 0.60m });
+
+        var min = result.Groups.Single(g => g.Rule == "minholdings");
+        Assert.Equal("minholdings", min.Rule);
+        Assert.Equal(3m, min.CurrentValue);        // 规则常量 MinHoldingsForConcentration
+        // 历史最大持仓 3 只 → 门槛候选 1/2/3/4
+        Assert.Equal(new[] { 1m, 2m, 3m, 4m }, min.Candidates.Select(c => c.Threshold).ToArray());
+        // 门槛 1/2/3：两天都算，超 40% 的仍是 0.6 和 0.8 → 2 条
+        Assert.Equal(2, min.Candidates.Single(c => c.Threshold == 1m).FlaggedCount);
+        Assert.Equal(2, min.Candidates.Single(c => c.Threshold == 3m).FlaggedCount);
+        // 门槛 4：没有任何一天持仓 ≥4，一条都不判
+        Assert.Equal(0, min.Candidates.Single(c => c.Threshold == 4m).FlaggedCount);
+        Assert.Contains(result.Notes, n => n.Contains("最小持仓数"));
+    }
+
+    [Fact]
+    public async Task Tuning_MinHoldingsFilter_EmptySelection_Explains()
+    {
+        var factory = await NewDbAsync(SeedSnapshotDetails);
+        var svc = NewService(factory);
+
+        var ok = await svc.GetRuleTuningAsync(180, minHoldings: 3);
+        Assert.Equal(6, ok.SampleCount);                       // 每天 3 只，全保留
+        Assert.Contains(ok.Notes, n => n.Contains("至少 3 只持仓"));
+
+        var none = await svc.GetRuleTuningAsync(180, minHoldings: 4);
+        Assert.Equal(0, none.SampleCount);
+        Assert.Empty(none.Groups);
+        Assert.Contains(none.Notes, n => n.Contains("一条样本都不剩"));
+    }
+
+    [Fact]
     public async Task Tuning_StopLossGroup_UsesPriceOverCost()
     {
         // 6 个样本，Price/Cost 分别为 0.75 / 0.82 / 0.95 / 1.05 / 0.90 / 1.20

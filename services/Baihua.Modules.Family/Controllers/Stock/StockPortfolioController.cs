@@ -411,6 +411,7 @@ public class StockPortfolioController : ControllerBase
     public async Task<IActionResult> GetRuleTuning(
         [FromQuery] int days,
         [FromQuery] string? thresholds,
+        [FromQuery] int minHoldings,
         CancellationToken ct)
     {
         try
@@ -429,7 +430,7 @@ public class StockPortfolioController : ControllerBase
                 if (list.Count == 0) list = null;
             }
 
-            return Ok(await _portfolio.GetRuleTuningAsync(days <= 0 ? 180 : days, list, ct));
+            return Ok(await _portfolio.GetRuleTuningAsync(days <= 0 ? 180 : days, list, minHoldings <= 0 ? 0 : minHoldings, ct));
         }
         catch (Exception ex)
         {

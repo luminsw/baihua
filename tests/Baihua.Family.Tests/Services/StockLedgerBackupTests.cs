@@ -184,7 +184,7 @@ public class StockLedgerBackupTests
     }
 
     [Fact]
-    public async Task Restore_RejectsUnknownVersion_AndMergeMode()
+    public async Task Restore_RejectsUnknownVersion()
     {
         var factory = await NewDbAsync();
         var svc = NewService(factory);
@@ -195,13 +195,121 @@ public class StockLedgerBackupTests
         });
         Assert.False(badVersion.Success);
         Assert.Contains("不认识", badVersion.Message);
+    }
 
-        var merge = await svc.RestoreAsync(new StockLedgerRestoreRequest
+    [Fact]
+    public async Task Restore_Merge_KeepsExistingRows_AndSkipsDuplicates()
+    {
+        // 库里已有一整本账；再合并一本「部分重复 + 部分新增」的备份
+        var factory = await NewDbAsync(SeedFullLedger);
+        var svc = NewService(factory);
+        var today = DateTime.Today;
+        var oldDay = new DateTime(2026, 6, 30);   // 与库里快照同一天
+
+        var mergeLedger = new StockLedgerExportDto
         {
-            Confirm = true, Mode = "merge", Ledger = new StockLedgerExportDto()
-        });
-        Assert.False(merge.Success);
-        Assert.Contains("replace", merge.Message);
+            Holdings = new()
+            {
+                new StockHoldingExportRow   // 同代码同账户 → 跳过（库里 800 股/成本 10 保留）
+                { Code = "600036", Name = "招商银行", Shares = 900m, CostPrice = 12m, Account = "招行", CreatedAt = DateTime.UtcNow },
+                new StockHoldingExportRow   // 新账户新代码 → 写入
+                { Code = "000001", Name = "平安银行", Shares = 500m, CostPrice = 12m, Account = "华泰", CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow }
+            },
+            Trades = new()
+            {
+                new StockTradeExportRow     // 与库里那笔卖出逐字段相同 → 跳过
+                { Code = "600036", Account = "招行", Side = "sell", Shares = 200m, Price = 15m, Fee = 6.53m,
+                  RealizedPnl = 993.47m, TradeDate = new DateTime(2026, 3, 2) },
+                new StockTradeExportRow     // 新的一笔 → 写入
+                { Code = "600036", Account = "招行", Side = "dividend", Shares = 0m, Price = 0m, Fee = 0m,
+                  RealizedPnl = 300m, TradeDate = new DateTime(2026, 7, 1) }
+            },
+            Cashes = new()
+            {
+                new StockCashExportRow { Account = "招行", Cash = 9999m, UpdatedAt = DateTime.UtcNow },  // 跳过，库里 3000 优先
+                new StockCashExportRow { Account = "华泰", Cash = 1000m, UpdatedAt = DateTime.UtcNow }    // 写入
+            },
+            CapitalFlows = new()
+            {
+                new StockCapitalFlowExportRow  // 与库里同签名 → 跳过
+                { Account = "招行", Type = "deposit", Amount = 10000m, FlowDate = new DateTime(2026, 1, 4) },
+                new StockCapitalFlowExportRow  // 新的出金 → 写入
+                { Account = "招行", Type = "withdraw", Amount = 2000m, FlowDate = today }
+            },
+            Snapshots = new()
+            {
+                new StockSnapshotExportRow { SnapshotDate = oldDay, Account = "招行", Equity = 99999m },  // 同日期同账户 → 跳过
+                new StockSnapshotExportRow { SnapshotDate = today, Account = "招行", Equity = 13000m }    // 写入
+            },
+            SnapshotHoldings = new()
+            {
+                new StockSnapshotHoldingExportRow { SnapshotDate = oldDay, Account = "招行", Code = "600036", Shares = 800m, Price = 11.25m, CostPrice = 10m, MarketValue = 9000m },
+                new StockSnapshotHoldingExportRow { SnapshotDate = today, Account = "招行", Code = "600036", Shares = 800m, Price = 16m, CostPrice = 10m, MarketValue = 12800m }
+            },
+            RuleSignals = new()
+            {
+                new StockRuleSignalExportRow { SignalDate = oldDay, Code = "600036", Account = "招行", Weight = 0.75m, Price = 11.25m, Action = "reduce", Alert = "旧的" },
+                new StockRuleSignalExportRow { SignalDate = today, Code = "600036", Account = "招行", Weight = 0.98m, Price = 16m, Action = "reduce", Alert = "新的" }
+            }
+        };
+        var result = await svc.RestoreAsync(new StockLedgerRestoreRequest { Confirm = true, Mode = "merge", Ledger = mergeLedger });
+
+        Assert.True(result.Success);
+        Assert.True(result.Applied);
+        Assert.Equal("merge", result.Mode);
+        Assert.Equal(1, result.Counts["holdings"]);            // 只写 000001
+        Assert.Equal(1, result.Counts["trades"]);              // 只写新分红
+        Assert.Equal(1, result.Counts["cashes"]);              // 只写华泰
+        Assert.Equal(1, result.Counts["capitalFlows"]);        // 只写新出金
+        Assert.Equal(1, result.Counts["snapshots"]);           // 只写今天
+        Assert.Equal(1, result.Counts["snapshotHoldings"]);    // 只写今天
+        Assert.Equal(1, result.Counts["ruleSignals"]);         // 只写今天
+        Assert.Equal(1, result.Skipped["holdings"]);
+        Assert.Equal(1, result.Skipped["trades"]);
+        Assert.Equal(1, result.Skipped["cashes"]);
+        Assert.Equal(1, result.Skipped["capitalFlows"]);
+        Assert.Equal(1, result.Skipped["snapshots"]);
+        Assert.Equal(1, result.Skipped["snapshotHoldings"]);
+        Assert.Equal(1, result.Skipped["ruleSignals"]);
+        Assert.Contains(result.Warnings, w => w.Contains("合并时跳过"));
+        Assert.Contains("已合并", result.Message);
+
+        using var db = factory.CreateDbContext();
+        Assert.Equal(2, db.StockHoldings.Count());                       // 原 600036 保留，另加 000001
+        Assert.Equal(800m, db.StockHoldings.Single(h => h.Code == "600036").Shares);  // 库里的股数没被备份改写
+        Assert.Equal(3, db.StockTrades.Count());                         // 原 2 笔 + 新分红
+        Assert.Equal(3000m, db.StockAccountCashes.Single(c => c.Account == "招行").Cash); // 现金库里优先，没有被 9999 覆盖
+        Assert.Equal(2, db.StockCapitalFlows.Count());
+        Assert.Equal(2, db.StockDailySnapshots.Count());
+        Assert.Equal(12000m, db.StockDailySnapshots.Single(s => s.SnapshotDate == oldDay).Equity);  // 旧快照未被 99999 覆盖
+        Assert.Equal(2, db.StockSnapshotHoldings.Count());
+        Assert.Equal("单票 75%，超过 40%", db.StockRuleSignals.Single(s => s.SignalDate == oldDay).Alert);  // 旧信号未被覆盖
+    }
+
+    [Fact]
+    public async Task Restore_Merge_WithoutConfirm_IsPreviewOnly()
+    {
+        var factory = await NewDbAsync(SeedFullLedger);
+        var svc = NewService(factory);
+        var ledger = new StockLedgerExportDto
+        {
+            Holdings = new()
+            {
+                new StockHoldingExportRow { Code = "600036", Name = "招商银行", Shares = 800m, CostPrice = 10m, Account = "招行" },
+                new StockHoldingExportRow { Code = "000001", Name = "平安银行", Shares = 500m, CostPrice = 12m, Account = "华泰" }
+            }
+        };
+
+        var result = await svc.RestoreAsync(new StockLedgerRestoreRequest { Confirm = false, Mode = "merge", Ledger = ledger });
+
+        Assert.True(result.Success);
+        Assert.False(result.Applied);
+        Assert.Equal(1, result.Counts["holdings"]);
+        Assert.Equal(1, result.Skipped["holdings"]);
+        Assert.Contains("合并", result.Message);
+        Assert.Contains("未确认", result.Message);
+        using var db = factory.CreateDbContext();
+        Assert.Equal(1, db.StockHoldings.Count());   // 预检不落盘
     }
 
     [Fact]
