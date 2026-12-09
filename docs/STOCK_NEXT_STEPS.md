@@ -228,7 +228,9 @@
 
 顺带修掉一个既有 bug（不在本条范围内，但被这次重启暴露）：`Resolve-ServiceList` 在**只指定一个服务**时 `return @(x)` 被 PowerShell 展开成单个 hashtable，导致 `$targets.Count` 变成键数 4、`$targets[$i]` 取到 `$null`——`bh stop server` 打印「[stop] done」却什么都没停、`bh restart server` 报「端口 15s 未释放 → 已在运行，跳过」。改为一律 `return ,@(...)` 并同步修正 `Invoke-Build` 里的 `@(Resolve-ServiceList …)` 包裹（否则会变成嵌套数组）。实测 `bh stop server` 真停、webui 不受影响，`bh restart webui` 只重启 webui。
 
-**仍未做**：OpenObserve 的仪表板/告警规则没有预置（现在只有一个空库 + 原始指标）；`bh start` 不会自动拉起 openobserve（与 open-webui 一致，属可选组件，靠容器 `--restart always` 与 WSL 一起活）；`stock.quote.*` / `stock.kline.*` 还没在真实行情调用下验收（本轮接口都是账本类，未触发外部行情源）。
+**仍未做**：OpenObserve 的仪表板/告警规则没有预置（现在只有一个空库 + 原始指标）；`bh start` 不会自动拉起 openobserve（与 open-webui 一致，属可选组件，靠容器 `--restart always` 与 WSL 一起活）。
+
+> **2026-12-09 补齐（第十六轮）**：`stock.quote.*` / `stock.kline.*` 已在真实行情下验收完毕，并修掉一个只有真实行情才能暴露的指标口径缺陷——旧实现按 `count == 0` 判失败，把「代码不存在 / 全部停牌 / 区间无交易日」与「源挂了」压进同一个 `outcome=failure`，导致填错一个代码就让成功率虚报下跌（实测 83.3% 被算成 58.8%）。改为 `success` / `nodata` / `failure` 三态，只有 `failure` 拉低可用性。实测还确认主源东财对本机 IP 关闭 TLS 握手、腾讯兜底完整生效（K 线 262 行、行情 3 只）。新增 11 条单测，全量 **1806/1806**。详见 `STOCK_REVIEW_2026-12-09.md` 第二十五节。**仍未做**：东财限流没有主动退避（靠腾讯硬扛）、告警规则未预置。
 
 **工作量**：1 天（本轮约半天）。
 

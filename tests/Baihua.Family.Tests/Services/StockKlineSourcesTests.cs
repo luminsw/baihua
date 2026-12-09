@@ -155,4 +155,132 @@ public class StockKlineSourcesTests
         Assert.Null(StockKlineSources.ParseEastmoney("oops"));
         Assert.Null(StockKlineSources.ParseEastmoney(""));
     }
+
+    // ── 三态：区分「源坏了」与「源正常但这只票没数据」 ──────────────────────
+    // 第十六轮真实行情验收暴露：两者都返回 null，调用方按 null 记 failure，
+    // 于是「填错一个代码」会让东财成功率虚报下跌。
+
+    [Fact]
+    public void ParseEastmoneyCore_EmptyKlines_IsNoRowsNotUnparseable()
+    {
+        // 源正常响应、这只票区间内没有交易日
+        var (status, rows) = StockKlineSources.ParseEastmoneyCore("""{"rc":0,"data":{"code":"600519","klines":[]}}""");
+
+        Assert.Equal(KlineParseStatus.NoRows, status);
+        Assert.Null(rows);
+    }
+
+    [Fact]
+    public void ParseEastmoneyCore_DataWithoutKlinesField_IsNoRowsNotUnparseable()
+    {
+        // 东财对不存在的 secid 会返回带 data、但没有 klines 字段的响应：
+        // 源是好的，只是这只票没有数据。判成 Unparseable 会让成功率虚报下跌。
+        var (status, rows) = StockKlineSources.ParseEastmoneyCore("""{"rc":0,"data":{"code":"999999"}}""");
+
+        Assert.Equal(KlineParseStatus.NoRows, status);
+        Assert.Null(rows);
+    }
+
+    [Fact]
+    public void ParseEastmoneyCore_KlinesNotArray_IsNoRows()
+    {
+        // klines 字段存在但不是数组：同样是「没数据」，不是响应结构整体崩坏
+        var (status, _) = StockKlineSources.ParseEastmoneyCore("""{"rc":0,"data":{"klines":null}}""");
+
+        Assert.Equal(KlineParseStatus.NoRows, status);
+    }
+
+    [Fact]
+    public void ParseEastmoneyCore_DataNull_IsUnparseable()
+    {
+        // data 为 null：响应结构不对，多半是接口改版或被拦成别的页
+        var (status, _) = StockKlineSources.ParseEastmoneyCore("""{"rc":0,"data":null}""");
+
+        Assert.Equal(KlineParseStatus.Unparseable, status);
+    }
+
+    [Fact]
+    public void ParseEastmoneyCore_NotJson_IsUnparseable()
+    {
+        // WAF 拦截页 / 传输截断
+        Assert.Equal(KlineParseStatus.Unparseable, StockKlineSources.ParseEastmoneyCore("<html>403</html>").Status);
+        Assert.Equal(KlineParseStatus.Unparseable, StockKlineSources.ParseEastmoneyCore("").Status);
+        Assert.Equal(KlineParseStatus.Unparseable, StockKlineSources.ParseEastmoneyCore("oops").Status);
+    }
+
+    [Fact]
+    public void ParseEastmoneyCore_HasRows_IsRows()
+    {
+        const string json = """
+        {"rc":0,"data":{"code":"600519","klines":["2026-12-04,1489.88,1513.00,1518.51,1472.80,57515"]}}
+        """;
+
+        var (status, rows) = StockKlineSources.ParseEastmoneyCore(json);
+
+        Assert.Equal(KlineParseStatus.Rows, status);
+        Assert.Single(rows!);
+    }
+
+    [Fact]
+    public void ParseTencentCore_UnknownCode_IsNoRowsNotUnparseable()
+    {
+        // 真实响应：腾讯对不存在的代码返回 code:0 + 该 symbol 的 day 为空数组。
+        // 源完全正常，只是这只票没有数据——旧实现会把它记成源故障。
+        const string json = """
+        {"code":0,"msg":"","data":{"sh999999":{"day":[],"qt":{"sh999999":[]}}}}
+        """;
+
+        var (status, rows) = StockKlineSources.ParseTencentCore(json, "sh999999");
+
+        Assert.Equal(KlineParseStatus.NoRows, status);
+        Assert.Null(rows);
+    }
+
+    [Fact]
+    public void ParseTencentCore_SymbolAbsentFromData_IsNoRows()
+    {
+        // data 里根本没有这个 symbol：代码写错或前缀映射错了，源本身是好的
+        var (status, _) = StockKlineSources.ParseTencentCore(TencentJson, "sh000000");
+
+        Assert.Equal(KlineParseStatus.NoRows, status);
+    }
+
+    [Fact]
+    public void ParseTencentCore_NotJson_IsUnparseable()
+    {
+        // web.ifzq.gtimg.cn 被 WAF 拦成 501 时返回的是跳转页，不是 JSON
+        Assert.Equal(KlineParseStatus.Unparseable, StockKlineSources.ParseTencentCore("not json", "sh600519").Status);
+        Assert.Equal(KlineParseStatus.Unparseable, StockKlineSources.ParseTencentCore("", "sh600519").Status);
+        Assert.Equal(KlineParseStatus.Unparseable, StockKlineSources.ParseTencentCore(TencentJson, "").Status);
+    }
+
+    [Fact]
+    public void ParseTencentCore_HasRows_IsRows()
+    {
+        var (status, rows) = StockKlineSources.ParseTencentCore(TencentJson, "sh600519");
+
+        Assert.Equal(KlineParseStatus.Rows, status);
+        Assert.Equal(2, rows!.Count);
+    }
+
+    /// <summary>
+    /// 单参数版必须与三态版的 Rows 完全等价——上层解析契约（parts[0] 日期、parts[2] 收盘）
+    /// 不能因为多了三态而漂移。
+    /// </summary>
+    [Fact]
+    public void SingleArgOverloads_StayEquivalentToCore()
+    {
+        var core = StockKlineSources.ParseEastmoneyCore("""
+        {"rc":0,"data":{"klines":["2026-12-04,1489.88,1513.00,1518.51,1472.80,57515"]}}
+        """);
+        var legacy = StockKlineSources.ParseEastmoney("""
+        {"rc":0,"data":{"klines":["2026-12-04,1489.88,1513.00,1518.51,1472.80,57515"]}}
+        """);
+
+        Assert.Equal(core.Rows, legacy);
+
+        var tcCore = StockKlineSources.ParseTencentCore(TencentJson, "sh600519");
+        var tcLegacy = StockKlineSources.ParseTencent(TencentJson, "sh600519");
+        Assert.Equal(tcCore.Rows, tcLegacy);
+    }
 }

@@ -66,31 +66,46 @@ public static class StockKlineSources
     /// <summary>
     /// 解析东财 klines 数组；取不到返回 null（与原实现一致，由调用方决定是否降级）。
     /// </summary>
-    public static List<string>? ParseEastmoney(string json)
+    public static List<string>? ParseEastmoney(string json) => ParseEastmoneyCore(json).Rows;
+
+    /// <summary>
+    /// 三态版：区分「源坏了」与「源正常但这只票没数据」。
+    /// 调用方要用它决定指标 outcome——把两者都记成 failure 会让成功率在
+    /// 「代码写错 / 停牌 / 区间无交易日」时虚报下跌。
+    /// </summary>
+    public static (KlineParseStatus Status, List<string>? Rows) ParseEastmoneyCore(string json)
     {
-        if (string.IsNullOrWhiteSpace(json)) return null;
+        if (string.IsNullOrWhiteSpace(json)) return (KlineParseStatus.Unparseable, null);
         try
         {
             using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("data", out var data) &&
-                data.ValueKind == JsonValueKind.Object &&
-                data.TryGetProperty("klines", out var klines) &&
-                klines.ValueKind == JsonValueKind.Array)
+            if (!doc.RootElement.TryGetProperty("data", out var data) ||
+                data.ValueKind != JsonValueKind.Object)
             {
-                var rows = new List<string>(klines.GetArrayLength());
-                foreach (var k in klines.EnumerateArray())
-                {
-                    var s = k.GetString();
-                    if (!string.IsNullOrEmpty(s)) rows.Add(s);
-                }
-                return rows.Count > 0 ? rows : null;
+                // data 缺失或为 null：结构就不对，多半是接口改版或被拦成别的页
+                return (KlineParseStatus.Unparseable, null);
             }
+            if (!data.TryGetProperty("klines", out var klines) ||
+                klines.ValueKind != JsonValueKind.Array)
+            {
+                // 有 data 但没有 klines 数组：这只票没数据（代码不存在 / 区间无交易日）
+                return (KlineParseStatus.NoRows, null);
+            }
+
+            var rows = new List<string>(klines.GetArrayLength());
+            foreach (var k in klines.EnumerateArray())
+            {
+                var s = k.GetString();
+                if (!string.IsNullOrEmpty(s)) rows.Add(s);
+            }
+            return rows.Count > 0
+                ? (KlineParseStatus.Rows, rows)
+                : (KlineParseStatus.NoRows, null);
         }
         catch (JsonException)
         {
-            return null;
+            return (KlineParseStatus.Unparseable, null);
         }
-        return null;
     }
 
     /// <summary>
@@ -98,15 +113,24 @@ public static class StockKlineSources
     /// 优先 qfqday（前复权），没有就退回 day（不复权）；个股停牌/代码不存在时该节点为空 → 返回 null。
     /// </summary>
     public static List<string>? ParseTencent(string json, string symbol)
+        => ParseTencentCore(json, symbol).Rows;
+
+    /// <summary>
+    /// 三态版。腾讯对不存在的代码返回 <c>{"code":0,"data":{"sh999999":{"day":[]}}}</c>——
+    /// 这是**源正常、这只票没数据**，不能记成源故障（真实行情验收第十六轮踩到）。
+    /// </summary>
+    public static (KlineParseStatus Status, List<string>? Rows) ParseTencentCore(string json, string symbol)
     {
-        if (string.IsNullOrWhiteSpace(json) || string.IsNullOrWhiteSpace(symbol)) return null;
+        if (string.IsNullOrWhiteSpace(json) || string.IsNullOrWhiteSpace(symbol))
+            return (KlineParseStatus.Unparseable, null);
         try
         {
             using var doc = JsonDocument.Parse(json);
             if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
-                return null;
+                return (KlineParseStatus.Unparseable, null);
+            // 整棵 data 里没有这个 symbol：代码不存在或前缀映射错了，源本身是好的
             if (!data.TryGetProperty(symbol, out var node) || node.ValueKind != JsonValueKind.Object)
-                return null;
+                return (KlineParseStatus.NoRows, null);
 
             JsonElement arr = default;
             var found = false;
@@ -119,7 +143,7 @@ public static class StockKlineSources
                     break;
                 }
             }
-            if (!found) return null;
+            if (!found) return (KlineParseStatus.NoRows, null);
 
             var rows = new List<string>(arr.GetArrayLength());
             foreach (var item in arr.EnumerateArray())
@@ -132,11 +156,13 @@ public static class StockKlineSources
                 if (cells.Count >= 3 && DateTime.TryParse(cells[0], out _))
                     rows.Add(string.Join(',', cells));
             }
-            return rows.Count > 0 ? rows : null;
+            return rows.Count > 0
+                ? (KlineParseStatus.Rows, rows)
+                : (KlineParseStatus.NoRows, null);
         }
         catch (JsonException)
         {
-            return null;
+            return (KlineParseStatus.Unparseable, null);
         }
     }
 }

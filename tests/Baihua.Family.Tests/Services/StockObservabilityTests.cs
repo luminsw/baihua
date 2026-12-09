@@ -124,7 +124,7 @@ public class StockObservabilityTests
         using var capture = new MetricCapture();
         using var metrics = new StockMetricsService();
 
-        metrics.RecordQuote("eastmoney", failed: true, elapsedMs: 3000, count: 0);
+        metrics.RecordQuote("eastmoney", StockSourceOutcome.Failure, elapsedMs: 3000, count: 0);
 
         var requests = capture.Of("stock.quote.requests");
         Assert.Equal("failure", requests[0].Tags["outcome"]);
@@ -140,10 +140,30 @@ public class StockObservabilityTests
         using var capture = new MetricCapture();
         using var metrics = new StockMetricsService();
 
-        metrics.RecordQuote("tencent", failed: false, elapsedMs: 800, count: 37);
+        metrics.RecordQuote("tencent", StockSourceOutcome.Success, elapsedMs: 800, count: 37);
 
         Assert.Equal("success", capture.Of("stock.quote.requests")[0].Tags["outcome"]);
         Assert.Equal(37, capture.Of("stock.quote.records")[0].Value);
+    }
+
+    /// <summary>
+    /// 「源正常但这批票没数据」必须与「源挂了」分成两条序列。
+    /// 这条是第十六轮真实行情验收暴露的：腾讯对不存在的代码返回 v_pv_none_match，
+    /// HTTP 200、内容合法，旧实现按 count==0 记成 failure，会让成功率虚报下跌。
+    /// </summary>
+    [Fact]
+    public void RecordQuote_NoDataIsNotCountedAsSourceFailure()
+    {
+        using var capture = new MetricCapture();
+        using var metrics = new StockMetricsService();
+
+        metrics.RecordQuote("tencent", StockSourceOutcome.NoData, elapsedMs: 120, count: 0);
+
+        var requests = capture.Of("stock.quote.requests");
+        Assert.Single(requests);
+        Assert.Equal("nodata", requests[0].Tags["outcome"]);
+        // 没有行就不该有 records 指标
+        Assert.Empty(capture.Of("stock.quote.records"));
     }
 
     [Fact]
@@ -152,16 +172,45 @@ public class StockObservabilityTests
         using var capture = new MetricCapture();
         using var metrics = new StockMetricsService();
 
-        metrics.RecordKline("东财", failed: true, elapsedMs: 5000, rows: 0);
-        metrics.RecordKline("腾讯", failed: true, elapsedMs: 4000, rows: 0);
-        metrics.RecordKline("腾讯 proxy", failed: false, elapsedMs: 900, rows: 150);
+        metrics.RecordKline("东财", StockSourceOutcome.Failure, elapsedMs: 5000, rows: 0);
+        metrics.RecordKline("腾讯", StockSourceOutcome.NoData, elapsedMs: 4000, rows: 0);
+        metrics.RecordKline("腾讯 proxy", StockSourceOutcome.Success, elapsedMs: 900, rows: 150);
 
         var attempts = capture.Of("stock.kline.attempts");
         Assert.Equal(3, attempts.Count);
         Assert.Equal(new[] { "东财", "腾讯", "腾讯 proxy" }, attempts.Select(x => x.Tags["source"]).ToArray());
-        Assert.Equal(new[] { "failure", "failure", "success" },
+        Assert.Equal(new[] { "failure", "nodata", "success" },
             attempts.Select(x => x.Tags["outcome"]).ToArray());
         Assert.Equal(150, capture.Of("stock.kline.records")[0].Value);
+    }
+
+    /// <summary>
+    /// 成功率口径：只有 failure 才该拉低成功率。nodata 是「源好好的、这只票没数据」，
+    /// 算进分母分子都会让「东财今天挂了几成」这个指标失真。
+    /// </summary>
+    [Fact]
+    public void SourceSuccessRate_ExcludesNoDataFromFailures()
+    {
+        using var capture = new MetricCapture();
+        using var metrics = new StockMetricsService();
+
+        // 真实分布：10 次成功、2 次源故障、5 次代码不存在/停牌
+        for (var i = 0; i < 10; i++) metrics.RecordKline("东财", StockSourceOutcome.Success, 100, 120);
+        for (var i = 0; i < 2; i++) metrics.RecordKline("东财", StockSourceOutcome.Failure, 5000, 0);
+        for (var i = 0; i < 5; i++) metrics.RecordKline("东财", StockSourceOutcome.NoData, 100, 0);
+
+        var attempts = capture.Of("stock.kline.attempts");
+        var success = attempts.Count(x => Equals(x.Tags["outcome"], "success"));
+        var failure = attempts.Count(x => Equals(x.Tags["outcome"], "failure"));
+        var noData = attempts.Count(x => Equals(x.Tags["outcome"], "nodata"));
+
+        // 按「源可用性」算：成功 /（成功 + 故障）= 10/12 ≈ 83.3%
+        var availability = (double)success / (success + failure);
+        Assert.True(availability > 0.83 && availability < 0.84, $"可用性应约 83.3%，实际 {availability:P1}");
+
+        // 若把 nodata 也算成失败会得到 10/17 ≈ 58.8%，把源故障夸大近三倍
+        var naive = (double)success / (success + failure + noData);
+        Assert.True(naive < 0.60, $"错误口径应明显更低，实际 {naive:P1}");
     }
 
     [Fact]

@@ -1185,3 +1185,63 @@ System.InvalidOperationException: Synchronous operations are disallowed. Call Wr
 - 调参的 high 档**只由分母口径决定**（样本股数直接取自快照明细，天然可信），回放才引入「股数是否被校验」。两个接口的 high 档口径因此不完全等价，DTO 注释已写明。
 - 没有做「按 quality 过滤样本」的查询参数：`?quality=high` 之类会让调用方只看一半结论反而更危险，现在只给对照列，由人判断。
 - 聚合端点仍全量内存聚合；WebUI 导出仍前端重新序列化；`capital` 破坏性变更无兼容开关；21 处 BL0016 待逐处处理。
+
+---
+
+## 二十五、真实行情验收与指标三态（`stock.quote.*` / `stock.kline.*`）
+
+### 25.1 原本的欠账
+
+第十三节留了一句「`stock.quote.*` / `stock.kline.*` 还没在真实行情调用下验收」。单测覆盖的只是 `StockMetricsService` 的**打点方法本身**（`RecordQuote` 记什么 tag），而「真实行情拉取 → 埋点 → OTLP → OpenObserve」这条链路从没端到端跑过。OpenObserve 里虽然有 `stock_quote_requests` / `stock_kline_attempts` 流，但只有零星历史值（quote 1 次、kline 2 次），**没有备源样本、没有失败样本、没有多代码批量**。
+
+### 25.2 真实环境跑出来的两个事实
+
+**① 主源东财对这台机器关闭了 TLS 握手。** 首次探测时三个源都 200，E2E 连续请求之后东财开始返回 `schannel: server closed abruptly (missing close_notify)`，间隔 45s 复测依然如此，而同一时刻腾讯 `qt.gtimg.cn` 正常 200。这是典型的频率限制/连接重置，**不是代码缺陷**——但它正好让多源兜底第一次在真实环境被完整走到：
+
+| 指标 | 增量 |
+|---|---|
+| `stock_quote_requests{source=eastmoney,outcome=failure}` | +1 |
+| `stock_quote_requests{source=tencent,outcome=success}` | +1 |
+| `stock_quote_records{source=tencent}` | +3（一次批量拉 3 只） |
+| `stock_kline_attempts{source=东财,outcome=failure}` | +2 |
+| `stock_kline_attempts{source=腾讯,outcome=success}` | +2 |
+| `stock_kline_records{source=腾讯}` | +262 行 |
+
+**② 一个只有真实行情才能暴露的指标口径缺陷。** 旧实现用 `failed: count == 0` 判定源是否失败，于是「代码不存在 / 全部停牌 / 区间无交易日」与「源挂了」被压进同一个 `outcome=failure` 标签。实测腾讯对不存在的代码返回 `v_pv_none_match="1"`（HTTP 200、内容合法），东财返回带 `data` 但无 `klines` 的响应——**源完全正常**，却都会被记成故障。
+
+这条指标存在的意义就是回答「东财今天挂了几成」（见 `StockMetricsService` 注释）。混在一起的后果：填错一个代码就会让成功率虚报下跌，值班的人会去查一个根本没坏的网络。按真实分布（10 成功 / 2 故障 / 5 无数据）算，可用性 83.3%，错误口径只有 58.8%——**把源故障夸大近三倍**。
+
+### 25.3 做法
+
+新增 `StockSourceOutcome`（`success` / `nodata` / `failure`）与 `KlineParseStatus`（`Rows` / `NoRows` / `Unparseable`）：
+
+| outcome | 判定 |
+|---|---|
+| `success` | 拿到了可用数据 |
+| `nodata` | 源正常响应（2xx + 结构可识别），但这只票/这批票没数据 |
+| `failure` | 传输失败、非 2xx、响应不是预期结构（接口改版 / WAF 拦截页）——**只有这一类才拉低成功率** |
+
+- `StockKlineSources` 新增 `ParseEastmoneyCore` / `ParseTencentCore` 三态版，原 `ParseEastmoney` / `ParseTencent` 保留为薄包装（单参版与三态版 `Rows` 必须等价，有测试锁住）。
+- `StockMetricsService.RecordQuote` / `RecordKline` 的 `bool failed` 改为 `string outcome`。
+- 东财/腾讯两个 fetch 各自维护 `reached` 标志（至少一个 chunk 拿到 2xx + 结构正确才算源活着），据此区分 `nodata` 与 `failure`；K 线在 `finally` 里按解析三态落标签。
+- 成功率口径：可用性 = `success / (success + failure)`，`nodata` 不进分母。
+
+### 25.4 验证
+
+| 项 | 结果 |
+|---|---|
+| 编译 / 单测 | Release 全量 Rebuild 0 警告 0 错误；新增 11 条，**1806/1806** |
+| 反向验证 | 3 处改坏全红（2 / 1 / 3 条）：东财空 klines 压回 `Unparseable`、腾讯 symbol 缺失压回 `Unparseable`、`nodata` 标签退回 `failure`；还原后强制 `-t:Rebuild` |
+| 真实接口 | `bh stop → build → start` 后 **9 项断言全通过**：正常代码拿到真实现价 42.56；不存在代码现价为 0（不编造价格）、市值按成本价估算；`nodata` 与 `failure` 是两条独立序列；东财不可达被如实记为 `failure`；两个源都无数据时未谎报 `success` |
+| 指标落地 | 绝对值自洽：`eastmoney failure=2 / success=1`、`tencent nodata=1 / success=1`、`东财 failure=1 / success=2`、`腾讯 nodata=1 / success=2`、`腾讯 proxy nodata=1` |
+| 清库 | 股票八表逐表 `count=0`（含 `StockRuleSignals`，本轮 E2E 遗留 1 条已清）；删掉 E2E 期间自动生成的收盘备份，目录 0 文件；空账本 `checkedCount=0`；服务 5/5 |
+
+反向验证时还抓到一个**测试缺口**：第一处改坏后测试没红，原因是「`data` 存在但无 `klines` 字段」这个分支根本没有用例。补了三条（无 `klines` 字段 / `klines` 非数组 / 空数组）之后才真正变红。
+
+### 25.5 边界与没做的
+
+- **指标里的负增量是正常的**：`aggregation_temporality=CUMULATIVE`，进程重启后计数器归零，前后快照相减会出现负数（本轮 `东财 failure -1`、`kline miss -3`）。判断趋势要看绝对值或 `rate()`，不能直接相减。
+- `nodata` 目前只进指标、不进告警：真正的告警规则仍然没有预置（OpenObserve 里只有空库 + 原始指标）。
+- `bh start` 不会自动拉起 openobserve（可选组件，靠容器 `--restart always`）。
+- **东财限流没有做主动退避**：现在靠腾讯兜底硬扛，若腾讯也挂则行情全失。真正的解法是给东财加冷却窗口，但那属于新功能而非本轮验收范围。
+- 聚合端点仍全量内存聚合；WebUI 导出仍前端重新序列化；`capital` 破坏性变更无兼容开关；21 处 BL0016 待逐处处理。

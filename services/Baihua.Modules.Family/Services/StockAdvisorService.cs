@@ -188,27 +188,38 @@ public class StockAdvisorService
         // 主源：东财。它返回空就说明这批代码一条行情都没拿到（网络不通或接口变了），
         // 而不是「这些票都停牌」——停牌的票仍会出现在 diff 里，只是 f2 非数字。
         var eastmoneyWatch = System.Diagnostics.Stopwatch.StartNew();
-        var fromEastmoney = await FetchEastmoneyQuotesAsync(list, ct);
+        var em = await FetchEastmoneyQuotesAsync(list, ct);
         eastmoneyWatch.Stop();
-        _metrics?.RecordQuote("eastmoney", fromEastmoney.Count == 0,
-            eastmoneyWatch.Elapsed.TotalMilliseconds, fromEastmoney.Count);
-        if (fromEastmoney.Count > 0) return fromEastmoney;
+        _metrics?.RecordQuote("eastmoney", em.Outcome,
+            eastmoneyWatch.Elapsed.TotalMilliseconds, em.Quotes.Count);
+        if (em.Quotes.Count > 0) return em.Quotes;
 
         // 备源：腾讯。没有它的话，行情一挂，选股/持仓市值/规则触发/卖出评估会同时失效，
         // AI 建议也就一条样本都留不下来。
         var tencentWatch = System.Diagnostics.Stopwatch.StartNew();
-        var fromTencent = await FetchTencentQuotesAsync(list, ct);
+        var tc = await FetchTencentQuotesAsync(list, ct);
         tencentWatch.Stop();
-        _metrics?.RecordQuote("tencent", fromTencent.Count == 0,
-            tencentWatch.Elapsed.TotalMilliseconds, fromTencent.Count);
-        if (fromTencent.Count > 0)
-            _logger.LogInformation("行情改用腾讯源: 请求 {Count} 只，返回 {Got} 只有效", list.Count, fromTencent.Count);
-        return fromTencent;
+        _metrics?.RecordQuote("tencent", tc.Outcome,
+            tencentWatch.Elapsed.TotalMilliseconds, tc.Quotes.Count);
+        if (tc.Quotes.Count > 0)
+            _logger.LogInformation("行情改用腾讯源: 请求 {Count} 只，返回 {Got} 只有效", list.Count, tc.Quotes.Count);
+        return tc.Quotes;
     }
 
-    private async Task<List<StockQuote>> FetchEastmoneyQuotesAsync(List<string> list, CancellationToken ct)
+    /// <summary>
+    /// 行情拉取结果 + 这次尝试的定性。
+    /// <para>
+    /// 为什么不能只看 <c>Quotes.Count == 0</c>：那会把「代码不存在 / 全部停牌」与
+    /// 「源挂了」压进同一个 failure 标签，成功率指标就废了（第十六轮真实行情验收踩到）。
+    /// </para>
+    /// </summary>
+    private sealed record QuoteFetchResult(List<StockQuote> Quotes, string Outcome);
+
+    private async Task<QuoteFetchResult> FetchEastmoneyQuotesAsync(List<string> list, CancellationToken ct)
     {
         var result = new List<StockQuote>();
+        // 至少有一个 chunk 成功拿到 data.diff，才说明源是活的
+        var reached = false;
         // 东财接口单次最多约 100 个 secid
         foreach (var chunk in list.Chunk(80))
         {
@@ -224,6 +235,7 @@ public class StockAdvisorService
                     data.TryGetProperty("diff", out var diff) &&
                     diff.ValueKind == JsonValueKind.Array)
                 {
+                    reached = true;
                     var present = new HashSet<string>(StringComparer.Ordinal);
                     var suspended = new List<string>();
                     foreach (var item in diff.EnumerateArray())
@@ -254,7 +266,11 @@ public class StockAdvisorService
                 _logger.LogWarning(ex, "拉取行情失败: {Url}", url);
             }
         }
-        return result;
+        // 源活着但一条有效行情都没有 = 这批票停牌/代码不存在，不是源故障
+        var outcome = result.Count > 0 ? StockSourceOutcome.Success
+            : reached ? StockSourceOutcome.NoData
+            : StockSourceOutcome.Failure;
+        return new QuoteFetchResult(result, outcome);
     }
 
     private StockMeta? FindMeta(JsonElement item)
@@ -274,9 +290,11 @@ public class StockAdvisorService
     /// 腾讯行情备源：按 60 个一批请求，GBK 解码后解析。
     /// 候选池内的名称/行业一律用池里的（人工维护，且不受编码影响）；池外代码（如持仓）才用接口名称。
     /// </summary>
-    private async Task<List<StockQuote>> FetchTencentQuotesAsync(List<string> list, CancellationToken ct)
+    private async Task<QuoteFetchResult> FetchTencentQuotesAsync(List<string> list, CancellationToken ct)
     {
         var result = new List<StockQuote>();
+        // 至少有一个 chunk 拿到 2xx，才说明源是活的
+        var reached = false;
         foreach (var chunk in list.Chunk(60))
         {
             var url = StockQuoteSources.BuildTencentUrl(chunk);
@@ -284,6 +302,7 @@ public class StockAdvisorService
             {
                 using var resp = await SharedHttp.GetAsync(url, ct);
                 resp.EnsureSuccessStatusCode();
+                reached = true;
                 var bytes = await resp.Content.ReadAsByteArrayAsync(ct);
                 var (text, namesUsable) = StockQuoteSources.DecodeGbk(bytes);
                 foreach (var quote in StockQuoteSources.ParseTencent(text, namesUsable, IndustryOf))
@@ -302,7 +321,11 @@ public class StockAdvisorService
                 _logger.LogWarning(ex, "腾讯行情也不可用: {Url}", url);
             }
         }
-        return result;
+        // 腾讯对不存在的代码返回 v_pv_none_match="1"：HTTP 200、内容合法，只是这只票没有
+        var outcome = result.Count > 0 ? StockSourceOutcome.Success
+            : reached ? StockSourceOutcome.NoData
+            : StockSourceOutcome.Failure;
+        return new QuoteFetchResult(result, outcome);
     }
 
     private static StockQuote ParseQuote(JsonElement item, StockMeta? meta)
@@ -367,25 +390,32 @@ public class StockAdvisorService
         foreach (var (source, url, eastmoney) in attempts)
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            var succeeded = false;
+            var outcome = StockSourceOutcome.Failure;
             var rowCount = 0;
             try
             {
                 using var resp = await SharedHttp.GetAsync(url, ct);
                 resp.EnsureSuccessStatusCode();
                 var json = await resp.Content.ReadAsStringAsync(ct);
-                var rows = eastmoney
-                    ? StockKlineSources.ParseEastmoney(json)
-                    : StockKlineSources.ParseTencent(json, symbol);
-                if (rows is { Count: > 0 })
+                var parsed = eastmoney
+                    ? StockKlineSources.ParseEastmoneyCore(json)
+                    : StockKlineSources.ParseTencentCore(json, symbol);
+                if (parsed.Rows is { Count: > 0 })
                 {
-                    succeeded = true;
-                    rowCount = rows.Count;
+                    outcome = StockSourceOutcome.Success;
+                    rowCount = parsed.Rows.Count;
                     if (!eastmoney)
-                        _logger.LogInformation("K 线改用{Source}源: {Code} 请求 {Days} 日，返回 {Rows} 行", source, code, days, rows.Count);
-                    _klineCache?.Set(code, days, rows);
-                    return rows;
+                        _logger.LogInformation("K 线改用{Source}源: {Code} 请求 {Days} 日，返回 {Rows} 行", source, code, days, parsed.Rows.Count);
+                    _klineCache?.Set(code, days, parsed.Rows);
+                    return parsed.Rows;
                 }
+                // 源活着但这只票没数据（代码不存在 / 区间无交易日）：不能记成源故障，
+                // 否则成功率会在「填错一个代码」时虚报下跌
+                outcome = parsed.Status == KlineParseStatus.NoRows
+                    ? StockSourceOutcome.NoData
+                    : StockSourceOutcome.Failure;
+                if (outcome == StockSourceOutcome.NoData)
+                    _logger.LogInformation("{Source} K 线无数据（代码不存在或区间无交易日）: {Code}", source, code);
             }
             catch (Exception ex)
             {
@@ -396,7 +426,7 @@ public class StockAdvisorService
                 // 放在 finally：上面 return 命中时也要把这次成功记下来，
                 // 否则指标里只有失败、没有成功，成功率会算成 0。
                 watch.Stop();
-                _metrics?.RecordKline(source, failed: !succeeded, watch.Elapsed.TotalMilliseconds, rowCount);
+                _metrics?.RecordKline(source, outcome, watch.Elapsed.TotalMilliseconds, rowCount);
             }
         }
         return null;

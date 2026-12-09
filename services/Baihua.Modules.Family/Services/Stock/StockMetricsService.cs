@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using Baihua.Modules.Family.Services.Stock;
 
 namespace Baihua.Modules.Family.Services;
 
@@ -66,22 +67,23 @@ public sealed class StockMetricsService : IDisposable
     }
 
     /// <summary>
-    /// 记录一次行情拉取。<paramref name="failed"/> 为 true 表示这次没拿到任何一条有效行情
-    /// （网络不通 / 接口改版），而不是「这批票都停牌」——停牌票仍会出现在返回里。
+    /// 记录一次行情拉取。<paramref name="outcome"/> 用 <see cref="StockSourceOutcome"/> 的三个值。
+    ///
+    /// 为什么不能只用 bool：<c>failed: count == 0</c> 会把「代码不存在 / 全部停牌」也算成源故障。
+    /// 这条指标存在的意义就是回答「东财今天挂了几成」，把这两类混在一起会让成功率虚报下跌，
+    /// 值班的人会去查一个根本没坏的网络（第十六轮真实行情验收踩到）。
     /// </summary>
-    public void RecordQuote(string source, bool failed, double elapsedMs, int count)
+    public void RecordQuote(string source, string outcome, double elapsedMs, int count)
     {
-        var outcome = failed ? "failure" : "success";
         var tags = new TagList { { "source", source }, { "outcome", outcome } };
         _quoteDuration.Record(elapsedMs, tags);
         _quoteRequests.Add(1, tags);
         if (count > 0) _quoteRecords.Add(count, new TagList { { "source", source } });
     }
 
-    /// <summary>记录一次 K 线源尝试。三个源会依次重试，所以成功前会有若干条 failure。</summary>
-    public void RecordKline(string source, bool failed, double elapsedMs, int rows)
+    /// <summary>记录一次 K 线源尝试。三个源会依次重试，所以成功前会有若干条 failure / nodata。</summary>
+    public void RecordKline(string source, string outcome, double elapsedMs, int rows)
     {
-        var outcome = failed ? "failure" : "success";
         var tags = new TagList { { "source", source }, { "outcome", outcome } };
         _klineDuration.Record(elapsedMs, tags);
         _klineAttempts.Add(1, tags);
