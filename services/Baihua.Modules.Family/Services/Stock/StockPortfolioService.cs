@@ -28,6 +28,35 @@ public class StockPortfolioService
     /// <summary>集中度规则的最小持仓数：少于 3 只时「占比高」是结构必然，不判超配</summary>
     private const int MinHoldingsForConcentration = 3;
 
+    /// <summary>
+    /// 账本写操作的进程内闸门（单实例部署）。
+    ///
+    /// 为什么必须有：所有写操作都是「读持仓/现金 → 内存里改 → SaveChanges 写绝对值」
+    /// （例如 <c>UPDATE StockHoldings SET Shares = 1100</c>，而不是 <c>Shares = Shares + 100</c>），
+    /// 且读发生在事务开始之前、不加写锁。并发下多个请求会读到同一个旧值、各自加一次、
+    /// 最后一个提交覆盖前面的，形成典型的 lost update —— 实测 20 路并发导入各买 100 股，
+    /// 服务 20 次全返回 success，最终持仓只多了 100 股、丢了 19 次的更新。
+    ///
+    /// 用一把进程内锁把「读-改-写」整体串行，代价是写操作排队（读不受影响）。
+    /// 边界：只在单进程内有效；若将来多实例部署，需要改成数据库级的原子增量
+    /// （<c>ExecuteUpdate(h => h.Shares + delta)</c>）或乐观并发令牌。
+    /// </summary>
+    private static readonly SemaphoreSlim WriteGate = new(1, 1);
+
+    /// <summary>在写闸门内执行；所有对外写方法都走这里</summary>
+    private static async Task<T> RunExclusiveAsync<T>(Func<Task<T>> body, CancellationToken ct)
+    {
+        await WriteGate.WaitAsync(ct);
+        try
+        {
+            return await body();
+        }
+        finally
+        {
+            WriteGate.Release();
+        }
+    }
+
     public StockPortfolioService(
         IDbContextFactory<FamilyDbContext> dbFactory,
         StockAdvisorService market,
@@ -283,7 +312,10 @@ public class StockPortfolioService
     /// 同一天重复执行按账户覆盖（upsert），所以盘中跑一次、收盘后再跑一次，留下的就是收盘值。
     /// 只记「当天」：用今天的行情去补历史日期会把曲线画错，历史缺口宁缺勿错。
     /// </summary>
-    public async Task<StockMutationResult> TakeSnapshotAsync(CancellationToken ct = default)
+    public Task<StockMutationResult> TakeSnapshotAsync(CancellationToken ct = default)
+        => RunExclusiveAsync(() => TakeSnapshotCoreAsync(ct), ct);
+
+    private async Task<StockMutationResult> TakeSnapshotCoreAsync(CancellationToken ct)
     {
         var portfolio = await GetPortfolioAsync(ct);
         if (portfolio.Accounts.Count == 0)
@@ -376,8 +408,12 @@ public class StockPortfolioService
     /// 与「立即记录快照」的区别：价格用该日收盘价，股数按流水倒推、成本价按流水正推，不依赖今天的行情。
     /// 无法可靠还原的部分不猜：倒推为负的代码跳过并列出，缺 K 线/成本对不上退回近似值并在 Warnings 里显形。
     /// </summary>
-    public async Task<StockSnapshotBackfillResult> BackfillSnapshotAsync(
+    public Task<StockSnapshotBackfillResult> BackfillSnapshotAsync(
         StockSnapshotBackfillRequest req, CancellationToken ct = default)
+        => RunExclusiveAsync(() => BackfillSnapshotCoreAsync(req, ct), ct);
+
+    private async Task<StockSnapshotBackfillResult> BackfillSnapshotCoreAsync(
+        StockSnapshotBackfillRequest req, CancellationToken ct)
     {
         var result = new StockSnapshotBackfillResult { Date = req.Date.Date, DryRun = req.DryRun };
         var day = req.Date.Date;
@@ -793,7 +829,10 @@ public class StockPortfolioService
     }
 
     /// <summary>删除某一天的快照（记错了/测试数据用；不删历史其它日期）</summary>
-    public async Task<StockMutationResult> DeleteSnapshotAsync(DateTime date, CancellationToken ct = default)
+    public Task<StockMutationResult> DeleteSnapshotAsync(DateTime date, CancellationToken ct = default)
+        => RunExclusiveAsync(() => DeleteSnapshotCoreAsync(date, ct), ct);
+
+    private async Task<StockMutationResult> DeleteSnapshotCoreAsync(DateTime date, CancellationToken ct)
     {
         var day = date.Date;
         using var db = await _dbFactory.CreateDbContextAsync(ct);
@@ -1862,7 +1901,10 @@ public class StockPortfolioService
     /// 记一笔出入金：入金加到该账户现金，出金从现金扣（现金不足直接拒绝，避免账面对不上）。
     /// 金额恒为正，方向由类型决定；这笔记录同时决定「本金」。
     /// </summary>
-    public async Task<StockMutationResult> RecordCapitalFlowAsync(StockCapitalFlowRequest req, CancellationToken ct = default)
+    public Task<StockMutationResult> RecordCapitalFlowAsync(StockCapitalFlowRequest req, CancellationToken ct = default)
+        => RunExclusiveAsync(() => RecordCapitalFlowCoreAsync(req, ct), ct);
+
+    private async Task<StockMutationResult> RecordCapitalFlowCoreAsync(StockCapitalFlowRequest req, CancellationToken ct)
     {
         var account = (req.Account ?? "").Trim();
         var type = (req.Type ?? "deposit").Trim().ToLowerInvariant();
@@ -1914,8 +1956,12 @@ public class StockPortfolioService
     /// 不计入本金、也不作为 TWR 的现金流——内部搬运既不是「新投的钱」，也不是「赚到的钱」。
     /// 用「A 出金 + B 入金」记同一件事会把两边本金都改掉，账户收益率直接失真，所以单独开一条路径。
     /// </summary>
-    public async Task<StockMutationResult> TransferCapitalAsync(
+    public Task<StockMutationResult> TransferCapitalAsync(
         StockCapitalTransferRequest req, CancellationToken ct = default)
+        => RunExclusiveAsync(() => TransferCapitalCoreAsync(req, ct), ct);
+
+    private async Task<StockMutationResult> TransferCapitalCoreAsync(
+        StockCapitalTransferRequest req, CancellationToken ct)
     {
         var from = (req.FromAccount ?? "").Trim();
         var to = (req.ToAccount ?? "").Trim();
@@ -1967,7 +2013,10 @@ public class StockPortfolioService
     }
 
     /// <summary>删除一条出入金记录，并把金额反向冲回账户现金（记错了用它修，不要直接改库）</summary>
-    public async Task<StockMutationResult> DeleteCapitalFlowAsync(int id, CancellationToken ct = default)
+    public Task<StockMutationResult> DeleteCapitalFlowAsync(int id, CancellationToken ct = default)
+        => RunExclusiveAsync(() => DeleteCapitalFlowCoreAsync(id, ct), ct);
+
+    private async Task<StockMutationResult> DeleteCapitalFlowCoreAsync(int id, CancellationToken ct)
     {
         using var db = await _dbFactory.CreateDbContextAsync(ct);
         var flow = await db.StockCapitalFlows.FirstOrDefaultAsync(f => f.Id == id, ct);
@@ -2050,7 +2099,10 @@ public class StockPortfolioService
     }
 
     /// <summary>设置账户可用现金；传 0 表示清除该账户的现金记录（退回「占持仓市值」口径）</summary>
-    public async Task<StockMutationResult> SetCashAsync(StockCashRequest req, CancellationToken ct = default)
+    public Task<StockMutationResult> SetCashAsync(StockCashRequest req, CancellationToken ct = default)
+        => RunExclusiveAsync(() => SetCashCoreAsync(req, ct), ct);
+
+    private async Task<StockMutationResult> SetCashCoreAsync(StockCashRequest req, CancellationToken ct)
     {
         var account = (req.Account ?? "").Trim();
         if (req.Cash < 0) return Fail("现金不能为负数");
@@ -2091,7 +2143,10 @@ public class StockPortfolioService
     /// 记一笔现金分红：写流水（Side=dividend，RealizedPnl=到账金额）+ 计入该账户可用现金。
     /// 成本价不动（保持与券商「参考成本价」一致），分红收益通过现金与总资产体现。
     /// </summary>
-    public async Task<StockMutationResult> RecordDividendAsync(StockDividendRequest req, CancellationToken ct = default)
+    public Task<StockMutationResult> RecordDividendAsync(StockDividendRequest req, CancellationToken ct = default)
+        => RunExclusiveAsync(() => RecordDividendCoreAsync(req, ct), ct);
+
+    private async Task<StockMutationResult> RecordDividendCoreAsync(StockDividendRequest req, CancellationToken ct)
     {
         var code = (req.Code ?? "").Trim();
         var account = (req.Account ?? "").Trim();
@@ -2676,7 +2731,10 @@ public class StockPortfolioService
     /// 从备份恢复账本。支持两种模式：replace（先清空七表再整体写入）、merge（保留库里已有数据，只补不冲突的部分，唯一键与流水签名重复的一律跳过、库里优先）。
     /// 必须 Confirm=true 才真正落地；未确认时只返回「将写入多少条 / 跳过多少条」，不在磁盘上动一个字。
     /// </summary>
-    public async Task<StockLedgerRestoreResult> RestoreAsync(StockLedgerRestoreRequest request, CancellationToken ct = default)
+    public Task<StockLedgerRestoreResult> RestoreAsync(StockLedgerRestoreRequest request, CancellationToken ct = default)
+        => RunExclusiveAsync(() => RestoreCoreAsync(request, ct), ct);
+
+    private async Task<StockLedgerRestoreResult> RestoreCoreAsync(StockLedgerRestoreRequest request, CancellationToken ct)
     {
         var result = new StockLedgerRestoreResult { Mode = request.Mode ?? "replace" };
         var ledger = request.Ledger;
@@ -3009,7 +3067,10 @@ public class StockPortfolioService
     #region 写入
 
     /// <summary>录入持仓。同代码同账户重复录入按加权成本合并，不同账户分别建仓。</summary>
-    public async Task<StockMutationResult> AddAsync(StockHoldingRequest req, CancellationToken ct = default)
+    public Task<StockMutationResult> AddAsync(StockHoldingRequest req, CancellationToken ct = default)
+        => RunExclusiveAsync(() => AddCoreAsync(req, ct), ct);
+
+    private async Task<StockMutationResult> AddCoreAsync(StockHoldingRequest req, CancellationToken ct)
     {
         var code = (req.Code ?? "").Trim();
         var account = (req.Account ?? "").Trim();
@@ -3094,7 +3155,10 @@ public class StockPortfolioService
     }
 
     /// <summary>修改持仓（数量/成本/账户/备注）；不支持改代码，换标的请删除后重录。</summary>
-    public async Task<StockMutationResult> UpdateAsync(int id, StockHoldingRequest req, CancellationToken ct = default)
+    public Task<StockMutationResult> UpdateAsync(int id, StockHoldingRequest req, CancellationToken ct = default)
+        => RunExclusiveAsync(() => UpdateCoreAsync(id, req, ct), ct);
+
+    private async Task<StockMutationResult> UpdateCoreAsync(int id, StockHoldingRequest req, CancellationToken ct)
     {
         if (req.Shares <= 0) return Fail("数量必须大于 0");
         if (req.CostPrice <= 0) return Fail("成本价必须大于 0");
@@ -3185,7 +3249,10 @@ public class StockPortfolioService
     }
 
     /// <summary>卖出登记：按 (代码, 账户) 定位持仓，扣减数量、写流水、算已实现盈亏；清零后删除持仓行。</summary>
-    public async Task<StockMutationResult> SellAsync(StockSellRequest req, CancellationToken ct = default)
+    public Task<StockMutationResult> SellAsync(StockSellRequest req, CancellationToken ct = default)
+        => RunExclusiveAsync(() => SellCoreAsync(req, ct), ct);
+
+    private async Task<StockMutationResult> SellCoreAsync(StockSellRequest req, CancellationToken ct)
     {
         var code = (req.Code ?? "").Trim();
         var account = (req.Account ?? "").Trim();
@@ -3260,7 +3327,10 @@ public class StockPortfolioService
         };
     }
 
-    public async Task<StockMutationResult> DeleteAsync(int id, CancellationToken ct = default)
+    public Task<StockMutationResult> DeleteAsync(int id, CancellationToken ct = default)
+        => RunExclusiveAsync(() => DeleteCoreAsync(id, ct), ct);
+
+    private async Task<StockMutationResult> DeleteCoreAsync(int id, CancellationToken ct)
     {
         using var db = await _dbFactory.CreateDbContextAsync(ct);
         var holding = await db.StockHoldings.FirstOrDefaultAsync(h => h.Id == id, ct);
@@ -3291,7 +3361,10 @@ public class StockPortfolioService
     /// 粘贴导入：把券商客户端「资金股票」列表整块粘进来，解析成持仓快照。
     /// 只覆盖数量与成本价，不生成交易流水（成本以券商对账单为准）。
     /// </summary>
-    public async Task<StockImportResult> ImportAsync(StockImportRequest req, CancellationToken ct = default)
+    public Task<StockImportResult> ImportAsync(StockImportRequest req, CancellationToken ct = default)
+        => RunExclusiveAsync(() => ImportCoreAsync(req, ct), ct);
+
+    private async Task<StockImportResult> ImportCoreAsync(StockImportRequest req, CancellationToken ct)
     {
         var (rows, errors) = StockImportParser.Parse(req.Text);
         var warnings = new List<string>();
@@ -3448,7 +3521,10 @@ public class StockPortfolioService
     /// 与「持仓导入」的分工：持仓导入只对齐数量/成本、不生成流水；这里生成流水，因此能长期积累成本构成。
     /// 同一笔（账户+代码+日期+方向+股数+价格按分取整+费用）视为重复，跳过不重复落账。
     /// </summary>
-    public async Task<StockTradeImportResult> ImportTradesAsync(StockTradeImportRequest req, CancellationToken ct = default)
+    public Task<StockTradeImportResult> ImportTradesAsync(StockTradeImportRequest req, CancellationToken ct = default)
+        => RunExclusiveAsync(() => ImportTradesCoreAsync(req, ct), ct);
+
+    private async Task<StockTradeImportResult> ImportTradesCoreAsync(StockTradeImportRequest req, CancellationToken ct)
     {
         var result = new StockTradeImportResult { DryRun = req.DryRun };
         var account = (req.Account ?? "").Trim();
@@ -3633,7 +3709,10 @@ public class StockPortfolioService
     /// 配股（Price&gt;0）：花费 = 认购数量 × 配股价 计入成本，并从「已记现金」的账户里扣（无现金记录则不动）。
     /// 送股/配股都可能产生零股，所以这里不校验交易单位。
     /// </summary>
-    public async Task<StockMutationResult> RecordBonusAsync(StockBonusRequest req, CancellationToken ct = default)
+    public Task<StockMutationResult> RecordBonusAsync(StockBonusRequest req, CancellationToken ct = default)
+        => RunExclusiveAsync(() => RecordBonusCoreAsync(req, ct), ct);
+
+    private async Task<StockMutationResult> RecordBonusCoreAsync(StockBonusRequest req, CancellationToken ct)
     {
         var code = (req.Code ?? "").Trim();
         var account = (req.Account ?? "").Trim();
