@@ -1807,6 +1807,311 @@ public class StockPortfolioService
         return result;
     }
 
+    #region 交易计划（买入侧：价位 + 仓位 + 止损）
+
+    /// <summary>
+    /// 单票新建仓上限（占总资产 %）。
+    /// 比 40% 的减仓线低得多——那是「已经拿着能忍多少」，不是「新开仓能买多少」。
+    /// </summary>
+    private const decimal MaxNewPositionPct = 10m;
+
+    /// <summary>入场区间：低于现价 0.5 个 ATR 算回踩，高于 0.3 个 ATR 就不追</summary>
+    private const decimal EntryPullbackAtr = 0.5m;
+    private const decimal EntryChaseAtr = 0.3m;
+
+    /// <summary>止损 = 现价 − 2×ATR（与近 20 日最低价取更近者）</summary>
+    private const decimal StopAtrMultiple = 2m;
+    private const int StopLowLookback = 20;
+
+    /// <summary>止损幅度夹在 −4% ~ −12%：太窄会被日内噪声打掉，太宽一笔亏太多</summary>
+    private const decimal StopMinPct = 4m;
+    private const decimal StopMaxPct = 12m;
+
+    /// <summary>目标位按 2 倍风险算（机械口径，不是估值）</summary>
+    private const decimal RewardRiskMultiple = 2m;
+
+    private const int AtrPeriod = 14;
+
+    /// <summary>少于这么多根日 K 就不给止损：ATR(14) + 20 日低点至少要 20 根，留点余量</summary>
+    private const int MinBarsForPlan = 25;
+
+    /// <summary>一次最多算多少只：每只一次外部 K 线请求</summary>
+    private const int MaxPlanCodes = 10;
+
+    /// <summary>
+    /// 买入交易计划：把「买哪只」补成「什么价买、买多少、跌到哪止损」。
+    ///
+    /// 与 AI 推荐的区别：这里不判断好坏，只做仓位算术。
+    /// 输入是总资产、可用现金、该代码已持有市值、日 K 波动率与费率，输出全可复算。
+    /// 刻意不复用 <see cref="GetPortfolioAsync"/>：那条路径要拉全量持仓行情并算规则信号，
+    /// 而这里只需要「总资产」和「每个代码已有多少市值」，行情取不到时按成本价估值即可。
+    /// </summary>
+    /// <param name="codes">要出计划的代码（最多 10 只，多给的截断）</param>
+    /// <param name="maxPositionPct">单票上限（占 %，如 10 表示 10%）；≤0 或 &gt;100 时用默认 10%</param>
+    /// <param name="ct">取消令牌</param>
+    public async Task<StockTradePlanResponse> GetTradePlansAsync(
+        IEnumerable<string>? codes, decimal maxPositionPct = 0m, CancellationToken ct = default)
+    {
+        var result = new StockTradePlanResponse { GeneratedAt = DateTime.Now };
+
+        var capPct = maxPositionPct is > 0m and <= 100m ? maxPositionPct : MaxNewPositionPct;
+        result.MaxPositionPct = capPct;
+
+        var want = (codes ?? Enumerable.Empty<string>())
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => c.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .Take(MaxPlanCodes)
+            .ToList();
+        if (want.Count == 0)
+        {
+            result.Notes.Add("没有给股票代码，无法生成计划");
+            return result;
+        }
+
+        List<StockHolding> holdings;
+        List<StockAccountCash> cashes;
+        using (var db = await _dbFactory.CreateDbContextAsync(ct))
+        {
+            holdings = await db.StockHoldings.AsNoTracking().ToListAsync(ct);
+            cashes = await db.StockAccountCashes.AsNoTracking().ToListAsync(ct);
+        }
+
+        result.AvailableCash = cashes.Sum(c => c.Cash);
+        result.CashRecorded = cashes.Count > 0;
+        if (result.AvailableCash < 0)
+            result.Notes.Add($"现金合计是负数（{result.AvailableCash:N2}），预算按 0 处理：先补现金记录，否则会把超支当成可用额度");
+
+        // 行情只用来定「参考价」和「组合市值」；取不到就退回收盘价 / 成本价，不阻断计划
+        var quotes = new Dictionary<string, StockQuote>(StringComparer.Ordinal);
+        if (_market != null)
+        {
+            try
+            {
+                foreach (var q in await _market.FetchQuotesAsync(holdings.Select(h => h.Code).Concat(want), ct))
+                    if (!string.IsNullOrWhiteSpace(q.Code)) quotes[q.Code] = q;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "交易计划取实时行情失败，退回收盘价/成本价");
+            }
+        }
+        if (quotes.Count == 0)
+            result.Notes.Add("没取到实时行情：参考价用最后一根日 K 的收盘价，组合市值按成本价估算（总资产可能偏低，股数会保守些）");
+
+        decimal Mv(StockHolding h)
+        {
+            var px = quotes.TryGetValue(h.Code, out var q) && q.Price > 0 ? q.Price : h.CostPrice;
+            return h.Shares * px;
+        }
+
+        var totalMv = holdings.Sum(Mv);
+        result.TotalAssets = totalMv + Math.Max(0m, result.AvailableCash);
+        if (result.TotalAssets <= 0)
+            result.Notes.Add("组合没有资产（既无持仓也无现金）：价位照给，股数只能是 0，先录持仓或现金");
+
+        var heldMv = holdings
+            .GroupBy(h => h.Code, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.Sum(Mv), StringComparer.Ordinal);
+        var heldName = holdings
+            .GroupBy(h => h.Code, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().Name, StringComparer.Ordinal);
+
+        var bars = await LoadBarsAsync(want, 90, ct);
+        var fees = Fees;
+
+        foreach (var code in want)
+        {
+            var plan = new StockTradePlanDto { Code = code };
+            if (heldName.TryGetValue(code, out var known)) plan.Name = known;
+
+            var hasQuote = quotes.TryGetValue(code, out var quote) && quote.Price > 0;
+            plan.HasQuote = hasQuote;
+            if (hasQuote && !string.IsNullOrWhiteSpace(quote!.Name)) plan.Name = quote.Name;
+
+            bars.TryGetValue(code, out var k);
+            var price = hasQuote ? quote!.Price : k is { Count: > 0 } ? k[^1].Close : 0m;
+            plan.Price = price;
+            plan.PriceDate = hasQuote ? DateTime.Today : k is { Count: > 0 } ? k[^1].Date : default;
+
+            if (price <= 0)
+            {
+                plan.Notes.Add("没有参考价：实时行情与日 K 都没取到，无法给价位");
+                result.Plans.Add(plan);
+                continue;
+            }
+
+            if (k == null || k.Count < MinBarsForPlan)
+            {
+                plan.Notes.Add($"日 K 只有 {k?.Count ?? 0} 根（少于 {MinBarsForPlan} 根）：算不出 ATR14 与 20 日低点，只给参考价");
+                result.Plans.Add(plan);
+                continue;
+            }
+
+            // 波动率：ATR 为 0 说明长期停牌或一字板，用现价 2% 兜底，否则价位会全挤在现价上
+            var atr = ComputeAtr(k, AtrPeriod);
+            if (atr <= 0)
+            {
+                atr = price * 0.02m;
+                plan.Notes.Add("ATR 为 0（长期停牌或连续一字板），波动按现价 2% 估");
+            }
+            plan.Atr = Math.Round(atr, 3, MidpointRounding.AwayFromZero);
+            plan.AtrPct = Math.Round(atr / price * 100m, 2, MidpointRounding.AwayFromZero);
+
+            plan.EntryLow = Math.Round(price - atr * EntryPullbackAtr, 2, MidpointRounding.AwayFromZero);
+            plan.EntryHigh = Math.Round(price + atr * EntryChaseAtr, 2, MidpointRounding.AwayFromZero);
+
+            // 止损：技术位与波动位取更近的那个（先保住小亏，才谈得上拿住）
+            var atrStop = price - atr * StopAtrMultiple;
+            var lows = k.TakeLast(Math.Min(StopLowLookback, k.Count)).Select(x => x.Low).Where(x => x > 0).ToList();
+            var lowStop = lows.Count > 0 ? lows.Min() * 0.995m : atrStop;
+            var stop = Math.Max(atrStop, lowStop);
+            var floor = price * (1m - StopMaxPct / 100m);
+            var ceiling = price * (1m - StopMinPct / 100m);
+            if (stop < floor)
+            {
+                stop = floor;
+                plan.Notes.Add($"按 2×ATR / 20 日低点算出的止损超过 −{StopMaxPct:N0}%，已截断到 −{StopMaxPct:N0}%（单笔亏损可控）");
+            }
+            else if (stop > ceiling)
+            {
+                stop = ceiling;
+                plan.Notes.Add($"ATR 太小，止损距离不足 {StopMinPct:N0}%，已按 −{StopMinPct:N0}% 兜底（否则一个日内波动就被打掉）");
+            }
+            plan.StopPrice = Math.Round(stop, 2, MidpointRounding.AwayFromZero);
+            plan.StopPct = Math.Round((plan.StopPrice - price) / price * 100m, 2, MidpointRounding.AwayFromZero);
+
+            var riskPerShare = price - plan.StopPrice;
+            plan.TargetPrice = Math.Round(price + riskPerShare * RewardRiskMultiple, 2, MidpointRounding.AwayFromZero);
+            plan.TargetPct = Math.Round((plan.TargetPrice - price) / price * 100m, 2, MidpointRounding.AwayFromZero);
+
+            // 预算：单票上限 − 已持有市值，再受可用现金约束
+            var capValue = result.TotalAssets * capPct / 100m;
+            var alreadyMv = heldMv.TryGetValue(code, out var mv) ? mv : 0m;
+            var room = capValue - alreadyMv;
+            decimal budget;
+            if (result.TotalAssets <= 0)
+            {
+                budget = 0m;
+            }
+            else if (room <= 0)
+            {
+                budget = 0m;
+                plan.Notes.Add($"该代码已持有 {alreadyMv:N0} 元，达到单票上限 {capValue:N0} 元（总资产的 {capPct:N0}%），不再加仓");
+            }
+            else if (result.CashRecorded)
+            {
+                var cash = Math.Max(0m, result.AvailableCash);
+                budget = Math.Min(room, cash);
+                if (cash < room)
+                    plan.Notes.Add($"可用现金 {cash:N0} 元少于单票上限 {room:N0} 元，预算按现金给");
+            }
+            else
+            {
+                budget = room;
+                plan.Notes.Add("没录账户现金：预算只是「单票上限」的理论值，实际买不买得起取决于券商里的钱");
+            }
+            plan.Budget = Math.Round(budget, 2, MidpointRounding.AwayFromZero);
+
+            // 整手：A 股买入必须 100 股的整数倍，向下取整（宁可少买一手，不能超预算）
+            var shares = budget > 0 ? Math.Floor(budget / price / 100m) * 100m : 0m;
+            plan.Shares = shares;
+            plan.EstAmount = Math.Round(shares * price, 2, MidpointRounding.AwayFromZero);
+            plan.EstFee = shares > 0 ? Math.Round(StockFeeMath.BuyFee(fees, plan.EstAmount, code), 2, MidpointRounding.AwayFromZero) : 0m;
+            plan.EstCash = Math.Round(plan.EstAmount + plan.EstFee, 2, MidpointRounding.AwayFromZero);
+
+            if (budget <= 0 && result.TotalAssets > 0 && room > 0)
+            {
+                plan.Notes.Add("可用现金为 0：先补现金记录或等卖出回款");
+            }
+            else if (budget > 0 && shares <= 0)
+            {
+                plan.Notes.Add($"预算 {budget:N0} 元买不到 1 手（1 手约 {price * 100m:N0} 元）");
+            }
+
+            plan.CanBuy = shares > 0;
+            plan.WeightAfterPct = result.TotalAssets > 0
+                ? Math.Round((alreadyMv + plan.EstAmount) / result.TotalAssets * 100m, 2, MidpointRounding.AwayFromZero)
+                : 0m;
+            plan.RiskAmount = Math.Round(riskPerShare * shares, 2, MidpointRounding.AwayFromZero);
+            plan.RiskPctOfAssets = result.TotalAssets > 0
+                ? Math.Round(plan.RiskAmount / result.TotalAssets * 100m, 2, MidpointRounding.AwayFromZero)
+                : 0m;
+
+            result.Plans.Add(plan);
+        }
+
+        result.Notes.Add($"预算口径：单票上限 {capPct:N0}% × 总资产 {result.TotalAssets:N0} 元 − 该代码已持有市值；录入现金时再取「不超过可用现金」的较小值");
+        result.Notes.Add($"止损口径：取「现价 − {StopAtrMultiple:N0}×ATR14」与「近 {StopLowLookback} 日最低价 × 0.995」中更靠近现价的一个，再夹在 −{StopMinPct:N0}% ~ −{StopMaxPct:N0}%");
+        result.Notes.Add($"目标位是 {RewardRiskMultiple:N0} 倍风险的机械口径（现价 + {RewardRiskMultiple:N0} ×（现价 − 止损）），不是估值结论；股数按 100 股向下取整");
+        result.Notes.Add("这是「按纪律能买多少」，不是「该不该买」；价位来自历史波动，不代表未来走势");
+        return result;
+    }
+
+    /// <summary>一根日 K 的最小字段（收盘、最高、最低够了：ATR 只要波幅）</summary>
+    private readonly record struct StockBar(DateTime Date, decimal Close, decimal High, decimal Low);
+
+    /// <summary>
+    /// 按代码批量拉日 K 的 OHLC。
+    /// 与 <see cref="LoadKlinesAsync"/> 的区别：那条只取收盘价（算前瞻收益用），
+    /// 这里要最高/最低算 ATR。两个源（东财 / 腾讯）的前五列同为「日期,开盘,收盘,最高,最低」，
+    /// 所以解析位置一致；高/低缺失时退回收盘价，ATR 会偏小但不会炸。
+    /// </summary>
+    private async Task<Dictionary<string, List<StockBar>>> LoadBarsAsync(
+        IEnumerable<string> codeList, int days, CancellationToken ct)
+    {
+        var bars = new Dictionary<string, List<StockBar>>(StringComparer.Ordinal);
+        foreach (var code in codeList.Distinct(StringComparer.Ordinal).Take(MaxPlanCodes))
+        {
+            try
+            {
+                var raw = await FetchKlineRawAsync(code, days + 60, ct);
+                if (raw == null) continue;
+                var parsed = new List<StockBar>();
+                foreach (var line in raw)
+                {
+                    var p = line.Split(',');
+                    if (p.Length < 3) continue;
+                    if (!DateTime.TryParse(p[0], out var d)) continue;
+                    if (!decimal.TryParse(p[2], out var close) || close <= 0) continue;
+                    var high = p.Length > 3 && decimal.TryParse(p[3], out var h) && h > 0 ? h : close;
+                    var low = p.Length > 4 && decimal.TryParse(p[4], out var l) && l > 0 ? l : close;
+                    parsed.Add(new StockBar(d.Date, close, high, low));
+                }
+                parsed.Sort((a, b) => a.Date.CompareTo(b.Date));
+                if (parsed.Count > 1) bars[code] = parsed;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "交易计划拉取 K 线失败: {Code}", code);
+            }
+        }
+        return bars;
+    }
+
+    /// <summary>
+    /// ATR（真实波幅均值）：TR = max(当日高−低, |高−昨收|, |低−昨收|)。
+    /// 跳空也算波幅——只看 high−low 会把「一字板后跳空」当成没波动，止损位就会贴得太近。
+    /// </summary>
+    private static decimal ComputeAtr(List<StockBar> bars, int period)
+    {
+        if (bars.Count < 2) return 0m;
+        var start = Math.Max(1, bars.Count - period);
+        var sum = 0m;
+        var n = 0;
+        for (var i = start; i < bars.Count; i++)
+        {
+            var prev = bars[i - 1].Close;
+            var tr = Math.Max(bars[i].High - bars[i].Low,
+                Math.Max(Math.Abs(bars[i].High - prev), Math.Abs(bars[i].Low - prev)));
+            sum += tr;
+            n++;
+        }
+        return n > 0 ? sum / n : 0m;
+    }
+
+    #endregion
+
     /// <summary>
     /// 拉取单只股票的日 K 原始行（东财格式：日期,开盘,收盘,...）。
     /// 单独抽成虚方法，便于单测注入可预测的 K 线，不依赖真实行情。

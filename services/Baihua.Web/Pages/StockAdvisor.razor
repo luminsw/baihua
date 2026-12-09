@@ -1530,6 +1530,105 @@ else
                     </tbody>
                 </table>
             }
+
+            <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+                <button class="btn btn-sm btn-outline-primary" disabled="@(_planLoading || _result == null || _result.Recommendations.Count == 0)"
+                        @onclick="LoadTradePlansAsync">
+                    @(_planLoading ? "正在算交易计划…" : "算交易计划（什么价买 / 买多少 / 跌到哪止损）")
+                </button>
+                <span class="small text-muted">按组合总资产与日 K 波动算仓位，不判断标的优劣</span>
+            </div>
+
+            @if (!string.IsNullOrEmpty(_planError))
+            {
+                <div class="small text-warning mt-1">@_planError</div>
+            }
+
+            @if (_tradePlan != null)
+            {
+                var plan = _tradePlan;
+                <div class="mt-3">
+                    <div class="small text-muted mb-2">
+                        总资产 <b>@plan.TotalAssets.ToString("N0")</b> 元
+                        （@(plan.CashRecorded ? $"可用现金 {plan.AvailableCash:N0} 元" : "未录现金，市值按成本价估")），
+                        单票上限 <b>@plan.MaxPositionPct.ToString("N0")%</b>，
+                        可执行 <b>@plan.Plans.Count(p => p.CanBuy)</b> / @plan.Plans.Count 只。
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle small mb-2">
+                            <thead>
+                                <tr>
+                                    <th>代码</th>
+                                    <th>名称</th>
+                                    <th class="text-end">参考价</th>
+                                    <th class="text-end">入场区间</th>
+                                    <th class="text-end">止损（幅度）</th>
+                                    <th class="text-end">目标 2R</th>
+                                    <th class="text-end">建议股数</th>
+                                    <th class="text-end">预算</th>
+                                    <th class="text-end">预估占用</th>
+                                    <th class="text-end">止损亏损（占资产）</th>
+                                    <th style="min-width:220px">说明</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var p in plan.Plans)
+                                {
+                                    <tr class="@(p.CanBuy ? "" : "table-warning")">
+                                        <td class="text-nowrap"><code>@p.Code</code></td>
+                                        <td class="text-nowrap">@p.Name</td>
+                                        <td class="text-end text-nowrap">
+                                            @p.Price.ToString("F2")
+                                            <div class="text-muted" style="font-size:.72rem">@(p.HasQuote ? "实时" : p.PriceDate == default ? "无" : p.PriceDate.ToString("MM-dd") + " 收盘")</div>
+                                        </td>
+                                        <td class="text-end">@p.EntryLow.ToString("F2") ~ @p.EntryHigh.ToString("F2")</td>
+                                        <td class="text-end">
+                                            @p.StopPrice.ToString("F2")
+                                            <div class="text-danger" style="font-size:.72rem">@p.StopPct.ToString("F2")%</div>
+                                        </td>
+                                        <td class="text-end">
+                                            @p.TargetPrice.ToString("F2")
+                                            <div class="text-muted" style="font-size:.72rem">+@p.TargetPct.ToString("F2")%</div>
+                                        </td>
+                                        <td class="text-end fw-bold">@(p.Shares > 0 ? p.Shares.ToString("N0") : "—")</td>
+                                        <td class="text-end">@p.Budget.ToString("N0")</td>
+                                        <td class="text-end">
+                                            @(p.EstCash > 0 ? p.EstCash.ToString("N0") : "—")
+                                            <div class="text-muted" style="font-size:.72rem">费 @p.EstFee.ToString("F2")</div>
+                                        </td>
+                                        <td class="text-end">
+                                            @(p.RiskAmount > 0 ? p.RiskAmount.ToString("N0") : "—")
+                                            <div class="text-muted" style="font-size:.72rem">@p.RiskPctOfAssets.ToString("F2")%</div>
+                                        </td>
+                                        <td style="font-size:.78rem">
+                                            @if (p.Notes.Count == 0)
+                                            {
+                                                <span class="text-muted">—</span>
+                                            }
+                                            else
+                                            {
+                                                @foreach (var n in p.Notes)
+                                                {
+                                                    <div>@n</div>
+                                                }
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <details class="small text-muted">
+                        <summary>口径说明</summary>
+                        <ul class="mb-0 mt-1">
+                            @foreach (var n in plan.Notes)
+                            {
+                                <li>@n</li>
+                            }
+                        </ul>
+                    </details>
+                </div>
+            }
         </div>
     </div>
 
@@ -1728,6 +1827,11 @@ else
     private bool _aiReviewLoading;
     private StockAiReviewDto _aiReview = new();
     private string? _aiReviewError;
+
+    /// <summary>买入交易计划（价位 / 股数 / 止损），按需点按钮才算，避免每次加载都多打一次 K 线接口</summary>
+    private StockTradePlanResponse? _tradePlan;
+    private bool _planLoading;
+    private string? _planError;
     private bool _showFees;
     private bool _feeSaving;
     private string? _feeMessage;
@@ -3079,6 +3183,9 @@ else
         _loading = true;
         _error = null;
         _result = null;
+        // 换了推荐结果，旧计划就过期了：不清掉会让人以为这只票还在新名单里
+        _tradePlan = null;
+        _planError = null;
         StateHasChanged();
         try
         {
@@ -3092,6 +3199,33 @@ else
         finally
         {
             _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>
+    /// 交易计划：把当前推荐里的代码交给后端算「买多少股 / 什么价买 / 跌到哪止损」。
+    /// 它只做仓位算术（ATR + 总资产 + 费率），不重复判断标的优劣，所以卖出方向也能算——
+    /// 那回答的是「如果我现在要买这只，按纪律会买多少」，不是「该不该买」。
+    /// </summary>
+    private async Task LoadTradePlansAsync()
+    {
+        if (_result == null || _result.Recommendations.Count == 0) return;
+        _planLoading = true;
+        _planError = null;
+        StateHasChanged();
+        try
+        {
+            var codes = _result.Recommendations.Select(r => r.Code).ToList();
+            _tradePlan = await ApiService.GetStockTradePlansAsync(codes);
+        }
+        catch (Exception ex)
+        {
+            _planError = ex.Message;
+        }
+        finally
+        {
+            _planLoading = false;
             StateHasChanged();
         }
     }

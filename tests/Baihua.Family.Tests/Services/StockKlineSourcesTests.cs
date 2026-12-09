@@ -63,6 +63,38 @@ public class StockKlineSourcesTests
     }
 
     [Fact]
+    public void BuildTencentProxyUrl_SameParamAsPrimaryTencentHost()
+    {
+        // 第三路兜底必须和主腾讯源用同一套 param（同一份 qfqday），只是主机/路径不同，
+        // 否则解析出来的列位置会对不上
+        var primary = StockKlineSources.BuildTencentUrl("600036", 150);
+        var proxy = StockKlineSources.BuildTencentProxyUrl("600036", 150);
+
+        Assert.Contains("proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get", proxy);
+        Assert.Equal(primary[(primary.IndexOf("param=", StringComparison.Ordinal))..],
+                     proxy[(proxy.IndexOf("param=", StringComparison.Ordinal))..]);
+    }
+
+    [Fact]
+    public void ParseTencent_HandlesProxyHostResponse()
+    {
+        // proxy 主机返回的也是 {data:{symbol:{qfqday:[...]}}}，解析逻辑必须能直接复用
+        const string proxyJson = """
+        {"code":0,"msg":"","data":{"sh600036":{"qfqday":[
+          ["2026-12-04","37.910","37.500","38.020","37.340","253311717"],
+          ["2026-12-07","37.500","37.800","38.100","37.400","198000000"]
+        ]}}}
+        """;
+        var rows = StockKlineSources.ParseTencent(proxyJson, "sh600036");
+
+        Assert.NotNull(rows);
+        Assert.Equal(2, rows!.Count);
+        Assert.Equal(37.500m, decimal.Parse(rows[0].Split(',')[2])); // 第 3 列为收盘
+        Assert.Equal(38.020m, decimal.Parse(rows[0].Split(',')[3])); // 第 4 列为最高
+        Assert.Equal(37.340m, decimal.Parse(rows[0].Split(',')[4])); // 第 5 列为最低
+    }
+
+    [Fact]
     public void ParseTencent_PutsCloseAtThirdColumn()
     {
         var rows = StockKlineSources.ParseTencent(TencentJson, "sh600519");

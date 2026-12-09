@@ -1255,3 +1255,99 @@ public class StockTradeReplayDto
     public List<StockReplayDayDto> RecentDays { get; set; } = new();
     public List<string> Notes { get; set; } = new();
 }
+
+/// <summary>
+/// 买入交易计划：把「买哪只」补成「什么价买、买多少、跌到哪止损」。
+///
+/// 全部由规则算出（K 线 ATR + 总资产 + 费率），不调模型，所以可复算、可解释。
+/// 注意它给的是「按纪律能买多少」，不是「该不该买」——后者是 AI 推荐与规则的结论。
+/// </summary>
+public class StockTradePlanDto
+{
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+
+    /// <summary>参考价：有实时行情用行情价，否则用最后一根日 K 收盘</summary>
+    public decimal Price { get; set; }
+
+    /// <summary>参考价对应的日期（行情价记为今天）</summary>
+    public DateTime PriceDate { get; set; }
+
+    /// <summary>参考价是否来自实时行情（false = 用的是收盘价，非交易时段或行情不可用）</summary>
+    public bool HasQuote { get; set; }
+
+    /// <summary>ATR14（真实波幅均值，单位：元）</summary>
+    public decimal Atr { get; set; }
+
+    /// <summary>ATR / 参考价（%），波动率的相对刻度</summary>
+    public decimal AtrPct { get; set; }
+
+    /// <summary>入场区间下沿（回踩到这个价位算便宜）</summary>
+    public decimal EntryLow { get; set; }
+
+    /// <summary>入场区间上沿（高过这个价就别追）</summary>
+    public decimal EntryHigh { get; set; }
+
+    /// <summary>止损价</summary>
+    public decimal StopPrice { get; set; }
+
+    /// <summary>止损幅度（负数，%），如 -7.20 表示跌 7.2% 止损</summary>
+    public decimal StopPct { get; set; }
+
+    /// <summary>机械目标位 = 参考价 + 2 倍风险距离（不是估值结论）</summary>
+    public decimal TargetPrice { get; set; }
+
+    /// <summary>目标涨幅（%）</summary>
+    public decimal TargetPct { get; set; }
+
+    /// <summary>单票预算（元）= min(总资产 × 单票上限 − 已持有市值, 可用现金)</summary>
+    public decimal Budget { get; set; }
+
+    /// <summary>建议买入股数（整百股向下取整）</summary>
+    public decimal Shares { get; set; }
+
+    /// <summary>按参考价估算的买入金额（不含费用）</summary>
+    public decimal EstAmount { get; set; }
+
+    /// <summary>预估买入费用（佣金 + 过户费，港股通含印花税）</summary>
+    public decimal EstFee { get; set; }
+
+    /// <summary>预估占用资金 = 金额 + 费用</summary>
+    public decimal EstCash { get; set; }
+
+    /// <summary>买完之后该票占组合总资产的权重（%）</summary>
+    public decimal WeightAfterPct { get; set; }
+
+    /// <summary>触发止损时的亏损金额（元，不含卖出费用）</summary>
+    public decimal RiskAmount { get; set; }
+
+    /// <summary>该亏损占总资产（%），用来判断「这一笔亏得起吗」</summary>
+    public decimal RiskPctOfAssets { get; set; }
+
+    /// <summary>是否可执行：0 股、K 线不足、参考价无效时为 false</summary>
+    public bool CanBuy { get; set; }
+
+    /// <summary>不可执行的原因，或需要打折看的提示（缺现金记录、止损被截断等）</summary>
+    public List<string> Notes { get; set; } = new();
+}
+
+/// <summary>一批交易计划 + 计算时用的资产口径（便于核对「为什么是这么多股」）</summary>
+public class StockTradePlanResponse
+{
+    public List<StockTradePlanDto> Plans { get; set; } = new();
+
+    /// <summary>组合总资产 = 持仓市值 + 现金；无行情时持仓按成本价估算</summary>
+    public decimal TotalAssets { get; set; }
+
+    /// <summary>可用现金合计（未录现金时为 0）</summary>
+    public decimal AvailableCash { get; set; }
+
+    /// <summary>是否录入了账户现金：false 时预算只是「理论上限」，不代表买得起</summary>
+    public bool CashRecorded { get; set; }
+
+    /// <summary>单票建仓上限（占总资产 %）</summary>
+    public decimal MaxPositionPct { get; set; }
+
+    public List<string> Notes { get; set; } = new();
+    public DateTime GeneratedAt { get; set; } = DateTime.Now;
+}

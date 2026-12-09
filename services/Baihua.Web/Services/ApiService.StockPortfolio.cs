@@ -167,6 +167,19 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<StockAiReviewDto>(linked.Token) ?? new StockAiReviewDto();
     }
 
+    public async Task<StockTradePlanResponse> GetStockTradePlansAsync(IEnumerable<string> codes, decimal maxPositionPct = 0m, CancellationToken cancellationToken = default)
+    {
+        var list = string.Join(',', codes.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()));
+        using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(120));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        // 逗号是保留字符，代码里只可能是数字与字母，但统一编码一次免得将来代码带点（如 00700.HK）
+        var url = $"/api/stock/trade-plan?codes={Uri.EscapeDataString(list)}";
+        if (maxPositionPct > 0) url += $"&maxPositionPct={maxPositionPct.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+        var response = await GetWithMetricsAsync(url, linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockTradePlanResponse>(linked.Token) ?? new StockTradePlanResponse();
+    }
+
     public async Task<StockRuleTuningDto> GetStockRuleTuningAsync(int days = 180, string? thresholds = null, int minHoldings = 0, CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(90));

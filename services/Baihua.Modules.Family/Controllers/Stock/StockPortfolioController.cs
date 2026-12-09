@@ -303,6 +303,29 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>
+    /// 买入交易计划：按日 K 波动（ATR14）与组合总资产，算入场区间、建议股数、止损位与风险敞口。
+    /// <paramref name="codes"/> 用逗号分隔（如 600519,000001）；<paramref name="maxPositionPct"/> 是单票上限（占 %，默认 10）。
+    /// 这里只做仓位算术，不判断标的优劣；理由与方向仍来自 AI 推荐和规则引擎。
+    /// </summary>
+    [HttpGet("trade-plan")]
+    [ProducesResponseType(typeof(StockTradePlanResponse), 200)]
+    public async Task<IActionResult> GetTradePlan(
+        [FromQuery] string? codes, [FromQuery] decimal maxPositionPct, CancellationToken ct)
+    {
+        try
+        {
+            var list = (codes ?? "")
+                .Split(new[] { ',', '，', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return Ok(await _portfolio.GetTradePlansAsync(list, maxPositionPct, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "生成交易计划失败: {Codes}", codes);
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>逐日回放：用成交流水把每个交易日的持仓重演一遍，给阈值调参补样本</summary>
     [HttpGet("portfolio/trade-replay")]
     [ProducesResponseType(typeof(StockTradeReplayDto), 200)]

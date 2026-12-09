@@ -313,43 +313,46 @@ public class StockAdvisorService
     }
 
     /// <summary>
-    /// 拉取单只股票近 N 日 K 线（前复权）。东财为主源，失败自动降级到腾讯源——
-    /// 「行情通、K 线不通」的网络环境下，四条依赖 K 线的链路（补录/回放/调参/区间收益）才能照常工作。
-    /// 两个源的返回都统一成东财 klines 的逗号行格式，见 <see cref="StockKlineSources"/>。
+    /// 拉取单只股票近 N 日 K 线（前复权）。三个源依次尝试，任一条通就返回。
+    ///
+    /// 顺序：东财 → 腾讯 fqkline → 腾讯 proxy。实测三者会**各自独立地**挂掉：
+    /// 东财 kline 连接被重置（同一台机器上 ulist 行情仍然 200）、
+    /// web.ifzq.gtimg.cn 被 WAF 拦成 501、而 proxy.finance.qq.com 同一时刻正常。
+    /// 少一条兜底，补录/回放/调参/区间收益/交易计划就会一起失去行情，
+    /// 结果「看着正常，其实全是成本价估算」。返回都统一成东财 klines 的逗号行格式，
+    /// 见 <see cref="StockKlineSources"/>。
     /// </summary>
     public async Task<List<string>?> FetchKlineAsync(string code, int days, CancellationToken ct)
     {
-        var eastmoneyUrl = StockKlineSources.BuildEastmoneyUrl(ToSecId(code), days);
-        try
+        var symbol = StockKlineSources.ToTencentSymbol(code);
+        var attempts = new (string Source, string Url, bool Eastmoney)[]
         {
-            using var resp = await SharedHttp.GetAsync(eastmoneyUrl, ct);
-            resp.EnsureSuccessStatusCode();
-            var json = await resp.Content.ReadAsStringAsync(ct);
-            var rows = StockKlineSources.ParseEastmoney(json);
-            if (rows is { Count: > 0 }) return rows;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "东财 K 线不可用，尝试腾讯源: {Code} {Url}", code, eastmoneyUrl);
-        }
+            ("东财", StockKlineSources.BuildEastmoneyUrl(ToSecId(code), days), true),
+            ("腾讯", StockKlineSources.BuildTencentUrl(code, days), false),
+            ("腾讯 proxy", StockKlineSources.BuildTencentProxyUrl(code, days), false)
+        };
 
-        var tencentUrl = StockKlineSources.BuildTencentUrl(code, days);
-        try
+        foreach (var (source, url, eastmoney) in attempts)
         {
-            using var resp = await SharedHttp.GetAsync(tencentUrl, ct);
-            resp.EnsureSuccessStatusCode();
-            var json = await resp.Content.ReadAsStringAsync(ct);
-            var symbol = StockKlineSources.ToTencentSymbol(code);
-            var rows = StockKlineSources.ParseTencent(json, symbol);
-            if (rows is { Count: > 0 })
+            try
             {
-                _logger.LogInformation("K 线改用腾讯源: {Code} 请求 {Days} 日，返回 {Rows} 行", code, days, rows.Count);
-                return rows;
+                using var resp = await SharedHttp.GetAsync(url, ct);
+                resp.EnsureSuccessStatusCode();
+                var json = await resp.Content.ReadAsStringAsync(ct);
+                var rows = eastmoney
+                    ? StockKlineSources.ParseEastmoney(json)
+                    : StockKlineSources.ParseTencent(json, symbol);
+                if (rows is { Count: > 0 })
+                {
+                    if (!eastmoney)
+                        _logger.LogInformation("K 线改用{Source}源: {Code} 请求 {Days} 日，返回 {Rows} 行", source, code, days, rows.Count);
+                    return rows;
+                }
             }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "腾讯 K 线也不可用: {Code} {Url}", code, tencentUrl);
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "{Source} K 线不可用: {Code} {Url}", source, code, url);
+            }
         }
         return null;
     }

@@ -28,6 +28,17 @@ public static class StockKlineSources
         => $"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param={ToTencentSymbol(code)},day,,,{days},qfq";
 
     /// <summary>
+    /// 腾讯 K 线的另一个域名（第三路兜底）：数据结构与 <see cref="BuildTencentUrl"/> 完全一样（qfqday），
+    /// 只是主机/路径不同，可以复用同一个解析。
+    ///
+    /// 为什么需要它：实测 <c>web.ifzq.gtimg.cn</c> 会被 WAF 拦成 501（返回一个跳转页），
+    /// 而同一时刻 <c>proxy.finance.qq.com/ifzqgtimg</c> 正常返回 200。两个源都挂时，
+    /// 补录/回放/调参/区间收益/交易计划这五条链路会一起失去行情，所以多留一手。
+    /// </summary>
+    public static string BuildTencentProxyUrl(string code, int days)
+        => $"https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get?param={ToTencentSymbol(code)},day,,,{days},qfq";
+
+    /// <summary>
     /// 代码转腾讯行情符号。前缀规则与东财 secid 不同点：
     /// 沪市 6/9(B股)/5(ETF)/11(可转债) → sh；深市 0/3/1(ETF)/2(B股)/12(可转债) → sz；北交所 4/8 → bj。
     /// 注意 11 与 12 必须排在「1 开头」的默认分支之前，否则深市可转债会被错判成沪市。
