@@ -427,6 +427,7 @@
                     <span class="bh-entry-group-label text-muted">@L["Stock2_GroupOps"]</span>
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleDiagPanel">@L["Stock2_DiagEdit"]</button>
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleReconPanel">@L["Stock2_ReconEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleTradeList">@L["Stock2_TradesPanelHeader"]</button>
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="TogglePnlPanel">@L["Stock2_PnlEdit"]</button>
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleBackupPanel">@L["Stock2_BackupEntry"]</button>
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleFeePanel">@L["Stock2_FeeEdit"]</button>
@@ -814,6 +815,9 @@
             }
 
             <StockDiagnosticsPanel Visible="_showDiag" />
+
+            @* 流水独立成组件：它自己管分页和筛选条件，塞回页面会把入口区上下文撑散 *@
+            <StockTradeListPanel Visible="_showTradeList" Accounts="_accounts" />
 
             @if (_showRecon)
             {
@@ -1548,6 +1552,7 @@ else
     private bool _showDiag;
     // 持仓 ⇄ 流水对账
     private bool _showRecon;
+    private bool _showTradeList;
     private bool _reconLoading;
     private StockReconciliationDto _recon = new();
     // 收益归因
@@ -2046,6 +2051,9 @@ else
 
     /// <summary>体检的请求在 StockDiagnosticsPanel 内部，这里只负责开关</summary>
     private void ToggleDiagPanel() => _showDiag = !_showDiag;
+
+    /// <summary>流水的加载与分页都在 StockTradeListPanel 内部，这里同样只负责开关</summary>
+    private void ToggleTradeList() => _showTradeList = !_showTradeList;
 
     private async Task ToggleReconPanel()
     {

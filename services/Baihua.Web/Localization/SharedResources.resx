@@ -7160,4 +7160,64 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_ReplayTopPct" xml:space="preserve">
     <value>权重</value>
   </data>
+  <data name="Stock2_TradesPanelHeader" xml:space="preserve">
+    <value>交易流水</value>
+  </data>
+  <data name="Stock2_TradesHint" xml:space="preserve">
+    <value>账本里记下的每一笔买卖、分红和送转调整。可按账户、代码、日期筛，汇总按筛选后的全部记录算，翻页不会变。</value>
+  </data>
+  <data name="Stock2_TradesEmpty" xml:space="preserve">
+    <value>这个条件下没有流水。清空筛选条件，或先到「成交明细导入」把券商记录贴进来。</value>
+  </data>
+  <data name="Stock2_TradesAllAccounts" xml:space="preserve">
+    <value>全部账户</value>
+  </data>
+  <data name="Stock2_TradesSide" xml:space="preserve">
+    <value>方向</value>
+  </data>
+  <data name="Stock2_TradesShares" xml:space="preserve">
+    <value>股数</value>
+  </data>
+  <data name="Stock2_TradesPrice" xml:space="preserve">
+    <value>成交价</value>
+  </data>
+  <data name="Stock2_TradesRealized" xml:space="preserve">
+    <value>已实现</value>
+  </data>
+  <data name="Stock2_TradesAmount" xml:space="preserve">
+    <value>成交额</value>
+  </data>
+  <data name="Stock2_TradesFee" xml:space="preserve">
+    <value>费用</value>
+  </data>
+  <data name="Stock2_TradesSearch" xml:space="preserve">
+    <value>查询</value>
+  </data>
+  <data name="Stock2_TradesReset" xml:space="preserve">
+    <value>重置</value>
+  </data>
+  <data name="Stock2_TradesCopy" xml:space="preserve">
+    <value>复制流水</value>
+  </data>
+  <data name="Stock2_TradesPrev" xml:space="preserve">
+    <value>上一页</value>
+  </data>
+  <data name="Stock2_TradesNext" xml:space="preserve">
+    <value>下一页</value>
+  </data>
+  <data name="Stock2_TradesSummary" xml:space="preserve">
+    <value>共 {0} 笔 · 买入 {1} · 卖出 {2} · 费用 {3} · 已实现 {4}</value>
+  </data>
+  <data name="Stock2_SideBuy" xml:space="preserve">
+    <value>买入</value>
+  </data>
+  <data name="Stock2_SideSell" xml:space="preserve">
+    <value>卖出</value>
+  </data>
+  <data name="Stock2_SideDividend" xml:space="preserve">
+    <value>分红</value>
+  </data>
+  <data name="Stock2_SideAdjust" xml:space="preserve">
+    <value>送转调整</value>
+  </data>
 </root>

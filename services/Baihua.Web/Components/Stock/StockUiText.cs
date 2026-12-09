@@ -58,6 +58,20 @@ public static class StockUiText
         => direction == "sell" ? (withAvoid ? "卖出/规避" : "卖") : "买入";
 
     /// <summary>
+    /// 流水方向的中文名。流水里还有 buy/sell 之外的 dividend（分红）和 adjust（送转调整），
+    /// 统一在这里翻译，避免每个表格各写一套 switch 后对不上。
+    /// 未知值原样返回而不是塞「买入」——把未知方向显示成买入会误导对账。
+    /// </summary>
+    public static string TradeSideLabel(IStringLocalizer<SharedResources> l, string? side) => side switch
+    {
+        "buy" => l["Stock2_SideBuy"].Value,
+        "sell" => l["Stock2_SideSell"].Value,
+        "dividend" => l["Stock2_SideDividend"].Value,
+        "adjust" => l["Stock2_SideAdjust"].Value,
+        _ => side ?? ""
+    };
+
+    /// <summary>
     /// 单格转义：含制表符/换行/引号时按 CSV 规则包双引号。
     /// 复制出去的是制表符分隔文本——粘进 Excel / Numbers 会直接分列，
     /// 而逗号分隔在中文环境下经常要经过「导入向导」才能分列。

@@ -1,0 +1,261 @@
+@inject IApiService ApiService
+@inject IStringLocalizer<SharedResources> L
+
+@*
+    交易流水面板：账本里到底记了哪些买卖。
+    以前流水只进不出——导入完就看不见了，出了对不上的账也只能翻数据库。
+    这里的分页和汇总都走服务端：汇总恒按「筛选后的全部记录」算，
+    翻到第 3 页手续费不会变，否则用户会以为账在动。
+*@
+
+@if (Visible)
+{
+    <div class="p-2 bg-light rounded mt-2">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+            <div class="small text-muted">@L["Stock2_TradesHint"]</div>
+            @if (!_loading && _page.Items.Count > 0)
+            {
+                <StockCopyButton FileName="交易流水" Text="@L["Stock2_TradesCopy"].Value" Headers="@CsvHeaders" Rows="@CsvRows" />
+            }
+        </div>
+
+        <div class="d-flex flex-wrap align-items-end gap-2 mb-2">
+            @* 账户用下拉而非 chip：账户名长度不定，chip 平铺会把代码/日期/按钮挤到下一行。
+               wrapper 是 width:100%，所以宽度得设在包裹层上（select 自己已被脚本隐藏）。 *@
+            <div style="width:11rem">
+                <label class="form-label small mb-0" for="tradeFilterAccount">@L["Stock2_FormAccount"]</label>
+                <select class="form-select form-select-sm" id="tradeFilterAccount" data-enhanced-mode="dropdown" @bind="_account">
+                    <option value="">@L["Stock2_TradesAllAccounts"]</option>
+                    @foreach (var a in Accounts)
+                    {
+                        <option value="@a">@(a.Length == 0 ? L["Stock2_CashDefault"].Value : a)</option>
+                    }
+                </select>
+            </div>
+            <div>
+                <label class="form-label small mb-0" for="tradeFilterCode">@L["Stock2_FormCode"]</label>
+                <input class="form-control form-control-sm" id="tradeFilterCode" style="width:7.5rem" maxlength="6"
+                       placeholder="600036" @bind="_code" @bind:event="oninput" />
+            </div>
+            <div>
+                <label class="form-label small mb-0" for="tradeFilterFrom">@L["Stock2_NavDate"]</label>
+                <div class="d-flex align-items-center gap-1">
+                    <input type="date" class="form-control form-control-sm" id="tradeFilterFrom" style="width:9rem" @bind="_from" />
+                    <span class="small text-muted">~</span>
+                    <input type="date" class="form-control form-control-sm" id="tradeFilterTo" style="width:9rem" @bind="_to" />
+                </div>
+            </div>
+            <div class="d-flex gap-1">
+                <button class="btn btn-sm btn-primary flex-shrink-0 text-nowrap" id="tradeFilterSearch"
+                        disabled="@_loading" @onclick="SearchAsync">@L["Stock2_TradesSearch"]</button>
+                <button class="btn btn-sm btn-outline-secondary flex-shrink-0 text-nowrap" id="tradeFilterReset"
+                        disabled="@_loading" @onclick="ResetAsync">@L["Stock2_TradesReset"]</button>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrEmpty(_error))
+        {
+            <div class="small text-warning">@_error</div>
+        }
+
+        @if (!string.IsNullOrEmpty(_page.Hint))
+        {
+            <div class="small text-muted mb-1">@_page.Hint</div>
+        }
+
+        @if (_loading)
+        {
+            <StockSkeleton Rows="6" />
+        }
+        else if (_page.Total == 0)
+        {
+            <div class="small text-muted">@L["Stock2_TradesEmpty"]</div>
+        }
+        else
+        {
+            <div class="small text-muted mb-1">
+                @string.Format(L["Stock2_TradesSummary"].Value, _page.Total,
+                    _page.BuyAmount.ToString("N0"), _page.SellAmount.ToString("N0"),
+                    _page.Fee.ToString("N2"), _page.RealizedPnl.ToString("N2"))
+            </div>
+
+            <div class="table-responsive">
+                <table class="table table-sm mb-1">
+                    <thead>
+                        <tr class="small">
+                            <th>@L["Stock2_NavDate"]</th>
+                            <th>@L["Stock2_FormCode"]</th>
+                            <th>@L["Stock2_TradesSide"]</th>
+                            <th class="text-end">@L["Stock2_TradesShares"]</th>
+                            <th class="text-end">@L["Stock2_TradesPrice"]</th>
+                            <th class="text-end">@L["Stock2_TradesAmount"]</th>
+                            <th class="text-end">@L["Stock2_TradesFee"]</th>
+                            <th class="text-end">@L["Stock2_TradesRealized"]</th>
+                            <th>@L["Stock2_FormAccount"]</th>
+                            <th>@L["Stock2_Note"]</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var t in _page.Items)
+                        {
+                            <tr class="small">
+                                <td class="text-nowrap">@t.TradeDate.ToString("yyyy-MM-dd")</td>
+                                <td class="text-nowrap">@t.Code</td>
+                                <td class="text-nowrap">@StockUiText.TradeSideLabel(L, t.Side)</td>
+                                <td class="text-end">@(t.Shares == 0 ? "—" : t.Shares.ToString("N0"))</td>
+                                <td class="text-end">@(t.Price == 0 ? "—" : t.Price.ToString("F2"))</td>
+                                @{
+                                    var amount = t.Shares * t.Price;
+                                }
+                                <td class="text-end">@(amount == 0 ? "—" : amount.ToString("N2"))</td>
+                                <td class="text-end">@(t.Fee == 0 ? "—" : t.Fee.ToString("F2"))</td>
+                                <td class="text-end">@(t.RealizedPnl == 0 ? "—" : t.RealizedPnl.ToString("N2"))</td>
+                                <td class="text-nowrap">@(t.Account.Length == 0 ? L["Stock2_CashDefault"].Value : t.Account)</td>
+                                <td class="text-muted">@t.Note</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center gap-2 small">
+                <button class="btn btn-sm btn-outline-secondary flex-shrink-0 text-nowrap" id="tradePagePrev"
+                        disabled="@(_loading || !_page.HasPrev)" @onclick="PrevAsync">@L["Stock2_TradesPrev"]</button>
+                <span class="text-muted text-nowrap">第 @_page.Page / @Math.Max(_page.TotalPages, 1) 页</span>
+                <button class="btn btn-sm btn-outline-secondary flex-shrink-0 text-nowrap" id="tradePageNext"
+                        disabled="@(_loading || !_page.HasNext)" @onclick="NextAsync">@L["Stock2_TradesNext"]</button>
+                @* 每页条数同样用下拉并固定宽度：chip 会把分页这一行撑成两行 *@
+                <div class="flex-shrink-0" style="width:8.5rem">
+                    <select class="form-select form-select-sm" id="tradePageSize" data-enhanced-mode="dropdown"
+                            value="@_pageSize" @onchange="OnPageSizeChangedAsync">
+                        @foreach (var size in PageSizes)
+                        {
+                            <option value="@size">@size 条/页</option>
+                        }
+                    </select>
+                </div>
+                @if (_page.TotalPages > _page.Page)
+                {
+                    <span class="text-muted">还有 @((_page.TotalPages - _page.Page) * _page.PageSize) 条在本页之后</span>
+                }
+            </div>
+        }
+    </div>
+}
+
+@code {
+    /// <summary>由父页面控制显隐；从「隐藏 → 显示」时重新加载</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>账户下拉的数据源（父页面已经从持仓/流水里汇总过，不再单独请求一次）</summary>
+    [Parameter] public IReadOnlyList<string> Accounts { get; set; } = Array.Empty<string>();
+
+    private static readonly int[] PageSizes = [50, 100, 200, 500];
+
+    private StockTradePageDto _page = new();
+    private bool _loading;
+    private string? _error;
+    private bool _wasVisible;
+
+    private string _account = "";
+    private string _code = "";
+    private DateTime? _from;
+    private DateTime? _to;
+    private int _pageSize = StockTradeQuery.DefaultPageSize;
+
+    private StockTradeQuery BuildQuery(int page) => new()
+    {
+        Account = _account.Length == 0 ? null : _account,
+        Code = string.IsNullOrWhiteSpace(_code) ? null : _code.Trim(),
+        From = _from,
+        To = _to,
+        Page = page,
+        PageSize = _pageSize
+    };
+
+    private IReadOnlyList<string> CsvHeaders =>
+    [
+        L["Stock2_NavDate"].Value,
+        L["Stock2_FormCode"].Value,
+        L["Stock2_TradesSide"].Value,
+        L["Stock2_TradesShares"].Value,
+        L["Stock2_TradesPrice"].Value,
+        L["Stock2_TradesAmount"].Value,
+        L["Stock2_TradesFee"].Value,
+        L["Stock2_TradesRealized"].Value,
+        L["Stock2_FormAccount"].Value,
+        L["Stock2_Note"].Value
+    ];
+
+    private IReadOnlyList<IReadOnlyList<string>> CsvRows
+        => _page.Items
+            .Select(t => (IReadOnlyList<string>)new[]
+            {
+                t.TradeDate.ToString("yyyy-MM-dd"),
+                t.Code,
+                StockUiText.TradeSideLabel(L, t.Side),
+                t.Shares == 0 ? "—" : t.Shares.ToString("F0"),
+                t.Price == 0 ? "—" : t.Price.ToString("F2"),
+                t.Shares * t.Price == 0 ? "—" : (t.Shares * t.Price).ToString("F2"),
+                t.Fee == 0 ? "—" : t.Fee.ToString("F2"),
+                t.RealizedPnl == 0 ? "—" : t.RealizedPnl.ToString("F2"),
+                t.Account.Length == 0 ? L["Stock2_CashDefault"].Value : t.Account,
+                t.Note
+            })
+            .ToList();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Visible)
+        {
+            _wasVisible = false;
+            return;
+        }
+        if (_wasVisible) return;
+        _wasVisible = true;
+        await LoadAsync(1);
+    }
+
+    private Task SearchAsync() => LoadAsync(1);
+
+    private Task ResetAsync()
+    {
+        _account = "";
+        _code = "";
+        _from = null;
+        _to = null;
+        _pageSize = StockTradeQuery.DefaultPageSize;
+        return LoadAsync(1);
+    }
+
+    private Task PrevAsync() => LoadAsync(_page.Page - 1);
+
+    private Task NextAsync() => LoadAsync(_page.Page + 1);
+
+    private Task OnPageSizeChangedAsync(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var size) && size > 0) _pageSize = size;
+        // 换每页条数后停在原来的页码会看到「完全不同的记录」，回到第 1 页更符合直觉
+        return LoadAsync(1);
+    }
+
+    private async Task LoadAsync(int page)
+    {
+        _loading = true;
+        _error = null;
+        StateHasChanged();
+        try
+        {
+            _page = await ApiService.GetStockTradesAsync(BuildQuery(page));
+        }
+        catch (Exception ex)
+        {
+            // 自己的错误位：页面级 _panelError 会让别的面板跟着显示这条错误
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+}

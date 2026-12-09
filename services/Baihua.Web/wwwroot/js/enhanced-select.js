@@ -10,6 +10,29 @@
 
     const CHIP_THRESHOLD = 6;
 
+    /**
+     * Blazor 是直接用 property 改选中项的（select.value = x），既不派发 change，
+     * 也不改 value attribute——原生 select 没有任何事件能把这件事通知出去。
+     * 于是数据已经换成新的，界面上还写着旧选项：点「重置」把筛选条件清空后，
+     * 下拉框仍显示上一个账户，用户会以为重置没生效（2026-12-09 交易流水面板踩到）。
+     * 这里给元素包一层 value setter，让程序化改值也能刷新显示。
+     */
+    function hookValueChange(select, onChange) {
+        if (select.__bhValueHooked) return;
+        const desc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+        if (!desc || !desc.set || !desc.get) return;
+        select.__bhValueHooked = true;
+        Object.defineProperty(select, 'value', {
+            configurable: true,
+            get: function () { return desc.get.call(this); },
+            set: function (value) {
+                desc.set.call(this, value);
+                // 显示刷新失败不能影响取值本身
+                try { onChange(); } catch (e) { console.error('[enhanced-select]', e); }
+            }
+        });
+    }
+
     function initEnhancedSelects(root) {
         const selects = root.querySelectorAll('select.form-select, select.form-control');
         selects.forEach(enhanceSelect);
@@ -82,6 +105,7 @@
         // 监听 value 变化和子节点变化（Blazor 重新渲染 option 列表）
         const observer = new MutationObserver(buildChips);
         observer.observe(originalSelect, { attributes: true, attributeFilter: ['value'], childList: true, subtree: true });
+        hookValueChange(originalSelect, buildChips);
 
         buildChips();
     }
@@ -202,6 +226,7 @@
         observer.observe(originalSelect, { attributes: true, attributeFilter: ['value'], childList: true, subtree: true });
 
         originalSelect.addEventListener('change', updateTrigger);
+        hookValueChange(originalSelect, updateTrigger);
 
         document.addEventListener('click', function (e) {
             if (!wrapper.contains(e.target)) {
