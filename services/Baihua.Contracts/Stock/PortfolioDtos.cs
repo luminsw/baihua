@@ -890,6 +890,9 @@ public class StockLedgerExportDto
 
     /// <summary>各表条数，方便肉眼核对「备份是不是全的」</summary>
     public Dictionary<string, int> Counts { get; set; } = new();
+
+    /// <summary>导出时顺手跑一次「持仓⇄流水」重放体检的结论（不阻断导出，只提醒恢复后要核对）</summary>
+    public List<string> Warnings { get; set; } = new();
 }
 
 /// <summary>账本恢复请求：replace = 先清空七表再整体写入</summary>
@@ -987,6 +990,12 @@ public class StockTradeReplayDto
     /// 窗口起点股数反推为负的代码：流水不全或买卖跨窗口，这些代码的起点不可信（当天不计入回放）。
     /// </summary>
     public List<string> AnchorUnreliableCodes { get; set; } = new();
+
+    /// <summary>实际采用的锚点模式：auto（快照优先、流水兜底）/ ledger（只用流水倒推）/ snapshot（只回放快照日）</summary>
+    public string WindowAnchor { get; set; } = "auto";
+
+    /// <summary>用快照明细股数做过锚点的天数</summary>
+    public int SnapshotAnchorDays { get; set; }
 
     /// <summary>权重超过阈值的样本数（会被点名减仓）</summary>
     public int FlaggedCount { get; set; }

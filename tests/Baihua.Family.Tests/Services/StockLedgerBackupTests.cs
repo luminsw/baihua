@@ -98,6 +98,25 @@ public class StockLedgerBackupTests
         Assert.Equal("招商银行", e.Holdings[0].Name);
         Assert.Equal(993.47m, e.Trades.Single(t => t.Side == "sell").RealizedPnl);
         Assert.NotNull(e.Fees);
+        // 这份种子是有卖无买的台账，自体检应提示「台账比流水多」，但不阻断导出
+        Assert.Contains(e.Warnings, w => w.Contains("导出自体检") && w.Contains("台账比流水多"));
+    }
+
+    [Fact]
+    public async Task Export_SelfCheck_WarnsWhenHoldingsDoNotMatchTrades()
+    {
+        // 只有台账持仓、没有流水：重放会判 no_ledger，备份应自带提醒而不是静默导出
+        var factory = await NewDbAsync(db => db.StockHoldings.Add(new StockHolding
+        {
+            Code = "600036", Name = "招商银行", Shares = 800m, CostPrice = 10m, Account = "招行",
+            OpenDate = DateTime.Today, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow
+        }));
+        var svc = NewService(factory);
+
+        var e = await svc.GetExportAsync();
+
+        Assert.Contains(e.Warnings, w => w.Contains("导出自体检") && w.Contains("没有任何流水"));
+        Assert.Equal(1, e.Holdings.Count);   // 提醒不阻断导出
     }
 
     [Fact]

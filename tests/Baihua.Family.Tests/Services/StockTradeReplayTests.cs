@@ -172,6 +172,52 @@ public class StockTradeReplayTests
         Assert.Contains(r.Notes, n => n.Contains("反推为负") && n.Contains("600036"));
     }
 
+    [Theory]
+    [InlineData("auto", "auto", 1, 10000d)]
+    [InlineData("ledger", "ledger", 0, 5000d)]
+    [InlineData("bogus", "auto", 1, 10000d)]
+    public async Task SnapshotAnchor_OverridesLedgerReverse(string requested, string effective,
+        int anchorDays, double expectedMv)
+    {
+        // 当前 500 股，快照明细却有 1000 股：auto 以快照为准，ledger 仍按流水倒推的 500 股
+        var day = Today.AddDays(-5);
+        var factory = await NewDbAsync(db =>
+        {
+            db.StockHoldings.Add(Holding("600036", 500m, 10m));
+            db.StockDailySnapshots.Add(Snap(day, "招行", 10000m));
+            db.StockSnapshotHoldings.Add(Detail(day, "招行", "600036", 1000m, 10m, 10m));
+        });
+        var svc = NewService(factory);
+
+        var r = await svc.GetTradeReplayAsync(days: 30, windowAnchor: requested);
+
+        Assert.Equal(effective, r.WindowAnchor);
+        Assert.Equal(anchorDays, r.SnapshotAnchorDays);
+        Assert.Equal((decimal)expectedMv, r.RecentDays.Single(d => d.Date == day).MarketValue);
+    }
+
+    [Fact]
+    public async Task SnapshotMode_OnlyReplaysDaysWithSnapshotDetail()
+    {
+        var snapDay = Today.AddDays(-6);
+        var tradeDay = Today.AddDays(-3);
+        var factory = await NewDbAsync(db =>
+        {
+            db.StockHoldings.Add(Holding("600036", 500m, 10m));
+            db.StockTrades.Add(Trade("buy", 100m, 10m, tradeDay));
+            db.StockDailySnapshots.Add(Snap(snapDay, "招行", 6000m));
+            db.StockSnapshotHoldings.Add(Detail(snapDay, "招行", "600036", 600m, 10m, 10m));
+        });
+        var svc = NewService(factory);
+
+        var r = await svc.GetTradeReplayAsync(days: 30, windowAnchor: "snapshot");
+
+        Assert.Equal("snapshot", r.WindowAnchor);
+        Assert.Equal(1, r.DayCount);          // 只有快照日，成交日被排除
+        Assert.Equal(snapDay, r.ToDate);
+        Assert.Equal(1, r.SnapshotAnchorDays);
+    }
+
     [Fact]
     public async Task Threshold_ChangesFlaggedCount()
     {

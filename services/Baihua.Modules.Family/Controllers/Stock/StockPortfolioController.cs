@@ -255,11 +255,12 @@ public class StockPortfolioController : ControllerBase
     [HttpGet("portfolio/trade-replay")]
     [ProducesResponseType(typeof(StockTradeReplayDto), 200)]
     public async Task<IActionResult> GetTradeReplay(
-        [FromQuery] int days = 120, [FromQuery] decimal threshold = 0.40m, CancellationToken ct = default)
+        [FromQuery] int days = 120, [FromQuery] decimal threshold = 0.40m,
+        [FromQuery] string? windowAnchor = null, CancellationToken ct = default)
     {
         try
         {
-            return Ok(await _portfolio.GetTradeReplayAsync(days, threshold, ct));
+            return Ok(await _portfolio.GetTradeReplayAsync(days, threshold, windowAnchor, ct));
         }
         catch (Exception ex)
         {

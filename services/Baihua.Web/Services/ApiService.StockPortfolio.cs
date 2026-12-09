@@ -224,11 +224,12 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<StockBackupListDto>(linked.Token) ?? new StockBackupListDto();
     }
 
-    public async Task<StockTradeReplayDto> GetStockTradeReplayAsync(int days = 120, decimal threshold = 0.40m, CancellationToken cancellationToken = default)
+    public async Task<StockTradeReplayDto> GetStockTradeReplayAsync(int days = 120, decimal threshold = 0.40m, string? windowAnchor = null, CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
-        var url = $"/api/stock/portfolio/trade-replay?days={days}&threshold={threshold.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+        var url = $"/api/stock/portfolio/trade-replay?days={days}&threshold={threshold.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
+                  + (string.IsNullOrWhiteSpace(windowAnchor) ? "" : $"&windowAnchor={Uri.EscapeDataString(windowAnchor)}");
         var response = await GetWithMetricsAsync(url, linked.Token);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<StockTradeReplayDto>(linked.Token) ?? new StockTradeReplayDto();

@@ -93,7 +93,7 @@ namespace Baihua.Web.Services
         Task<StockLedgerRestoreResult> RestoreStockLedgerAsync(StockLedgerRestoreRequest request, CancellationToken cancellationToken = default);
         Task<StockBackupResultDto> CreateStockBackupAsync(CancellationToken cancellationToken = default);
         Task<StockBackupListDto> GetStockBackupsAsync(CancellationToken cancellationToken = default);
-        Task<StockTradeReplayDto> GetStockTradeReplayAsync(int days = 120, decimal threshold = 0.40m, CancellationToken cancellationToken = default);
+        Task<StockTradeReplayDto> GetStockTradeReplayAsync(int days = 120, decimal threshold = 0.40m, string? windowAnchor = null, CancellationToken cancellationToken = default);
         Task<StockTradeImportResult> ImportStockTradesAsync(StockTradeImportRequest request, CancellationToken cancellationToken = default);
         Task<StockFeeSettings> GetStockFeesAsync(CancellationToken cancellationToken = default);
         Task<StockFeeSettings> SaveStockFeesAsync(StockFeeSettings settings, CancellationToken cancellationToken = default);

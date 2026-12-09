@@ -1,6 +1,7 @@
 using Baihua.Contracts.Stock;
 using Baihua.Data;
 using Baihua.Data.Entities;
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -917,13 +918,17 @@ public class StockPortfolioService
     public async Task<StockTradeReplayDto> GetTradeReplayAsync(
         int days = 120,
         decimal threshold = 0.40m,
+        string? windowAnchor = null,
         CancellationToken ct = default)
     {
+        var anchorMode = (windowAnchor ?? "auto").Trim().ToLowerInvariant();
+        if (anchorMode is not ("auto" or "ledger" or "snapshot")) anchorMode = "auto";
         var result = new StockTradeReplayDto
         {
             GeneratedAt = DateTime.Now,
             Days = Math.Clamp(days, 30, 730),
-            Threshold = Math.Clamp(threshold, 0.05m, 0.95m)
+            Threshold = Math.Clamp(threshold, 0.05m, 0.95m),
+            WindowAnchor = anchorMode
         };
         var cutoff = DateTime.Today.AddDays(-result.Days);
 
@@ -950,6 +955,14 @@ public class StockPortfolioService
         }
 
         static string Key(string a, string c) => (a ?? "") + "|" + (c ?? "");
+
+        // 快照明细里的股数是「当天收盘的真实锚点」，比流水倒推更可信。
+        // auto/snapshot 模式用它覆盖当天倒推值；ledger 模式完全忽略（保留旧行为）。
+        var snapshotAnchors = details.GroupBy(d => d.SnapshotDate.Date)
+            .ToDictionary(g => g.Key,
+                g => g.Where(d => d.Shares >= 0)
+                    .Select(d => (Key: Key(d.Account, d.Code), Shares: d.Shares))
+                    .ToList());
 
         // 当前股数（按账户 + 代码）
         var sharesNow = new Dictionary<string, decimal>(StringComparer.Ordinal);
@@ -985,14 +998,24 @@ public class StockPortfolioService
 
         // 起点为负 = 窗口内净买入超过当前持仓（有卖出发生在窗口外或没记录），不能拿去回放。
         // 「建仓在窗口外、清仓在窗口内」反推为正，不属于此类。
-        var unreliableCodes = shares.Where(kv => kv.Value < 0)
+        var rawUnreliable = shares.Where(kv => kv.Value < 0)
             .Select(kv => kv.Key.Split('|')[1])
-            .Distinct(StringComparer.Ordinal)
+            .ToHashSet(StringComparer.Ordinal);
+        var snapshotCodes = snapshotAnchors.Values.SelectMany(rows => rows)
+            .Select(row => row.Key.Split('|')[1])
+            .ToHashSet(StringComparer.Ordinal);
+        // 快照锚点能修复的，不再算不可信
+        var repaired = anchorMode == "ledger" ? 0 : rawUnreliable.Count(c => snapshotCodes.Contains(c));
+        var unreliableCodes = rawUnreliable.Where(c => anchorMode == "ledger" || !snapshotCodes.Contains(c))
             .OrderBy(c => c, StringComparer.Ordinal)
             .ToList();
         result.AnchorUnreliableCodes = unreliableCodes;
+        // Drift 仍按「纯流水倒推」口径校验：快照锚点修好了市值，但不能把流水缺口洗白。
+        var ledgerShares = new Dictionary<string, decimal>(shares, StringComparer.Ordinal);
         if (unreliableCodes.Count > 0)
             result.Notes.Add($"有 {unreliableCodes.Count} 个代码（{string.Join("、", unreliableCodes.Take(10))}）窗口起点股数反推为负，多半是成交流水不全或买卖跨窗口；这些代码当天不计入回放，请补流水或拉长窗口");
+        if (repaired > 0)
+            result.Notes.Add($"其中 {repaired} 个代码已用快照明细股数做锚点修正（模式 {anchorMode}）");
 
         // 交易日历：成交日 ∪ 快照日 ∪ K 线日（≤ 今天）
         var codes = sharesNow.Keys.Select(k => k.Split('|')[1]).Distinct(StringComparer.Ordinal).Take(20).ToList();
@@ -1003,6 +1026,16 @@ public class StockPortfolioService
         foreach (var k in klines.Values)
             foreach (var p in k)
                 if (p.Date >= cutoff && p.Date <= DateTime.Today) calendar.Add(p.Date.Date);
+
+        if (anchorMode == "snapshot")
+        {
+            calendar.RemoveWhere(d => !snapshotAnchors.ContainsKey(d));
+            if (calendar.Count == 0)
+            {
+                result.Notes.Add("snapshot 模式下窗口内没有快照明细，回放不出任何一天；请补录快照或改用 auto/ledger");
+                return result;
+            }
+        }
 
         if (calendar.Count == 0)
         {
@@ -1042,8 +1075,21 @@ public class StockPortfolioService
                         "sell" => -t.Shares,
                         _ => 0m
                     };
-                    if (delta != 0) shares[k] = shares.GetValueOrDefault(k) + delta;
+                    if (delta != 0)
+                    {
+                        shares[k] = shares.GetValueOrDefault(k) + delta;
+                        ledgerShares[k] = ledgerShares.GetValueOrDefault(k) + delta;
+                    }
                 }
+            }
+
+            // 快照锚点：当天有快照明细就用明细股数覆盖倒推值，后续日子从锚点继续重演。
+            // 这样「流水不全」只影响没有快照的日子，不再污染整段回放。
+            if (anchorMode != "ledger" && snapshotAnchors.TryGetValue(day, out var anchors) && anchors.Count > 0)
+            {
+                foreach (var (key, anchoredShares) in anchors)
+                    shares[key] = anchoredShares;
+                result.SnapshotAnchorDays++;
             }
 
             var accountMv = new Dictionary<string, decimal>(StringComparer.Ordinal);
@@ -1111,7 +1157,7 @@ public class StockPortfolioService
             {
                 var k = Key(d.Account, d.Code);
                 driftChecked++;
-                var diff = Math.Abs(shares.GetValueOrDefault(k) - d.Shares);
+                var diff = Math.Abs(ledgerShares.GetValueOrDefault(k) - d.Shares);
                 if (diff > 0) driftMismatch++;
                 if (diff > driftMax) driftMax = diff;
             }
@@ -1803,12 +1849,16 @@ public class StockPortfolioService
     public async Task<StockReconciliationDto> GetReconciliationAsync(CancellationToken ct = default)
     {
         using var db = await _dbFactory.CreateDbContextAsync(ct);
-
         var holdings = await db.StockHoldings.AsNoTracking().ToListAsync(ct);
         var trades = await db.StockTrades.AsNoTracking()
             .OrderBy(t => t.TradeDate).ThenBy(t => t.Id)
             .ToListAsync(ct);
+        return BuildReconciliation(holdings, trades);
+    }
 
+    /// <summary>持仓⇄流水重放的唯一实现：对账接口与导出自体检共用，避免两处口径分叉</summary>
+    private static StockReconciliationDto BuildReconciliation(List<StockHolding> holdings, List<StockTrade> trades)
+    {
         // 按 (账户, 代码) 分组，先按时间顺序重放：买/送股/配股/台账修正加股，卖减股
         var groups = trades
             .GroupBy(t => (t.Account ?? "", t.Code))
@@ -2047,7 +2097,13 @@ public class StockPortfolioService
         using var db = await _dbFactory.CreateDbContextAsync(ct);
         var dto = new StockLedgerExportDto { ExportedAt = DateTime.Now, Fees = Fees };
 
-        dto.Holdings = (await db.StockHoldings.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct))
+        // SQLite WAL 下每条查询默认各取快照；显式事务让七张表落在同一时点，
+        // 否则可能导出「持仓是新的、流水是旧的」这种恢复后必炸的备份。
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        var holdingRows = await db.StockHoldings.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        var tradeRows = await db.StockTrades.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+
+        dto.Holdings = holdingRows
             .Select(h => new StockHoldingExportRow
             {
                 Code = h.Code, Name = h.Name, Shares = h.Shares, CostPrice = h.CostPrice,
@@ -2055,7 +2111,7 @@ public class StockPortfolioService
                 CreatedAt = h.CreatedAt, UpdatedAt = h.UpdatedAt
             }).ToList();
 
-        dto.Trades = (await db.StockTrades.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct))
+        dto.Trades = tradeRows
             .Select(t => new StockTradeExportRow
             {
                 Code = t.Code, Account = t.Account, Side = t.Side, Shares = t.Shares, Price = t.Price,
@@ -2108,6 +2164,16 @@ public class StockPortfolioService
             ["snapshotHoldings"] = dto.SnapshotHoldings.Count,
             ["ruleSignals"] = dto.RuleSignals.Count
         };
+
+        // 备份自带体检结论：不阻断导出，但把「恢复后要先核对什么」写进文件。
+        var recon = BuildReconciliation(holdingRows, tradeRows);
+        if (recon.DiffCount > 0)
+        {
+            var sample = recon.Items.Where(i => i.Status != "ok").Take(3)
+                .Select(i => $"{i.Code} {i.Note}");
+            dto.Warnings.Add($"导出自体检：{recon.Summary}（{string.Join("；", sample)}）；本备份仍可用，恢复后请先到「对账」面板核对这些条目");
+        }
+
         return dto;
     }
 

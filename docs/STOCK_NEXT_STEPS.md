@@ -37,6 +37,8 @@
 
 **工作量**：0.5 天。
 
+> 2026-12-09 进展：七条查询已包进 `IsolationLevel.Serializable` 只读事务，导出时对持仓与流水跑一次重放体检，差异写进 `Warnings`（不阻断导出）；对账逻辑抽成 `BuildReconciliation`，与 `/reconciliation` 共用同一口径。未做：真实并发写入下的 E2E 一致性验证。
+
 ### 3. merge 恢复的冲突裁决（同键不同值）
 
 **现状**：merge 一律「库里优先」，同键不同值的备份记录直接丢，只给一条「跳过 N 条」的汇总警告。
@@ -65,7 +67,7 @@
 
 **验收**：单测构造「窗口内净买入 > 当前持仓」；E2E 用 90 天窗口 + 60 天历史，确认受影响的代码被列出。
 
-> 2026-12-09 进展：第 2 条已做——`AnchorUnreliableCodes` 记录反推为负的代码，`Notes` 列出代码数与名单；第 1/3 条（快照锚点优先、`windowAnchor` 三档参数）尚未做。
+> 2026-12-09 进展：三条均已落地——`auto`/`snapshot` 模式用快照明细股数做当天锚点（后续日子从锚点继续重演）；反推为负的代码记入 `AnchorUnreliableCodes`，能被快照锚点修复的会注明；`?windowAnchor=auto|ledger|snapshot` 已透传到 API，默认 auto，非法值回退 auto。`Drift` 仍按纯流水倒推口径校验，快照锚点不会洗掉流水缺口。Web 暂用默认 auto，未加前端切换控件。
 
 **工作量**：1 天。
 

@@ -123,4 +123,17 @@ Edge20Pct = stat.f20 - baseline.AvgForward20Pct // L890：两者相减，基准�
 
 - 验证：家庭模块全量单测 **1566/1566** 通过（较 P0 修复后 +5 条），Web 编译 0 错误（仅既有 Settings.razor 一条 warning）。
 - `AnchorUnreliableCodes` 是新增 DTO 字段，仓库内无其他消费方；Web 的回放 Notes 区域会直接显示新加的说明。
-- 规划文档 P0-4 的第 1/3 条（快照锚点优先、`windowAnchor` 三档参数）有意留待后续，文档中已标注进展。
+- 规划文档 P0-4 的第 1/3 条随后也已完成，见第七节。
+
+---
+
+## 七、规划文档 P0-2 / P0-4 收尾（同日继续）
+
+| 项 | 改动 | 验证 |
+|---|---|---|
+| P0-2 | `GetExportAsync` 七表查询包进 `IsolationLevel.Serializable` 只读事务；对账逻辑抽成 `BuildReconciliation` 供接口与导出共用；导出自带 `Warnings`（差异摘要 + 前 3 条原因，不阻断备份） | 新增 `Export_SelfCheck_WarnsWhenHoldingsDoNotMatchTrades`；原导出/恢复 10 条全过 |
+| P0-4 | `auto`/`snapshot` 用快照明细股数做当天锚点并延续到后续日子；`?windowAnchor=auto\|ledger\|snapshot` 透传控制器与 Web API（默认 auto、非法值回退 auto）；`AnchorUnreliableCodes` 中可被快照修复的会注明；**Drift 仍按纯流水倒推口径校验**，新增 `WindowAnchor`/`SnapshotAnchorDays` 回显 | 新增 `SnapshotAnchor_OverridesLedgerReverse`（3 组）与 `SnapshotMode_OnlyReplaysDaysWithSnapshotDetail`；原 `DetectsDrift_WhenHoldingsHaveNoTrades` 保持通过 |
+
+- 验证：家庭模块全量单测 **1571/1571** 通过（较 P1 阶段 +5 条），Web 编译 0 错误。
+- 边界：`snapshot` 模式下没有快照明细的窗口日会被排除；Web 面板仍用默认 auto，未加三档切换控件。
+- 规划文档 P0 剩余：**P0-1 的 `WeightBase` 分层标记**、**P0-3 的 merge 冲突清单 + `onConflict=overwrite`**。
