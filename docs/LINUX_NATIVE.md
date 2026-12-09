@@ -64,7 +64,7 @@ bh deploy               # build + install + start
 curl -fsSL https://raw.githubusercontent.com/luminsw/baihua/main/scripts/install-baihua.sh | bash
 ```
 
-前置条件：Linux + systemd、普通用户 + sudo、.NET SDK 10（仅构建需要；运行只要 .NET 10 运行时）。
+前置条件：Linux + systemd、普通用户 + sudo、.NET SDK 11（仅构建需要；运行只要 .NET 11 运行时）。
 不需要 Docker / k3s / PostgreSQL。
 
 ### 常用命令

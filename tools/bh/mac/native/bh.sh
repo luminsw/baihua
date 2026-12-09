@@ -188,10 +188,10 @@ lan_cidr() {
 }
 
 require_dotnet() {
-    command -v dotnet >/dev/null 2>&1 || die "需要 .NET SDK 10（dotnet）。可执行: ~/.dotnet/dotnet，或 brew install dotnet"
+    command -v dotnet >/dev/null 2>&1 || die "需要 .NET SDK 11（dotnet）。可执行: ~/.dotnet/dotnet，或 brew install dotnet"
     local major
     major="$(dotnet --version 2>/dev/null | cut -d. -f1)"
-    [ "${major:-0}" -ge 10 ] 2>/dev/null || warn "当前 dotnet 版本 $(dotnet --version 2>/dev/null) 可能低于 10，请确认"
+    [ "${major:-0}" -ge 11 ] 2>/dev/null || warn "当前 dotnet 版本 $(dotnet --version 2>/dev/null) 可能低于 11，请确认"
 }
 
 require_built_services() {
@@ -686,15 +686,15 @@ doctor() {
 
     if command -v dotnet >/dev/null 2>&1; then
         local sdk; sdk="$(dotnet --version 2>/dev/null)"
-        if [ "$(printf '%s' "${sdk%%.*}" | tr -dc '0-9')" -ge 10 ] 2>/dev/null; then
+        if [ "$(printf '%s' "${sdk%%.*}" | tr -dc '0-9')" -ge 11 ] 2>/dev/null; then
             doc_add ok "dotnet SDK" "$sdk"
         else
-            doc_add warn "dotnet SDK" "${sdk}（构建需要 SDK 10）"
+            doc_add warn "dotnet SDK" "${sdk}（构建需要 SDK 11）"
         fi
-        if dotnet --list-runtimes 2>/dev/null | grep -q 'Microsoft.NETCore.App 10\.'; then
-            doc_add ok ".NET 运行时" "10.x 已安装"
+        if dotnet --list-runtimes 2>/dev/null | grep -q 'Microsoft.NETCore.App 11\.'; then
+            doc_add ok ".NET 运行时" "11.x 已安装"
         else
-            doc_add warn ".NET 运行时" "未发现 10.x（framework-dependent 产物无法启动）"
+            doc_add warn ".NET 运行时" "未发现 11.x（framework-dependent 产物无法启动）"
         fi
     else
         doc_add warn "dotnet" "未安装（仅运行已发布产物时可忽略）"

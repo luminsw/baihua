@@ -6,7 +6,7 @@
 #   curl -fsSL https://github.com/luminsw/baihua/releases/latest/download/install-baihua.sh | bash
 #
 # 脚本做的事：
-#   1. 平台检测（Linux；WSL 需要已启用 systemd），确认 systemd / .NET 10 SDK
+#   1. 平台检测（Linux；WSL 需要已启用 systemd），确认 systemd / .NET 11 SDK
 #   2. clone 仓库到 ~/src/baihua（或 --dir 指定；已存在则 git pull 更新）
 #   3. bh install（装 CLI 定位器 + systemd 单元，并 enable）
 #   4. bh build + bh start（发布 dotnet 产物到 ~/.baihua/bin 并启动）
@@ -58,7 +58,7 @@ install-baihua.sh — 百花一键安装脚本（原生 Linux：systemd + SQLite
   curl -fsSL https://github.com/luminsw/baihua/releases/latest/download/install-baihua.sh | bash
 
 脚本做的事：
-  1. 平台检测（Linux；WSL 需要已启用 systemd），确认 systemd / .NET 10 SDK
+  1. 平台检测（Linux；WSL 需要已启用 systemd），确认 systemd / .NET 11 SDK
   2. clone 仓库到 ~/src/baihua（或 --dir 指定；已存在则 git pull 更新）
   3. bh install（装 CLI 定位器 + systemd 单元，并 enable）
   4. bh build + bh start（发布 dotnet 产物到 ~/.baihua/bin 并启动）
@@ -134,13 +134,13 @@ need_cmd git
 need_cmd curl
 
 if ! command -v dotnet >/dev/null 2>&1; then
-    die "未安装 .NET SDK 10。安装方式（Ubuntu/Debian）：
-  sudo apt-get update && sudo apt-get install -y dotnet-sdk-10.0
+    die "未安装 .NET SDK 11。安装方式（Ubuntu/Debian）：
+  sudo apt-get update && sudo apt-get install -y dotnet-sdk-11.0
 或参考 https://learn.microsoft.com/dotnet/core/install/linux
 （也可以在有 SDK 的机器上 BAIHUA_PUBLISH_SELF_CONTAINED=1 bh build 后拷贝产物）"
 fi
 DOTNET_MAJOR="$(dotnet --version 2>/dev/null | cut -d. -f1)"
-[ "${DOTNET_MAJOR:-0}" -ge 10 ] 2>/dev/null || die "需要 .NET SDK 10，当前：$(dotnet --version 2>/dev/null)"
+[ "${DOTNET_MAJOR:-0}" -ge 11 ] 2>/dev/null || die "需要 .NET SDK 11，当前：$(dotnet --version 2>/dev/null)"
 ok ".NET SDK $(dotnet --version 2>/dev/null)"
 
 # ---------- clone / 更新仓库 ----------

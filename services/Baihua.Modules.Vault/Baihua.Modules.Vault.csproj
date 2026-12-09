@@ -5,7 +5,7 @@
     对外的检索/笔记读写能力经 Baihua.Core.Modules.IVaultQueryService 暴露，供 MCP 工具等复用。
   -->
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>Baihua.Modules.Vault</RootNamespace>

@@ -44,7 +44,7 @@ scripts/ tests/      脚本 / 测试
 ```powershell
 bh doctor                   # 体检：wslc/镜像/卷/容器/端口冲突/OVMS/AI 对话页
 bh build; bh start          # 默认：wslc 容器（WSL3 自带 wslc.exe，无需 Docker Desktop / .NET SDK / 本机 PG）
-bh dev build; bh dev start  # 开发：dotnet 进程（需 .NET SDK 10），改代码秒级
+bh dev build; bh dev start  # 开发：dotnet 进程（需 .NET SDK 11），改代码秒级
 bh autostart on             # 登录自启（用户级 Startup，不需要管理员）
 bh dashboard                # 打开 WebUI（自动登录）
 ```

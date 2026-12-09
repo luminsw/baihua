@@ -28,10 +28,10 @@ plist 落在 `~/Library/LaunchAgents/`，`RunAtLoad` 即登录自启，`KeepAliv
 ## 安装与启动
 
 ```bash
-# .NET SDK 10（任选其一）
+# .NET SDK 11（任选其一）
 brew install dotnet
 # 或无需 sudo：
-curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 10.0
+curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 11.0
 
 ./tools/bh/bh.sh install    # 写 LaunchAgent + 定位器 ~/.local/bin/bh（--no-load 只写不加载）
 bh build                    # 发布两个服务到 ~/.baihua/bin（自动 -r osx-arm64 / osx-x64）

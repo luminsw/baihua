@@ -56,7 +56,7 @@ function Show-Help {
     Write-Host ''
     Write-Host '服务: bh-server 8788（唯一后端，绑 0.0.0.0）、bh-webui 5177（回环）'
     Write-Host '数据: %USERPROFILE%\.baihua（BAIHUA_DATA_HOME 可覆盖；SQLite 单库 db\baihua.db）'
-    Write-Host '依赖: .NET SDK 10（开发仓库 bh build 需要；部署包 apps\ 为自包含产物，无需 .NET）'
+    Write-Host '依赖: .NET SDK 11（开发仓库 bh build 需要；部署包 apps\ 为自包含产物，无需 .NET）'
     Write-Host '可选: ovms-gpu / bh-open-webui 容器需 WSL >= 2.9.3（wslc.exe），缺失仅本地推理/AI 对话页降级'
     Write-Host ''
     Write-Host '已退役: wslc 容器栈（2026-11）、Docker Desktop 形态、k3s/k8s、PostgreSQL（旧库用 bh db-migrate 迁 SQLite）'

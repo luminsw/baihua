@@ -296,10 +296,10 @@ uninstall_all() {
 # ---------- 构建 ----------
 
 require_dotnet() {
-    command -v dotnet >/dev/null 2>&1 || die "需要 .NET SDK 10（dotnet）。安装后重试。"
+    command -v dotnet >/dev/null 2>&1 || die "需要 .NET SDK 11（dotnet）。安装后重试。"
     local major
     major="$(dotnet --version 2>/dev/null | cut -d. -f1)"
-    [ "${major:-0}" -ge 10 ] 2>/dev/null || warn "当前 dotnet 版本 $(dotnet --version 2>/dev/null) 可能低于 10，请确认"
+    [ "${major:-0}" -ge 11 ] 2>/dev/null || warn "当前 dotnet 版本 $(dotnet --version 2>/dev/null) 可能低于 11，请确认"
 }
 
 publish_service() {
@@ -494,15 +494,15 @@ doctor() {
 
     if command -v dotnet >/dev/null 2>&1; then
         local sdk; sdk="$(dotnet --version 2>/dev/null)"
-        if [ "$(printf '%s' "${sdk%%.*}" | tr -dc '0-9')" -ge 10 ] 2>/dev/null; then
+        if [ "$(printf '%s' "${sdk%%.*}" | tr -dc '0-9')" -ge 11 ] 2>/dev/null; then
             info "ok   dotnet SDK $sdk"
         else
-            warn "warn dotnet $sdk（构建需要 SDK 10）"
+            warn "warn dotnet $sdk（构建需要 SDK 11）"
         fi
-        if dotnet --list-runtimes 2>/dev/null | grep -q 'Microsoft.NETCore.App 10\.'; then
-            info "ok   .NET 10 运行时已安装"
+        if dotnet --list-runtimes 2>/dev/null | grep -q 'Microsoft.NETCore.App 11\.'; then
+            info "ok   .NET 11 运行时已安装"
         else
-            warn "warn 未发现 .NET 10 运行时（framework-dependent 产物无法启动）"
+            warn "warn 未发现 .NET 11 运行时（framework-dependent 产物无法启动）"
         fi
     else
         warn "warn 未安装 dotnet（仅运行已发布产物时可忽略）"

@@ -71,15 +71,18 @@ function Help-Text {
 }
 
 function Ensure-Dotnet {
-    if (Get-Command dotnet -ErrorAction SilentlyContinue) { return }
-    Write-Host '[deps] dotnet 缺失，自动安装（winget install Microsoft.DotNet.SDK.10）...'
-    & winget install --id Microsoft.DotNet.SDK.10 --accept-source-agreements --accept-package-agreements --silent
+    if (Get-Command dotnet -ErrorAction SilentlyContinue) {
+        $sdks = @(& dotnet --list-sdks 2>$null)
+        if (@($sdks | Where-Object { $_.Trim() -match '^11\.' }).Count -gt 0) { return }
+    }
+    Write-Host '[deps] .NET SDK 11 缺失，自动安装（winget install Microsoft.DotNet.SDK.11）...'
+    & winget install --id Microsoft.DotNet.SDK.11 --accept-source-agreements --accept-package-agreements --silent
     if ($LASTEXITCODE -ne 0) {
-        Write-Host '[deps] winget 安装失败，请手动安装 .NET SDK 10: https://dotnet.microsoft.com/download'
+        Write-Host '[deps] winget 安装失败，请手动安装 .NET SDK 11: https://dotnet.microsoft.com/download'
         exit 1
     }
     $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-    Write-Host '[deps] dotnet 安装完成'
+    Write-Host '[deps] .NET SDK 安装完成'
 }
 
 function Get-HostLanIp {
@@ -1833,19 +1836,19 @@ function Add-DoctorCheck($list, [string]$name, [string]$status, [string]$detail,
 function Invoke-DoctorChecks {
     $checks = New-Object System.Collections.ArrayList
 
-    # 1) .NET SDK 10 —— 开发仓库 publish 的前提（部署包 apps\ 为自包含产物，不需要 .NET）
+    # 1) .NET SDK 11 —— 开发仓库 publish 的前提（部署包 apps\ 为自包含产物，不需要 .NET）
     if ($IsPackageLayout) {
         Add-DoctorCheck $checks '.NET SDK' 'ok' '部署包形态（apps\ 自包含产物），无需 .NET' ''
     } elseif (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
-        Add-DoctorCheck $checks '.NET SDK' 'fail' 'PATH 里没有 dotnet' 'winget install --id Microsoft.DotNet.SDK.10（bh build 也会自动装）'
+        Add-DoctorCheck $checks '.NET SDK' 'fail' 'PATH 里没有 dotnet' 'winget install --id Microsoft.DotNet.SDK.11（bh build 也会自动装）'
     } else {
         $sdks = @(& dotnet --list-sdks 2>$null)
-        $v10 = @($sdks | Where-Object { $_.Trim() -match '^10\.' })
-        if ($v10.Count -eq 0) {
+        $v11 = @($sdks | Where-Object { $_.Trim() -match '^11\.' })
+        if ($v11.Count -eq 0) {
             $have = @($sdks | ForEach-Object { ($_.Trim() -split ' ')[0] }) -join ', '
-            Add-DoctorCheck $checks '.NET SDK' 'fail' ('没有 10.x SDK（现有：' + $have + '）') 'winget install --id Microsoft.DotNet.SDK.10'
+            Add-DoctorCheck $checks '.NET SDK' 'fail' ('没有 11.x SDK（现有：' + $have + '）') 'winget install --id Microsoft.DotNet.SDK.11'
         } else {
-            Add-DoctorCheck $checks '.NET SDK' 'ok' ($v10[-1].Trim()) ''
+            Add-DoctorCheck $checks '.NET SDK' 'ok' ($v11[-1].Trim()) ''
         }
     }
 

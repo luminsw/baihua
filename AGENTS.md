@@ -87,7 +87,7 @@ C:\Users\lumin\src\
 | 花阁 | `./hg` | `.\hg.ps1` |
 
 > 百花 CLI 在 Windows 上只有**一种形态（2026-11-25 起）**：
-> - `bh <cmd>` = **native**：dotnet 进程跑在 Windows（开发仓库需 .NET SDK 10；部署包 `apps\` 为自包含产物，无需 .NET）；
+> - `bh <cmd>` = **native**：dotnet 进程跑在 Windows（开发仓库需 .NET SDK 11；部署包 `apps\` 为自包含产物，无需 .NET）；
 >   可选容器组件 ovms-gpu / bh-open-webui 走 WSL 3 自带 `wslc.exe`，缺失仅对应功能降级。
 >
 > `bh dev <cmd>` / `bh native <cmd>` 是历史别名（等价于 `bh <cmd>`）。

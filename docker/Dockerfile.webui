@@ -4,7 +4,7 @@
 # Windows 上 `bh wslc build` / Linux 上 docker compose 都可直接构建。
 
 # ==================== Build 阶段 ====================
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 COPY services/Baihua.Contracts/Baihua.Contracts.csproj services/Baihua.Contracts/
@@ -16,7 +16,7 @@ RUN dotnet publish services/Baihua.Web/Baihua.Web.csproj \
     -c Release -o /app/publish --no-restore
 
 # ==================== Runtime 阶段 ====================
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
 # 健康检查用 curl，aspnet 基础镜像不带
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 WORKDIR /app

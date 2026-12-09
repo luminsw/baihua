@@ -6,7 +6,7 @@
 # 构建（构建上下文 = publish 输出目录）：
 #   dotnet publish services/Baihua.Server -c Release -r linux-x64 --self-contained false -o out/wslc/server
 #   wslc build -t bh-server:latest -f docker/Dockerfile.server.prebuilt out/wslc/server
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 WORKDIR /app
 COPY . .
 EXPOSE 8788

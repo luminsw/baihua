@@ -11,8 +11,8 @@
 ## 首次运行（macOS）
 
 ```bash
-# .NET SDK 10：brew install dotnet，或用官方脚本装到 ~/.dotnet（无需 sudo）
-curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 10.0
+# .NET SDK 11：brew install dotnet，或用官方脚本装到 ~/.dotnet（无需 sudo）
+curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 11.0
 
 ./tools/bh/bh.sh install   # 写 LaunchAgent + 装定位器到 ~/.local/bin
 bh build                   # dotnet publish 到 ~/.baihua/bin/{server,webui}（自动 -r osx-arm64）
