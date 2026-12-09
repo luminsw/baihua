@@ -65,13 +65,25 @@ public partial class ApiService
                ?? new StockMutationResult { Success = false, Message = "服务端无响应" };
     }
 
-    public async Task<List<StockCapitalFlowDto>> GetStockCapitalFlowsAsync(CancellationToken cancellationToken = default)
+    public async Task<StockCapitalFlowPageDto> GetStockCapitalFlowsAsync(StockCapitalFlowQuery? query = null, CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
-        var response = await GetWithMetricsAsync("/api/stock/portfolio/capital", linked.Token);
+        var q = query ?? new StockCapitalFlowQuery();
+        // 只带非空条件：空参数会让后端收到 from=&to= 这类垃圾值，绑定失败就整页 400
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(q.Account)) parts.Add($"account={Uri.EscapeDataString(q.Account.Trim())}");
+        if (!string.IsNullOrWhiteSpace(q.Type)) parts.Add($"type={Uri.EscapeDataString(q.Type.Trim())}");
+        if (q.From is { } from) parts.Add($"from={from:yyyy-MM-dd}");
+        if (q.To is { } to) parts.Add($"to={to:yyyy-MM-dd}");
+        if (q.Page > 0) parts.Add($"page={q.Page}");
+        if (q.PageSize > 0) parts.Add($"pageSize={q.PageSize}");
+        var url = "/api/stock/portfolio/capital" + (parts.Count == 0 ? "" : "?" + string.Join("&", parts));
+
+        var response = await GetWithMetricsAsync(url, linked.Token);
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<List<StockCapitalFlowDto>>(linked.Token) ?? new List<StockCapitalFlowDto>();
+        return await response.Content.ReadFromJsonAsync<StockCapitalFlowPageDto>(linked.Token)
+               ?? new StockCapitalFlowPageDto();
     }
 
     public async Task<StockMutationResult> RecordStockCapitalFlowAsync(StockCapitalFlowRequest request, CancellationToken cancellationToken = default)

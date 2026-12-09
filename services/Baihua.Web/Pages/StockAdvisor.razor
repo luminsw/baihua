@@ -480,10 +480,10 @@
                     {
                         <div class="small text-muted mt-1">@_trMessage</div>
                     }
-                    @if (_capFlows.Count > 0)
+                    @if (_capFlows.Items.Count > 0)
                     {
-                        <div class="mt-2 small">
-                            @foreach (var f in _capFlows.Take(5))
+                        <div id="capitalList" class="mt-2 small">
+                            @foreach (var f in _capFlows.Items)
                             {
                                 <div class="d-flex align-items-center gap-2">
                                     <span>
@@ -504,6 +504,21 @@
                                             @onclick="() => DeleteCapitalAsync(f.Id)">×</button>
                                 </div>
                             }
+                            <div class="d-flex flex-wrap align-items-center gap-2 mt-1 text-muted">
+                                <span id="capitalSummary">共 @_capFlows.Total 条 · 第 @_capFlows.Page/@(_capFlows.TotalPages == 0 ? 1 : _capFlows.TotalPages) 页</span>
+                                <span id="capitalNet">净入金 @_capFlows.NetAmount.ToString("N0") 元</span>
+                                @if (!string.IsNullOrEmpty(_capFlows.Hint))
+                                {
+                                    <span class="text-warning">@_capFlows.Hint</span>
+                                }
+                                @if (_capFlows.HasPrev || _capFlows.HasNext)
+                                {
+                                    <button id="capitalPagePrev" class="btn btn-sm btn-outline-secondary py-0" disabled="@(!_capFlows.HasPrev)"
+                                            @onclick="() => ChangeCapitalPageAsync(-1)">上一页</button>
+                                    <button id="capitalPageNext" class="btn btn-sm btn-outline-secondary py-0" disabled="@(!_capFlows.HasNext)"
+                                            @onclick="() => ChangeCapitalPageAsync(1)">下一页</button>
+                                }
+                            </div>
                         </div>
                     }
                     @if (!string.IsNullOrEmpty(_capMessage))
@@ -1531,7 +1546,9 @@ else
     private string _capNote = "";
     private bool _capSaving;
     private string? _capMessage;
-    private List<StockCapitalFlowDto> _capFlows = new();
+    private StockCapitalFlowPageDto _capFlows = new();
+    private int _capPage = 1;
+    private const int CapPageSize = 10;
     // 账户间调拨（内部转账）：不改本金，两边现金一减一加
     private string _trFrom = "";
     private string _trTo = "";
@@ -1873,7 +1890,12 @@ else
             _portfolio = await ApiService.GetStockPortfolioAsync();
             // 已有账户名（下拉候选），失败不影响主流程
             try { _accounts = await ApiService.GetStockAccountsAsync(); } catch { }
-            try { _capFlows = await ApiService.GetStockCapitalFlowsAsync(); } catch { }
+            try
+            {
+                _capFlows = await ApiService.GetStockCapitalFlowsAsync(
+                    new StockCapitalFlowQuery { Page = _capPage, PageSize = CapPageSize });
+            }
+            catch { }
         }
         catch (Exception ex)
         {
@@ -1883,6 +1905,20 @@ else
         {
             _portfolioLoading = false;
         }
+    }
+
+    /// <summary>翻出入金页：只重拉这一张表，不把持仓/账户/快照全刷一遍</summary>
+    private async Task ChangeCapitalPageAsync(int delta)
+    {
+        var next = _capPage + delta;
+        if (next < 1) return;
+        _capPage = next;
+        try
+        {
+            _capFlows = await ApiService.GetStockCapitalFlowsAsync(
+                new StockCapitalFlowQuery { Page = _capPage, PageSize = CapPageSize });
+        }
+        catch (Exception ex) { _capMessage = ex.Message; }
     }
 
     private void ToggleCashPanel()
@@ -2456,6 +2492,7 @@ else
             if (result.Success)
             {
                 _trAmount = null;
+                _capPage = 1;                 // 调拨会新增两条流水，回到第 1 页
                 await LoadPortfolioAsync();   // 组合与出入金列表一起刷新
             }
         }
@@ -2492,6 +2529,7 @@ else
             {
                 _capAmount = null;
                 _capNote = "";
+                _capPage = 1; // 新记录按时间倒序排在最前，回到第 1 页才看得到
                 await LoadPortfolioAsync();
             }
         }
@@ -2512,7 +2550,7 @@ else
         {
             var result = await ApiService.DeleteStockCapitalFlowAsync(id);
             _capMessage = result.Message;
-            if (result.Success) await LoadPortfolioAsync();
+            if (result.Success) { _capPage = 1; await LoadPortfolioAsync(); }
         }
         catch (Exception ex)
         {

@@ -124,13 +124,14 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
-    /// <summary>出入金记录（决定本金与真实收益）</summary>
+    /// <summary>出入金记录（分页；决定本金与真实收益）</summary>
     [HttpGet("portfolio/capital")]
-    public async Task<IActionResult> GetCapitalFlows(CancellationToken ct)
+    [ProducesResponseType(typeof(StockCapitalFlowPageDto), 200)]
+    public async Task<IActionResult> GetCapitalFlows([FromQuery] StockCapitalFlowQuery query, CancellationToken ct)
     {
         try
         {
-            return Ok(await _portfolio.GetCapitalFlowsAsync(ct));
+            return Ok(await _portfolio.GetCapitalFlowsPageAsync(query, ct));
         }
         catch (Exception ex)
         {

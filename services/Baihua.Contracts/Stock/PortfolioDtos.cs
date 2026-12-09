@@ -190,17 +190,77 @@ public class StockTradeDto
 }
 
 /// <summary>
-/// 流水查询条件：四维过滤 + 分页。字段全可空，不传就是不限。
-/// 日期按 <see cref="StockTradeDto.TradeDate"/> 的日历日闭区间过滤（传 12-05 含 12-05 全天），
-/// 因为用户说「到 12 月 5 日」时想的是含 5 日，而不是 5 日零点之前。
+/// 账本列表分页的公共规则：页码 / 每页条数 / 日期区间的归一化，以及「改过什么」的提示文案。
+/// 交易流水与出入金共用，避免两份边界口径各自漂移。
 /// </summary>
-public class StockTradeQuery
+public static class StockPaging
 {
     /// <summary>默认每页条数（一屏能扫完，又够看出一周的操作）</summary>
     public const int DefaultPageSize = 100;
 
     /// <summary>每页上限：再大就不是「翻页」而是「导数据」，该走导出</summary>
     public const int MaxPageSize = 500;
+
+    public static int ClampPage(int page, List<string> hints)
+    {
+        if (page >= 1) return page;
+        hints.Add("页码从 1 开始，已按第 1 页查");
+        return 1;
+    }
+
+    public static int ClampPageSize(int pageSize, List<string> hints)
+    {
+        if (pageSize <= 0)
+        {
+            hints.Add($"每页条数无效，已按默认 {DefaultPageSize} 条");
+            return DefaultPageSize;
+        }
+        if (pageSize > MaxPageSize)
+        {
+            hints.Add($"每页最多 {MaxPageSize} 条，已钳到上限（要拿全量请用导出）");
+            return MaxPageSize;
+        }
+        return pageSize;
+    }
+
+    /// <summary>两端归一到日历日；起止反了自动对调（调用方用「&lt; to+1 天」做闭区间）。</summary>
+    public static (DateTime? From, DateTime? To) NormalizeRange(DateTime? from, DateTime? to, List<string> hints)
+    {
+        var originalFrom = from;
+        var originalTo = to;
+        if (from.HasValue && to.HasValue && from.Value.Date > to.Value.Date)
+        {
+            (from, to) = (to, from);
+            hints.Add($"起止日期反了（{originalFrom:yyyy-MM-dd} → {originalTo:yyyy-MM-dd}），已自动对调");
+        }
+        return (from?.Date, to?.Date);
+    }
+}
+
+/// <summary>
+/// 采样上限的统一判定。调用方按 <c>max + 1</c> 取数，再用 <see cref="Trim{T}"/> 裁掉多取的那条。
+/// 不能用「取到的条数 &gt;= 上限」判断截断：恰好等于上限时一条没丢，却会误报「只统计最近 N 条」。
+/// </summary>
+public static class StockSampling
+{
+    /// <summary>裁到 max 条；返回是否真的有更早的数据被丢弃。</summary>
+    public static bool Trim<T>(List<T> rows, int max)
+    {
+        if (rows.Count <= max) return false;
+        rows.RemoveRange(max, rows.Count - max);
+        return true;
+    }
+}
+
+/// <summary>
+/// 流水查询条件：四维过滤 + 分页。字段全可空，不传就是不限。
+/// 日期按 <see cref="StockTradeDto.TradeDate"/> 的日历日闭区间过滤（传 12-05 含 12-05 全天），
+/// 因为用户说「到 12 月 5 日」时想的是含 5 日，而不是 5 日零点之前。
+/// </summary>
+public class StockTradeQuery
+{
+    public const int DefaultPageSize = StockPaging.DefaultPageSize;
+    public const int MaxPageSize = StockPaging.MaxPageSize;
 
     public string? Code { get; set; }
     public string? Account { get; set; }
@@ -217,35 +277,16 @@ public class StockTradeQuery
     public (StockTradeQuery Query, string? Hint) Normalize()
     {
         var hints = new List<string>();
-        var page = Page;
-        if (page < 1) { page = 1; hints.Add("页码从 1 开始，已按第 1 页查"); }
-
-        var pageSize = PageSize;
-        if (pageSize <= 0)
-        {
-            pageSize = DefaultPageSize;
-            hints.Add($"每页条数无效，已按默认 {DefaultPageSize} 条");
-        }
-        else if (pageSize > MaxPageSize)
-        {
-            pageSize = MaxPageSize;
-            hints.Add($"每页最多 {MaxPageSize} 条，已钳到上限（要拿全量请用导出）");
-        }
-
-        var from = From;
-        var to = To;
-        if (from.HasValue && to.HasValue && from.Value.Date > to.Value.Date)
-        {
-            (from, to) = (to, from);
-            hints.Add($"起止日期反了（{From:yyyy-MM-dd} → {To:yyyy-MM-dd}），已自动对调");
-        }
+        var page = StockPaging.ClampPage(Page, hints);
+        var pageSize = StockPaging.ClampPageSize(PageSize, hints);
+        var (from, to) = StockPaging.NormalizeRange(From, To, hints);
 
         return (new StockTradeQuery
         {
             Code = string.IsNullOrWhiteSpace(Code) ? null : Code.Trim(),
             Account = string.IsNullOrWhiteSpace(Account) ? null : Account.Trim(),
-            From = from?.Date,
-            To = to?.Date,
+            From = from,
+            To = to,
             Page = page,
             PageSize = pageSize
         }, hints.Count == 0 ? null : string.Join("；", hints));
@@ -527,6 +568,79 @@ public class StockCapitalFlowDto
     public string Note { get; set; } = "";
 }
 
+/// <summary>
+/// 出入金查询条件：账户 / 类型 / 起止日期 + 分页，规则与 <see cref="StockTradeQuery"/> 一致。
+/// 旧接口是「倒序最多 200 条」，超过 200 条的老记录会**静默消失**——本金与真实收益都靠这张表算，
+/// 丢数据比丢流水更危险，所以改成显式分页。
+/// </summary>
+public class StockCapitalFlowQuery
+{
+    public const int DefaultPageSize = StockPaging.DefaultPageSize;
+    public const int MaxPageSize = StockPaging.MaxPageSize;
+
+    public string? Account { get; set; }
+
+    /// <summary>deposit / withdraw / transfer_in / transfer_out；空 = 全部</summary>
+    public string? Type { get; set; }
+
+    public DateTime? From { get; set; }
+    public DateTime? To { get; set; }
+    public int Page { get; set; } = 1;
+    public int PageSize { get; set; } = DefaultPageSize;
+
+    public (StockCapitalFlowQuery Query, string? Hint) Normalize()
+    {
+        var hints = new List<string>();
+        var page = StockPaging.ClampPage(Page, hints);
+        var pageSize = StockPaging.ClampPageSize(PageSize, hints);
+        var (from, to) = StockPaging.NormalizeRange(From, To, hints);
+
+        return (new StockCapitalFlowQuery
+        {
+            Account = string.IsNullOrWhiteSpace(Account) ? null : Account.Trim(),
+            Type = string.IsNullOrWhiteSpace(Type) ? null : Type.Trim().ToLowerInvariant(),
+            From = from,
+            To = to,
+            Page = page,
+            PageSize = pageSize
+        }, hints.Count == 0 ? null : string.Join("；", hints));
+    }
+}
+
+/// <summary>
+/// 出入金分页结果。汇总按**过滤后的全量**算（翻页不变）。
+/// 口径：只有 deposit / withdraw 影响本金，transfer_in / transfer_out 是账户间内部调拨，
+/// 不计入 <see cref="DepositAmount"/> / <see cref="WithdrawAmount"/> / <see cref="NetAmount"/>。
+/// </summary>
+public class StockCapitalFlowPageDto
+{
+    public List<StockCapitalFlowDto> Items { get; set; } = new();
+
+    /// <summary>命中过滤条件的总条数（不是本页条数）</summary>
+    public int Total { get; set; }
+
+    public int Page { get; set; } = 1;
+    public int PageSize { get; set; } = StockCapitalFlowQuery.DefaultPageSize;
+
+    public int TotalPages => PageSize <= 0 ? 0 : (Total + PageSize - 1) / PageSize;
+    public bool HasPrev => Page > 1;
+    public bool HasNext => Page < TotalPages;
+
+    /// <summary>过滤后全量的入金合计（只算 deposit）</summary>
+    public decimal DepositAmount { get; set; }
+
+    /// <summary>过滤后全量的出金合计（只算 withdraw）</summary>
+    public decimal WithdrawAmount { get; set; }
+
+    /// <summary>净入金 = 入金 − 出金；转账不计入</summary>
+    public decimal NetAmount => DepositAmount - WithdrawAmount;
+
+    /// <summary>入参被纠正过时的说明（日期对调、pageSize 钳制等）</summary>
+    public string? Hint { get; set; }
+
+    public DateTime GeneratedAt { get; set; } = DateTime.Now;
+}
+
 /// <summary>记一笔出入金：入金同时加到账户现金，出金从账户现金扣（不足则拒绝）</summary>
 public class StockCapitalFlowRequest
 {
@@ -717,6 +831,13 @@ public class StockRuleReviewDto
 {
     public List<StockRuleSignalDto> Items { get; set; } = new();
     public List<StockRuleReviewSummaryDto> Summary { get; set; } = new();
+
+    /// <summary>是否因采样上限丢了更早的信号（true 时结论只覆盖最近一批，不能当成全量复盘）</summary>
+    public bool Truncated { get; set; }
+
+    /// <summary>采样局限说明（截断、窗口等）</summary>
+    public List<string> Notes { get; set; } = new();
+
     public DateTime GeneratedAt { get; set; } = DateTime.Now;
 }
 
@@ -809,6 +930,9 @@ public class StockAiReviewDto
     /// <summary>样本说明（截断、无样本、还没走满 20 日等）</summary>
     public List<string> Notes { get; set; } = new();
 
+    /// <summary>是否因采样上限丢了更早的建议</summary>
+    public bool Truncated { get; set; }
+
     /// <summary>回看窗口（天）</summary>
     public int Days { get; set; }
 
@@ -896,6 +1020,9 @@ public class StockRuleTuningDto
 
     /// <summary>样本局限说明（少量快照时不要当成结论）</summary>
     public List<string> Notes { get; set; } = new();
+
+    /// <summary>信号或持仓明细是否因采样上限被截断（true 时阈值敏感性只覆盖前一批样本）</summary>
+    public bool Truncated { get; set; }
 }
 
 /// <summary>一条数据体检结果</summary>

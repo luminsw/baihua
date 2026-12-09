@@ -191,6 +191,8 @@
 
 **2026-12-09 完成（第八轮）**：① 流水改分页接口 `StockTradeQuery`（code / account / from / to / page / pageSize），**汇总按过滤后的全量算**（翻页不变），`to` 用闭区间，非法入参归一化并在 `Hint` 里回显；② 导出加 `?since=` 增量（只过滤流水型表，持仓/现金仍全量），新增 `mode`/`since` 字段，并**拒绝用 replace 恢复增量档**（会删掉此前的历史）；③ 导出与备份改为流式写流，不再拼完整 JSON 字符串；④ 补上前端「交易流水」面板（筛选/分页/复制），此前流水只进不出。顺带修掉全局 `enhanced-select.js` 的缺陷：Blazor 用 property 改值时下拉显示不刷新（点「重置」后仍显示上个账户）。另纠正一处文档事实：原写「`/portfolio/trades` 一次返回全部流水」不准确，它一直有 `Take(200)`，真正无上限的是导出。实测 1000 条：单页 23ms、越界页 7ms、全量导出 200KB/79ms。详见 `STOCK_REVIEW_2026-12-09.md` 第十七节。
 
+**2026-12-09 补齐（第十二轮）**：第 12 条当时只做了 `trades`，其余列表里 `GET /portfolio/capital` 仍是「倒序 `Take(200)`」——**第 201 条起的本金记录会静默消失**，而本金决定真实收益，比丢流水更危险。本轮把它改成与 trades 同风格的分页（`StockCapitalFlowQuery` / `StockCapitalFlowPageDto`），汇总按过滤后全量算，且明确口径：只有 `deposit` / `withdraw` 计本金，`transfer_in` / `transfer_out` 是账户间调拨不计入净入金。前端出入金卡片从「只显示最近 5 条」改成真实翻页 + 总数 + 净入金。同时把 `rule-review` / `ai-review` / `rule-tuning` 的采样上限从「静默截断」改成回显 `Truncated` + `Notes`，并修掉「恰好等于上限也误报截断」的 `>=` 判断；三处共用 `StockPaging` / `StockSampling`，不再各写一套。单测新增 18 个（全量 **1753**），反向验证 3 处变红；真实接口 12 项断言 + Playwright 翻页 E2E（含空账本分支）；七表清到 0、备份目录清空。详见 `STOCK_REVIEW_2026-12-09.md` 第二十一节、`docs/STOCK_API_REFERENCE.md` §四/§五。
+
 **工作量**：1 天（本轮约半天）。
 
 ### 13. 运维与可观测
@@ -228,7 +230,9 @@
 
 把 `appsettings.json` 的 `Stock` 段（`SnapshotHour/SnapshotMinute/BackupEnabled/BackupKeep/BackupDirectory`）与全部 `/portfolio/*` 端点整理成一页表（路径 / 参数 / 返回要点 / 边界），放进 `docs/`，省掉每次翻代码。
 
-**工作量**：0.5 天。
+**2026-12-09 完成（第十二轮）**：产出 `docs/STOCK_API_REFERENCE.md`，含六节——通用约定、**6 个 `Stock` 配置键**（比原需求多了 `SlowRequestMs`）、39 个端点分五组的表、两张分页口径表、采样上限与截断回显表、仍未做清单。整理时纠正两处容易踩的事实：① `appsettings.json` 里**没有显式 `Stock` 段**，六个键全靠代码默认值，要改得自己加段或用 `Stock__Xxx` 环境变量；② `GET /api/stock/trade-plan` 不在 `/portfolio/` 前缀下，按前缀搜端点会漏掉它。另外把本轮 `capital` 的**破坏性变更**（数组 → 分页对象）单独标注，提醒第三方调用方改解析。
+
+**工作量**：0.5 天（本轮约 1 小时）。
 
 ---
 

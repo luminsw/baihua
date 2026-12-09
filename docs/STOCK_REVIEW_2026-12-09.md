@@ -965,3 +965,63 @@ Error: backend job init failed: channel closed
 
 - 没有给 `bh.ps1` 加自动化回归测试：仓库里没有 Pester/单测框架接 PowerShell 脚本，本轮仍靠实机跑命令验证，矩阵写在本节。`windows native` 与 `linux/mac native` 是两套脚本，本次只改了 `tools/bh/win/native/bh.ps1`。
 - `bh launch-v3` 启动器进程在多次启停后会残留（本次观察到 4 个），不占端口、不影响功能，未在本轮处理。
+
+---
+
+## 二十一、大账本收尾：出入金分页、采样截断显形、API 参考表
+
+上一轮（第二十节）结束时挂着两个候选：「其余 `/portfolio/*` 分页」与第 14 条「API 参考」。这两件都要核对全部端点，本轮一起做掉。
+
+### 21.1 先纠正事实：真正会丢数据的不是「全量」，是 `Take(200)`
+
+第八轮把 `trades` 改成分页后，遗留写的是「其余列表仍全量未分页」。逐个核对 `StockPortfolioService` 后，实况更细：
+
+| 端点 | 旧行为 | 是否真的会丢 |
+|---|---|---|
+| `GET /portfolio/capital` | 倒序 `Take(200)` | **会**：第 201 条起的出入金静默消失，而累计净入金就是本金，真实收益全靠它 |
+| `GET /portfolio/snapshots` | `days` 已 `Clamp(1, 3650)` | 不会，早有上界 |
+| `rule-review` / `ai-review` / `rule-tuning` | `Take(500/500/1000+3000)` | **会静默截断**，且用户以为看到了全量复盘 |
+| `accounts` / `cash` | 全量 | 不会，按账户去重，天然有界 |
+
+所以本轮没有「给所有列表加分页」这种一刀切：聚合分析类端点分页没有意义，正确做法是**把截断显形**，呼应第六节「缺数据要显形，不能默认 0」。
+
+### 21.2 改法
+
+1. `capital` 改成与 `trades` 同风格的分页：`StockCapitalFlowQuery`（账户 / 类型 / 起止 / 分页）+ `StockCapitalFlowPageDto`（`Items` / `Total` / 分页标志 / 入金 / 出金 / 净入金 / `Hint`）。汇总按**过滤后全量**算，翻页不变。
+2. **口径写死**：只有 `deposit` / `withdraw` 计入本金；`transfer_in` / `transfer_out` 是账户间内部调拨，仍是可见流水，但不进 `DepositAmount` / `WithdrawAmount` / `NetAmount`。实体注释只写了前两种，容易踩。
+3. 抽出 `StockPaging`（页码 / 每页 / 日期区间归一化）与 `StockSampling.Trim`（按 `max+1` 取数、多出一条才算截断），让 `trades`/`capital` 与三个复盘端点共用，**不再各写一套**。
+4. 三个复盘端点按 `max+1` 取数，超限时 `Truncated=true` + `Notes` 说明。顺带修掉 `ai-review` 的 `rows.Count >= MaxAiReviewRows`——**恰好等于上限时一条没丢却谎报截断**。
+5. 前端出入金卡片从「只显示最近 5 条」改成真实翻页（每页 10 条）+ 共 N 条 + 净入金 + 归一化提示；新增/删除/调拨成功后回到第 1 页，翻页只重拉这一张表。
+6. 产出 `docs/STOCK_API_REFERENCE.md`（第 14 条）：6 个配置键、39 个端点、分页口径、采样上限、未做清单。
+
+### 21.3 一个差点误判的坑：反向验证后的增量编译
+
+三处反向验证（把 `to` 退化成开区间、把 `transfer_in` 计入本金、把 `Trim` 的 `<=` 改成 `<`）都按预期 exit=1 变红，还原后**过滤测试 18/18 全绿，全量却报 2 红**：
+
+```
+Expected: 1000  Actual: 1500.0   (Transfers_DoNotCountTowardsNetCapital)
+失败: 2，通过: 1751，总计: 1753
+```
+
+根因是反向验证脚本用 `Copy-Item` 还原源码时**保留了备份文件的时间戳**，源码 mtime 早于改坏时编译出的 DLL，MSBuild 判定「无需重编」，全量测试加载的是反向验证期间的坏 DLL。把三个源文件 `LastWriteTime` 刷成当前时间后重跑：**1753/1753 全绿**。与第九轮「0 警告假象」同源——**增量编译状态不能当结论**，做完临时改坏/还原必须强制刷新时间戳或用 Rebuild。
+
+### 21.4 验证矩阵
+
+| 检查 | 结果 |
+|---|---|
+| 编译 | `dotnet build` 0 警告 0 错误 |
+| 单测 | 新增 18 个；全量 **1753/1753** |
+| 反向验证 | 3 处改坏全部变红，还原后复跑全绿 |
+| 真实接口 | 造 12 笔（含一笔当天 09:30）：`total=12`、`deposit=6499`、`withdraw=250`、`net=6249`；第 3 页 2 条、`type=DEPOSIT` 大小写不敏感、账户过滤、`to` 闭区间含 09:30、`page=0&pageSize=9999` 归一化提示、日期反了对调提示、越界页空但保留 total；`trades` 未回归 |
+| 浏览器 | Playwright 翻页 E2E 通过（首页 `共 12 条 · 第 1/2 页`、净入金 6,249 元、上一页禁用 / 下一页可点、翻页后净入金不变、390px 无横向溢出）；截图确认顶部「本金 6,249」与 API 净入金一致 |
+| 空账本 | 清完数据后复跑同一条 E2E 仍通过（走空态分支，不假装有数据） |
+| 数据清理 | 七表逐表 `count=0`；删掉含测试数据的自动备份 `baihua-stock-ledger-20261209-181633-close.json`，备份目录空 |
+
+整理文档时纠正两处事实：`appsettings.json` 里**没有显式 `Stock` 段**（六键全靠代码默认值，要改得自己加段或用 `Stock__Xxx` 环境变量）；`GET /api/stock/trade-plan` **不在** `/portfolio/` 前缀下，按前缀搜会漏。
+
+### 21.5 没做的
+
+- `GET /portfolio`、诊断、对账等聚合端点仍是全量内存聚合，没有分页概念，也不适合分页。
+- 导出 DTO 构建仍是七表全量 `ToList`；流式只省掉了「拼一个巨大 JSON 字符串」。
+- 增量导出（`?since=`）仍无 UI 入口；分析类采样上限仍是固定常量，不能通过参数调。
+- `capital` 是**破坏性变更**（响应从数组变分页对象），WebUI 已同步，第三方调用方需改解析——只在 API 参考文档里标注，没有做兼容开关。

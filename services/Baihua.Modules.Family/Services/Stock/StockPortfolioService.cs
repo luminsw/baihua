@@ -986,14 +986,19 @@ public class StockPortfolioService
         var result = new StockRuleReviewDto { GeneratedAt = DateTime.Now };
         var cutoff = DateTime.Today.AddDays(-Math.Clamp(days, 5, 365));
 
+        const int MaxSignals = 500;
         List<StockRuleSignal> signals;
         using (var db = await _dbFactory.CreateDbContextAsync(ct))
             signals = await db.StockRuleSignals
                 .Where(s => s.SignalDate >= cutoff)
                 .OrderByDescending(s => s.SignalDate)
                 .ThenBy(s => s.Code)
-                .Take(500)
+                // 多取 1 条只为判断是否被截断：恰好等于上限时不能误报
+                .Take(MaxSignals + 1)
                 .ToListAsync(ct);
+        result.Truncated = StockSampling.Trim(signals, MaxSignals);
+        if (result.Truncated)
+            result.Notes.Add($"信号超过 {MaxSignals} 条，只复盘最近 {MaxSignals} 条；更早的未纳入统计");
         if (signals.Count == 0) return result;
 
         var klines = await LoadKlinesAsync(signals.Select(s => s.Code), days, ct);
@@ -1049,16 +1054,19 @@ public class StockPortfolioService
                 .Where(r => r.GeneratedAt >= cutoff)
                 .OrderByDescending(r => r.GeneratedAt)
                 .ThenBy(r => r.Rank)
-                .Take(MaxAiReviewRows)
+                // 多取 1 条判断是否真的被截断：以前用「取到的条数 >= 上限」，
+                // 恰好等于上限时会误报「只统计最近 500 条」，其实一条没丢
+                .Take(MaxAiReviewRows + 1)
                 .ToListAsync(ct);
 
+        result.Truncated = StockSampling.Trim(rows, MaxAiReviewRows);
+        if (result.Truncated)
+            result.Notes.Add($"只统计最近 {MaxAiReviewRows} 条建议（更早的样本不在本次窗口内）");
         if (rows.Count == 0)
         {
             result.Notes.Add("还没有 AI 建议记录：先在「分析」卡片跑一次推荐，之后每次真实调用都会自动留样本");
             return result;
         }
-        if (rows.Count >= MaxAiReviewRows)
-            result.Notes.Add($"只统计最近 {MaxAiReviewRows} 条建议（更早的样本不在本次窗口内）");
 
         var codes = rows.Select(r => r.Code).Distinct(StringComparer.Ordinal).ToList();
         var klines = await LoadKlinesAsync(codes, result.Days, ct, MaxAiReviewCodes);
@@ -1178,6 +1186,8 @@ public class StockPortfolioService
         };
 
         var cutoff = DateTime.Today.AddDays(-result.Days);
+        const int MaxTuningSignals = 1000;
+        const int MaxTuningDetails = 3000;
         List<StockRuleSignal> signals;
         List<StockSnapshotHolding> details;
         var equities = new Dictionary<(DateTime Date, string Account), decimal>();
@@ -1187,13 +1197,21 @@ public class StockPortfolioService
             signals = await db.StockRuleSignals
                 .Where(s => s.SignalDate >= cutoff)
                 .OrderBy(s => s.SignalDate)
-                .Take(1000)
+                .Take(MaxTuningSignals + 1)
                 .ToListAsync(ct);
             details = await db.StockSnapshotHoldings
                 .Where(s => s.SnapshotDate >= cutoff)
                 .OrderBy(s => s.SnapshotDate)
-                .Take(3000)
+                .Take(MaxTuningDetails + 1)
                 .ToListAsync(ct);
+            // 采样上限必须回显：阈值敏感性只覆盖这批样本，静默截断会让人把局部结论当全量
+            var signalsTruncated = StockSampling.Trim(signals, MaxTuningSignals);
+            var detailsTruncated = StockSampling.Trim(details, MaxTuningDetails);
+            result.Truncated = signalsTruncated || detailsTruncated;
+            if (signalsTruncated)
+                result.Notes.Add($"信号超过 {MaxTuningSignals} 条，只统计其中 {MaxTuningSignals} 条");
+            if (detailsTruncated)
+                result.Notes.Add($"快照明细超过 {MaxTuningDetails} 条，只统计其中 {MaxTuningDetails} 条");
             var snaps = await db.StockDailySnapshots
                 .Where(s => s.SnapshotDate >= cutoff)
                 .ToListAsync(ct);
@@ -2437,13 +2455,52 @@ public class StockPortfolioService
         return fromHoldings.Union(fromTrades).OrderBy(a => a, StringComparer.Ordinal).ToList();
     }
 
-    /// <summary>出入金记录（倒序，最多 200 条）</summary>
-    public async Task<List<StockCapitalFlowDto>> GetCapitalFlowsAsync(CancellationToken ct = default)
+    /// <summary>
+    /// 出入金分页：账户 / 类型 / 起止日期过滤 + 汇总。
+    /// 旧实现是「倒序 Take(200)」，超过 200 条的老记录会静默消失——本金与真实收益都靠这张表算，
+    /// 丢数据比丢流水更危险。汇总按**过滤后的全量**算（翻页不变），且只计 deposit / withdraw，
+    /// transfer_in / transfer_out 是账户间内部调拨，不改变本金。
+    /// </summary>
+    public async Task<StockCapitalFlowPageDto> GetCapitalFlowsPageAsync(StockCapitalFlowQuery? query, CancellationToken ct = default)
     {
+        var (q, hint) = (query ?? new StockCapitalFlowQuery()).Normalize();
+
         using var db = await _dbFactory.CreateDbContextAsync(ct);
-        return await db.StockCapitalFlows
-            .OrderByDescending(f => f.Id)
-            .Take(200)
+        var filtered = db.StockCapitalFlows.AsNoTracking().AsQueryable();
+        if (q.Account is { Length: > 0 }) filtered = filtered.Where(f => f.Account == q.Account);
+        if (q.Type is { Length: > 0 }) filtered = filtered.Where(f => f.Type == q.Type);
+        if (q.From is { } from) filtered = filtered.Where(f => f.FlowDate >= from);
+        // to 是闭区间：用「< 次日零点」，否则 to 当天 09:30 记的一笔会被漏掉
+        if (q.To is { } to) filtered = filtered.Where(f => f.FlowDate < to.AddDays(1));
+
+        // 总数与两个金额一次聚合拿完；GroupBy(_ => 1) 在 SQLite 上翻译成单个聚合查询
+        var agg = await filtered
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Total = g.Count(),
+                Deposit = g.Sum(f => f.Type == "deposit" ? f.Amount : 0m),
+                Withdraw = g.Sum(f => f.Type == "withdraw" ? f.Amount : 0m)
+            })
+            .FirstOrDefaultAsync(ct);
+
+        var result = new StockCapitalFlowPageDto
+        {
+            Page = q.Page,
+            PageSize = q.PageSize,
+            Total = agg?.Total ?? 0,
+            DepositAmount = decimal.Round(agg?.Deposit ?? 0m, 2, MidpointRounding.AwayFromZero),
+            WithdrawAmount = decimal.Round(agg?.Withdraw ?? 0m, 2, MidpointRounding.AwayFromZero),
+            Hint = hint
+        };
+
+        // 页码翻过末页时直接给空页，别让 Skip 去算一个天文数字的 offset
+        var offset = (long)(q.Page - 1) * q.PageSize;
+        if (result.Total == 0 || offset >= result.Total) return result;
+
+        result.Items = await filtered
+            .OrderByDescending(f => f.FlowDate).ThenByDescending(f => f.Id)
+            .Skip((int)offset).Take(q.PageSize)
             .Select(f => new StockCapitalFlowDto
             {
                 Id = f.Id,
@@ -2454,6 +2511,8 @@ public class StockPortfolioService
                 Note = f.Note
             })
             .ToListAsync(ct);
+
+        return result;
     }
 
     /// <summary>
