@@ -1635,6 +1635,238 @@ public class StockPortfolioService
         return result;
     }
 
+    #region 备份 / 恢复
+
+    /// <summary>导出整本账本：七张表 + 费率设置。文件能跨机器恢复，也是升级前的保命手段。</summary>
+    public async Task<StockLedgerExportDto> GetExportAsync(CancellationToken ct = default)
+    {
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var dto = new StockLedgerExportDto { ExportedAt = DateTime.Now, Fees = Fees };
+
+        dto.Holdings = (await db.StockHoldings.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct))
+            .Select(h => new StockHoldingExportRow
+            {
+                Code = h.Code, Name = h.Name, Shares = h.Shares, CostPrice = h.CostPrice,
+                OpenDate = h.OpenDate, Account = h.Account, Note = h.Note,
+                CreatedAt = h.CreatedAt, UpdatedAt = h.UpdatedAt
+            }).ToList();
+
+        dto.Trades = (await db.StockTrades.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct))
+            .Select(t => new StockTradeExportRow
+            {
+                Code = t.Code, Account = t.Account, Side = t.Side, Shares = t.Shares, Price = t.Price,
+                Fee = t.Fee, RealizedPnl = t.RealizedPnl, TradeDate = t.TradeDate, Note = t.Note, CreatedAt = t.CreatedAt
+            }).ToList();
+
+        dto.Cashes = (await db.StockAccountCashes.AsNoTracking().OrderBy(x => x.Account).ToListAsync(ct))
+            .Select(c => new StockCashExportRow { Account = c.Account, Cash = c.Cash, UpdatedAt = c.UpdatedAt })
+            .ToList();
+
+        dto.CapitalFlows = (await db.StockCapitalFlows.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct))
+            .Select(f => new StockCapitalFlowExportRow
+            {
+                Account = f.Account, Type = f.Type, Amount = f.Amount, FlowDate = f.FlowDate, Note = f.Note, CreatedAt = f.CreatedAt
+            }).ToList();
+
+        dto.Snapshots = (await db.StockDailySnapshots.AsNoTracking()
+                .OrderBy(x => x.SnapshotDate).ThenBy(x => x.Account).ToListAsync(ct))
+            .Select(s => new StockSnapshotExportRow
+            {
+                SnapshotDate = s.SnapshotDate, Account = s.Account, HoldingCount = s.HoldingCount,
+                CostValue = s.CostValue, MarketValue = s.MarketValue, Cash = s.Cash, Equity = s.Equity,
+                Principal = s.Principal, RealProfit = s.RealProfit, CreatedAt = s.CreatedAt
+            }).ToList();
+
+        dto.SnapshotHoldings = (await db.StockSnapshotHoldings.AsNoTracking()
+                .OrderBy(x => x.SnapshotDate).ThenBy(x => x.Account).ThenBy(x => x.Code).ToListAsync(ct))
+            .Select(s => new StockSnapshotHoldingExportRow
+            {
+                SnapshotDate = s.SnapshotDate, Account = s.Account, Code = s.Code, Name = s.Name,
+                Shares = s.Shares, CostPrice = s.CostPrice, Price = s.Price, MarketValue = s.MarketValue,
+                CreatedAt = s.CreatedAt
+            }).ToList();
+
+        dto.RuleSignals = (await db.StockRuleSignals.AsNoTracking()
+                .OrderBy(x => x.SignalDate).ThenBy(x => x.Code).ToListAsync(ct))
+            .Select(s => new StockRuleSignalExportRow
+            {
+                SignalDate = s.SignalDate, Code = s.Code, Name = s.Name, Account = s.Account,
+                Weight = s.Weight, Price = s.Price, Action = s.Action, Alert = s.Alert, CreatedAt = s.CreatedAt
+            }).ToList();
+
+        dto.Counts = new Dictionary<string, int>
+        {
+            ["holdings"] = dto.Holdings.Count,
+            ["trades"] = dto.Trades.Count,
+            ["cashes"] = dto.Cashes.Count,
+            ["capitalFlows"] = dto.CapitalFlows.Count,
+            ["snapshots"] = dto.Snapshots.Count,
+            ["snapshotHoldings"] = dto.SnapshotHoldings.Count,
+            ["ruleSignals"] = dto.RuleSignals.Count
+        };
+        return dto;
+    }
+
+    /// <summary>
+    /// 从备份恢复整本账本。只支持 replace（先清空七表再整体写入），且必须 Confirm=true 才真正落地；
+    /// 未确认时只返回「将写入多少条」，不在磁盘上动一个字。
+    /// </summary>
+    public async Task<StockLedgerRestoreResult> RestoreAsync(StockLedgerRestoreRequest request, CancellationToken ct = default)
+    {
+        var result = new StockLedgerRestoreResult { Mode = request.Mode ?? "replace" };
+        var ledger = request.Ledger;
+        if (ledger == null)
+            return FailRestore(result, "没有收到账本内容");
+        if (!string.Equals(ledger.Source, "baihua-stock-ledger", StringComparison.Ordinal))
+            return FailRestore(result, "这份 JSON 不是本系统的账本备份（缺少 source 标识），为安全起见不导入");
+        if (ledger.Version is < 1 or > 1)
+            return FailRestore(result, $"备份格式版本 {ledger.Version} 不认识，当前只支持 1");
+        if (!string.Equals(result.Mode, "replace", StringComparison.OrdinalIgnoreCase))
+            return FailRestore(result, "只支持 replace（整本替换）；合并模式会与唯一键打架，暂不提供");
+
+        // 先做去重与轻校验，宁可少写一条也不让唯一索引把人卡死
+        var snapshots = (ledger.Snapshots ?? new()).GroupBy(s => (s.SnapshotDate, s.Account ?? ""))
+            .Select(g => g.Last()).ToList();
+        var snapshotHoldings = (ledger.SnapshotHoldings ?? new()).GroupBy(s => (s.SnapshotDate, s.Account ?? "", s.Code ?? ""))
+            .Select(g => g.Last()).ToList();
+        var holdings = (ledger.Holdings ?? new()).Where(h => h.Code?.Length == 6 && h.Shares > 0 && h.CostPrice > 0).ToList();
+        var trades = (ledger.Trades ?? new()).ToList();
+        var cashes = (ledger.Cashes ?? new()).GroupBy(c => c.Account ?? "").Select(g => g.Last()).ToList();
+        var flows = (ledger.CapitalFlows ?? new()).ToList();
+        var signals = (ledger.RuleSignals ?? new()).ToList();
+
+        if (holdings.Count != (ledger.Holdings?.Count ?? 0))
+            result.Warnings.Add($"{(ledger.Holdings?.Count ?? 0) - holdings.Count} 条持仓因代码/股数/成本价异常被跳过");
+        if (snapshots.Count != (ledger.Snapshots?.Count ?? 0))
+            result.Warnings.Add($"{ledger.Snapshots!.Count - snapshots.Count} 条重复快照被合并（同日期同账户只留最后一条）");
+        if (snapshotHoldings.Count != (ledger.SnapshotHoldings?.Count ?? 0))
+            result.Warnings.Add($"{ledger.SnapshotHoldings!.Count - snapshotHoldings.Count} 条重复快照明细被合并");
+        if (cashes.Count != (ledger.Cashes?.Count ?? 0))
+            result.Warnings.Add($"{ledger.Cashes!.Count - cashes.Count} 条重复账户现金被合并");
+
+        result.Counts = new Dictionary<string, int>
+        {
+            ["holdings"] = holdings.Count,
+            ["trades"] = trades.Count,
+            ["cashes"] = cashes.Count,
+            ["capitalFlows"] = flows.Count,
+            ["snapshots"] = snapshots.Count,
+            ["snapshotHoldings"] = snapshotHoldings.Count,
+            ["ruleSignals"] = signals.Count
+        };
+
+        if (!request.Confirm)
+        {
+            result.Success = true;
+            result.Message = $"预检通过：导入后将写入 {holdings.Count} 条持仓、{trades.Count} 条流水、{cashes.Count} 个账户现金、{flows.Count} 条出入金、{snapshots.Count} 条快照、{snapshotHoldings.Count} 条快照明细、{signals.Count} 条规则信号。未确认，未改动任何数据。";
+            return result;
+        }
+
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+        // 清空七表（条数先记下来，恢复结果里回显「换掉了多少」）
+        var oldHoldings = await db.StockHoldings.AsNoTracking().ToListAsync(ct);
+        var oldTrades = await db.StockTrades.AsNoTracking().ToListAsync(ct);
+        var oldCashes = await db.StockAccountCashes.AsNoTracking().ToListAsync(ct);
+        var oldFlows = await db.StockCapitalFlows.AsNoTracking().ToListAsync(ct);
+        var oldSnapshots = await db.StockDailySnapshots.AsNoTracking().ToListAsync(ct);
+        var oldSnapshotHoldings = await db.StockSnapshotHoldings.AsNoTracking().ToListAsync(ct);
+        var oldSignals = await db.StockRuleSignals.AsNoTracking().ToListAsync(ct);
+
+        result.Replaced = new Dictionary<string, int>
+        {
+            ["holdings"] = oldHoldings.Count,
+            ["trades"] = oldTrades.Count,
+            ["cashes"] = oldCashes.Count,
+            ["capitalFlows"] = oldFlows.Count,
+            ["snapshots"] = oldSnapshots.Count,
+            ["snapshotHoldings"] = oldSnapshotHoldings.Count,
+            ["ruleSignals"] = oldSignals.Count
+        };
+
+        db.StockHoldings.RemoveRange(oldHoldings);
+        db.StockTrades.RemoveRange(oldTrades);
+        db.StockAccountCashes.RemoveRange(oldCashes);
+        db.StockCapitalFlows.RemoveRange(oldFlows);
+        db.StockDailySnapshots.RemoveRange(oldSnapshots);
+        db.StockSnapshotHoldings.RemoveRange(oldSnapshotHoldings);
+        db.StockRuleSignals.RemoveRange(oldSignals);
+        await db.SaveChangesAsync(ct);
+
+        db.StockHoldings.AddRange(holdings.Select(h => new StockHolding
+        {
+            Code = h.Code.Trim(), Name = h.Name ?? "", Shares = h.Shares, CostPrice = h.CostPrice,
+            OpenDate = NormalizeDate(h.OpenDate), Account = (h.Account ?? "").Trim(), Note = h.Note ?? "",
+            CreatedAt = h.CreatedAt, UpdatedAt = h.UpdatedAt
+        }));
+        db.StockTrades.AddRange(trades.Select(t => new StockTrade
+        {
+            Code = (t.Code ?? "").Trim(), Account = (t.Account ?? "").Trim(), Side = string.IsNullOrWhiteSpace(t.Side) ? "buy" : t.Side,
+            Shares = t.Shares, Price = t.Price, Fee = t.Fee, RealizedPnl = t.RealizedPnl,
+            TradeDate = NormalizeDate(t.TradeDate), Note = t.Note ?? "", CreatedAt = t.CreatedAt
+        }));
+        db.StockAccountCashes.AddRange(cashes.Select(c => new StockAccountCash
+        {
+            Account = (c.Account ?? "").Trim(), Cash = c.Cash, UpdatedAt = c.UpdatedAt
+        }));
+        db.StockCapitalFlows.AddRange(flows.Select(f => new StockCapitalFlow
+        {
+            Account = (f.Account ?? "").Trim(), Type = string.IsNullOrWhiteSpace(f.Type) ? "deposit" : f.Type,
+            Amount = f.Amount, FlowDate = NormalizeDate(f.FlowDate), Note = f.Note ?? "", CreatedAt = f.CreatedAt
+        }));
+        db.StockDailySnapshots.AddRange(snapshots.Select(s => new StockDailySnapshot
+        {
+            SnapshotDate = NormalizeDate(s.SnapshotDate), Account = (s.Account ?? "").Trim(),
+            HoldingCount = s.HoldingCount, CostValue = s.CostValue, MarketValue = s.MarketValue, Cash = s.Cash,
+            Equity = s.Equity, Principal = s.Principal, RealProfit = s.RealProfit, CreatedAt = s.CreatedAt
+        }));
+        db.StockSnapshotHoldings.AddRange(snapshotHoldings.Select(s => new StockSnapshotHolding
+        {
+            SnapshotDate = NormalizeDate(s.SnapshotDate), Account = (s.Account ?? "").Trim(),
+            Code = (s.Code ?? "").Trim(), Name = s.Name ?? "", Shares = s.Shares, CostPrice = s.CostPrice,
+            Price = s.Price, MarketValue = s.MarketValue, CreatedAt = s.CreatedAt
+        }));
+        db.StockRuleSignals.AddRange(signals.Select(s => new StockRuleSignal
+        {
+            SignalDate = NormalizeDate(s.SignalDate), Code = (s.Code ?? "").Trim(), Name = s.Name ?? "",
+            Account = (s.Account ?? "").Trim(), Weight = s.Weight, Price = s.Price,
+            Action = string.IsNullOrWhiteSpace(s.Action) ? "hold" : s.Action, Alert = s.Alert ?? "", CreatedAt = s.CreatedAt
+        }));
+
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        // 费率不在库里（是 JSON 设置文件），放到事务外单独写；失败不影响账本已恢复的事实
+        if (_feeSettings != null && ledger.Fees != null)
+        {
+            try { _feeSettings.Save(ledger.Fees); }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "恢复费率设置失败，账本已恢复");
+                result.Warnings.Add("费率设置没写进去（账本本身已恢复）");
+            }
+        }
+
+        result.Success = true;
+        result.Applied = true;
+        result.Message = $"已整本替换：清掉 {result.Replaced.Values.Sum()} 条旧数据，写入 {result.Counts.Values.Sum()} 条。";
+        return result;
+    }
+
+    private static StockLedgerRestoreResult FailRestore(StockLedgerRestoreResult result, string message)
+    {
+        result.Success = false;
+        result.Applied = false;
+        result.Message = message;
+        return result;
+    }
+
+    /// <summary>快照/交易日一律归一到当天 00:00（本地时间），跨时区备份也能对齐唯一键</summary>
+    private static DateTime NormalizeDate(DateTime value) => value.Date;
+
+    #endregion
+
     #region 写入
 
     /// <summary>录入持仓。同代码同账户重复录入按加权成本合并，不同账户分别建仓。</summary>

@@ -633,3 +633,32 @@ E2E（真实服务 8788，七表清空后重跑，测试数据事后清 0）：
 边界（诚实说明）：归因只比对、不改数；`realized` 取的是卖出流水里的 `RealizedPnl`（按记录时的移动加权成本算），若历史成本被手工改过，差额会落到 `variance` 而不是被悄悄抹平；`dividend` 只统计 `dividend` 流水，若分红直接手填现金而没有流水，同样体现为差额。
 
 第十八轮把「真实收益」拆开并允许核对：浮动 + 已实现 + 分红 三项之和必须等于「总资产 − 本金」，不等就把差额点名到账户。这样账本的可信度不再只靠 diagnostics 的「有没有记」判断，而是能直接回答「差的那几千块到底差在哪」。仍然保留的边界：归因不改数、不重算历史成本；快照天数要靠时间累积；「逐日重演买卖」的回放引擎、账本导出/备份入口仍未做。
+
+第十九轮补的是「数据能带走」：此前整本账本只活在 `%USERPROFILE%\.baihua\db\baihua.db` 一个文件里，换机器、清库、升级前都没有一个可读的出口。现在七张表 + 费率能打成一个 JSON，也能整本灌回来。
+
+## 第十九轮：账本导出 / 恢复（一条命令把账本带走）
+
+- 接口：`GET /api/stock/portfolio/export` → `StockLedgerExportDto`（`source="baihua-stock-ledger"`、`version=1`、`exportedAt`、七张表各一段、`fees`、`counts`）。
+- 接口：`POST /api/stock/portfolio/restore`（`{ mode:"replace", confirm:bool, ledger:{...} }`）。
+  - `confirm=false` 只预检：返回「将写入持仓/流水/现金/出入金/快照/快照明细/规则信号各多少条」，**不动任何数据**。
+  - `confirm=true` 才落地：同一事务里清空七表 → 写入备份内容 → 提交；费率（JSON 设置文件）在事务外单独写，失败只警告不回滚账本。
+- 安全校验：`source` 不是 `baihua-stock-ledger`、`version` 不是 1、`mode` 不是 `replace`，一律 400 拒绝，并带回结构化原因；不认识的 JSON 不会被当成账本灌进去。
+- 去重：同日期同账户的快照、同日期账户代码的快照明细、同账户现金各留最后一条并给出 warning；代码非 6 位或股数/成本价异常的持仓跳过并计数提示。
+- 导出不带自增 `Id`，恢复时重建主键；日期统一归一到当天 00:00（本地时区），跨时区备份不会撞唯一键。
+- UI：持仓面板「账本备份 →」——「导出账本（.json）」走浏览器下载（复用已有 `downloadFile` 助手），「选择备份文件」在本地解析出预检结果后才点亮「确认整本替换」。
+
+E2E（真实服务 8788，先造一本完整账本 → 导出 → 清空七表 → 预检 → 确认恢复）：
+
+| 步骤 | 结果 |
+|---|---|
+| 造数：入金 1 万 + 1000@10 + 卖 200@15 + 分红 500 + 现金 3000 + 一次快照 | 导出 `counts = {holdings:1, trades:3, cashes:1, capitalFlows:1, snapshots:1, snapshotHoldings:1, ruleSignals:1}`，文件 2,300 字节 |
+| 清空七表 | `holdings = 0` |
+| 预检 `confirm=false` | 200，`applied=false`，回显将写入 1/3/1/1/1/1/1 条；清空后的库里仍是 0 行 |
+| 确认 `confirm=true` | `applied=true`，「清掉 0 条旧数据，写入 9 条」 |
+| 恢复后核对 | 持仓 1 条、现金 3,000、本金 10,000、`realized 993.47`、`dividend 500`、快照可读、`performance` 可算、对账 `diffCount=0`（成本 10.0000 与流水重放一致） |
+| 灌入外来 JSON（`source=other-app`） | 400，`success=false`，「不是本系统的账本备份…不导入」，库内数据未动 |
+| 测试 | `StockLedgerBackupTests.cs` 7 条（七表全覆盖、预检不落盘、整本替换、往返一致、外来 JSON 拒绝、错误版本/merge 拒绝、重复快照合并并 warning）；全库 **1545** 全绿 |
+
+边界（诚实说明）：只做 `replace`（合并模式会与唯一键打架，未做）；恢复不校验「备份里的流水和持仓在业务上是否自洽」——自洽性由恢复后的 `/portfolio/reconciliation` 与 `/pnl-attribution` 检查；导出含费率但仍不包含前端提示词历史等非账本数据；备份文件名形如 `baihua-stock-ledger-YYYYMMDD-HHmmss.json`，没有自动定时备份（需要的话可挂到快照调度器）。
+
+第十九轮之后，「账本能带走、能带回来」这条也补上了：备份是自描述 JSON（带 source/version/counts），恢复必须显式确认、先清后写在同一事务里完成，恢复后对账与归因立刻可用来验证数据自洽。至此这条链路的已知缺口只剩：快照天数靠时间累积、逐日重演买卖的回放引擎、以及自动定时备份（可挂到快照调度器，需要时再做）。

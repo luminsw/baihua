@@ -182,6 +182,27 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<StockReconciliationDto>(linked.Token) ?? new StockReconciliationDto();
     }
 
+    public async Task<StockLedgerExportDto> ExportStockLedgerAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync("/api/stock/portfolio/export", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockLedgerExportDto>(linked.Token) ?? new StockLedgerExportDto();
+    }
+
+    public async Task<StockLedgerRestoreResult> RestoreStockLedgerAsync(StockLedgerRestoreRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/portfolio/restore", JsonContent.Create(request), linked.Token);
+        // 400 也带结构化原因（不是本系统备份 / 版本不认识），先读 body 再判状态码
+        var result = await response.Content.ReadFromJsonAsync<StockLedgerRestoreResult>(linked.Token)
+                     ?? new StockLedgerRestoreResult { Success = false, Message = "服务端无响应" };
+        if (!response.IsSuccessStatusCode) result.Success = false;
+        return result;
+    }
+
     public async Task<StockFeeSettings> GetStockFeesAsync(CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);

@@ -766,3 +766,145 @@ public class StockPnlAttributionDto
     /// <summary>一句话结论</summary>
     public string Summary { get; set; } = "";
 }
+
+/// <summary>账本导出的单条持仓（不带自增 Id，恢复时重建）</summary>
+public class StockHoldingExportRow
+{
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public decimal Shares { get; set; }
+    public decimal CostPrice { get; set; }
+    public DateTime OpenDate { get; set; }
+    public string Account { get; set; } = "";
+    public string Note { get; set; } = "";
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+/// <summary>账本导出的单条流水</summary>
+public class StockTradeExportRow
+{
+    public string Code { get; set; } = "";
+    public string Account { get; set; } = "";
+    public string Side { get; set; } = "buy";
+    public decimal Shares { get; set; }
+    public decimal Price { get; set; }
+    public decimal Fee { get; set; }
+    public decimal RealizedPnl { get; set; }
+    public DateTime TradeDate { get; set; }
+    public string Note { get; set; } = "";
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>账本导出的账户现金</summary>
+public class StockCashExportRow
+{
+    public string Account { get; set; } = "";
+    public decimal Cash { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+/// <summary>账本导出的出入金</summary>
+public class StockCapitalFlowExportRow
+{
+    public string Account { get; set; } = "";
+    public string Type { get; set; } = "deposit";
+    public decimal Amount { get; set; }
+    public DateTime FlowDate { get; set; }
+    public string Note { get; set; } = "";
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>账本导出的账户级快照</summary>
+public class StockSnapshotExportRow
+{
+    public DateTime SnapshotDate { get; set; }
+    public string Account { get; set; } = "";
+    public int HoldingCount { get; set; }
+    public decimal CostValue { get; set; }
+    public decimal MarketValue { get; set; }
+    public decimal Cash { get; set; }
+    public decimal Equity { get; set; }
+    public decimal Principal { get; set; }
+    public decimal RealProfit { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>账本导出的快照持仓明细</summary>
+public class StockSnapshotHoldingExportRow
+{
+    public DateTime SnapshotDate { get; set; }
+    public string Account { get; set; } = "";
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public decimal Shares { get; set; }
+    public decimal CostPrice { get; set; }
+    public decimal Price { get; set; }
+    public decimal MarketValue { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>账本导出的规则信号</summary>
+public class StockRuleSignalExportRow
+{
+    public DateTime SignalDate { get; set; }
+    public string Code { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Account { get; set; } = "";
+    public decimal Weight { get; set; }
+    public decimal Price { get; set; }
+    public string Action { get; set; } = "hold";
+    public string Alert { get; set; } = "";
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>账本备份：七张表 + 费率设置，一整个 JSON 文件，可跨机器恢复</summary>
+public class StockLedgerExportDto
+{
+    /// <summary>文件标识，恢复时校验，避免把别的 JSON 当账本灌进去</summary>
+    public string Source { get; set; } = "baihua-stock-ledger";
+
+    /// <summary>格式版本（当前 1）</summary>
+    public int Version { get; set; } = 1;
+
+    public DateTime ExportedAt { get; set; } = DateTime.Now;
+
+    public List<StockHoldingExportRow> Holdings { get; set; } = new();
+    public List<StockTradeExportRow> Trades { get; set; } = new();
+    public List<StockCashExportRow> Cashes { get; set; } = new();
+    public List<StockCapitalFlowExportRow> CapitalFlows { get; set; } = new();
+    public List<StockSnapshotExportRow> Snapshots { get; set; } = new();
+    public List<StockSnapshotHoldingExportRow> SnapshotHoldings { get; set; } = new();
+    public List<StockRuleSignalExportRow> RuleSignals { get; set; } = new();
+
+    public StockFeeSettings Fees { get; set; } = new();
+
+    /// <summary>各表条数，方便肉眼核对「备份是不是全的」</summary>
+    public Dictionary<string, int> Counts { get; set; } = new();
+}
+
+/// <summary>账本恢复请求：replace = 先清空七表再整体写入</summary>
+public class StockLedgerRestoreRequest
+{
+    /// <summary>当前只支持 replace（整本替换），避免合并时唯一键冲突把人搞晕</summary>
+    public string Mode { get; set; } = "replace";
+
+    /// <summary>没确认时只做预检（返回将要写入的条数），不改任何数据</summary>
+    public bool Confirm { get; set; }
+
+    public StockLedgerExportDto Ledger { get; set; } = new();
+}
+
+/// <summary>账本恢复结果</summary>
+public class StockLedgerRestoreResult
+{
+    public bool Success { get; set; }
+    public string Mode { get; set; } = "replace";
+    public bool Applied { get; set; }
+    public string Message { get; set; } = "";
+    /// <summary>写入（或预检时的「将写入」）各表条数</summary>
+    public Dictionary<string, int> Counts { get; set; } = new();
+    /// <summary>恢复前被清掉的条数</summary>
+    public Dictionary<string, int> Replaced { get; set; } = new();
+    public List<string> Warnings { get; set; } = new();
+}

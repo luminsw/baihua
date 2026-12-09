@@ -248,6 +248,40 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>导出整本账本（七张表 + 费率），跨机器可恢复</summary>
+    [HttpGet("portfolio/export")]
+    [ProducesResponseType(typeof(StockLedgerExportDto), 200)]
+    public async Task<IActionResult> GetExport(CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.GetExportAsync(ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "导出账本失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>从备份整本恢复（Confirm=false 只预检，不改数据）</summary>
+    [HttpPost("portfolio/restore")]
+    [ProducesResponseType(typeof(StockLedgerRestoreResult), 200)]
+    public async Task<IActionResult> Restore([FromBody] StockLedgerRestoreRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _portfolio.RestoreAsync(request, ct);
+            // 校验不通过用 400，但 body 仍带结构化原因，前端可直接展示
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "恢复账本失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>数据体检：未记现金/本金、成本异常、无买入流水、快照太稀等录入缺口</summary>
     [HttpGet("portfolio/diagnostics")]
     [ProducesResponseType(typeof(StockDiagnosticsDto), 200)]

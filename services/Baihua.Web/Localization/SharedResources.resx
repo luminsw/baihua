@@ -7088,4 +7088,22 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_SellPriceRequired" xml:space="preserve">
     <value>请填写卖出价</value>
   </data>
+  <data name="Stock2_BackupEntry" xml:space="preserve">
+    <value>账本备份 →</value>
+  </data>
+  <data name="Stock2_BackupHint" xml:space="preserve">
+    <value>导出 = 七张表 + 费率打成一个 JSON 文件，可跨机器恢复；恢复是「整本替换」，会先清空现有数据，必须先确认。</value>
+  </data>
+  <data name="Stock2_BackupExport" xml:space="preserve">
+    <value>导出账本（.json）</value>
+  </data>
+  <data name="Stock2_BackupImport" xml:space="preserve">
+    <value>选择备份文件</value>
+  </data>
+  <data name="Stock2_BackupConfirm" xml:space="preserve">
+    <value>确认整本替换</value>
+  </data>
+  <data name="Stock2_BackupDone" xml:space="preserve">
+    <value>已恢复</value>
+  </data>
 </root>

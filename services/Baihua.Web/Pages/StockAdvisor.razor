@@ -2,6 +2,7 @@
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using Baihua.Contracts.Stock
 @using System.Text.Json
+@using Microsoft.AspNetCore.Components.Forms
 @using Baihua.Web.Components
 @inject Baihua.Web.Services.IApiService ApiService
 @inject IJSRuntime JSRuntime
@@ -400,6 +401,7 @@
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleDiagPanel">@L["Stock2_DiagEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleReconPanel">@L["Stock2_ReconEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="TogglePnlPanel">@L["Stock2_PnlEdit"]</button>
+                <button class="btn btn-sm btn-link p-0" @onclick="ToggleBackupPanel">@L["Stock2_BackupEntry"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleFeePanel">@L["Stock2_FeeEdit"]</button>
             </div>
 
@@ -876,6 +878,29 @@
                 </div>
             }
 
+            @if (_showBackup)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_BackupHint"]</div>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <button class="btn btn-sm btn-outline-secondary" disabled="@_backupBusy" @onclick="ExportLedgerAsync">@L["Stock2_BackupExport"]</button>
+                        <label class="btn btn-sm btn-outline-secondary mb-0 disabled" style="pointer-events:@(_backupBusy ? "none" : "auto")">
+                            @L["Stock2_BackupImport"]
+                            <InputFile OnChange="OnLedgerFileSelected" accept=".json,application/json" class="d-none" />
+                        </label>
+                        <button class="btn btn-sm btn-danger" disabled="@(!_backupConfirming || _backupBusy)" @onclick="ConfirmRestoreAsync">@L["Stock2_BackupConfirm"]</button>
+                    </div>
+                    @if (_backupFileName != null)
+                    {
+                        <div class="small text-muted mt-1">→ @_backupFileName</div>
+                    }
+                    @if (!string.IsNullOrEmpty(_backupMessage))
+                    {
+                        <div class="small mt-1 @(_backupOk ? "text-success" : "text-danger")">@_backupMessage</div>
+                    }
+                </div>
+            }
+
             @if (_showFees)            {
                 <div class="p-2 bg-light rounded mt-2">
                     <div class="small text-muted mb-1">@L["Stock2_FeeHint"]</div>
@@ -1237,6 +1262,13 @@ else
     private bool _showPnl;
     private bool _pnlLoading;
     private StockPnlAttributionDto _pnl = new();
+    private bool _showBackup;
+    private bool _backupBusy;
+    private bool _backupConfirming;
+    private bool _backupOk;
+    private string? _backupMessage;
+    private string? _backupFileName;
+    private StockLedgerExportDto? _pendingLedger;
     private bool _showFees;
     private bool _feeSaving;
     private string? _feeMessage;
@@ -1699,6 +1731,142 @@ else
         finally
         {
             _pnlLoading = false;
+        }
+    }
+
+    private void ToggleBackupPanel()
+    {
+        _showBackup = !_showBackup;
+        _backupMessage = null;
+        _backupOk = false;
+        _backupConfirming = false;
+        _backupFileName = null;
+        _pendingLedger = null;
+    }
+
+    private async Task ExportLedgerAsync()
+    {
+        _backupBusy = true;
+        _backupMessage = null;
+        _backupOk = false;
+        try
+        {
+            var ledger = await ApiService.ExportStockLedgerAsync();
+            var json = JsonSerializer.Serialize(ledger, new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            });
+            var name = $"baihua-stock-ledger-{DateTime.Now:yyyyMMdd-HHmmss}.json";
+            // 走已有的 downloadFile(fileName, dataUrl) 助手，不新增 JS
+            await JSRuntime.InvokeVoidAsync("downloadFile", name,
+                "data:application/json;charset=utf-8," + Uri.EscapeDataString(json));
+            _backupOk = true;
+            _backupMessage = $"已导出 {ledger.Counts.Values.Sum()} 条数据 → {name}（{json.Length:N0} 字节）";
+        }
+        catch (Exception ex)
+        {
+            _backupMessage = ex.Message;
+        }
+        finally
+        {
+            _backupBusy = false;
+        }
+    }
+
+    private async Task OnLedgerFileSelected(InputFileChangeEventArgs e)
+    {
+        _backupBusy = true;
+        _backupMessage = null;
+        _backupOk = false;
+        _backupConfirming = false;
+        _pendingLedger = null;
+        _backupFileName = null;
+        try
+        {
+            var file = e.File;
+            if (file.Size > 20 * 1024 * 1024)
+            {
+                _backupMessage = "备份文件超过 20MB，不像是账本，已拒绝";
+                return;
+            }
+            using var stream = file.OpenReadStream(20 * 1024 * 1024);
+            using var reader = new StreamReader(stream);
+            var text = await reader.ReadToEndAsync();
+            StockLedgerExportDto? ledger;
+            try
+            {
+                ledger = JsonSerializer.Deserialize<StockLedgerExportDto>(text,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            }
+            catch (Exception ex)
+            {
+                _backupMessage = "不是合法的 JSON 备份：" + ex.Message;
+                return;
+            }
+            if (ledger == null)
+            {
+                _backupMessage = "备份内容为空";
+                return;
+            }
+
+            _backupFileName = file.Name;
+            // 先预检（Confirm=false），把「将写入多少条」摆出来，再让用户点确认
+            var preview = await ApiService.RestoreStockLedgerAsync(new StockLedgerRestoreRequest
+            {
+                Mode = "replace", Confirm = false, Ledger = ledger
+            });
+            _backupOk = preview.Success;
+            _backupMessage = preview.Message;
+            if (preview.Success)
+            {
+                _pendingLedger = ledger;
+                _backupConfirming = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            _backupMessage = ex.Message;
+        }
+        finally
+        {
+            _backupBusy = false;
+        }
+    }
+
+    private async Task ConfirmRestoreAsync()
+    {
+        if (_pendingLedger == null) return;
+        _backupBusy = true;
+        _backupMessage = null;
+        try
+        {
+            var result = await ApiService.RestoreStockLedgerAsync(new StockLedgerRestoreRequest
+            {
+                Mode = "replace", Confirm = true, Ledger = _pendingLedger
+            });
+            _backupOk = result.Success;
+            _backupMessage = result.Success
+                ? $"{L["Stock2_BackupDone"]}：{result.Message}"
+                : result.Message;
+            if (result.Success && result.Warnings.Count > 0)
+                _backupMessage += "；" + string.Join("；", result.Warnings);
+
+            _backupConfirming = false;
+            _pendingLedger = null;
+            if (result.Success)
+            {
+                await LoadPortfolioAsync();
+                _pnl = new StockPnlAttributionDto();
+            }
+        }
+        catch (Exception ex)
+        {
+            _backupMessage = ex.Message;
+        }
+        finally
+        {
+            _backupBusy = false;
         }
     }
 
