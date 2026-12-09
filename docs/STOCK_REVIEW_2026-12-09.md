@@ -167,3 +167,49 @@ Edge20Pct = stat.f20 - baseline.AvgForward20Pct // L890：两者相减，基准�
   - 本金有两套口径：组合用 `ExternalNetFlow`（只算外部出入金，调拨两条腿抵消），账户用 `AccountNetContribution`（含调拨，保证账户真实收益不失真）。
   - 费用按代码取有效费率，`ApplyRules` 的佣金摊薄提示也用该板块的最低佣金。
 - 未做（都在规划文档标注）：E2E 层——补 3 天快照看 TWR/回撤变化、调拨后过一遍 `/pnl-attribution`、ETF 与主板各一笔核对券商费用。
+
+---
+
+## 十、E2E 层补齐（同日，真实接口跑通）
+
+前九轮所有验证都在单测层，E2E 一直是「写着验收条件但没跑」。这次把 release 实例重建后，用真实 HTTP 接口把积压的 6 项一次跑完，并因此发现两个真问题。
+
+### 10.1 前置：`bh` 与「跑的到底是哪份代码」
+
+| 误判 | 事实 |
+|---|---|
+| 记过「`bh` 不在 PATH」 | 在。`C:\Users\lumin\.local\bin\bh.ps1`（自包含定位器 → 仓库 `tools\bh\bh.ps1`）。用 bash 的 `which bh` 检查必然失败，因为 MSYS 不解析 `.ps1`/`.cmd`；PowerShell 里 `Get-Command bh` 正常。**以后判断 CLI 是否可用要按形态选 shell。** |
+| 以为「8788 没实例，所以跑不了 E2E」 | 有实例，且 `out\native\server\bh-server.exe` 在跑；真实障碍是**产物陈旧**——构建于 10:34，而当天三轮改动在 11:25–11:56。判定证据：`/portfolio/fees` 只返回 5 个平铺字段，缺源码里已有的 `fund`/`bond`/`hkConnect`。 |
+
+- 顺带确认：`bh stop` 是 `bh build` 的前置。Windows 下 `out\native` 被运行进程锁着，不 stop 直接 build 会因文件锁失败。
+- 该实例股票账本为空（accounts/cash 均 `[]`），写接口在此库上跑风险很低，「不愿在真实账本上跑写接口」的顾虑不成立。
+
+### 10.2 本轮新发现并修复的两个问题
+
+| # | 问题 | 影响 | 修复 |
+|---|---|---|---|
+| 1 | **K 线只有东财单源，且该源在某类网络下不可达**。实测同一主机 `push2.eastmoney.com`：`/api/qt/ulist.np/get`（实时行情）返回 200，`/api/qt/stock/kline/get` 被重置连接；`push2his.eastmoney.com` 同样被重置（换 UA / 强制 HTTP1.1 / 走 http 均无效，curl exit 52/56）。表现是补录快照时「2 条持仓没有该日的 K 线，市值按成本价估算」、回放 `measured20=0` | 补录、逐日回放、阈值调参、区间收益**四条链路全部失去行情**，只退化成成本价估算——数字看着正常但没有行情参与 | 新增 `StockKlineSources`（纯函数：地址构造 / 腾讯符号映射 / 两源解析归一），`FetchKlineAsync` 东财失败自动降级腾讯 `web.ifzq.gtimg.cn` 前复权日线；两源统一成「日期,开盘,收盘,…」位置约定，上层 `parts[0]`/`parts[2]` 解析零改动。覆盖股票/ETF/可转债（北交所腾讯无数据，自动继续降级） |
+| 2 | **`windowAnchor=snapshot` 下 Drift 全部误报**。snapshot 模式把展示日历裁成「只剩快照日」，而 Drift 对照用的「纯流水倒推」也走这条裁剪后的日历，于是窗口起点到第一个快照日之间的建仓成交不再被重演，倒推股数停在起点值（通常 0） | 一本流水**完整**的账被报成「倒推股数与快照明细 8/8 全部对不上」，恰好会把「流水有缺口」这个真信号淹没 | 把「纯流水倒推」与展示日历解耦：另存 `ledgerCalendar`（未裁剪），单跑一遍只产出逐日倒推股数供 Drift 对照；顺带把重复三处的股数增量算法抽成 `ShareDelta`，避免口径再分叉 |
+
+- 回归：新增 `StockKlineSourcesTests` 23 条（符号映射 15 组、两源解析、空响应/坏 JSON 降级）、`SnapshotMode_DriftStillReplaysTradesBeforeFirstSnapshot`、`SnapshotMode_DriftStillDetectsRealGap`（反向保护：真缺流水仍要报）。
+- 修复前后实测：`windowAnchor=snapshot` 的 `drift` 由 **8/8 → 8/0**；补录 11-24 的市值由「成本价 150000」变成「真实收盘 146000（100×1460）」。
+
+### 10.3 E2E 逐项结果
+
+| 验收项 | 结果 |
+|---|---|
+| `cashMissing` 随补录现金消失 | ✅ 只录持仓不录现金时 `cashRecorded=false`、仓位 100%；`POST /portfolio/cash` 后转 true，权重分母含现金（600519 权重 100% → 44.38%，合计口径 42.99%） |
+| 账户调拨 | ✅ A→B 5000 写入 `transfer_out`/`transfer_in` 两条配对流水；组合层 `totalPrincipal` 175000、`realProfit` 不变；账户层本金按 `AccountNetContribution` 跟着走（170000→165000、5000→10000），与修正后的验收条件一致 |
+| 补 3 天快照看 TWR/回撤 | ✅ 补前 `periods=[]`；补 11-24/25/26 后 TWR 4.51%、最大回撤 0.17%；重复补同一天 `inserted=0 updated=2` 且总资产不变（无重复行） |
+| 三档锚点 | ✅ `auto`/`ledger` 走 14 天、`snapshot` 裁到 4 个快照日；`weightBaseCounts` 从 `{snapshot:0, cashMissing:2}` 变为 `{snapshot:8, cashMissing:0}` |
+| merge 预检走真实备份 | ✅ 备份 28 条 → 改 510300 1000→1200 → `mode=merge&onConflict=keep` 预检返回 `applied=false`、`skipped` 七表 28 条、`conflicts=holdings E2E-B/510300 Shares db=1200 bak=1000 keep`；换 `overwrite` 预检 `overwritten.holdings=1`，`confirm=true` 后确实回写 1000 |
+| ETF 与主板各一笔核对费用 | ✅ 主板 600519 卖 100@1500（15 万）费用 **114.00** = 佣金 37.5 + 印花 75 + 过户 1.5；ETF 510300 卖 20000@4.06（8.12 万）费用 **20.30** = 佣金 20.3，印花与过户为 0。与 `/portfolio/fees` 分板块口径逐项对得上 |
+
+- 收尾：七表逐表 `count=0`（`StockHoldings`/`StockTrades`/`StockAccountCash`/`StockCapitalFlows`/`StockDailySnapshots`/`StockSnapshotHoldings`/`StockRuleSignals`），备份目录清空，`out/e2e` 临时文件删除，接口层复核 `holdings=0`、`periods=[]`。
+- 全量单测 **1637/1637** 通过（1612 + 23 K 线源 + 2 回放），Web 与服务端均编译 0 错误。
+
+### 10.4 仍留的边界（不修，但要记住）
+
+1. **行情与 K 线都可能被网络环境掐断，且是间歇性的**：本轮 12:02 行情通、12:12 起 `ulist` 也连续 000。K 线有腾讯兜底，**实时行情没有兜底**——一旦被拦，市值全部退回成本价、盈亏记 0，只靠 `warnings` 里那句「N 只标的未取到行情」显形。若要再加一层，可照 `StockKlineSources` 的样式补腾讯 `qt.gtimg.cn` 行情源。
+2. `merge` 只增不删：`overwrite` 改写 `holdings.Shares` 不会同步流水，恢复后 `/reconciliation` 会报「流水比台账多 200 股」——这是**正确行为**（对账本来就该点出脱节），但恢复后应先看对账再动手。
+3. `windowAnchor` 三档目前只有接口透传，Web 面板仍固定 auto，没有切换控件。
