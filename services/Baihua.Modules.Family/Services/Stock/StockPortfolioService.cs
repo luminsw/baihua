@@ -531,10 +531,19 @@ public class StockPortfolioService
             .GroupBy(f => f.Account ?? "")
             .ToDictionary(g => g.Key, g => AccountNetContribution(g), StringComparer.Ordinal);
 
+        // 账户范围：当天有持仓，或当天之前有过出入金（含调拨）。
+        // 只有现金、既没持仓也没流水记录的账户，历史现金无从推断（现金录入没有时间轴），
+        // 把当前值代进过去只会造出假曲线——这类账户直接不写，并在 Warnings 里点名。
         var accountKeys = positions.Select(p => p.Account)
-            .Union(cashNow.Keys, StringComparer.Ordinal)
             .Union(principalToDay.Keys, StringComparer.Ordinal)
             .Where(a => filterAccount.Length == 0 || a == filterAccount)
+            .OrderBy(a => a, StringComparer.Ordinal)
+            .ToList();
+
+        var flowAccounts = flows.Select(f => f.Account ?? "").ToHashSet(StringComparer.Ordinal);
+        var cashOnlyAccounts = cashNow.Keys
+            .Where(a => (filterAccount.Length == 0 || a == filterAccount)
+                        && !accountKeys.Contains(a) && !flowAccounts.Contains(a))
             .OrderBy(a => a, StringComparer.Ordinal)
             .ToList();
 
@@ -594,6 +603,11 @@ public class StockPortfolioService
         // 7) 说明降级项：宁可看着丑，也不给一个看不出问题的漂亮数字
         if (skipped.Count > 0)
             result.Warnings.Add($"{skipped.Count} 个代码（{string.Join("、", skipped.Take(10))}）倒推股数为负，当天不计入——多半是成交流水不全或卖出发生在更早但没记录，请先补流水再补录");
+        if (cashOnlyAccounts.Count > 0)
+            result.Warnings.Add($"{cashOnlyAccounts.Count} 个账户（{string.Join("、", cashOnlyAccounts.Take(10))}）只有现金记录、当天既无持仓也无出入金，现金录入没有时间轴，无法推断该日现金，本次未补录");
+        var cashNoFlow = accountKeys.Where(a => cashNow.ContainsKey(a) && !flowAccounts.Contains(a)).ToList();
+        if (cashNoFlow.Count > 0)
+            result.Warnings.Add($"账户 {string.Join("、", cashNoFlow.Take(10))} 没有出入金记录，历史现金只能沿用当前值，该日总资产是近似值");
         if (costApprox > 0)
             result.Warnings.Add($"{costApprox} 条持仓的成本价无法按流水还原（该日之前缺买入流水或股数对不上），已退回当前成本价，止损线调参请避开这一天");
         if (noQuote > 0)

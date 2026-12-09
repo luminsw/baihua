@@ -241,8 +241,7 @@ public class StockSnapshotBackfillTests
     }
 
     [Fact]
-    public async Task Backfill_AccountFilter_OnlyTouchesThatAccount()
-    {
+    public async Task Backfill_AccountFilter_OnlyTouchesThatAccount()    {
         var factory = await NewDbAsync(db =>
         {
             db.StockHoldings.Add(new StockHolding
@@ -267,5 +266,30 @@ public class StockSnapshotBackfillTests
         using var db = factory.CreateDbContext();
         Assert.Equal("华泰", Assert.Single(db.StockDailySnapshots).Account);
         Assert.Equal("000001", Assert.Single(db.StockSnapshotHoldings).Code);
+    }
+
+    [Fact]
+    public async Task Backfill_CashOnlyAccount_IsNotInventedIntoHistory()
+    {
+        // 只有现金、没持仓也没出入金的账户：现金录入没有时间轴，把今天的现金写进过去只会造出假曲线
+        var factory = await NewDbAsync(db =>
+        {
+            db.StockHoldings.Add(new StockHolding
+            {
+                Code = "600036", Name = "招商银行", Shares = 1000m, CostPrice = 10m, Account = "招行",
+                OpenDate = Today.AddDays(-30), CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow
+            });
+            db.StockAccountCashes.Add(new StockAccountCash { Account = "招行", Cash = 100m, UpdatedAt = DateTime.UtcNow });
+            db.StockAccountCashes.Add(new StockAccountCash { Account = "闲置", Cash = 3000m, UpdatedAt = DateTime.UtcNow });
+        });
+        var svc = new KlinePortfolioService(factory, Klines(11m));
+
+        var r = await svc.BackfillSnapshotAsync(new StockSnapshotBackfillRequest { Date = TargetDay });
+
+        Assert.True(r.Success, r.Message);
+        Assert.Equal("招行", Assert.Single(r.Rows).Account);
+        Assert.Contains(r.Warnings, w => w.Contains("闲置") && w.Contains("无法推断该日现金"));
+        using var db = factory.CreateDbContext();
+        Assert.DoesNotContain(db.StockDailySnapshots, s => s.Account == "闲置");
     }
 }
