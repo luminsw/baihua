@@ -1,10 +1,7 @@
 @inherits LayoutComponentBase
 @using Baihua.Web.Services
-@using Microsoft.JSInterop
 @using Baihua.Contracts.Core
-@inject AuthService AuthService
 @inject NavigationManager Navigation
-@inject IJSRuntime JSRuntime
 @inject OnboardingService OnboardingService
 @inject GlobalStateService GlobalStateService
 @inject IConfiguration Configuration
@@ -578,21 +575,5 @@
     {
         Navigation.LocationChanged -= OnLocationChanged;
         GlobalStateService.StateChanged -= OnGlobalStateChanged;
-    }
-
-    private async Task LogoutAsync()
-    {
-        try
-        {
-            var token = await JSRuntime.InvokeAsync<string?>("eval", "document.cookie.match(/webui_auth=([^;]+)/)?.[1]");
-            if (!string.IsNullOrEmpty(token))
-            {
-                AuthService.RevokeToken(token);
-            }
-        }
-        catch { }
-
-        await JSRuntime.InvokeVoidAsync("eval", "document.cookie = 'webui_auth=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT'");
-        Navigation.NavigateTo("login", forceLoad: true);
     }
 }

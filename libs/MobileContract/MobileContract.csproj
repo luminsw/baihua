@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFrameworks>net9.0;net10.0</TargetFrameworks>
+    <!-- 服务端已升到 net11，若不追加 net11.0，引用方会退回到 net10 版本编译，
+         同一份契约在两个 TFM 上各自求值，容易出现「服务端跑 net11 却加载 net10 契约库」。
+         保留 net9/net10 是给移动端（MAUI）用的，不能删。 -->
+    <TargetFrameworks>net9.0;net10.0;net11.0</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>MobileContract</AssemblyName>

@@ -38,6 +38,45 @@ $PSDefaultParameterValues['*:Encoding'] = 'utf8'
 ```
 配置后重启终端或重新打开 VS Code 即可生效。
 
+### 构建与静态分析（.NET 11）
+
+目标框架已统一为 `net11.0`（SDK `11.0.101`）。两个例外需要知道：
+
+- **`libs/MobileContract`** 是多目标 `net9.0;net10.0;net11.0`：前两个给移动端（MAUI）用，`net11.0` 给服务端。
+  少这一项时，net11 的服务端会退回去引用 net10 版本的契约库，同一份 DTO 在两个 TFM 上各自求值。
+- **根目录 `Directory.Build.props` 显式排除 `bin/**` 与 `obj/**`**。原因是 SDK 默认按 `$(BaseOutputPath)`
+  拼排除规则，而本仓库习惯用 `-p:BaseOutputPath=bin/Review/` 改写它——一改，`bin/Release/**` 就落到排除范围之外。
+  .NET 11 的 Razor SDK 会收集 `**/*.razor.js` 作为组件 JS 模块，于是历史上某次 `dotnet publish -c Release`
+  （不带 `-o`）留在 `bin/Release/net11.0/publish/wwwroot` 里的 `ReconnectModal.razor.js` 会被当成源文件，
+  报 `BLAZOR106: 找不到关联的 razor 组件`。**不要靠删 bin 解决**，换台机器还会复发。
+
+`Baihua.Web.csproj` 用 `<NoWarn>BL0012;BL0016</NoWarn>` 关掉了两条 .NET 11 新增的 Razor 诊断。
+**注意：这两条用 `.editorconfig` 的 `dotnet_diagnostic.*.severity` 配不掉**——实测 `[*]`、`[*.razor]`、
+`[*.razor.cs]` 三种 section 写法全部无效（它们是 Razor 编译器在生成阶段报的诊断，不走 Roslyn 的
+EditorConfig 严重性通道），只能走 `NoWarn`。所以仓库里**没有** `.editorconfig`，别为了"规范"再造一个。
+
+关掉它们是有依据的取舍，**不要"顺手清掉"**：
+
+| 规则 | 含义 | 为什么关掉 |
+|------|------|-----------|
+| `BL0012` | `StateHasChanged` 冗余 | 分析器只判断"await 后会自动重渲染"，无法识别"await 之前主动渲染一次以显示 loading"。`FamilyBudget.LoadAsync` 就是后者，删掉会变成"点按钮没反应" |
+| `BL0016` | JS interop 未包 try/catch | 真实风险，但每处"失败后用户该看到什么"都不同（跳转/提示/静默降级）。批量套空 catch 会把 JS 初始化失败变成静默故障。剩余 21 处按需逐处处理 |
+
+**顺带纠正一个容易走错的地方**：登出**不走** Blazor。`MainLayout.razor` 的按钮是
+`onclick="logoutAndRedirect()"`，实现在 `wwwroot/js/fab-menu.js`：
+
+```js
+function logoutAndRedirect() {
+    fetch('/api/auth/logout', { method: 'POST' })
+        .finally(function() { window.location.href = '/login'; });
+}
+```
+
+`.finally` 已经保证"接口挂了也跳登录页"。`MainLayout` 里原来那个 `LogoutAsync` 方法**没有任何调用点**
+（模板、父组件、反射都没有），是历史遗留，已删除——它唯一的副作用是让人（包括排查警告的人）
+误以为登出逻辑在 C# 里。
+
+
 ### 服务日志编码（native cell）
 
 `out\native\logs\{server,webui}.log` 是**控制台输出重定向**来的，

@@ -9,6 +9,11 @@
     <CompressionEnabled>false</CompressionEnabled>
     <RootNamespace>Baihua.Web</RootNamespace>
     <UserSecretsId>baihua-family-webui-2026</UserSecretsId>
+    <!-- 这两条是 .NET 11 Razor 编译器新增的诊断，按 .editorconfig 的 dotnet_diagnostic 配置无效
+         （实测 [*.razor] / [*.razor.cs] / [*] 三种写法都不生效），只能用 NoWarn 压。
+         降级依据见 AGENTS.md「构建与静态分析」：BL0012 会误报「await 前主动渲染以显示 loading」，
+         BL0016 需要逐处决定失败语义，批量空 catch 会把 JS 故障变成静默失败。 -->
+    <NoWarn>$(NoWarn);BL0012;BL0016</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,0 +1,21 @@
+<Project>
+
+  <PropertyGroup>
+    <!--
+      项目根下的 bin/ 与 obj/ 一律不进编译。
+
+      为什么不靠 SDK 默认值：DefaultItemExcludes 里的输出目录排除项是按 $(BaseOutputPath)
+      拼出来的。只要有人用命令行改写它（仓库统一用 -p:BaseOutputPath=bin/Review/），
+      默认排除就只覆盖 bin/Review/**，而 bin/Release/** 反而落在排除范围之外。
+
+      这个洞在 .NET 11 之前没被发现，因为那时的 glob 没把 .razor.js 当编译输入。
+      现在 Razor SDK 会收集 **/*.razor.js 作为组件 JS 模块，于是历史上某次
+      `dotnet publish -c Release`（不带 -o）留在 bin/Release/net11.0/publish/wwwroot 里的
+      ReconnectModal.razor.js 会被当成源文件，报 BLAZOR106「找不到关联的 razor 组件」。
+
+      显式钉住 bin/** 与 obj/**，与 BaseOutputPath 怎么改无关。
+    -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+</Project>
