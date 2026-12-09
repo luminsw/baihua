@@ -206,6 +206,28 @@ public class StockTradeImportTests
     }
 
     [Fact]
+    public async Task Import_DifferentFee_IsNotTreatedAsDuplicate()
+    {
+        // 同日同价同量但费用不同的两笔真实成交不能被误吞（旧去重键不含费用）
+        var factory = await NewDbAsync(db => db.StockTrades.Add(new StockTrade
+        {
+            Code = "600036", Account = "招行", Side = "buy", Shares = 200m, Price = 10m,
+            Fee = 1m, RealizedPnl = 0m, TradeDate = new DateTime(2026, 12, 8), CreatedAt = DateTime.UtcNow
+        }));
+        var svc = NewService(factory);
+
+        var result = await svc.ImportTradesAsync(new StockTradeImportRequest
+        {
+            Account = "招行", Text = "2026-12-08\t600036\t买入\t10.00\t200\t5.00"
+        });
+
+        Assert.Equal(1, result.Applied);
+        Assert.Equal(0, result.Skipped);
+        using var db2 = factory.CreateDbContext();
+        Assert.Equal(2, await db2.StockTrades.CountAsync());
+    }
+
+    [Fact]
     public async Task Import_DryRun_WritesNothing()
     {
         var factory = await NewDbAsync();

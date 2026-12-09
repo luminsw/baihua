@@ -166,7 +166,7 @@ public class StockPortfolioService
             {
                 r.PnlPct = r.CostValue > 0 && r.HasQuote ? (r.Price - r.CostPrice) / r.CostPrice * 100m : 0m;
                 r.Weight = weightBase > 0 ? r.MarketValue / weightBase : 0m;
-                ApplyRules(r, group.Count, cashRecorded, fees.MinTicketValue);
+                ApplyRules(r, group.Count, cashRecorded, fees.MinTicketValue, fees.MinCommission);
                 ApplyReduceTarget(r, weightBase);
             }
 
@@ -866,7 +866,9 @@ public class StockPortfolioService
                 CurrentValue = MinHoldingsForConcentration,
                 Baseline = baseline
             };
-            var candidates = Enumerable.Range(1, Math.Max(4, Math.Min(5, maxDayCount)))
+            // 候选 1..min(4, 历史最大持仓数+1)：保留「当前值 3」与「门槛=最大+1 永久关闭」两档，
+            // 历史最多 2 只时不必给出永远 0 命中的 3/4 档。
+            var candidates = Enumerable.Range(1, Math.Min(4, maxDayCount + 1))
                 .Select(m => (decimal)m)
                 .ToList();
             foreach (var m in candidates)
@@ -980,6 +982,17 @@ public class StockPortfolioService
         var shares = new Dictionary<string, decimal>(StringComparer.Ordinal);
         foreach (var kv in sharesNow) shares[kv.Key] = kv.Value - netDelta.GetValueOrDefault(kv.Key);
         foreach (var kv in netDelta) if (!shares.ContainsKey(kv.Key)) shares[kv.Key] = -kv.Value;
+
+        // 起点为负 = 窗口内净买入超过当前持仓（有卖出发生在窗口外或没记录），不能拿去回放。
+        // 「建仓在窗口外、清仓在窗口内」反推为正，不属于此类。
+        var unreliableCodes = shares.Where(kv => kv.Value < 0)
+            .Select(kv => kv.Key.Split('|')[1])
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(c => c, StringComparer.Ordinal)
+            .ToList();
+        result.AnchorUnreliableCodes = unreliableCodes;
+        if (unreliableCodes.Count > 0)
+            result.Notes.Add($"有 {unreliableCodes.Count} 个代码（{string.Join("、", unreliableCodes.Take(10))}）窗口起点股数反推为负，多半是成交流水不全或买卖跨窗口；这些代码当天不计入回放，请补流水或拉长窗口");
 
         // 交易日历：成交日 ∪ 快照日 ∪ K 线日（≤ 今天）
         var codes = sharesNow.Keys.Select(k => k.Split('|')[1]).Distinct(StringComparer.Ordinal).Take(20).ToList();
@@ -1328,9 +1341,11 @@ public class StockPortfolioService
     /// 只有 S1/S5 会改变结论；最低佣金只是成本提示，不升级为「复核」。
     /// holdingCount 为组合内持仓条数：未录现金时集中度只在 ≥3 只时判（1–2 只时高占比是设计结果）；
     /// 录了现金（cashRecorded）则权重已按总资产算，任何持仓数都按 40% 判。
-    /// public static 便于纯函数单测；minTicketValue 默认 1 万，费率可配时由调用方传设置值。
+    /// public static 便于纯函数单测；minTicketValue 默认 1 万、minCommission 默认 5 元，
+    /// 费率可配时由调用方传设置值，避免「费率改了但提示仍写 5 元」。
     /// </summary>
-    public static void ApplyRules(StockHoldingDto r, int holdingCount, bool cashRecorded, decimal minTicketValue = 10000m)
+    public static void ApplyRules(StockHoldingDto r, int holdingCount, bool cashRecorded,
+        decimal minTicketValue = 10000m, decimal minCommission = 5m)
     {
         if (r.HasQuote && r.CostPrice > 0 && r.Price < r.CostPrice * StopLossRatio)
         {
@@ -1345,7 +1360,7 @@ public class StockPortfolioService
         }
 
         if (minTicketValue > 0 && r.MarketValue > 0 && r.MarketValue < minTicketValue)
-            r.Alerts.Add($"持仓市值低于 {minTicketValue:N0} 元，最低佣金摊薄约 {(5m / r.MarketValue * 100m):F2}%");
+            r.Alerts.Add($"持仓市值低于 {minTicketValue:N0} 元，最低佣金 {minCommission:F2} 元摊薄约 {(minCommission / r.MarketValue * 100m):F2}%");
     }
 
     /// <summary>交易流水（按时间倒序，最多 200 条；对外只暴露 DTO）</summary>
@@ -1622,7 +1637,21 @@ public class StockPortfolioService
             });
         }
 
-        // 2) 有持仓但没记本金/出入金：真实收益等于总资产，只是名义数字
+        // 2) 现金为负：不是「手动录了负数」（SetCashAsync 拒绝），而是买入扣款超过已记现金/入金
+        foreach (var a in p.Accounts.Where(a => a.Cash < 0))
+        {
+            result.Items.Add(new StockDiagnosticItemDto
+            {
+                Level = "warn",
+                Code = "CASH_NEGATIVE",
+                Account = a.Account,
+                Title = $"{AccName(a.Account)}现金为负 {a.Cash:N2} 元",
+                Detail = $"买入扣款超过已记现金/入金 {Math.Abs(a.Cash):N2} 元；权重分母变成「市值 − 欠款」，可能出现 >100% 的权重。",
+                Suggestion = "补录入金或核对买入流水与现金记录"
+            });
+        }
+
+        // 3) 有持仓但没记本金/出入金：真实收益等于总资产，只是名义数字
         foreach (var a in p.Accounts.Where(a => a.HoldingsCount > 0 && a.Principal == 0))
         {
             result.Items.Add(new StockDiagnosticItemDto
@@ -1636,7 +1665,7 @@ public class StockPortfolioService
             });
         }
 
-        // 3) 成本价异常
+        // 4) 成本价异常
         var badCost = holdings.Where(h => h.CostPrice <= 0).ToList();
         if (badCost.Count > 0)
         {
@@ -1650,7 +1679,7 @@ public class StockPortfolioService
             });
         }
 
-        // 4) 没有买入流水：持仓是导入/手工录的，已实现盈亏无法按流水拆分
+        // 5) 没有买入流水：持仓是导入/手工录的，已实现盈亏无法按流水拆分
         if (holdings.Count > 0)
         {
             var buyKeys = trades
@@ -1673,7 +1702,7 @@ public class StockPortfolioService
             }
         }
 
-        // 5) 快照覆盖
+        // 6) 快照覆盖
         if (holdings.Count > 0)
         {
             if (result.SnapshotDays == 0)
@@ -1716,7 +1745,7 @@ public class StockPortfolioService
             }
         }
 
-        // 6) 跨账户同码：卖出必须指定账户
+        // 7) 跨账户同码：卖出必须指定账户
         var cross = p.CodeExposures.Where(e => e.AccountCount > 1).ToList();
         if (cross.Count > 0)
         {
@@ -1730,7 +1759,7 @@ public class StockPortfolioService
             });
         }
 
-        // 7) 少于 3 只：集中度规则按设计不触发，避免「1 只票 100% 权重必然报警」
+        // 8) 少于 3 只：集中度规则按设计不触发，避免「1 只票 100% 权重必然报警」
         if (holdings.Count is > 0 and < 3)
         {
             result.Items.Add(new StockDiagnosticItemDto
@@ -2340,6 +2369,19 @@ public class StockPortfolioService
     private static string TradeSignatureOf(StockTradeExportRow t)
         => TradeSignature(t.Code, t.Account, t.Side, t.Shares, t.Price, t.Fee, t.RealizedPnl, t.TradeDate, t.Note);
 
+    /// <summary>
+    /// 成交导入去重签名：与 TradeSignature 同一组核心字段，价格按分取整容忍解析误差；
+    /// 不含 Note/RealizedPnl（导入时由持仓成本推导，不能作为同一笔的判据），但必须含 Fee，
+    /// 否则同日同价同量但费用不同的两笔真实成交会被误吞。
+    /// </summary>
+    private static string TradeImportSignature(string? code, string? account, string? side, decimal shares,
+        decimal price, decimal fee, DateTime date)
+        => $"{code?.Trim()}|{account?.Trim()}|{(string.IsNullOrWhiteSpace(side) ? "buy" : side).ToLowerInvariant()}|"
+           + $"{shares:0.######}|{decimal.Round(price, 2, MidpointRounding.AwayFromZero):0.00}|{fee:0.######}|{date.Date:yyyyMMdd}";
+
+    private static string TradeImportSignature(StockTrade t)
+        => TradeImportSignature(t.Code, t.Account, t.Side, t.Shares, t.Price, t.Fee, t.TradeDate);
+
     private static string FlowSignature(string? account, string? type, decimal amount, DateTime date, string? note)
         => $"{account?.Trim()}|{(string.IsNullOrWhiteSpace(type) ? "deposit" : type).ToLowerInvariant()}|"
            + $"{amount:0.######}|{date.Date:yyyyMMdd}|{note?.Trim()}";
@@ -2795,7 +2837,7 @@ public class StockPortfolioService
     /// <summary>
     /// 成交明细导入：把券商「成交」列表粘进来，按笔落流水并同步持仓与现金。
     /// 与「持仓导入」的分工：持仓导入只对齐数量/成本、不生成流水；这里生成流水，因此能长期积累成本构成。
-    /// 同一笔（账户+代码+日期+方向+股数+价格 1 分内相同）视为重复，跳过不重复落账。
+    /// 同一笔（账户+代码+日期+方向+股数+价格按分取整+费用）视为重复，跳过不重复落账。
     /// </summary>
     public async Task<StockTradeImportResult> ImportTradesAsync(StockTradeImportRequest req, CancellationToken ct = default)
     {
@@ -2820,6 +2862,7 @@ public class StockPortfolioService
         var existingTrades = await db.StockTrades
             .Where(t => t.Account == account && codes.Contains(t.Code))
             .ToListAsync(ct);
+        var existingSigs = existingTrades.Select(TradeImportSignature).ToHashSet(StringComparer.Ordinal);
         var holdings = await db.StockHoldings
             .Where(h => h.Account == account && codes.Contains(h.Code))
             .ToListAsync(ct);
@@ -2830,13 +2873,8 @@ public class StockPortfolioService
         foreach (var row in rows.OrderBy(r => r.TradeDate).ThenBy(r => r.LineNo))
         {
             var fee = row.Fee ?? (row.Side == "buy" ? BuyFee(row.Shares * row.Price) : SellFee(row.Shares * row.Price));
-            var dup = existingTrades.FirstOrDefault(t =>
-                t.Code == row.Code
-                && t.TradeDate.Date == row.TradeDate.Date
-                && (t.Side ?? "").ToLowerInvariant() == row.Side
-                && t.Shares == row.Shares
-                && Math.Abs(t.Price - row.Price) <= 0.01m);
-            if (dup != null)
+            var sig = TradeImportSignature(row.Code, account, row.Side, row.Shares, row.Price, fee, row.TradeDate);
+            if (existingSigs.Contains(sig))
             {
                 result.Skipped++;
                 result.Rows.Add(new StockTradeImportRowResult
@@ -2920,11 +2958,7 @@ public class StockPortfolioService
                     Shares = row.Shares, Price = row.Price, Fee = fee, RealizedPnl = realized,
                     TradeDate = row.TradeDate, Note = "成交明细导入", CreatedAt = DateTime.UtcNow
                 });
-                existingTrades.Add(new StockTrade
-                {
-                    Code = row.Code, Account = account, Side = "sell", Shares = row.Shares,
-                    Price = row.Price, Fee = fee, TradeDate = row.TradeDate
-                });
+                existingSigs.Add(sig);
                 continue;
             }
 
@@ -2937,11 +2971,7 @@ public class StockPortfolioService
                 Shares = row.Shares, Price = row.Price, Fee = fee, RealizedPnl = 0m,
                 TradeDate = row.TradeDate, Note = "成交明细导入", CreatedAt = DateTime.UtcNow
             });
-            existingTrades.Add(new StockTrade
-            {
-                Code = row.Code, Account = account, Side = "buy", Shares = row.Shares,
-                Price = row.Price, Fee = fee, TradeDate = row.TradeDate
-            });
+            existingSigs.Add(sig);
         }
 
         if (req.DryRun)
@@ -3086,13 +3116,16 @@ public class StockPortfolioService
     /// 已记账账户里自动调整现金（买入扣、卖出加）。
     /// 该账户没有现金记录时不动：现金是用户选择跟踪的，凭空生成负现金只会让账更乱。
     /// </summary>
-    private static async Task AdjustCashAsync(FamilyDbContext db, string account, decimal delta, CancellationToken ct)
+    private async Task AdjustCashAsync(FamilyDbContext db, string account, decimal delta, CancellationToken ct)
     {
         if (delta == 0m) return;
         var row = await db.StockAccountCashes.FirstOrDefaultAsync(c => c.Account == account, ct);
         if (row == null) return;
         row.Cash += delta;
         row.UpdatedAt = DateTime.UtcNow;
+        // 负现金只可能由买入扣款超过已记现金/入金产生（SetCashAsync 明确拒绝负数录入）
+        if (row.Cash < 0)
+            _logger.LogWarning("账户「{Account}」现金为负 {Cash:N2} 元：买入扣款超过已记现金/入金", account, row.Cash);
     }
 
     #endregion

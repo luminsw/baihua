@@ -214,6 +214,20 @@ public class StockRuleTuningTests
     }
 
     [Fact]
+    public async Task Tuning_MinHoldingsCandidates_CappedByHistory()
+    {
+        // 历史最多 2 只：只需给到 1/2/3（3 = 最大+1 的「永久关闭」对照档），不再给永远 0 命中的 4
+        var factory = await NewDbAsync(db =>
+            AddSnapshotDay(db, DateTime.Today.AddDays(-20), ("600001", 60m), ("600002", 40m)));
+        var svc = NewService(factory);
+
+        var result = await svc.GetRuleTuningAsync(180);
+
+        var min = result.Groups.Single(g => g.Rule == "minholdings");
+        Assert.Equal(new[] { 1m, 2m, 3m }, min.Candidates.Select(c => c.Threshold).ToArray());
+    }
+
+    [Fact]
     public async Task Tuning_StopLossGroup_UsesPriceOverCost()
     {
         // 6 个样本，Price/Cost 分别为 0.75 / 0.82 / 0.95 / 1.05 / 0.90 / 1.20

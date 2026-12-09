@@ -307,6 +307,18 @@ public class StockSnapshotTests
         Assert.Contains(row2.Alerts, a => a.Contains("最低佣金"));
     }
 
+    [Fact]
+    public void ApplyRules_MinCommissionHint_UsesConfiguredFee()
+    {
+        var row = new StockHoldingDto { MarketValue = 8000m, Weight = 0.1m, HasQuote = false };
+        StockPortfolioService.ApplyRules(row, 1, false, 10000m, 10m);
+
+        // 市值 8000、最低佣金 10 元 → 0.125%，提示不得再写死 5 元
+        var hint = Assert.Single(row.Alerts, a => a.Contains("最低佣金"));
+        Assert.Contains("10.00", hint);
+        Assert.Contains("0.13%", hint);
+    }
+
     // ---- 盘中补记：持仓/现金相对最近一次快照是否变化（只读库、不拉行情）----
 
     private static void SeedOneHolding(FamilyDbContext db, decimal shares = 1000m, decimal cash = 0m)

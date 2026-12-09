@@ -107,4 +107,20 @@ Edge20Pct = stat.f20 - baseline.AvgForward20Pct // L890：两者相减，基准�
 - `978348d`（**P0-A 单独提交**）：`LoadKlinesAsync` 解析后显式升序排序；回放取价改 `FindLastIndex(Date <= day)`；抽出 `protected virtual FetchKlineRawAsync` 便于单测注入 K 线；新增升序/倒序两组回归，断言逐日市值分别为 `1000×10 / 1000×11 / 1000×12`。
 - `e7e7acf`（P0-B + P0-C）：`minholdings` 候选改用筛选后的 `samples`，与 baseline 同源；`Edge20Pct` 改 `decimal?`，基准或候选无完整 20 日样本时为 `null`，Web 表格显示「—」；新增注入 K 线的口径回归（断言 `Edge20 = 10% − 2.5% = +7.5%`，旧实现为 −7.5%）。
 - 验证：家庭模块全量单测 **1561/1561** 通过（新增 3 条）；`Baihua.Web` 编译 0 错误。DTO 改为 nullable 后，仓库内无其他消费方（移动端/插件均未引用 `Edge20Pct`）。
-- **仍未处理**：P1-A~E、规划文档中 P0-1/P0-4 的成因描述修正；第 21/22 轮 E2E 的回放与短窗结论需在正确取价下重跑（本次单测用注入 K 线，未连真实行情）。
+- **仍需重跑**：第 21/22 轮 E2E 的回放与短窗结论需在正确取价下重跑（本次单测用注入 K 线，未连真实行情）。
+
+---
+
+## 六、P1 修复记录（同日继续处理）
+
+| # | 改动 | 验证 |
+|---|---|---|
+| P1-A | 最小持仓候选改 `1..min(4, 历史最大持仓数+1)`，历史最多 2 只时不再给永远 0 命中的 3/4 档；同步修订第二十二轮文档描述 | 新增 `Tuning_MinHoldingsCandidates_CappedByHistory`，断言候选 1/2/3 |
+| P1-B | 负现金只来自 `AdjustCashAsync` 买入扣款：`SetCashAsync` 拒负数，扣款后现金为负记 warning；`/diagnostics` 新增 `CASH_NEGATIVE` warn 与差额；修订规划文档 P0-1 成因 | 新增 `Diagnostics_FlagsNegativeCashFromBuyDeduction` |
+| P1-C | `ApplyRules` 新增 `minCommission` 参数并传给提示文案，调用点传 `fees.MinCommission` | 新增 `ApplyRules_MinCommissionHint_UsesConfiguredFee`（10 元 / 8000 市值 → 0.13%） |
+| P1-D | 回放新增 `AnchorUnreliableCodes` + Notes 列出反推为负的代码；修订规划文档 P0-4 触发条件（负值来自「窗口内净买入 > 当前持仓」，不是「窗口外建仓、窗口内清仓」） | 新增 `NegativeAnchor_IsMarkedAndExplained` |
+| P1-E | 成交导入去重改用 `TradeImportSignature`（账户+代码+日期+方向+股数+价格按分取整+费用），与 merge 的全字段签名分工明确 | 新增 `Import_DifferentFee_IsNotTreatedAsDuplicate`；原有重复粘贴测试仍通过 |
+
+- 验证：家庭模块全量单测 **1566/1566** 通过（较 P0 修复后 +5 条），Web 编译 0 错误（仅既有 Settings.razor 一条 warning）。
+- `AnchorUnreliableCodes` 是新增 DTO 字段，仓库内无其他消费方；Web 的回放 Notes 区域会直接显示新加的说明。
+- 规划文档 P0-4 的第 1/3 条（快照锚点优先、`windowAnchor` 三档参数）有意留待后续，文档中已标注进展。

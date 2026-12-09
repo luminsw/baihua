@@ -82,6 +82,33 @@ public class StockDiagnosticsTests
     }
 
     [Fact]
+    public async Task Diagnostics_FlagsNegativeCashFromBuyDeduction()
+    {
+        // 负现金只可能来自买入扣款（SetCashAsync 拒绝手动录负数）
+        var factory = await NewDbAsync(db =>
+        {
+            db.StockHoldings.Add(Holding("600036", 1000m, 10m, "招行"));
+            db.StockAccountCashes.Add(new StockAccountCash
+            {
+                Account = "招行", Cash = -2000m, UpdatedAt = DateTime.UtcNow
+            });
+            db.StockCapitalFlows.Add(new StockCapitalFlow
+            {
+                Account = "招行", Type = "deposit", Amount = 8000m,
+                FlowDate = DateTime.Today, CreatedAt = DateTime.UtcNow
+            });
+        });
+        var svc = NewService(factory);
+
+        var result = await svc.GetDiagnosticsAsync();
+
+        var negative = Assert.Single(result.Items.Where(i => i.Code == "CASH_NEGATIVE"));
+        Assert.Equal("warn", negative.Level);
+        Assert.Contains("2,000.00", negative.Detail);
+        Assert.DoesNotContain("CASH_MISSING", result.Items.Select(i => i.Code));
+    }
+
+    [Fact]
     public async Task Diagnostics_FlagsInvalidCostAndFewHoldings()
     {
         var factory = await NewDbAsync(db =>

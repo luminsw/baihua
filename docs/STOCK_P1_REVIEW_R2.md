@@ -738,7 +738,7 @@ E2E（真实服务 8788）：
 
 ### 2. 最小持仓数进调参
 
-- `GetRuleTuningAsync` 新增第三组 `minholdings`（`Label=最小持仓数`，`CurrentValue=MinHoldingsForConcentration=3`），候选 1/2/3/4（按历史最大持仓数封顶）：门槛 m 只表示「只有那天持仓 ≥ m 只，才可能判超配」，其余日子一律放过。
+- `GetRuleTuningAsync` 新增第三组 `minholdings`（`Label=最小持仓数`，`CurrentValue=MinHoldingsForConcentration=3`），候选 1..min(4, 历史最大持仓数+1)：包含当前值 3 与「门槛=历史最大+1 永久关闭」对照档；门槛 m 只表示「只有那天持仓 ≥ m 只，才可能判超配」，其余日子一律放过。
 - 同一组里 `Threshold` 直接就是「几只」，UI 里用 `FmtTune` 显示成「3 只」而不是「300%」。
 - 接口新增 `?minHoldings=`：给了就只用「当日持仓 ≥ 该数」的快照样本算集中度与止损结论，全部被筛掉时明确回「一条样本都不剩，请调小参数」。
 - 语义边界（写进 Notes）：最小持仓数只会**少判**超配，不会多判；门槛设到「历史最大持仓 + 1」等于永久关闭这条规则。

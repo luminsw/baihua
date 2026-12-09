@@ -154,6 +154,25 @@ public class StockTradeReplayTests
     }
 
     [Fact]
+    public async Task NegativeAnchor_IsMarkedAndExplained()
+    {
+        // 600036 当前 500 股，窗口内买入 1000 股且没有对应卖出 → 起点反推为 −500，不可信。
+        // 000001 仍有持仓，保证不会走「还没有持仓」的早退分支。
+        var factory = await NewDbAsync(db =>
+        {
+            db.StockHoldings.Add(Holding("600036", 500m, 10m));
+            db.StockHoldings.Add(Holding("000001", 100m, 10m));
+            db.StockTrades.Add(Trade("buy", 1000m, 10m, Today.AddDays(-5)));
+        });
+        var svc = NewService(factory);
+
+        var r = await svc.GetTradeReplayAsync(days: 30);
+
+        Assert.Equal(new[] { "600036" }, r.AnchorUnreliableCodes);
+        Assert.Contains(r.Notes, n => n.Contains("反推为负") && n.Contains("600036"));
+    }
+
+    [Fact]
     public async Task Threshold_ChangesFlaggedCount()
     {
         var day = Today.AddDays(-12);

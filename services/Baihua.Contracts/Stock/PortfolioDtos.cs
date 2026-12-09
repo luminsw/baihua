@@ -983,6 +983,11 @@ public class StockTradeReplayDto
     public int DriftMismatch { get; set; }
     public decimal DriftMaxShares { get; set; }
 
+    /// <summary>
+    /// 窗口起点股数反推为负的代码：流水不全或买卖跨窗口，这些代码的起点不可信（当天不计入回放）。
+    /// </summary>
+    public List<string> AnchorUnreliableCodes { get; set; } = new();
+
     /// <summary>权重超过阈值的样本数（会被点名减仓）</summary>
     public int FlaggedCount { get; set; }
     public int Measured20 { get; set; }
