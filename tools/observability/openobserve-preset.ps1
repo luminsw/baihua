@@ -20,9 +20,16 @@
 .PARAMETER Destination
     告警目的地名称（需已在 OpenObserve 里配置）。不传则告警只会在界面里 firing、不通知任何人。
 
+.PARAMETER WebhookUrl
+    传了就自动建/更新一个名为 -DestinationName 的 HTTP 目的地并挂到全部告警上。
+    **必须是公网 URL**：OpenObserve 有 SSRF 防护，127.0.0.1 / 192.168.x / 10.x 会被直接拒绝
+    （400「Destination URL blocked by SSRF guard」），所以本机自建接收器走不通，
+    企业微信 / 飞书 / 钉钉机器人这类公网 webhook 可以。
+
 .EXAMPLE
     pwsh tools/observability/openobserve-preset.ps1
     pwsh tools/observability/openobserve-preset.ps1 -DryRun
+    pwsh tools/observability/openobserve-preset.ps1 -WebhookUrl https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxx
 #>
 [CmdletBinding()]
 param(
@@ -32,7 +39,10 @@ param(
     [switch]$DryRun,
     [switch]$SkipDashboard,
     [switch]$SkipAlerts,
-    [string[]]$Destination = @()
+    [string[]]$Destination = @(),
+    # 给了 webhook 就自动建/更新目的地并挂到全部告警上，省掉「先去界面建目的地」这一步。
+    [string]$WebhookUrl,
+    [string]$DestinationName = '百花股票告警'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -321,6 +331,49 @@ if ($bad.Count -gt 0) {
 }
 Write-Host ("[preset] PromQL 校验通过（{0} 条）" -f $allPromql.Count)
 
+# 目的地：给了 -WebhookUrl 就自己建/更新一个，省掉「先去界面建目的地」这一步。
+# 幂等靠 name：PUT /api/{org}/alerts/destinations/{name} 不存在就建、存在就更新
+# （列表项里没有 id，PUT/DELETE 都只能用 name 定位）。
+if ($WebhookUrl) {
+    if ($DryRun) {
+        Write-Host ("[preset] DryRun：将建/更新目的地 {0} → {1}" -f $DestinationName, $WebhookUrl)
+    }
+    else {
+        try {
+            $destBody = [ordered]@{
+                name            = $DestinationName
+                type            = 'http'
+                url             = $WebhookUrl
+                method          = 'post'
+                headers         = [ordered]@{}
+                skip_tls_verify = $false
+            }
+            # PUT 只能更新（不存在就 404「Destination not found」），创建必须 POST 到集合；
+            # 两者都以 name 定位（列表项里没有 id）。
+            $destList = @(Invoke-OoApi -Method Get -Path "/api/$Org/alerts/destinations")
+            $destExists = @($destList | Where-Object { $_.name -eq $DestinationName }).Count -gt 0
+            if ($destExists) {
+                $null = Invoke-OoApi -Method Put -Path ("/api/$Org/alerts/destinations/" + [uri]::EscapeDataString($DestinationName)) -Body $destBody
+                Write-Host ("[preset] 目的地已更新：{0} → {1}" -f $DestinationName, $WebhookUrl)
+            }
+            else {
+                $null = Invoke-OoApi -Method Post -Path "/api/$Org/alerts/destinations" -Body $destBody
+                Write-Host ("[preset] 目的地已创建：{0} → {1}" -f $DestinationName, $WebhookUrl)
+            }
+            $Destination = @($DestinationName)
+        }
+        catch {
+            $msg = $_.Exception.Message
+            if ($msg -match 'SSRF') {
+                throw ("目的地被 OpenObserve 的 SSRF 防护拒绝：{0}`n" -f $WebhookUrl) +
+                      '内网/私有地址（127.0.0.1 / 192.168.x / 10.x / localhost）一律不可用，这是 OpenObserve 的安全策略，改脚本绕不过去。' +
+                      '请用公网可达的 webhook（企业微信 / 飞书 / 钉钉机器人），或在 OpenObserve 里手工建好目的地后用 -Destination <名称> 挂上。'
+            }
+            throw
+        }
+    }
+}
+
 if ($DryRun) {
     Write-Host '[preset] DryRun：未写入。'
     Write-Host ("  仪表板：{0}（{1} 个面板）" -f $DashboardTitle, $allPromql.Count - $alerts.Count)
@@ -354,6 +407,8 @@ if (-not $SkipDashboard) {
 # 最后统一报错，这样重跑时已经建好的会被更新而不是重复创建。
 if (-not $SkipAlerts) {
     $failures = @()
+    # 告警对象在目的地逻辑之前就构造好了（当时 $Destination 可能还是空的），这里按最终值重设一次。
+    foreach ($a in $alerts) { $a.destinations = @($Destination) }
     $list = Invoke-OoApi -Method Get -Path "/api/v2/$Org/alerts"
     $items = @()
     if ($list.list) { $items = @($list.list) }
@@ -377,7 +432,7 @@ if (-not $SkipAlerts) {
         }
     }
     if ($Destination.Count -eq 0) {
-        Write-Warning '告警未配置目的地：规则会正常求值并在界面里 firing，但不会通知任何人。在 OpenObserve 里配好目的地后，用 -Destination <名称> 重跑本脚本即可挂上。'
+        Write-Warning '告警未配置目的地：规则会正常求值并在界面里 firing，但不会通知任何人。用 -WebhookUrl <公网 URL> 让本脚本自己建目的地，或 -Destination <已有目的地名> 挂上。'
     }
     if ($failures.Count -gt 0) {
         throw ("有 {0} 条告警未能写入：{1}" -f $failures.Count, ($failures -join '、'))

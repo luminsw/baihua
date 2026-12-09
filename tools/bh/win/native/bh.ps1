@@ -20,9 +20,11 @@
                         本地模型服务 OVMS(:8000)：自动识别 wslc 容器 / Windows 服务 / 外部进程
     open-webui [install|start|stop|restart|status|logs [n]]
                         AI 对话页（wslc 容器 bh-open-webui，:8080；需 WSL >= 2.9.3，缺失仅降级）
-    openobserve [install|start|stop|restart|status|logs [n]|preset [目的地]]
+    openobserve [install|start|stop|restart|status|logs [n]|preset [目的地|webhook]]
                         指标/日志后端（wslc 容器 bh-openobserve，:5082；缺失仅观测降级）
-                        preset = 幂等预置「百花 · 股票模块可观测」仪表板 + 5 条告警
+                        preset = 幂等预置「百花 · 股票模块可观测」仪表板 + 5 条告警；
+                        第二个参数给 https:// 开头的是 webhook（自动建目的地并挂上，
+                        必须是公网 URL——OpenObserve 的 SSRF 防护拒绝内网地址）
     dashboard           open browser with cli-token auto-login
     open                open browser to http://localhost:5177
     help                this help
@@ -2035,7 +2037,8 @@ function Invoke-OpenObserve {
         'open'    { Start-Process ('http://127.0.0.1:' + $OpenObservePort) }
         'preset'  {
             # 幂等预置「百花 · 股票模块可观测」仪表板 + 5 条告警（同名更新，不产生第二份）。
-            # 可选第二个参数是告警目的地名：bh openobserve preset <destination>
+            # 第二个参数：https:// 开头的当作 webhook（脚本自己建目的地并挂上），
+            # 否则当作已存在的目的地名。不传则告警只在界面 firing、不通知任何人。
             $preset = Join-Path $Root 'tools/observability/openobserve-preset.ps1'
             if (-not (Test-Path $preset)) { Write-Warning ('[openobserve] 找不到预置脚本：' + $preset); return }
             if (-not (Test-PortOpen $OpenObservePort)) {
@@ -2046,7 +2049,10 @@ function Invoke-OpenObserve {
             # 参数用显式命名调用而不是数组 splatting——实测 @presetArgs 在这里会把整组参数错位一位
             # （-BaseUrl 的值落到 -Org 上），显式写不会。
             $presetUrl = 'http://127.0.0.1:' + $OpenObservePort
-            if ($Arg2) { & $preset -BaseUrl $presetUrl -Destination $Arg2 }
+            if ($Arg2 -and ($Arg2 -like 'http://*' -or $Arg2 -like 'https://*')) {
+                & $preset -BaseUrl $presetUrl -WebhookUrl $Arg2
+            }
+            elseif ($Arg2) { & $preset -BaseUrl $presetUrl -Destination $Arg2 }
             else { & $preset -BaseUrl $presetUrl }
         }
         'logs'    {

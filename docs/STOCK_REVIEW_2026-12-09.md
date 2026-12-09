@@ -1350,10 +1350,38 @@ System.InvalidOperationException: Synchronous operations are disallowed. Call Wr
 | `bh` 转发 | `bh openobserve preset` 实跑通过 |
 | 清理 | 测试仪表板 `ZZ-v8测试` 已删除（现只剩 1 个仪表板）；`out/oo-*.png` 调试截图已删 |
 
-### 27.5 边界与没做的
+### 27.5 告警目的地：让规则真的通知人
 
-- **告警没有目的地**（`destinations: []`）：规则会正常求值、在界面里 firing，但**不通知任何人**。需在 OpenObserve 里配好目的地后 `bh openobserve preset <名称>` 挂上。
-- 面板是累计口径，看不出「最近 5 分钟的速率」——这是为绕开 rate 失效付的代价；告警侧用 offset 差分补上了「最近」语义。
+预置完成后 `destinations` 是空的——规则会求值、会在界面里 firing，但**不通知任何人**。这一节把它补上，同时踩出两个 OpenObserve 的硬约束。
+
+**SSRF 防护：目的地不能是内网地址**。第一次想用本机自建接收器验证，直接被拒：
+
+```
+400 Destination URL blocked by SSRF guard: Access to private IP address 127.0.0.1
+    is not allowed for security reasons. This prevents Server-Side Request Forgery (SSRF) attacks.
+```
+
+`127.0.0.1` / `192.168.x` / `10.x` / `localhost` 一律不可用，改脚本绕不过去（这是 OpenObserve 的服务端策略）。所以目的地只能是**公网可达**的 webhook——企业微信 / 飞书 / 钉钉机器人这类。
+
+**destinations API 的形状**（和告警、仪表板都不一样）：
+
+| 动作 | 端点 | 备注 |
+|---|---|---|
+| 列表 | `GET /api/{org}/alerts/destinations` | 列表项**没有 id**，只有 name |
+| 创建 | `POST /api/{org}/alerts/destinations` | 缺 url 直接 400「HTTP destination must have a url」 |
+| 更新 | `PUT /api/{org}/alerts/destinations/{name}` | **只能更新**：不存在就 404「Destination not found」 |
+| 删除 | `DELETE /api/{org}/alerts/destinations/{name}` | 仍被告警引用时 **409**，引用释放有延迟，重试即可 |
+
+脚本据此加了 `-WebhookUrl`（`bh openobserve preset <https://...>` 也会走这条）：先查列表，存在就 PUT、不存在就 POST，然后把 5 条告警的 `destinations` 一起挂上。给内网 URL 时把 SSRF 的 400 翻译成人话，不让人以为是脚本坏了。
+
+**验证真会发出请求**：建临时告警挂同一个目的地并触发，history 里 4 条记录都是 `status: notify_failed`，错误体是 example.com 返回的 `405 Method Not Allowed` + 完整 HTML——**请求确实发出去了**，只是对端不接 POST。这比「destinations 字段里有值」强得多：后者只能证明配置写进去了。
+
+验证后清理：临时告警已删、测试目的地已删，现为 0 目的地 / 5 告警 / 1 仪表板。
+
+### 27.6 边界与没做的
+
+- **默认仍不通知**：不给 `-WebhookUrl` / `-Destination` 时告警没有目的地。脚本每次都会警告一句，不让人以为「预置好了就有人管」。
+- 面板是累计口径，看不出「最近 5 分钟的速率」——这是为绕开 rate 失效付的代价。**这条不是能顺手补上的**：实测 `offset` 差分在数据缺口处会整段空洞（21:00–21:05 正好是服务重启，`offset 5m` 取不到缺口前的样本），所以给面板加强度类视图会把最关键的时刻画成空白。告警侧用 offset 差分没有这个问题（instant 查询能向前找样本）。
 - PromQL 图例模板不生效，所以多维度对比只能拆成多个单序列面板（数据源 tab 因此有 13 个面板）。
 - `bh openobserve preset` 只在 Windows 的 `bh.ps1` 上加了；linux/mac 的 native 脚本未同步。
 - 本轮未动 C# 代码，单测仍是 1825/1825。
