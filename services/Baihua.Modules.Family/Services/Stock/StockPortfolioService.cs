@@ -1944,6 +1944,200 @@ public class StockPortfolioService
     }
 
     /// <summary>
+    /// 成交明细导入：把券商「成交」列表粘进来，按笔落流水并同步持仓与现金。
+    /// 与「持仓导入」的分工：持仓导入只对齐数量/成本、不生成流水；这里生成流水，因此能长期积累成本构成。
+    /// 同一笔（账户+代码+日期+方向+股数+价格 1 分内相同）视为重复，跳过不重复落账。
+    /// </summary>
+    public async Task<StockTradeImportResult> ImportTradesAsync(StockTradeImportRequest req, CancellationToken ct = default)
+    {
+        var result = new StockTradeImportResult { DryRun = req.DryRun };
+        var account = (req.Account ?? "").Trim();
+        var (rows, errors) = StockTradeParser.Parse(req.Text);
+        result.Errors.AddRange(errors);
+
+        if (rows.Count == 0)
+        {
+            result.Success = false;
+            result.Message = errors.Count > 0
+                ? $"没有可导入的成交行（{errors.Count} 行解析失败）"
+                : "没有识别到成交行，请确认已粘贴「成交明细」而不是「持仓」";
+            return result;
+        }
+
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+
+        // 已存在流水：用于去重（同一天同一笔重复粘贴不该记两遍）
+        var codes = rows.Select(r => r.Code).Distinct().ToList();
+        var existingTrades = await db.StockTrades
+            .Where(t => t.Account == account && codes.Contains(t.Code))
+            .ToListAsync(ct);
+        var holdings = await db.StockHoldings
+            .Where(h => h.Account == account && codes.Contains(h.Code))
+            .ToListAsync(ct);
+
+        await using var tx = req.DryRun ? null : await db.Database.BeginTransactionAsync(ct);
+
+        // 同一次导入内也要按时间顺序处理，否则先卖后买会判「持仓不足」
+        foreach (var row in rows.OrderBy(r => r.TradeDate).ThenBy(r => r.LineNo))
+        {
+            var fee = row.Fee ?? (row.Side == "buy" ? BuyFee(row.Shares * row.Price) : SellFee(row.Shares * row.Price));
+            var dup = existingTrades.FirstOrDefault(t =>
+                t.Code == row.Code
+                && t.TradeDate.Date == row.TradeDate.Date
+                && (t.Side ?? "").ToLowerInvariant() == row.Side
+                && t.Shares == row.Shares
+                && Math.Abs(t.Price - row.Price) <= 0.01m);
+            if (dup != null)
+            {
+                result.Skipped++;
+                result.Rows.Add(new StockTradeImportRowResult
+                {
+                    LineNo = row.LineNo, Code = row.Code, Side = row.Side,
+                    Shares = row.Shares, Price = row.Price,
+                    Status = "skipped", Message = "同一天已有相同方向的同价同量成交，视为重复粘贴"
+                });
+                continue;
+            }
+
+            var holding = holdings.FirstOrDefault(h => h.Code == row.Code && h.Account == account);
+            var rowResult = new StockTradeImportRowResult
+            {
+                LineNo = row.LineNo, Code = row.Code, Side = row.Side,
+                Shares = row.Shares, Price = row.Price
+            };
+
+            if (row.Side == "buy")
+            {
+                var totalCost = row.Shares * row.Price + fee;
+                if (holding != null)
+                {
+                    var newShares = holding.Shares + row.Shares;
+                    holding.CostPrice = decimal.Round(
+                        (holding.CostPrice * holding.Shares + totalCost) / newShares, 6, MidpointRounding.AwayFromZero);
+                    holding.Shares = newShares;
+                    holding.UpdatedAt = DateTime.UtcNow;
+                    rowResult.Message = $"加仓 {row.Shares:N0} 股，成本价重算为 {holding.CostPrice:F2}";
+                }
+                else
+                {
+                    holding = new StockHolding
+                    {
+                        Code = row.Code,
+                        Name = "",
+                        Shares = row.Shares,
+                        CostPrice = decimal.Round(totalCost / row.Shares, 6, MidpointRounding.AwayFromZero),
+                        OpenDate = row.TradeDate,
+                        Account = account,
+                        Note = "成交明细导入",
+                        CreatedAt = DateTime.UtcNow,
+                        UpdatedAt = DateTime.UtcNow
+                    };
+                    db.StockHoldings.Add(holding);
+                    holdings.Add(holding);
+                    rowResult.Message = $"建仓 {row.Shares:N0} 股，成本价 {holding.CostPrice:F2}";
+                }
+
+                await AdjustCashAsync(db, account, -totalCost, ct);
+            }
+            else
+            {
+                if (holding == null)
+                {
+                    result.Rejected++;
+                    rowResult.Status = "rejected";
+                    rowResult.Message = $"卖出 {row.Shares:N0} 股，但账户「{account}」没有 {row.Code} 持仓（先导入持仓或补一笔买入）";
+                    result.Rows.Add(rowResult);
+                    continue;
+                }
+                if (holding.Shares < row.Shares)
+                {
+                    result.Rejected++;
+                    rowResult.Status = "rejected";
+                    rowResult.Message = $"卖出 {row.Shares:N0} 股超过持仓 {holding.Shares:N0} 股（请先导入更早的买入）";
+                    result.Rows.Add(rowResult);
+                    continue;
+                }
+                var realized = (row.Price - holding.CostPrice) * row.Shares - fee;
+                holding.Shares -= row.Shares;
+                holding.UpdatedAt = DateTime.UtcNow;
+                rowResult.Message = $"卖出 {row.Shares:N0} 股，实现盈亏 {realized:F2}";
+                if (holding.Shares <= 0) holdings.Remove(holding);
+                await AdjustCashAsync(db, account, row.Shares * row.Price - fee, ct);
+                result.Rows.Add(rowResult);
+                result.Applied++;
+                db.StockTrades.Add(new StockTrade
+                {
+                    Code = row.Code, Account = account, Side = "sell",
+                    Shares = row.Shares, Price = row.Price, Fee = fee, RealizedPnl = realized,
+                    TradeDate = row.TradeDate, Note = "成交明细导入", CreatedAt = DateTime.UtcNow
+                });
+                existingTrades.Add(new StockTrade
+                {
+                    Code = row.Code, Account = account, Side = "sell", Shares = row.Shares,
+                    Price = row.Price, Fee = fee, TradeDate = row.TradeDate
+                });
+                continue;
+            }
+
+            rowResult.Status = "applied";
+            result.Rows.Add(rowResult);
+            result.Applied++;
+            db.StockTrades.Add(new StockTrade
+            {
+                Code = row.Code, Account = account, Side = "buy",
+                Shares = row.Shares, Price = row.Price, Fee = fee, RealizedPnl = 0m,
+                TradeDate = row.TradeDate, Note = "成交明细导入", CreatedAt = DateTime.UtcNow
+            });
+            existingTrades.Add(new StockTrade
+            {
+                Code = row.Code, Account = account, Side = "buy", Shares = row.Shares,
+                Price = row.Price, Fee = fee, TradeDate = row.TradeDate
+            });
+        }
+
+        if (req.DryRun)
+        {
+            result.Message = $"预览（未写库）：将记 {result.Applied} 笔成交、跳过 {result.Skipped} 笔重复、拒 {result.Rejected} 笔" +
+                             (errors.Count > 0 ? $"；{errors.Count} 行解析失败" : "");
+            return result;
+        }
+
+        if (result.Applied > 0)
+        {
+            await db.SaveChangesAsync(ct);
+            await tx!.CommitAsync(ct);
+        }
+        else
+        {
+            await db.SaveChangesAsync(ct);   // no-op 时也保持会话一致
+            await tx!.RollbackAsync(ct);
+        }
+
+        // 新建持仓的名称留空：走一次行情补全，失败不影响导入结果
+        foreach (var h in holdings.Where(h => string.IsNullOrWhiteSpace(h.Name)))
+        {
+            try
+            {
+                var q = await _market.FetchQuotesAsync(new[] { h.Code }, ct);
+                var name = q.FirstOrDefault(x => x.Code == h.Code)?.Name ?? "";
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    h.Name = name;
+                    await db.SaveChangesAsync(ct);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "导入成交后补全名称失败: {Code}", h.Code);
+            }
+        }
+
+        result.Message = $"已导入 {result.Applied} 笔成交（跳过重复 {result.Skipped}、拒绝 {result.Rejected}）" +
+                         (errors.Count > 0 ? $"；{errors.Count} 行解析失败见错误列表" : "");
+        return result;
+    }
+
+    /// <summary>
     /// 送股 / 转增 / 配股登记：股数增加，成本价重算。
     /// 送股（Price=0）：成本总额不变 → 成本价被摊薄；不花钱，现金不动。
     /// 配股（Price&gt;0）：花费 = 认购数量 × 配股价 计入成本，并从「已记现金」的账户里扣（无现金记录则不动）。

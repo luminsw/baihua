@@ -280,6 +280,23 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>成交明细导入：粘贴券商「成交」列表，按笔落流水并同步持仓与现金（支持 DryRun 预览）</summary>
+    [HttpPost("portfolio/trades/import")]
+    [ProducesResponseType(typeof(StockTradeImportResult), 200)]
+    public async Task<IActionResult> ImportTrades([FromBody] StockTradeImportRequest req, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _portfolio.ImportTradesAsync(req, ct);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "导入成交明细失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>集中度阈值敏感性：换不同阈值各会点名多少、被点名的标的后市如何</summary>
     [HttpGet("portfolio/rule-tuning")]
     [ProducesResponseType(typeof(StockRuleTuningDto), 200)]

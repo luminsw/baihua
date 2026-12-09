@@ -152,7 +152,19 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<StockDiagnosticsDto>(linked.Token) ?? new StockDiagnosticsDto();
     }
 
-public async Task<StockReconciliationDto> GetStockReconciliationAsync(CancellationToken cancellationToken = default)
+    public async Task<StockTradeImportResult> ImportStockTradesAsync(StockTradeImportRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/portfolio/trades/import", JsonContent.Create(request), linked.Token);
+        // 400 也带结构化结果（全部被拒时），所以先读 body 再判状态码
+        var result = await response.Content.ReadFromJsonAsync<StockTradeImportResult>(linked.Token)
+                     ?? new StockTradeImportResult { Success = false, Message = "服务端无响应" };
+        if (!response.IsSuccessStatusCode) result.Success = false;
+        return result;
+    }
+
+    public async Task<StockReconciliationDto> GetStockReconciliationAsync(CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);

@@ -6926,6 +6926,27 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_ReconCost" xml:space="preserve">
     <value>成本</value>
   </data>
+  <data name="Stock2_TradeImport" xml:space="preserve">
+    <value>成交明细导入</value>
+  </data>
+  <data name="Stock2_TradeImportRun" xml:space="preserve">
+    <value>记成流水</value>
+  </data>
+  <data name="Stock2_TradeImportHint" xml:space="preserve">
+    <value>粘贴券商「成交」列表（日期/代码/方向/价格/数量/手续费），按笔记流水并同步持仓与现金。同一笔重复粘贴会被跳过。</value>
+  </data>
+  <data name="Stock2_TradeImportPlaceholder" xml:space="preserve">
+    <value>2026-12-08	600036	招商银行	买入	10.50	200	5.00</value>
+  </data>
+  <data name="Stock2_TradeImportApplied" xml:space="preserve">
+    <value>记入 {0} 笔</value>
+  </data>
+  <data name="Stock2_TradeImportSkipped" xml:space="preserve">
+    <value>跳过 {0} 笔</value>
+  </data>
+  <data name="Stock2_TradeImportRejected" xml:space="preserve">
+    <value>拒绝 {0} 笔</value>
+  </data>
   <data name="Stock2_ReviewHint" xml:space="preserve">
     <value>把历史规则信号和之后 5/20 个交易日的真实涨跌对齐，用来看规则到底准不准。</value>
   </data>

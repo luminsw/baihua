@@ -657,3 +657,57 @@ public class StockReconciliationDto
     /// <summary>按差异优先排序（有差异的在前）</summary>
     public List<StockReconciliationItemDto> Items { get; set; } = new();
 }
+
+/// <summary>成交明细解析出的一行（解析器输出，服务层再决定是否落库）</summary>
+public class StockTradeParseRow
+{
+    public int LineNo { get; set; }
+    public string Code { get; set; } = "";
+    /// <summary>buy / sell</summary>
+    public string Side { get; set; } = "buy";
+    public decimal Price { get; set; }
+    public decimal Shares { get; set; }
+    /// <summary>解析出的手续费；为空表示文本里没给，落库时按费率规则估算</summary>
+    public decimal? Fee { get; set; }
+    public DateTime TradeDate { get; set; }
+    /// <summary>日期是从文本里解析出来的（false = 用了当天，属推测值）</summary>
+    public bool DateParsed { get; set; }
+}
+
+/// <summary>成交明细导入请求</summary>
+public class StockTradeImportRequest
+{
+    public string Text { get; set; } = "";
+    /// <summary>归属账户（多账户隔离；空串表示默认账户）</summary>
+    public string? Account { get; set; }
+    /// <summary>true = 只解析并给出将发生什么，不落库</summary>
+    public bool DryRun { get; set; }
+}
+
+/// <summary>单行导入结果</summary>
+public class StockTradeImportRowResult
+{
+    public int LineNo { get; set; }
+    public string Code { get; set; } = "";
+    public string Side { get; set; } = "";
+    public decimal Shares { get; set; }
+    public decimal Price { get; set; }
+    /// <summary>applied / skipped / rejected</summary>
+    public string Status { get; set; } = "applied";
+    public string Message { get; set; } = "";
+}
+
+/// <summary>成交明细导入结果</summary>
+public class StockTradeImportResult
+{
+    public bool Success { get; set; } = true;
+    public bool DryRun { get; set; }
+    public string Message { get; set; } = "";
+    public int Applied { get; set; }
+    public int Skipped { get; set; }
+    public int Rejected { get; set; }
+    /// <summary>按行号的明细结果（含被拒原因）</summary>
+    public List<StockTradeImportRowResult> Rows { get; set; } = new();
+    /// <summary>解析阶段的错误（行号 + 原因）</summary>
+    public List<string> Errors { get; set; } = new();
+}
