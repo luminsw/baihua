@@ -139,6 +139,33 @@ public class StockPerformanceTwrTests
     }
 
     [Fact]
+    public async Task TransferBetweenAccounts_DoesNotChangeTwr()
+    {
+        var today = DateTime.Today;
+        var factory = await NewDbAsync(db =>
+        {
+            // 组合总资产不变（钱只是从 A 搬到 B），真实收益为 0
+            db.StockDailySnapshots.Add(Snap(today.AddDays(-4), 10000m));
+            db.StockDailySnapshots.Add(Snap(today.AddDays(-2), 10000m));
+            db.StockDailySnapshots.Add(Snap(today, 10000m));
+            // 一次调拨 = 两条配对流水，合计为 0
+            db.StockCapitalFlows.Add(Flow(today.AddDays(-2), 5000m, "transfer_out", "A"));
+            db.StockCapitalFlows.Add(Flow(today.AddDays(-2), 5000m, "transfer_in", "B"));
+        });
+        var svc = NewService(factory);
+
+        var p = All((await svc.GetPerformanceAsync()).Periods);
+
+        // 回归：TWR 的段内净流入必须只算外部出入金。旧实现手写「非 deposit 即流出」，
+        // 把 transfer_in / transfer_out 两条腿各记成 -5000，段内净流入成了 -10000，
+        // 于是 TWR 虚增 +100%（sub = (10000+10000)/10000 = 2）。
+        Assert.Equal(0m, p.NetFlow);
+        Assert.Equal(0m, p.Profit);
+        Assert.Equal(0m, p.TwrPct);
+        Assert.Equal(0m, p.MaxDrawdownPct);
+    }
+
+    [Fact]
     public async Task DrawdownUsesNetValueIndex_NotRawEquity()
     {
         var today = DateTime.Today;

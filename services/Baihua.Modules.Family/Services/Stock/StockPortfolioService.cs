@@ -846,10 +846,12 @@ public class StockPortfolioService
             for (var i = 1; i < window.Count; i++)
             {
                 var cur = window[i];
-                // 落在 (prevDate, cur.Date] 的出入金属于这一段
-                var segFlow = flows
-                    .Where(f => f.FlowDate.Date > prevDate && f.FlowDate.Date <= cur.Date)
-                    .Sum(f => f.Type == "deposit" ? f.Amount : -f.Amount);
+                // 落在 (prevDate, cur.Date] 的出入金属于这一段。
+                // 必须只算外部出入金（ExternalNetFlow）：账户间调拨是内部搬运，
+                // 若按「非 deposit 即流出」手写，transfer_in/transfer_out 两条腿都会被记成 -5000，
+                // 一次转账就会让 TWR 凭空多出 7.9%。
+                var segFlow = ExternalNetFlow(flows
+                    .Where(f => f.FlowDate.Date > prevDate && f.FlowDate.Date <= cur.Date));
                 if (prevEquity > 0)
                 {
                     var sub = (cur.Equity - segFlow) / prevEquity;
