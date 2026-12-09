@@ -1,0 +1,326 @@
+# 已知问题与值得继续优化的点（2026-12-09）
+
+> 本文只写**已经用工具核实过**的问题，每条都带证据（实测数值 / 文件行号 / 审计输出）。
+> 凡是「看起来像问题但没验过」的，一律不写进来；凡是写了「已确认」的，都能按文中给出的方法复现。
+>
+> 覆盖范围：WebUI（暗色配色 / 排版 / 前端工程）、股票模块（可观测 / 性能 / 契约）、工具链（bh 跨平台）。
+> 股票模块的历史轮次结论仍在 `STOCK_NEXT_STEPS.md` 与 `STOCK_REVIEW_2026-12-09.md`，本文只补**没被记录过**的新问题。
+
+---
+
+## 零、怎么复现本文的结论
+
+| 手段 | 说明 |
+|---|---|
+| 暗色审计 | Playwright（`channel: 'msedge'`，用系统 Edge 免下载 chromium）遍历 15 个页面，`data-bs-theme="dark"` 后逐元素取 `getComputedStyle`，找「自身背景亮度 > 0.55 的浅色块」与「文字对比度 < 4.5（WCAG AA）」。本文的浅色块与对比度数字全部来自这一轮审计 |
+| 对比度 | 按 WCAG 2.x 相对亮度公式手算，不依赖工具的内置判定 |
+| 代码事实 | 直接 grep 源文件并给出**行号**；改代码前请先按行号复核（行号会随改动漂移） |
+| 脚本 | 审计脚本是临时的、已删除。复查时按上面的口径重写一个即可（用完即删，别给 .NET 仓库留 `package.json`） |
+
+---
+
+## 一、P0：会让界面「看不清 / 看错」的问题
+
+### 1.1 暗色下 `.enhanced-select-chip` 未选中态几乎看不见（对比度 1.92）
+
+**现象**：`/achievements`、`/stock-advisor` 等页面的「chip 式下拉」（由 `wwwroot/js/enhanced-select.js` 把 `<select>` 换成按钮组）里，**未选中的选项在暗色下是深灰字压深灰底**。审计实测：
+
+```
+ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip :: '解锁成就数'
+ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip :: '价值投资（低估值/高ROE）'
+```
+
+1.92 意味着**基本读不出来**——这不是「有点淡」，是用户会直接以为那几个选项不存在。
+
+**根因**：`app.css:1152` 的 `.enhanced-select-chip` 把颜色**写死成 `#4a5860`**（一个为浅色底设计的深灰），背景却用 `var(--bh-surface-2)`（暗色下会翻成 `#222c3a`）。颜色是硬编码、背景是变量，两者不跟随同一套主题。
+
+**影响面**：所有用到 enhanced-select 且选项 > 4 个的页面（chip 模式）。`enhanced-select.js` 是全局脚本，所以这不是个别页面问题。
+
+**建议做法**：把 `color` 改成变量（如 `var(--bh-ink-700)` / 新增 `--bh-chip-text`），明暗各给一档；**不要**只在暗色块里加一条 `[data-bs-theme="dark"] .enhanced-select-chip { color: ... }` —— 那只是把「硬编码颜色」换成「硬编码暗色」，下次有人改基础规则又会漂。
+
+**验收**：审计脚本对 `.enhanced-select-chip`（未选中）不再报 < 4.5；浅色下对比度不回退（现值 `#4a5860` on `#f7fafb` = 7.01，改变量后浅色仍需 ≥ 4.5）。
+
+**工作量**：0.2 天（含回归）。
+
+---
+
+### 1.2 暗色下 chip / 标签的「白字压亮底」三处不达标
+
+同一类问题的三个实例，都是**前景写死白色、背景用品牌色变量，暗色下品牌色变亮**导致：
+
+| 元素 | 前景 | 背景（暗色实测） | 对比度 | 位置 |
+|---|---|---|---|---|
+| `.enhanced-select-chip.selected` | `#fff` | `--bh-brand-500` 暗色 = `#49a4c2` | **2.85** | `app.css:1172` |
+| `.filter-chip.active`（`/browse` 的「全部」） | `#fff` | `#5cb4d0` | **2.36** | 页面内 `<style>` |
+| `.view-tab.active`（`/leaderboard` 的「和自己比」） | `#fff` | `#49a4c2` | **2.85** | 页面内 `<style>` |
+
+**根因**：`--bh-brand-500` 在暗色块（`app.css:2511`）被定义成 `#49a4c2`（比浅色版的 `#2e93b5` 更亮），但压在它上面的文字仍是纯白。**顺带一提：浅色下这个组合也不达标**——白字压 `#2e93b5` 只有 **3.53**，同样是 bug，只是没暗色这么刺眼。
+
+**建议做法**：给「品牌色底 + 文字」定一个专用前景变量（如 `--bh-on-brand`），明暗各给一档；或让这三处统一改用 `--bh-cta`（`#1d7f9e`，白字 4.58 达标）。二选一即可，别混着改。
+
+**验收**：审计里 `.selected` / `.active` 类元素不再报 < 4.5；浅色模式同样过线（顺手修掉浅色的 3.53）。
+
+**工作量**：0.3 天。
+
+---
+
+### 1.3 暗色下 `.text-muted` 停在 3.53，全站约 40 处
+
+**现象**：审计在 8 个页面报出 `text-muted` 系列对比度不足，聚合后是全站最大的一类：
+
+```
+10x ratio=3.53  fg=rgb(112,128,144)  text-muted
+ 7x ratio=3.53  fg=rgb(112,128,144)  small text-muted
+ 5x ratio=3.53  fg=rgb(112,128,144)  form-label small text-muted
+ ... 合计约 40 处
+```
+
+**根因（有两处定义，且互相矛盾）**：
+
+- `app.css:1539`（暗色块内）写 `.text-muted { color: #708090 !important; }` —— 带 `!important`；
+- `app.css:1675`（同一个暗色块内）写 `.text-secondary, .text-muted, .small-text, ... { color: #91a0b0; }` —— 不带 `!important`。
+
+后者其实是**正确**的（`#91a0b0` on 卡片 `#232a3b` = **5.36** 达标），但被前者的 `!important` 压掉了。**这是一个「两个规则打架、`!important` 赢了」的历史遗留**，不是缺规则。
+
+**建议做法**：删掉 1539 那条 `.text-muted` 规则（`!important` 一并去掉），让 1675 的统一规则生效。**不要**把 1539 改成 `#91a0b0 !important` —— 那只是把打架换成另一处打架。
+
+**验收**：审计里 `text-muted` 系列清零；浅色下 `text-muted`（现 4.05，同样不达标）也顺带过线。
+
+**工作量**：0.2 天（改一行 + 全站回归）。
+
+---
+
+### 1.4 `/not-found` 整页硬编码浅色，暗色下是「白纸黑字」
+
+**现象**：审计只在 `/not-found` 报出**浅色块**（唯一一处）：
+
+```
+/not-found | div | bg=rgb(255,255,255) | '🔍 404'
+/not-found | ratio=1.32  fg=rgb(215,226,233)  bg=rgb(255,255,255)  :: '🔍'
+```
+
+**根因**：`Components/Pages/NotFound.razor` 的整页样式**全部写成 inline `style=`**：外层 `background: linear-gradient(135deg, #f5f7fa, #c3cfe2)`、卡片 `background: white`、标题 `color: #4a5860`。没有任何一处走 CSS 变量，所以主题切换对它完全无效。
+
+**建议做法**：把 inline 样式挪进 `app.css`（或页面 scoped CSS），颜色改用 `--bh-surface` / `--bh-ink-*`。这是唯一一处「整页不跟随主题」的页面，改完暗色才真正全站一致。
+
+**工作量**：0.3 天。
+
+---
+
+### 1.5 页面内 `<style>` 里的硬编码浅色背景，9 个页面没有暗色覆盖
+
+**现象**：审计**没有**报出浅色块（因为这些页面在空数据/未展开状态下不渲染那些区块），但代码层面问题很明确：
+
+| 页面 | 硬编码浅色背景示例 | 有无暗色覆盖块 |
+|---|---|---|
+| `Achievements.razor` | `background: #fffbea` / `#f0fdff` / `.reward-section { background: #fff }` | **无** |
+| `DailyCard.razor` | `background: #e0ecf4` / `#f5eee0` / `.tier-gold { background: #f5eee0 }` | **无** |
+| `Dashboard.razor` | `.section { background: #fff }` / `#f8fafc` / `#fff7f7` | **无** |
+| `KnowledgeGenerate.razor` | `background: #e0ecf4` | **无** |
+| `NoteDetail.razor` | `alert` 写死 `background: #f5eee0; border: 1px solid #d4a574` | **无** |
+| `LogErrors.razor` / `Tasks.razor` / `Cards.razor` | `badge bg-light text-dark` 等 | **无** |
+| `BrowseVault.razor` | `background: #f5f5f5` / `#f0f2f5` | 有 4 处暗色块（覆盖不全） |
+
+另外 `DailyCard.razor:64`、`KnowledgeGenerate.razor:138`、`NoteDetail.razor:39` 还有 inline `color:#666` / `#888`——暗色下实测对比度 **2.70**（审计在 `/generate` 抓到 `ratio=2.7 fg=rgb(102,102,102)`）。
+
+**为什么必须记下来**：`bg-light` 那类问题本轮已用一条全局覆盖修掉（见 `app.css` 末尾），但**页面内 `<style>` 的硬编码色绕过了所有全局覆盖**——这是同一个坑的另一半，只修了一半等于留了一半。
+
+**建议做法**：分两步，别一次铺开——① 先把「颜色字面量」统一换成变量（`--bh-surface-2` / `--bh-ink-500` / `--bh-warning-bg` 等），这一步纯机械、不改布局；② 补齐缺暗色块的页面。**不建议**给每个页面都手写一套 `[data-bs-theme="dark"]` 覆盖——变量化之后就不需要了。
+
+**验收**：审计在**有数据**的页面上跑（造数或手动点开面板），浅色块计数为 0；`#666`/`#888` 这类字面量在 `.razor` 里清零。
+
+**工作量**：1～1.5 天（9 个页面 + 回归）。
+
+---
+
+## 二、P1：工程结构问题（不改会持续产生上面那类 bug）
+
+### 2.1 `app.css` 有两套并存的明暗变量体系，且互相覆盖
+
+**事实**（脚本统计）：`app.css` 里共有 **25 个** `[data-bs-theme="dark"]` 块，其中定义变量的只有两个：
+
+| 块 | 起始行 | 变量数 | 内容 |
+|---|---|---|---|
+| 块 1 | 1380 | 45 | `--master-*`（MasterStage 系列）+ `--layout-*` |
+| 块 4 | 2508 | 33 | `--bh-*`（新设计体系）+ `--layout-*` |
+
+**重复定义的变量有 3 个**，全部是布局变量：
+
+```
+--layout-main-bg        2 处：行 1413（#1a1f2e）与 行 2544（#161d28）
+--layout-toprow-bg      2 处：行 1414（#232a3b）与 行 2545（rgba(29,38,51,0.88)）
+--layout-toprow-border  2 处：行 1415（#2d3548）与 行 2546（var(--bh-border)）
+```
+
+**为什么是问题**：两处取值**不同**，最终生效的只有后面那个（2544–2546）。改布局底色时如果只改了 1413 那处，**页面不会有任何变化**——和本轮踩到的「`dotnet build` 改不到 `out/native`」是同一类陷阱：改动落在不生效的位置。
+
+**建议做法**：把 `--layout-*` 收敛到**一处**（推荐并入 2508 的 `--bh-*` 体系），另一处删除；`--master-*` 若还在用就整体迁到 `--bh-*` 语义上，用不到的整块删掉。
+
+**验收**：`grep -c` 每个 `--bh-*` / `--layout-*` 变量只出现一次（明暗各一次是正常的）；改布局底色只改一处即可生效。
+
+**工作量**：0.5 天。
+
+---
+
+### 2.2 `StockAdvisor.razor` 仍在 3244 行，且有页面级 `<style>` 覆盖全局规则
+
+**事实**：`StockAdvisor.razor` 现有 **3244 行**（第七轮抽走三个面板后是 3056，之后又涨回来了）。页面内的 `<style>` 里有 `.card .form-label { color: var(--bh-ink-400) }`——这条规则**覆盖了全局 `.form-label`**，本轮就是它把标签对比度压到 3.49（已改为 `--bh-ink-500` 修掉）。
+
+**为什么值得记**：页面级 `<style>` 里写「看起来像全局」的规则，改的人不知道它会跨组件生效。这是第 1.5 条（硬编码色）之外的另一条污染路径，而且更隐蔽——它用的是变量，看起来很规范。
+
+**建议做法**：继续第七轮未完成的拆分（`STOCK_NEXT_STEPS.md` 第 11 条明确记着「其余 11 个面板未拆」）；拆分时把页面级 `<style>` 里的**通用选择器**（`.card .form-label`、`.table`、`.badge` 这类）上移到 `app.css`，页面级只留真正页面独有的类。
+
+**工作量**：1 天（第七轮已估过剩余量）。
+
+---
+
+### 2.3 前端导出仍是「后端流式 → 前端重新序列化 → data URL」
+
+**事实链**：
+
+1. 后端 `WriteExportAsync` 已改流式（第十三轮），✅
+2. 前端 `ApiService.ExportStockLedgerAsync`（`ApiService.StockPortfolio.cs:246`）用 `ReadFromJsonAsync<StockLedgerExportDto>` **整份反序列化进内存**；
+3. `StockAdvisor.razor:2343` 又 `JsonSerializer.Serialize(ledger, WriteIndented = true)` **再拼一次完整字符串**；
+4. 再 `Uri.EscapeDataString(json)` 塞进 `data:` URL，交给 `wwwroot/js/download-file.js`（内部只是 `link.href = dataUrl; link.click()`）。
+
+**为什么是问题**：后端省下的内存在前端**加倍还回来**——一次完整对象 + 一次完整字符串 + 一次 URL 转义后的更大字符串。`data:` URL 还有长度上限（大账本下会静默截断或直接失败）。后端做了流式优化，端到端收益被前端抵消。
+
+**建议做法**：改成 `fetch` 拿 `ReadableStream` → `Response.blob()` → `URL.createObjectURL(blob)` 下载，或直接让后端返回 `Content-Disposition: attachment` 让浏览器自己存。任选其一，但**不要**再走 data URL。
+
+**验收**：导出 1000 条流水时前端内存峰值不随体积翻倍；`data:` URL 从下载链路里消失。
+
+**工作量**：0.5 天。
+
+---
+
+## 三、P2：股票模块遗留（此前记录过，这里只补「还没人写下来」的）
+
+### 3.1 告警默认不通知任何人
+
+**现状**：5 条预置告警的 `destinations` 为空——规则会求值、会在 OpenObserve 界面里 firing，但**不通知任何人**。脚本每次运行都会警告。
+
+**已确认的两个硬约束**（本轮实测）：
+
+- **SSRF 防护**：目的地不能是 `127.0.0.1` / `192.168.x` / `10.x` / `localhost`（400「blocked by SSRF guard」），本机自建接收器走不通，只能用公网 webhook；
+- `destinations` 的 `PUT /{name}` **只能更新**（不存在就 404），创建必须 POST 到集合；列表项没有 id、一律用 name 定位；删除仍被引用时 409，重试即可。
+
+**怎么算做完**：用户提供一个公网 webhook（企业微信 / 飞书 / 钉钉机器人），跑 `bh openobserve preset <https://...>`，然后**用真实触发验证一次**（`GET /api/v2/{org}/alerts/history?alert_id=<id>` 能看到通知记录）。这一条不做，告警就只是「界面上的红点」。
+
+**工作量**：0.2 天（配置 + 一次真实验证）。
+
+---
+
+### 3.2 面板是累计口径，看不出「最近 5 分钟」
+
+**现状**：OpenObserve v1.2.0 的 `rate()` / `increase()` 对 OTLP CUMULATIVE 计数器**恒为 0**（已实测：计数 1→3 的跳变后整个 5m 窗口仍是 0；`irate` / `delta` / `idelta` / `deriv` 全部同样为 0；30m/1h 窗口虽有值但恒定不随窗口移动）。所以面板只能画累计值。
+
+**已排除的方案**：`offset` 差分做面板**不行**——实测在数据缺口处整段空洞（服务重启时刻正好是缺口），会把最关键的时刻画成空白。告警侧用 `offset` 差分没这个问题（instant 查询能向前找样本）。
+
+**建议做法**：等 OpenObserve 升级后复测 `rate()`；或在导出侧改用 **DELTA 临时性**（OTLP 支持）重投一份序列专供速率面板。后者代价是要改埋点配置，不建议现在做。
+
+**工作量**：复测 0.2 天；改埋点 1 天（**建议先不做**）。
+
+---
+
+### 3.3 冷却参数未做成配置键
+
+**现状**：`StockSourceCooldown` 的 `DefaultBaseCooldown = 60s`、`DefaultMaxCooldown = 10min` 是**常量**。东财对本机 IP 的 TLS 握手是关闭的（第二十五轮已确认），所以这台机器上「主源永远在冷却」——如果哪天换网络环境主源恢复，60s 的首次冷却未必合适。
+
+**建议做法**：加 `Stock:CooldownBaseSeconds` / `Stock:CooldownMaxSeconds` 两个配置键（与现有 6 个 `Stock:*` 键同一风格，见 `STOCK_API_REFERENCE.md`），默认值保持现状。
+
+**验收**：改配置后日志里的「剩余 00:00:55」随配置变化；单测覆盖非法值回退。
+
+**工作量**：0.3 天。
+
+---
+
+### 3.4 股票聚合端点仍是全量内存聚合
+
+**事实**：`StockPortfolioService` 里有 **59 处** `ToListAsync()`，其中 `StockPortfolioService.cs:110-112` 明确是「持仓 + 现金 + 出入金」三张表**全量取出**：
+
+```csharp
+holdings = await db.StockHoldings.OrderBy(h => h.Id).ToListAsync(ct);
+cashes   = await db.StockAccountCashes.OrderBy(c => c.Id).ToListAsync(ct);
+flows    = await db.StockCapitalFlows.OrderBy(f => f.Id).ToListAsync(ct);
+```
+
+流水型表已分页（第八、十二轮），但持仓/现金/出入金在聚合计算（净值、归因、回放）里仍整表进内存。当前账本规模下没问题（实测 1000 条流水 23ms），但它决定了「账本涨到几万条会怎样」。
+
+**建议做法**：**先不加索引也不改查询**——先在 `STOCK_API_REFERENCE.md` 的「仍未做」里明确记下这个上限，并给聚合端点补一个耗时指标（`StockMetricsService` 已有 `endpoint` 维度，直接复用）观察真实增长。**只有当指标显示慢下来再优化**，避免为想象中的规模提前改口径（改动会牵动对账与归因，风险不对称）。
+
+**工作量**：补文档 0.1 天；加观察指标 0.2 天。
+
+---
+
+## 四、工具链：跨平台与构建陷阱
+
+### 4.1 linux / mac 的 `bh` 未同步本轮 Windows 改动
+
+**事实**（grep 核实）：
+
+| 能力 | Windows `bh.ps1` | Linux `tools/bh/linux/native/bh.sh` |
+|---|---|---|
+| `openobserve preset` 子命令 | ✅ | ❌ 未同步（`grep preset` 无结果） |
+| `Get-PortOwnerInfo`（端口占用者分类） | ✅（第十一轮） | ❌ 未同步（`grep -c` = 0） |
+| `Resolve-ServiceList` 单服务返回数组的修正 | ✅（第十轮） | 需复核 |
+
+**为什么值得记**：Linux 那套是**独立的另一份脚本**（`STOCK_NEXT_STEPS.md` 第 13 条已注明），Windows 上修过的 bug 在 Linux 上会**原样再犯一遍**——尤其是 `Resolve-ServiceList` 那个「`bh stop server` 打印 done 却什么都没停」的坑。
+
+**建议做法**：把 Windows 已修的三处（`Resolve-ServiceList` 返回 `,@(...)`、端口占用者分类、`openobserve preset`）逐条对照移植，并在 Linux 上跑一遍 `bh stop` / `bh start` / `bh openobserve preset` 验证。**注意**：这几处 Linux 上的行为可能本来就不同（systemd 没有「端口被外来进程占着」这种 Windows 特有场景），移植前先确认是否真的需要。
+
+**工作量**：0.5～1 天。
+
+---
+
+### 4.2 `bh start` 跑的是 `out/native`，`dotnet build` 改不到它
+
+**事实**：`bh start` 启动的是 `out\native\webui\bh-webui.exe`（`$OutDir` 优先 `apps\`，否则 `out\native`）。本轮第一次修复「看起来没生效」就是因为用 `dotnet build` 构建到了 `bin/Debug`。
+
+**现状**：这条已经在 memory 里，但**没写进 `AGENTS.md`**——而 `AGENTS.md` 才是每轮都会被读到的文件。
+
+**建议做法**：在 `AGENTS.md` 的「构建与静态分析」一节加一句：「**验证 WebUI 改动必须 `bh build webui`**（`bh start` 跑 `out\native\`，直接 `dotnet build` 改不到运行中的二进制）」。顺带把「带指纹的 CSS 会被浏览器缓存，验证前强制刷新」也写进去。
+
+**工作量**：0.1 天（改文档）。
+
+---
+
+### 4.3 没有 WebUI 的自动化回归
+
+**事实**：本轮的暗色 / 对比度 / 排版问题全部是**手工审计**抓出来的，审计脚本用完即删。仓库里没有 `tests/webui-e2e`（已确认不存在），也没有 `package.json`。
+
+**为什么值得做**：第 1 节列的 5 个 P0 问题里，有 3 个（1.1 chip、1.2 白字压亮底、1.3 text-muted）是**同一种模式的重复**——前景写死、背景走变量。手工审计能发现一次，但下一次新增页面时几乎必然再犯。
+
+**建议做法**：把本轮的审计口径固化成一个小脚本（不引入 node 依赖声明——可以用 `dotnet` 侧的 Playwright，或干脆做成一个「打开页面截图 + 检查 `app.css` 是否含字面量颜色」的静态检查）。**最低成本版本**：写一条 grep 规则进 CI 或 pre-commit，拦下 `.razor` 里的 `color:#xxx` / `background:#fxx` 字面量。
+
+**工作量**：静态检查 0.3 天；完整 e2e 1 天（建议先做前者）。
+
+---
+
+## 五、明确不建议现在做的（附理由）
+
+| 想法 | 为什么不做 |
+|---|---|
+| 给每个页面手写一套 `[data-bs-theme="dark"]` 覆盖 | 变量化（1.5 建议做法①）之后就不需要了；手写覆盖会让 `app.css` 继续膨胀，且新页面一定会忘 |
+| 把 `text-muted` 的 `#708090` 直接改成 `#91a0b0 !important` | 这是把「两处规则打架」换成另一处打架；正确做法是删掉 1539 那条 |
+| 现在就给聚合端点加索引 / 改查询 | 当前规模下 1000 条流水 23ms；改动会牵动对账与归因口径，风险与收益不对称。先补耗时指标观察（3.4） |
+| 为了面板「看近期速率」改 OTLP 临时性 | 要动埋点配置，且当前累计口径 + 告警 offset 差分已覆盖「最近」语义（3.2） |
+| 把 `.bg-light` 那条全局覆盖删掉 | 它是本轮刚加的、覆盖全项目 16+ 处的正确修法；1.5 说的「硬编码色绕过覆盖」是**另一件事**，不要顺手清掉 |
+
+---
+
+## 六、建议的推进顺序
+
+| 顺序 | 内容 | 理由 | 预估 |
+|---|---|---|---|
+| 1 | 1.3 `text-muted` 删掉 `!important` 那条 | 一行改动、全站约 40 处受益、且是「两条规则打架」的正确解法 | 0.2 天 |
+| 2 | 1.1 + 1.2 chip / 标签前景变量化 | 对比度最低（1.92 / 2.36），用户会直接看不见选项 | 0.5 天 |
+| 3 | 4.2 `AGENTS.md` 补构建陷阱 | 防止下一轮再踩「改了不生效」 | 0.1 天 |
+| 4 | 1.4 `/not-found` 样式挪进 CSS | 唯一整页不跟随主题的页面 | 0.3 天 |
+| 5 | 4.3 静态检查拦 `.razor` 里的颜色字面量 | 防止 1.5 那类问题复发 | 0.3 天 |
+| 6 | 2.1 变量体系收敛 | 消除「改错位置不生效」的陷阱 | 0.5 天 |
+| 7 | 1.5 页面内硬编码色变量化（9 个页面） | 机械但量大，建议单独一轮 | 1～1.5 天 |
+| 8 | 3.1 配 webhook 并真实验证一次 | 不做则告警等于没做 | 0.2 天 |
+| 9 | 2.3 前端导出改 blob | 后端已优化，别让前端抵消 | 0.5 天 |
+| 10 | 4.1 linux/mac `bh` 同步 | 独立一轮，需先确认哪些真需要 | 0.5～1 天 |
+
+每轮的固定收尾沿用既有约定：**改代码 → `dotnet test` 全绿 → `bh stop` / `bh build` / `bh start` → 真实界面/接口验证（含空数据与边界）→ 测试数据清干净 → 更新本文档与 `STOCK_REVIEW_2026-12-09.md` → commit → 中文结论先行**。
