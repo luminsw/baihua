@@ -333,6 +333,25 @@ public class StockPortfolioService
             });
         }
 
+        // 持仓明细：同一天整体重写，供事后组合回放（重算权重、试阈值）
+        var oldDetails = await db.StockSnapshotHoldings.Where(s => s.SnapshotDate == date).ToListAsync(ct);
+        if (oldDetails.Count > 0) db.StockSnapshotHoldings.RemoveRange(oldDetails);
+        foreach (var h in portfolio.Holdings)
+        {
+            db.StockSnapshotHoldings.Add(new StockSnapshotHolding
+            {
+                SnapshotDate = date,
+                Account = h.Account ?? "",
+                Code = h.Code,
+                Name = h.Name,
+                Shares = h.Shares,
+                CostPrice = h.CostPrice,
+                Price = h.Price > 0 ? h.Price : h.CostPrice,
+                MarketValue = h.MarketValue,
+                CreatedAt = DateTime.UtcNow
+            });
+        }
+
         await db.SaveChangesAsync(ct);
         return new StockMutationResult
         {
@@ -477,7 +496,7 @@ public class StockPortfolioService
                 .ToListAsync(ct);
         if (signals.Count == 0) return result;
 
-        var klines = await LoadKlinesAsync(signals, days, ct);
+        var klines = await LoadKlinesAsync(signals.Select(s => s.Code), days, ct);
 
         foreach (var s in signals)
         {
@@ -532,25 +551,70 @@ public class StockPortfolioService
 
         var cutoff = DateTime.Today.AddDays(-result.Days);
         List<StockRuleSignal> signals;
+        List<StockSnapshotHolding> details;
+        var equities = new Dictionary<(DateTime Date, string Account), decimal>();
         using (var db = await _dbFactory.CreateDbContextAsync(ct))
+        {
             signals = await db.StockRuleSignals
                 .Where(s => s.SignalDate >= cutoff)
                 .OrderBy(s => s.SignalDate)
                 .Take(1000)
                 .ToListAsync(ct);
+            details = await db.StockSnapshotHoldings
+                .Where(s => s.SnapshotDate >= cutoff)
+                .OrderBy(s => s.SnapshotDate)
+                .Take(3000)
+                .ToListAsync(ct);
+            var snaps = await db.StockDailySnapshots
+                .Where(s => s.SnapshotDate >= cutoff)
+                .ToListAsync(ct);
+            foreach (var s in snaps) equities[(s.SnapshotDate, s.Account)] = s.Equity;
+        }
 
         result.SignalCount = signals.Count;
-        if (signals.Count == 0)
+        result.SnapshotDateCount = details.Select(d => d.SnapshotDate).Distinct().Count();
+        if (signals.Count == 0 && details.Count == 0)
         {
-            result.Notes.Add("还没有历史信号：先让日终快照跑几天（每个交易日 15:10 自动记一次），或手动记几天快照再来调参");
+            result.Notes.Add("还没有历史信号/快照明细：先让日终快照跑几天（每个交易日 15:10 自动记一次），或手动记几天快照再来调参");
             return result;
         }
 
-        result.FromDate = signals.Min(s => s.SignalDate);
-        result.ToDate = signals.Max(s => s.SignalDate);
-        result.CodeCount = signals.Select(s => s.Code).Distinct().Count();
+        // 权重样本：优先用快照日的逐条持仓明细回放（每天每码一个样本），
+        // 早期版本只存了聚合快照，才退回「规则信号」那批样本
+        var samples = new List<(DateTime Date, string Code, string Account, decimal Weight)>();
+        if (details.Count > 0)
+        {
+            foreach (var group in details.GroupBy(d => (d.SnapshotDate, d.Account)))
+            {
+                // 分母 = 当天该账户总资产（市值 + 现金）；缺聚合快照时退回「明细市值合计」
+                var equity = equities.TryGetValue(group.Key, out var e) && e > 0
+                    ? e
+                    : group.Sum(d => d.MarketValue);
+                if (equity <= 0) continue;
+                foreach (var d in group)
+                    samples.Add((d.SnapshotDate, d.Code, d.Account, d.MarketValue / equity));
+            }
+            result.Source = "holdings";
+        }
+        else
+        {
+            foreach (var s in signals)
+                samples.Add((s.SignalDate, s.Code, s.Account, s.Weight));
+            result.Source = "signals";
+        }
 
-        var klines = await LoadKlinesAsync(signals, result.Days, ct);
+        result.SampleCount = samples.Count;
+        if (samples.Count == 0)
+        {
+            result.Notes.Add("快照明细存在但当天总资产为 0，算不出权重；先补录现金或本金");
+            return result;
+        }
+
+        result.FromDate = samples.Min(s => s.Date);
+        result.ToDate = samples.Max(s => s.Date);
+        result.CodeCount = samples.Select(s => s.Code).Distinct().Count();
+
+        var klines = await LoadKlinesAsync(samples.Select(s => s.Code).Distinct().Take(20), result.Days, ct);
 
         // 候选阈值：默认围绕当前值给一组，用户可指定
         var list = (thresholds ?? new[] { 0.30m, 0.35m, 0.40m, 0.45m, 0.50m })
@@ -559,21 +623,21 @@ public class StockPortfolioService
             .OrderBy(t => t)
             .ToList();
 
-        // 全样本基准：不区分阈值时，所有信号之后 5/20 日的平均涨跌
+        // 全样本基准：不按权重筛，所有样本之后 5/20 日的平均涨跌
         var baseF5 = new List<decimal>();
         var baseF20 = new List<decimal>();
-        foreach (var s in signals)
+        foreach (var s in samples)
         {
             var k = klines.GetValueOrDefault(s.Code);
-            var f5 = ForwardReturn(k, s.SignalDate, 5);
-            var f20 = ForwardReturn(k, s.SignalDate, 20);
+            var f5 = ForwardReturn(k, s.Date, 5);
+            var f20 = ForwardReturn(k, s.Date, 20);
             if (f5.HasValue) baseF5.Add(f5.Value);
             if (f20.HasValue) baseF20.Add(f20.Value);
         }
         result.Baseline = new StockThresholdCandidateDto
         {
             Threshold = -1m,   // -1 = 全样本基准（不按权重筛）
-            FlaggedCount = signals.Count,
+            FlaggedCount = samples.Count,
             Measured = baseF20.Count,
             AvgForward5Pct = baseF5.Count > 0 ? baseF5.Average() : 0m,
             AvgForward20Pct = baseF20.Count > 0 ? baseF20.Average() : 0m,
@@ -582,14 +646,14 @@ public class StockPortfolioService
 
         foreach (var t in list)
         {
-            var flagged = signals.Where(s => s.Weight > t).ToList();
+            var flagged = samples.Where(s => s.Weight > t).ToList();
             var f5 = new List<decimal>();
             var f20 = new List<decimal>();
             foreach (var s in flagged)
             {
                 var k = klines.GetValueOrDefault(s.Code);
-                var a = ForwardReturn(k, s.SignalDate, 5);
-                var b = ForwardReturn(k, s.SignalDate, 20);
+                var a = ForwardReturn(k, s.Date, 5);
+                var b = ForwardReturn(k, s.Date, 20);
                 if (a.HasValue) f5.Add(a.Value);
                 if (b.HasValue) f20.Add(b.Value);
             }
@@ -607,22 +671,24 @@ public class StockPortfolioService
             });
         }
 
-        result.Notes.Add($"样本 = {result.SignalCount} 条信号、{result.CodeCount} 个代码，日期 {result.FromDate:yyyy-MM-dd} ~ {result.ToDate:yyyy-MM-dd}；只在记过快照的日子产生信号，样本量小的时候结论只能当参考");
+        result.Notes.Add(result.Source == "holdings"
+            ? $"回放样本 = {result.SampleCount} 条（{result.SnapshotDateCount} 个快照日 × 当日每条持仓）、{result.CodeCount} 个代码，日期 {result.FromDate:yyyy-MM-dd} ~ {result.ToDate:yyyy-MM-dd}；权重按当天该账户「市值 + 现金」重算"
+            : $"样本 = {result.SampleCount} 条规则信号、{result.CodeCount} 个代码，日期 {result.FromDate:yyyy-MM-dd} ~ {result.ToDate:yyyy-MM-dd}；没有快照明细，只能退回复盘信号（只在拍过快照的日子有样本）");
         if (klines.Count == 0)
             result.Notes.Add("本次没取到 K 线（行情接口不可用），只能看「会触发多少条」，涨跌结论为空");
         else if (baseF20.Count == 0)
-            result.Notes.Add("K 线取到了但信号之后不足 20 个交易日（例如信号太近），20 日结论为空");
+            result.Notes.Add("K 线取到了但样本之后不足 20 个交易日（例如样本太近），20 日结论为空");
         return result;
     }
 
-    /// <summary>按信号里出现过的代码批量拉前复权日 K（最多 20 个代码，避免一次打几十个接口）</summary>
+    /// <summary>按给定代码批量拉前复权日 K（最多 20 个代码，避免一次打几十个接口）</summary>
     private async Task<Dictionary<string, List<(DateTime Date, decimal Close)>>> LoadKlinesAsync(
-        List<StockRuleSignal> signals, int days, CancellationToken ct)
+        IEnumerable<string> codeList, int days, CancellationToken ct)
     {
         var klines = new Dictionary<string, List<(DateTime Date, decimal Close)>>(StringComparer.Ordinal);
         if (_market == null) return klines;
 
-        var codes = signals.Select(s => s.Code).Distinct().Take(20).ToList();
+        var codes = codeList.Distinct(StringComparer.Ordinal).Take(20).ToList();
         foreach (var code in codes)
         {
             try

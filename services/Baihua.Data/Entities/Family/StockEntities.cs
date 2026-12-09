@@ -190,3 +190,40 @@ public class StockAccountCash
 
     public DateTime UpdatedAt { get; set; }
 }
+
+/// <summary>
+/// 快照日的逐条持仓明细：账户级快照只能算净值，明细才能回答「那天到底持了什么、各占多少」，
+/// 也是阈值调参做组合回放的唯一数据来源。
+/// </summary>
+public class StockSnapshotHolding
+{
+    [Key]
+    [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
+    public int Id { get; set; }
+
+    /// <summary>快照日期（当天 00:00，本地时区）</summary>
+    public DateTime SnapshotDate { get; set; }
+
+    /// <summary>账户标识（空串 = 未指定账户）</summary>
+    public string Account { get; set; } = "";
+
+    /// <summary>证券代码</summary>
+    public string Code { get; set; } = "";
+
+    /// <summary>名称</summary>
+    public string Name { get; set; } = "";
+
+    /// <summary>当时持有股数</summary>
+    public decimal Shares { get; set; }
+
+    /// <summary>当时摊薄成本价</summary>
+    public decimal CostPrice { get; set; }
+
+    /// <summary>快照时用的价格（收盘价；无行情时为成本价占位）</summary>
+    public decimal Price { get; set; }
+
+    /// <summary>市值 = 股数 × 价格</summary>
+    public decimal MarketValue { get; set; }
+
+    public DateTime CreatedAt { get; set; }
+}

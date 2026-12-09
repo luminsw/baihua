@@ -49,6 +49,7 @@ public class FamilyDbContext : DbContext
     public DbSet<StockCapitalFlow> StockCapitalFlows => Set<StockCapitalFlow>();
     public DbSet<StockDailySnapshot> StockDailySnapshots => Set<StockDailySnapshot>();
     public DbSet<StockRuleSignal> StockRuleSignals => Set<StockRuleSignal>();
+    public DbSet<StockSnapshotHolding> StockSnapshotHoldings => Set<StockSnapshotHolding>();
 
     // 家庭病历本：成员档案 + 病历记录 + AI 诊断
     public DbSet<MedicalMember> MedicalMembers => Set<MedicalMember>();
@@ -631,6 +632,19 @@ public class FamilyDbContext : DbContext
             entity.Property(e => e.Account).HasMaxLength(50).IsRequired().HasDefaultValue("");
             entity.Property(e => e.Action).HasMaxLength(10).IsRequired().HasDefaultValue("hold");
             entity.Property(e => e.Alert).HasMaxLength(500).HasDefaultValue("");
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        // 快照日持仓明细：每天每账户每标的一行，供组合回放（重算权重/阈值）
+        modelBuilder.Entity<StockSnapshotHolding>(entity =>
+        {
+            entity.ToTable("StockSnapshotHoldings");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.SnapshotDate, e.Account, e.Code }).IsUnique();
+            entity.HasIndex(e => e.SnapshotDate);
+            entity.Property(e => e.Account).HasMaxLength(50).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.Code).HasMaxLength(10).IsRequired();
+            entity.Property(e => e.Name).HasMaxLength(50).IsRequired().HasDefaultValue("");
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });
 

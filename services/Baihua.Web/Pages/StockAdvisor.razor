@@ -623,6 +623,13 @@
             {
                 <div class="p-2 bg-light rounded mt-2">
                     <div class="small text-muted mb-1">@L["Stock2_TuneHint"]</div>
+                    @if (!_tuningLoading && _tuning.Candidates.Count > 0)
+                    {
+                        <div class="small mb-1">
+                            @(_tuning.Source == "holdings" ? L["Stock2_TuneSourceHoldings"] : L["Stock2_TuneSourceSignals"])
+                            <span class="text-muted">· @L["Stock2_TuneSampleCount"] @_tuning.SampleCount</span>
+                        </div>
+                    }
                     @if (_tuningLoading)
                     {
                         <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>

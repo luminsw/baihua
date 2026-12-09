@@ -540,6 +540,16 @@ public class StockRuleTuningDto
 
     public int Days { get; set; }
     public int SignalCount { get; set; }
+
+    /// <summary>数据来源：holdings = 快照日逐条持仓回放；signals = 退回复盘信号</summary>
+    public string Source { get; set; } = "signals";
+
+    /// <summary>参与统计的权重样本条数（holdings 模式 = 快照日 × 当日持仓条数）</summary>
+    public int SampleCount { get; set; }
+
+    /// <summary>有明细的快照天数</summary>
+    public int SnapshotDateCount { get; set; }
+
     public int CodeCount { get; set; }
     public DateTime? FromDate { get; set; }
     public DateTime? ToDate { get; set; }

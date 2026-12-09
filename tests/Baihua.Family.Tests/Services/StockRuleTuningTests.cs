@@ -112,4 +112,76 @@ public class StockRuleTuningTests
         Assert.NotEmpty(result.Notes);
         Assert.Contains(result.Notes, n => n.Contains("快照"));
     }
+
+    private static void SeedSnapshotDetails(FamilyDbContext db)
+    {
+        // 两个快照日，每账户 3 只持仓；总资产（市值+现金）依次为 100 / 50
+        var day1 = DateTime.Today.AddDays(-40);
+        var day2 = DateTime.Today.AddDays(-10);
+        foreach (var (date, equity) in new[] { (day1, 100m), (day2, 50m) })
+        {
+            db.StockDailySnapshots.Add(new StockDailySnapshot
+            {
+                SnapshotDate = date, Account = "E2E-H", HoldingCount = 3, CostValue = 100m,
+                MarketValue = 100m, Cash = 0m, Equity = equity, Principal = 100m, RealProfit = 0m,
+                CreatedAt = DateTime.UtcNow
+            });
+            // day1：60 / 30 / 10 → 权重 0.6 / 0.3 / 0.1
+            // day2：总资产 50，持仓市值 40 / 6 / 4 → 0.8 / 0.12 / 0.08
+            var mvs = date == day1 ? new[] { 60m, 30m, 10m } : new[] { 40m, 6m, 4m };
+            var codes = new[] { "600036", "000001", "601318" };
+            for (var i = 0; i < codes.Length; i++)
+            {
+                db.StockSnapshotHoldings.Add(new StockSnapshotHolding
+                {
+                    SnapshotDate = date, Account = "E2E-H", Code = codes[i], Name = codes[i],
+                    Shares = mvs[i], CostPrice = 1m, Price = 1m, MarketValue = mvs[i],
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Tuning_PrefersSnapshotDetails_ForPortfolioReplay()
+    {
+        var factory = await NewDbAsync(SeedSnapshotDetails);
+        var svc = NewService(factory);
+
+        var result = await svc.GetRuleTuningAsync(180, new[] { 0.30m, 0.40m, 0.60m });
+
+        Assert.Equal("holdings", result.Source);
+        Assert.Equal(2, result.SnapshotDateCount);
+        Assert.Equal(6, result.SampleCount);   // 2 天 × 3 只
+        Assert.Equal(6, result.Baseline.FlaggedCount);
+
+        // 权重 > 0.30 的样本：day1 的 0.6；day2 的 0.8 → 2 条
+        Assert.Equal(2, result.Candidates.Single(c => c.Threshold == 0.30m).FlaggedCount);
+        // 严格大于 0.60：day1 的 0.60 不算，只剩 day2 的 0.8 → 1 条
+        Assert.Equal(1, result.Candidates.Single(c => c.Threshold == 0.60m).FlaggedCount);
+        Assert.Equal(2, result.Candidates.Single(c => c.Threshold == 0.40m).FlaggedCount);
+
+        Assert.Contains(result.Notes, n => n.Contains("回放样本"));
+    }
+
+    [Fact]
+    public async Task Tuning_DetailsWithZeroEquity_ExplainsWhy()
+    {
+        var factory = await NewDbAsync(db =>
+        {
+            db.StockSnapshotHoldings.Add(new StockSnapshotHolding
+            {
+                SnapshotDate = DateTime.Today.AddDays(-5), Account = "E2E-H", Code = "600036", Name = "招商银行",
+                Shares = 100m, CostPrice = 1m, Price = 0m, MarketValue = 0m, CreatedAt = DateTime.UtcNow
+            });
+        });
+        var svc = NewService(factory);
+
+        var result = await svc.GetRuleTuningAsync(180);
+
+        Assert.Equal("holdings", result.Source);
+        Assert.Equal(0, result.SampleCount);
+        Assert.Empty(result.Candidates);
+        Assert.Contains(result.Notes, n => n.Contains("总资产为 0"));
+    }
 }
