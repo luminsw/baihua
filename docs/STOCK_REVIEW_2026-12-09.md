@@ -369,10 +369,12 @@ warnings：流水比台账多 1,900 股
 - 回放 DTO 两个字段改 `decimal?`，无完整 20 日样本时写 `null`；这两项没有配套计数，必须靠 null 才能区分「恰好为 0」与「算不出来」。
 - 回放摘要渲染改为「20 日 —（无走满 20 日的样本；基准 —）」，并加 `FmtOptPct(decimal?)` 统一处理空值。
 - 调参表不改契约：该 DTO 本身带 `Measured`（能算出 20 日涨跌的条数），有计数就不必再靠 null；改为 `Measured == 0` 时 20 日涨跌与下跌率都显示「—」，并用 `title` 说明原因。
+- 同一面板的 **5 日列**与**规则复盘表**也有同一毛病（无行情时显示 `0.00%`）：这两处 DTO 都缺 5 日计数，各补一个计数字段（`StockThresholdCandidateDto.Measured5`、`StockRuleReviewSummaryDto.Measured20`），前端按计数判空。**定下的规则**：DTO 已带配套计数就用计数判空，没有计数的才用 `decimal?` 把「空」编码进契约 —— 不为统一而改契约，也不为省字段而用 0 冒充。
 
 **验证**：
 
-- 新增 `NoFull20DaySample_ReturnsNullNotZero`（3 根 K 线 → `Measured20=0`、两个字段为 null）、`Full20DaySamples_ReturnsValue`（80 根 K 线 → 非 null，防止「一律返回 null」也能过测试）。
+- 新增 `NoFull20DaySample_ReturnsNullNotZero`（3 根 K 线 → `Measured20=0`、两个字段为 null）、`Full20DaySamples_ReturnsValue`（80 根 K 线 → 非 null，防止「一律返回 null」也能过测试）；`Tuning_...` 无行情那组补 `Measured5 == 0` 断言。
 - 反向验证：把实现临时改回 `: 0m`，第一条测试报 `Assert.Null() Failure: Value of type 'Nullable<decimal>' has a value / Actual: 0`，改回后通过。
 - 真实接口：建一个无 K 线的标的（`999999`）跑 `/portfolio/trade-replay`，JSON 返回 `"avgForward20Pct":null`、`"baselineAvgForward20Pct":null`，备注同时给出「没取到 K 线…涨跌结论为空」。
+- 浏览器复核同一账本：回放摘要为「回放天数 1 · 样本 1 · 超阈值 1 · **20 日 —（无走满 20 日的样本；基准 —）**」；调参表基准行四列全为「—」；规则复盘表「条数 1 / 可测 0 / 5 日后 — / 20 日后 —」。
 - 全量单测 **1642/1642**；Web 与服务端编译 0 错误。
