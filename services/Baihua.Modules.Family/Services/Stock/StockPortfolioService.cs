@@ -1045,7 +1045,9 @@ public class StockPortfolioService
                 decimal price = 0m;
                 if (klines.TryGetValue(code, out var k))
                 {
-                    var idx = k.FindIndex(x => x.Date <= day);
+                    // K 线按日期升序存放，取「不晚于当天」的最后一根（当天或之前最近交易日）。
+                    // 不能用 FindIndex：升序数组里第一个满足 Date <= day 的永远是最早一根。
+                    var idx = k.FindLastIndex(x => x.Date <= day);
                     if (idx >= 0) price = k[idx].Close;
                 }
                 if (price <= 0 && detailByKey.TryGetValue((day, kv.Key), out var d) && d.Price > 0) price = d.Price;
@@ -1174,21 +1176,27 @@ public class StockPortfolioService
         return result;
     }
 
+    /// <summary>
+    /// 拉取单只股票的日 K 原始行（东财格式：日期,开盘,收盘,...）。
+    /// 单独抽成虚方法，便于单测注入可预测的 K 线，不依赖真实行情。
+    /// </summary>
+    protected virtual Task<List<string>?> FetchKlineRawAsync(string code, int days, CancellationToken ct)
+        => _market?.FetchKlineAsync(code, days, ct) ?? Task.FromResult<List<string>?>(null);
+
     /// <summary>按给定代码批量拉前复权日 K（最多 20 个代码，避免一次打几十个接口）</summary>
     private async Task<Dictionary<string, List<(DateTime Date, decimal Close)>>> LoadKlinesAsync(
         IEnumerable<string> codeList, int days, CancellationToken ct)
     {
         var klines = new Dictionary<string, List<(DateTime Date, decimal Close)>>(StringComparer.Ordinal);
-        if (_market == null) return klines;
 
         var codes = codeList.Distinct(StringComparer.Ordinal).Take(20).ToList();
         foreach (var code in codes)
         {
             try
             {
-                var raw = await _market.FetchKlineAsync(code, days + 60, ct);
+                var raw = await FetchKlineRawAsync(code, days + 60, ct);
                 if (raw == null) continue;
-                var parsed = new List<(DateTime, decimal)>();
+                var parsed = new List<(DateTime Date, decimal Close)>();
                 foreach (var line in raw)
                 {
                     var parts = line.Split(',');
@@ -1196,6 +1204,9 @@ public class StockPortfolioService
                     if (DateTime.TryParse(parts[0], out var d) && decimal.TryParse(parts[2], out var close))
                         parsed.Add((d.Date, close));
                 }
+                // 显式排序：升序是「取最近一根 K 线」与「前瞻收益 FindIndex(Date >=)」共同的契约，
+                // 不再依赖上游接口的返回顺序。
+                parsed.Sort((a, b) => a.Date.CompareTo(b.Date));
                 if (parsed.Count > 1) klines[code] = parsed;
             }
             catch (Exception ex)

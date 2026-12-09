@@ -2,6 +2,7 @@ using Baihua.Data;
 using Baihua.Data.Entities;
 using Baihua.Modules.Family.Services.Stock;
 using Microsoft.Data.Sqlite;
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -171,5 +172,45 @@ public class StockTradeReplayTests
 
         Assert.Equal(0, tight.FlaggedCount);   // 各 50%，都不超 60%
         Assert.Equal(2, loose.FlaggedCount);   // 各 50%，都超 40%
+    }
+
+    /// <summary>用注入的 K 线替掉真实行情，验证取价与排序口径</summary>
+    private sealed class KlinePortfolioService : StockPortfolioService
+    {
+        private readonly Dictionary<string, List<string>> _klines;
+
+        public KlinePortfolioService(IDbContextFactory<FamilyDbContext> factory,
+            Dictionary<string, List<string>> klines)
+            : base(factory, null!, NullLogger<StockPortfolioService>.Instance)
+            => _klines = klines;
+
+        protected override Task<List<string>?> FetchKlineRawAsync(string code, int days, CancellationToken ct)
+            => Task.FromResult(_klines.TryGetValue(code, out var rows) ? rows : null);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReplayPrice_UsesLatestKlineOnOrBeforeEachDay(bool reverseInput)
+    {
+        // 回归：升序 K 线下 FindIndex(Date <= day) 永远命中索引 0，三天价格会全部相同。
+        // 服务应显式排序后取「当天或之前最近一根」，且不受上游返回顺序影响。
+        var d1 = Today.AddDays(-3);
+        var d2 = Today.AddDays(-2);
+        var d3 = Today.AddDays(-1);
+        static string Line(DateTime d, decimal close)
+            => $"{d:yyyy-MM-dd},0,{close.ToString(CultureInfo.InvariantCulture)},0,0,0,0,0";
+        var rows = new List<string> { Line(d1, 10m), Line(d2, 11m), Line(d3, 12m) };
+        if (reverseInput) rows.Reverse();
+
+        var factory = await NewDbAsync(db => db.StockHoldings.Add(Holding("600036", 1000m, 8m)));
+        var svc = new KlinePortfolioService(factory, new() { ["600036"] = rows });
+
+        var r = await svc.GetTradeReplayAsync(days: 30);
+
+        Assert.Equal(3, r.DayCount);
+        Assert.Equal(10000m, r.RecentDays.Single(d => d.Date == d1).MarketValue);
+        Assert.Equal(11000m, r.RecentDays.Single(d => d.Date == d2).MarketValue);
+        Assert.Equal(12000m, r.RecentDays.Single(d => d.Date == d3).MarketValue);
     }
 }
