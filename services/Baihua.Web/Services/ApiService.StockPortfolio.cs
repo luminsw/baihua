@@ -143,6 +143,15 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<StockRuleTuningDto>(linked.Token) ?? new StockRuleTuningDto();
     }
 
+    public async Task<StockDiagnosticsDto> GetStockDiagnosticsAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync("/api/stock/portfolio/diagnostics", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockDiagnosticsDto>(linked.Token) ?? new StockDiagnosticsDto();
+    }
+
     public async Task<StockFeeSettings> GetStockFeesAsync(CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);

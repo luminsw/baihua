@@ -6878,6 +6878,27 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_TuneCurrentValue" xml:space="preserve">
     <value>当前</value>
   </data>
+  <data name="Stock2_DiagEdit" xml:space="preserve">
+    <value>数据体检 →</value>
+  </data>
+  <data name="Stock2_DiagHint" xml:space="preserve">
+    <value>检查账本本身的录入缺口（未记现金/本金、成本异常、无买入流水、快照太稀）。这些缺口会让权重、收益、复盘结论算错，与行情无关。</value>
+  </data>
+  <data name="Stock2_DiagStats" xml:space="preserve">
+    <value>账户 / 持仓 / 流水 / 快照天数 =</value>
+  </data>
+  <data name="Stock2_DiagWarn" xml:space="preserve">
+    <value>待处理</value>
+  </data>
+  <data name="Stock2_DiagWarnLabel" xml:space="preserve">
+    <value>需处理</value>
+  </data>
+  <data name="Stock2_DiagInfo" xml:space="preserve">
+    <value>提示</value>
+  </data>
+  <data name="Stock2_DiagOk" xml:space="preserve">
+    <value>正常</value>
+  </data>
   <data name="Stock2_ReviewHint" xml:space="preserve">
     <value>把历史规则信号和之后 5/20 个交易日的真实涨跌对齐，用来看规则到底准不准。</value>
   </data>

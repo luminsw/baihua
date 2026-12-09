@@ -358,6 +358,7 @@
                 <button class="btn btn-sm btn-link p-0" @onclick="TogglePerfPanel">@L["Stock2_PerfEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleReviewPanel">@L["Stock2_ReviewEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleTuningPanel">@L["Stock2_TuneEdit"]</button>
+                <button class="btn btn-sm btn-link p-0" @onclick="ToggleDiagPanel">@L["Stock2_DiagEdit"]</button>
                 <button class="btn btn-sm btn-link p-0" @onclick="ToggleFeePanel">@L["Stock2_FeeEdit"]</button>
             </div>
 
@@ -689,6 +690,49 @@
                                 <div>@n</div>
                             }
                         </div>
+                    }
+                </div>
+            }
+
+            @if (_showDiag)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_DiagHint"]</div>
+                    @if (_diagLoading)
+                    {
+                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
+                    }
+                    else
+                    {
+                        <div class="small text-muted mb-1">
+                            @L["Stock2_DiagStats"] @_diag.AccountCount / @_diag.HoldingCount / @_diag.TradeCount / @_diag.SnapshotDays
+                            · @L["Stock2_DiagWarn"] @_diag.WarnCount
+                        </div>
+                        @foreach (var d in _diag.Items)
+                        {
+                            <div class="border rounded px-2 py-1 mb-1">
+                                <div class="small">
+                                    @if (d.Level == "warn")
+                                    {
+                                        <span class="badge bg-danger me-1">@L["Stock2_DiagWarnLabel"]</span>
+                                    }
+                                    else if (d.Level == "ok")
+                                    {
+                                        <span class="badge bg-success me-1">@L["Stock2_DiagOk"]</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge bg-secondary me-1">@L["Stock2_DiagInfo"]</span>
+                                    }
+                                    <span class="fw-semibold">@d.Title</span>
+                                </div>
+                                <div class="small text-muted">@d.Detail</div>
+                                @if (!string.IsNullOrEmpty(d.Suggestion))
+                                {
+                                    <div class="small text-muted">→ @d.Suggestion</div>
+                                }
+                            </div>
+                        }
                     }
                 </div>
             }
@@ -1036,6 +1080,9 @@ else
     private bool _showTuning;
     private bool _tuningLoading;
     private StockRuleTuningDto _tuning = new();
+    private bool _showDiag;
+    private bool _diagLoading;
+    private StockDiagnosticsDto _diag = new();
     private bool _showFees;
     private bool _feeSaving;
     private string? _feeMessage;
@@ -1380,6 +1427,26 @@ else
         finally
         {
             _tuningLoading = false;
+        }
+    }
+
+    private async Task ToggleDiagPanel()
+    {
+        _showDiag = !_showDiag;
+        _panelError = null;
+        if (!_showDiag) return;
+        _diagLoading = true;
+        try
+        {
+            _diag = await ApiService.GetStockDiagnosticsAsync();
+        }
+        catch (Exception ex)
+        {
+            _panelError = ex.Message;
+        }
+        finally
+        {
+            _diagLoading = false;
         }
     }
 

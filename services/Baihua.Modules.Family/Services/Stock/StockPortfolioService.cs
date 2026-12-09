@@ -1161,6 +1161,190 @@ public class StockPortfolioService
 
     #endregion
 
+    /// <summary>
+    /// 数据体检：把「会让结论算错」的录入缺口一次列出来（未记现金/本金、成本异常、无买入流水、快照太稀）。
+    /// 只读账本与当前行情，不做任何买卖建议。
+    /// </summary>
+    public async Task<StockDiagnosticsDto> GetDiagnosticsAsync(CancellationToken ct = default)
+    {
+        var result = new StockDiagnosticsDto { GeneratedAt = DateTime.Now };
+        var p = await GetPortfolioAsync(ct);
+
+        using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var holdings = await db.StockHoldings.ToListAsync(ct);
+        var trades = await db.StockTrades.ToListAsync(ct);
+        var snapshotDates = await db.StockDailySnapshots
+            .Where(s => s.SnapshotDate >= DateTime.Today.AddDays(-90))
+            .Select(s => s.SnapshotDate)
+            .Distinct()
+            .ToListAsync(ct);
+
+        result.AccountCount = p.Accounts.Count;
+        result.HoldingCount = holdings.Count;
+        result.TradeCount = trades.Count;
+        result.SnapshotDays = snapshotDates.Count;
+
+        static string AccName(string? account) => string.IsNullOrEmpty(account) ? "未指定账户" : $"账户「{account}」";
+
+        // 1) 未记现金：权重与集中度的分母会漏现金，是最容易误判的一条
+        foreach (var a in p.Accounts.Where(a => !a.CashRecorded))
+        {
+            result.Items.Add(new StockDiagnosticItemDto
+            {
+                Level = "warn",
+                Code = "CASH_MISSING",
+                Account = a.Account,
+                Title = $"{AccName(a.Account)}未记可用现金",
+                Detail = "权重和集中度按「市值 / 账户总资产」算；不记现金时分母偏小，权重虚高，可能被误判成超配。",
+                Suggestion = "在「现金」面板补录该账户可用现金（确实是 0 也建议记一次 0）"
+            });
+        }
+
+        // 2) 有持仓但没记本金/出入金：真实收益等于总资产，只是名义数字
+        foreach (var a in p.Accounts.Where(a => a.HoldingsCount > 0 && a.Principal == 0))
+        {
+            result.Items.Add(new StockDiagnosticItemDto
+            {
+                Level = "info",
+                Code = "PRINCIPAL_MISSING",
+                Account = a.Account,
+                Title = $"{AccName(a.Account)}没有本金/出入金记录",
+                Detail = "真实收益 = 总资产 − 本金；本金为 0 时「真实收益」等于总资产，不能用来判断赚了还是亏了。",
+                Suggestion = "在「出入金」面板补一笔本金入金，覆盖真实成本"
+            });
+        }
+
+        // 3) 成本价异常
+        var badCost = holdings.Where(h => h.CostPrice <= 0).ToList();
+        if (badCost.Count > 0)
+        {
+            result.Items.Add(new StockDiagnosticItemDto
+            {
+                Level = "warn",
+                Code = "COST_INVALID",
+                Title = $"{badCost.Count} 条持仓成本价 ≤ 0",
+                Detail = $"涉及 {string.Join("、", badCost.Take(6).Select(h => h.Code))}；盈亏比例会除零或显示成 0。",
+                Suggestion = "修正常成本价（含费用的摊薄成本），或走「送股/配股」重算"
+            });
+        }
+
+        // 4) 没有买入流水：持仓是导入/手工录的，已实现盈亏无法按流水拆分
+        if (holdings.Count > 0)
+        {
+            var buyKeys = trades
+                .Where(t => t.Side == "buy")
+                .Select(t => (t.Account ?? "", t.Code))
+                .ToHashSet();
+            var noTrade = holdings
+                .Where(h => !buyKeys.Contains((h.Account ?? "", h.Code)))
+                .ToList();
+            if (noTrade.Count > 0)
+            {
+                result.Items.Add(new StockDiagnosticItemDto
+                {
+                    Level = "info",
+                    Code = "TRADE_MISSING",
+                    Title = $"{noTrade.Count} 条持仓没有买入流水",
+                    Detail = $"涉及 {string.Join("、", noTrade.Take(6).Select(h => h.Code))}；持仓余额可靠，但成本构成与已实现盈亏无法按流水核对（通常是券商导入或手工录入）。",
+                    Suggestion = "如需精确成本/已实现盈亏，补录买入流水；否则把它当作「券商快照」使用即可"
+                });
+            }
+        }
+
+        // 5) 快照覆盖
+        if (holdings.Count > 0)
+        {
+            if (result.SnapshotDays == 0)
+            {
+                result.Items.Add(new StockDiagnosticItemDto
+                {
+                    Level = "warn",
+                    Code = "SNAPSHOT_NONE",
+                    Title = "最近 90 天没有任何日终快照",
+                    Detail = "没有快照就没有净值曲线，也没有规则复盘与阈值调参的样本。",
+                    Suggestion = "点一次「记快照」；之后 15:10 会自动记，盘中持仓变化也会补记"
+                });
+            }
+            else if (result.SnapshotDays < 5)
+            {
+                var latest = snapshotDates.Max();
+                result.Items.Add(new StockDiagnosticItemDto
+                {
+                    Level = "info",
+                    Code = "SNAPSHOT_SPARSE",
+                    Title = $"最近 90 天只有 {result.SnapshotDays} 天快照（最近 {latest:yyyy-MM-dd}）",
+                    Detail = "复盘与调参的样本量等于快照天数 × 当日持仓条数，天数太少时结论只能当参考。",
+                    Suggestion = "保持每日 15:10 自动快照，多攒一两周再看复盘"
+                });
+            }
+            else
+            {
+                var latest = snapshotDates.Max();
+                if ((DateTime.Today - latest.Date).TotalDays > 7)
+                {
+                    result.Items.Add(new StockDiagnosticItemDto
+                    {
+                        Level = "info",
+                        Code = "SNAPSHOT_STALE",
+                        Title = $"最近一次快照是 {latest:yyyy-MM-dd}，已超过一周",
+                        Detail = "净值曲线会出现断层，区间收益的起点也会偏旧。",
+                        Suggestion = "点一次「记快照」补上今天"
+                    });
+                }
+            }
+        }
+
+        // 6) 跨账户同码：卖出必须指定账户
+        var cross = p.CodeExposures.Where(e => e.AccountCount > 1).ToList();
+        if (cross.Count > 0)
+        {
+            result.Items.Add(new StockDiagnosticItemDto
+            {
+                Level = "info",
+                Code = "CROSS_ACCOUNT",
+                Title = $"{cross.Count} 个代码分布在多个账户",
+                Detail = $"涉及 {string.Join("、", cross.Take(6).Select(e => e.Code))}；合计敞口按各账户市值相加，卖出时需明确账户。",
+                Suggestion = "卖出时选账户；只想看合计敞口就看「跨账户敞口」表"
+            });
+        }
+
+        // 7) 少于 3 只：集中度规则按设计不触发，避免「1 只票 100% 权重必然报警」
+        if (holdings.Count is > 0 and < 3)
+        {
+            result.Items.Add(new StockDiagnosticItemDto
+            {
+                Level = "info",
+                Code = "FEW_HOLDINGS",
+                Title = $"只有 {holdings.Count} 只持仓",
+                Detail = "少于 3 只时「占比高」是结构必然，集中度规则按设计不判超配。",
+                Suggestion = "不需要处理；等持仓变多这条会自动生效"
+            });
+        }
+
+        if (result.Items.Count == 0)
+        {
+            result.Items.Add(result.AccountCount == 0
+                ? new StockDiagnosticItemDto
+                {
+                    Level = "ok",
+                    Code = "OK",
+                    Title = "账本还是空的",
+                    Detail = "还没有任何持仓/现金/出入金记录，没有可体检的对象。",
+                    Suggestion = "录入持仓或从券商导入后再看这里的结论"
+                }
+                : new StockDiagnosticItemDto
+                {
+                    Level = "ok",
+                    Code = "OK",
+                    Title = "没有发现明显的数据缺口",
+                    Detail = "现金、本金、成本、流水与快照都齐了，规则结论可以按当前口径信任。"
+                });
+        }
+
+        result.WarnCount = result.Items.Count(i => i.Level == "warn");
+        return result;
+    }
+
     #region 写入
 
     /// <summary>录入持仓。同代码同账户重复录入按加权成本合并，不同账户分别建仓。</summary>

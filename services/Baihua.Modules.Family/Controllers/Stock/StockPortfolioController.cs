@@ -248,6 +248,22 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>数据体检：未记现金/本金、成本异常、无买入流水、快照太稀等录入缺口</summary>
+    [HttpGet("portfolio/diagnostics")]
+    [ProducesResponseType(typeof(StockDiagnosticsDto), 200)]
+    public async Task<IActionResult> GetDiagnostics(CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.GetDiagnosticsAsync(ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "数据体检失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>集中度阈值敏感性：换不同阈值各会点名多少、被点名的标的后市如何</summary>
     [HttpGet("portfolio/rule-tuning")]
     [ProducesResponseType(typeof(StockRuleTuningDto), 200)]

@@ -575,3 +575,40 @@ public class StockRuleTuningDto
     /// <summary>样本局限说明（少量快照时不要当成结论）</summary>
     public List<string> Notes { get; set; } = new();
 }
+
+/// <summary>一条数据体检结果</summary>
+public class StockDiagnosticItemDto
+{
+    /// <summary>warn = 会算错结论；info = 口径提示；ok = 该项正常</summary>
+    public string Level { get; set; } = "info";
+
+    /// <summary>机器可读标识（CASH_MISSING / TRADE_MISSING …），便于前端图标或筛选</summary>
+    public string Code { get; set; } = "";
+
+    /// <summary>涉及账户（空 = 全局）</summary>
+    public string? Account { get; set; }
+
+    public string Title { get; set; } = "";
+
+    /// <summary>为什么这条会影响结论</summary>
+    public string Detail { get; set; } = "";
+
+    /// <summary>怎么补（一句话动作）</summary>
+    public string? Suggestion { get; set; }
+}
+
+/// <summary>数据体检：账本本身的缺口（不是行情、不是选股建议）</summary>
+public class StockDiagnosticsDto
+{
+    public DateTime GeneratedAt { get; set; } = DateTime.Now;
+
+    public List<StockDiagnosticItemDto> Items { get; set; } = new();
+
+    public int WarnCount { get; set; }
+    public int AccountCount { get; set; }
+    public int HoldingCount { get; set; }
+    public int TradeCount { get; set; }
+
+    /// <summary>最近 90 天有快照的天数</summary>
+    public int SnapshotDays { get; set; }
+}
