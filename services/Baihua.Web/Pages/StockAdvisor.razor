@@ -623,7 +623,7 @@
             {
                 <div class="p-2 bg-light rounded mt-2">
                     <div class="small text-muted mb-1">@L["Stock2_TuneHint"]</div>
-                    @if (!_tuningLoading && _tuning.Candidates.Count > 0)
+                    @if (!_tuningLoading && _tuning.Groups.Count > 0)
                     {
                         <div class="small mb-1">
                             @(_tuning.Source == "holdings" ? L["Stock2_TuneSourceHoldings"] : L["Stock2_TuneSourceSignals"])
@@ -634,51 +634,55 @@
                     {
                         <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
                     }
-                    else if (_tuning.Candidates.Count == 0)
+                    else if (_tuning.Groups.Count == 0)
                     {
                         <div class="small text-muted">@L["Stock2_TuneEmpty"]</div>
                     }
                     else
                     {
-                        <table class="table table-sm mb-1">
-                            <thead>
-                                <tr class="small">
-                                    <th>@L["Stock2_TuneThreshold"]</th>
-                                    <th class="text-end">@L["Stock2_TuneFlagged"]</th>
-                                    <th class="text-end">@L["Stock2_ReviewF5"]</th>
-                                    <th class="text-end">@L["Stock2_ReviewF20"]</th>
-                                    <th class="text-end">@L["Stock2_TuneDownRate"]</th>
-                                    <th class="text-end">@L["Stock2_TuneEdge"]</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr class="small text-muted">
-                                    <td>@L["Stock2_TuneBaseline"]</td>
-                                    <td class="text-end">@_tuning.Baseline.FlaggedCount</td>
-                                    <td class="text-end">@_tuning.Baseline.AvgForward5Pct.ToString("F2")%</td>
-                                    <td class="text-end">@_tuning.Baseline.AvgForward20Pct.ToString("F2")%</td>
-                                    <td class="text-end">@(_tuning.Baseline.DownRate20 * 100m).ToString("F0")%</td>
-                                    <td class="text-end">—</td>
-                                </tr>
-                                @foreach (var c in _tuning.Candidates)
-                                {
-                                    <tr class="small @(c.Threshold == _tuning.CurrentThreshold ? "table-warning" : "")">
-                                        <td>
-                                            @(c.Threshold * 100m).ToString("F0")%
-                                            @if (c.Threshold == _tuning.CurrentThreshold)
-                                            {
-                                                <span class="badge bg-secondary ms-1">@L["Stock2_TuneCurrent"]</span>
-                                            }
-                                        </td>
-                                        <td class="text-end">@c.FlaggedCount</td>
-                                        <td class="text-end">@c.AvgForward5Pct.ToString("F2")%</td>
-                                        <td class="text-end">@c.AvgForward20Pct.ToString("F2")%</td>
-                                        <td class="text-end">@(c.DownRate20 * 100m).ToString("F0")%</td>
-                                        <td class="text-end @(c.Edge20Pct <= 0 ? "text-success" : "text-danger")">@c.Edge20Pct.ToString("F2")%</td>
+                        @foreach (var g in _tuning.Groups)
+                        {
+                            <div class="fw-semibold small mt-1">@g.Label <span class="text-muted">· @L["Stock2_TuneCurrentValue"] @(g.CurrentValue * 100m).ToString("F0")%</span></div>
+                            <table class="table table-sm mb-1">
+                                <thead>
+                                    <tr class="small">
+                                        <th>@L["Stock2_TuneThreshold"]</th>
+                                        <th class="text-end">@L["Stock2_TuneFlagged"]</th>
+                                        <th class="text-end">@L["Stock2_ReviewF5"]</th>
+                                        <th class="text-end">@L["Stock2_ReviewF20"]</th>
+                                        <th class="text-end">@L["Stock2_TuneDownRate"]</th>
+                                        <th class="text-end">@L["Stock2_TuneEdge"]</th>
                                     </tr>
-                                }
-                            </tbody>
-                        </table>
+                                </thead>
+                                <tbody>
+                                    <tr class="small text-muted">
+                                        <td>@L["Stock2_TuneBaseline"]</td>
+                                        <td class="text-end">@g.Baseline.FlaggedCount</td>
+                                        <td class="text-end">@g.Baseline.AvgForward5Pct.ToString("F2")%</td>
+                                        <td class="text-end">@g.Baseline.AvgForward20Pct.ToString("F2")%</td>
+                                        <td class="text-end">@(g.Baseline.DownRate20 * 100m).ToString("F0")%</td>
+                                        <td class="text-end">—</td>
+                                    </tr>
+                                    @foreach (var c in g.Candidates)
+                                    {
+                                        <tr class="small @(c.Threshold == g.CurrentValue ? "table-warning" : "")">
+                                            <td>
+                                                @(c.Threshold * 100m).ToString("F0")%
+                                                @if (c.Threshold == g.CurrentValue)
+                                                {
+                                                    <span class="badge bg-secondary ms-1">@L["Stock2_TuneCurrent"]</span>
+                                                }
+                                            </td>
+                                            <td class="text-end">@c.FlaggedCount</td>
+                                            <td class="text-end">@c.AvgForward5Pct.ToString("F2")%</td>
+                                            <td class="text-end">@c.AvgForward20Pct.ToString("F2")%</td>
+                                            <td class="text-end">@(c.DownRate20 * 100m).ToString("F0")%</td>
+                                            <td class="text-end @(c.Edge20Pct <= 0 ? "text-success" : "text-danger")">@c.Edge20Pct.ToString("F2")%</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        }
                         <div class="small text-muted">
                             @foreach (var n in _tuning.Notes)
                             {

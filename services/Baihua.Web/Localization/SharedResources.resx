@@ -6875,6 +6875,9 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_TuneSampleCount" xml:space="preserve">
     <value>样本</value>
   </data>
+  <data name="Stock2_TuneCurrentValue" xml:space="preserve">
+    <value>当前</value>
+  </data>
   <data name="Stock2_ReviewHint" xml:space="preserve">
     <value>把历史规则信号和之后 5/20 个交易日的真实涨跌对齐，用来看规则到底准不准。</value>
   </data>

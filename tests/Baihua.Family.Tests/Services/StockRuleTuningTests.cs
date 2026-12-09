@@ -67,23 +67,25 @@ public class StockRuleTuningTests
 
         Assert.Equal(3, result.SignalCount);
         Assert.Equal(3, result.CodeCount);
-        Assert.Equal(0.40m, result.CurrentThreshold);
-        Assert.Equal(3, result.Candidates.Count);
+
+        var conc = result.Groups.Single(g => g.Rule == "concentration");
+        Assert.Equal(0.40m, conc.CurrentValue);
+        Assert.Equal(3, conc.Candidates.Count);
 
         // 严格大于：0.28 在任何阈值下都不算
-        var at30 = result.Candidates.Single(c => c.Threshold == 0.30m);
+        var at30 = conc.Candidates.Single(c => c.Threshold == 0.30m);
         Assert.Equal(2, at30.FlaggedCount);
-        var at40 = result.Candidates.Single(c => c.Threshold == 0.40m);
+        var at40 = conc.Candidates.Single(c => c.Threshold == 0.40m);
         Assert.Equal(2, at40.FlaggedCount);
-        var at50 = result.Candidates.Single(c => c.Threshold == 0.50m);
+        var at50 = conc.Candidates.Single(c => c.Threshold == 0.50m);
         Assert.Equal(1, at50.FlaggedCount);
 
         // 基准 = 全样本 3 条
-        Assert.Equal(3, result.Baseline.FlaggedCount);
-        Assert.Equal(-1m, result.Baseline.Threshold);
+        Assert.Equal(3, conc.Baseline.FlaggedCount);
+        Assert.Equal(-1m, conc.Baseline.Threshold);
 
         // 无行情：Measured 为 0，并明确说明原因
-        Assert.All(result.Candidates, c => Assert.Equal(0, c.Measured));
+        Assert.All(conc.Candidates, c => Assert.Equal(0, c.Measured));
         Assert.Contains(result.Notes, n => n.Contains("K 线"));
     }
 
@@ -95,8 +97,11 @@ public class StockRuleTuningTests
 
         var result = await svc.GetRuleTuningAsync(180);
 
-        Assert.Equal(5, result.Candidates.Count);
-        Assert.Equal(new[] { 0.30m, 0.35m, 0.40m, 0.45m, 0.50m }, result.Candidates.Select(c => c.Threshold).ToArray());
+        var conc = result.Groups.Single(g => g.Rule == "concentration");
+        Assert.Equal(5, conc.Candidates.Count);
+        Assert.Equal(new[] { 0.30m, 0.35m, 0.40m, 0.45m, 0.50m }, conc.Candidates.Select(c => c.Threshold).ToArray());
+        // 信号模式没有成本价，止损线分组不出现
+        Assert.DoesNotContain(result.Groups, g => g.Rule == "stoploss");
     }
 
     [Fact]
@@ -108,7 +113,7 @@ public class StockRuleTuningTests
         var result = await svc.GetRuleTuningAsync(180);
 
         Assert.Equal(0, result.SignalCount);
-        Assert.Empty(result.Candidates);
+        Assert.Empty(result.Groups);
         Assert.NotEmpty(result.Notes);
         Assert.Contains(result.Notes, n => n.Contains("快照"));
     }
@@ -153,15 +158,55 @@ public class StockRuleTuningTests
         Assert.Equal("holdings", result.Source);
         Assert.Equal(2, result.SnapshotDateCount);
         Assert.Equal(6, result.SampleCount);   // 2 天 × 3 只
-        Assert.Equal(6, result.Baseline.FlaggedCount);
+
+        var conc = result.Groups.Single(g => g.Rule == "concentration");
+        Assert.Equal(6, conc.Baseline.FlaggedCount);
 
         // 权重 > 0.30 的样本：day1 的 0.6；day2 的 0.8 → 2 条
-        Assert.Equal(2, result.Candidates.Single(c => c.Threshold == 0.30m).FlaggedCount);
+        Assert.Equal(2, conc.Candidates.Single(c => c.Threshold == 0.30m).FlaggedCount);
         // 严格大于 0.60：day1 的 0.60 不算，只剩 day2 的 0.8 → 1 条
-        Assert.Equal(1, result.Candidates.Single(c => c.Threshold == 0.60m).FlaggedCount);
-        Assert.Equal(2, result.Candidates.Single(c => c.Threshold == 0.40m).FlaggedCount);
+        Assert.Equal(1, conc.Candidates.Single(c => c.Threshold == 0.60m).FlaggedCount);
+        Assert.Equal(2, conc.Candidates.Single(c => c.Threshold == 0.40m).FlaggedCount);
 
         Assert.Contains(result.Notes, n => n.Contains("回放样本"));
+    }
+
+    [Fact]
+    public async Task Tuning_StopLossGroup_UsesPriceOverCost()
+    {
+        // 6 个样本，Price/Cost 分别为 0.75 / 0.82 / 0.95 / 1.05 / 0.90 / 1.20
+        var ratios = new[] { 0.75m, 0.82m, 0.95m, 1.05m, 0.90m, 1.20m };
+        var factory = await NewDbAsync(db =>
+        {
+            var date = DateTime.Today.AddDays(-30);
+            db.StockDailySnapshots.Add(new StockDailySnapshot
+            {
+                SnapshotDate = date, Account = "E2E-S", HoldingCount = ratios.Length, CostValue = 600m,
+                MarketValue = 600m, Cash = 0m, Equity = 600m, Principal = 600m, RealProfit = 0m,
+                CreatedAt = DateTime.UtcNow
+            });
+            for (var i = 0; i < ratios.Length; i++)
+            {
+                db.StockSnapshotHoldings.Add(new StockSnapshotHolding
+                {
+                    SnapshotDate = date, Account = "E2E-S", Code = $"60000{i}", Name = $"标的{i}",
+                    Shares = 100m, CostPrice = 1m, Price = ratios[i], MarketValue = 100m,
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
+        });
+        var svc = NewService(factory);
+
+        var result = await svc.GetRuleTuningAsync(180);
+
+        var stop = result.Groups.Single(g => g.Rule == "stoploss");
+        Assert.Equal(0.85m, stop.CurrentValue);
+        // 0.70：无人跌破；0.75：仅 0.75；0.80：仍只有 0.75；0.85：0.75 + 0.82；0.90：再加 0.90
+        Assert.Equal(0, stop.Candidates.Single(c => c.Threshold == 0.70m).FlaggedCount);
+        Assert.Equal(1, stop.Candidates.Single(c => c.Threshold == 0.75m).FlaggedCount);
+        Assert.Equal(1, stop.Candidates.Single(c => c.Threshold == 0.80m).FlaggedCount);
+        Assert.Equal(2, stop.Candidates.Single(c => c.Threshold == 0.85m).FlaggedCount);
+        Assert.Equal(3, stop.Candidates.Single(c => c.Threshold == 0.90m).FlaggedCount);
     }
 
     [Fact]
@@ -181,7 +226,7 @@ public class StockRuleTuningTests
 
         Assert.Equal("holdings", result.Source);
         Assert.Equal(0, result.SampleCount);
-        Assert.Empty(result.Candidates);
+        Assert.Empty(result.Groups);
         Assert.Contains(result.Notes, n => n.Contains("总资产为 0"));
     }
 }

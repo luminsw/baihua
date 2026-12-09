@@ -545,7 +545,6 @@ public class StockPortfolioService
         var result = new StockRuleTuningDto
         {
             GeneratedAt = DateTime.Now,
-            CurrentThreshold = MaxSingleWeight,
             Days = Math.Clamp(days, 30, 730)
         };
 
@@ -581,7 +580,8 @@ public class StockPortfolioService
 
         // 权重样本：优先用快照日的逐条持仓明细回放（每天每码一个样本），
         // 早期版本只存了聚合快照，才退回「规则信号」那批样本
-        var samples = new List<(DateTime Date, string Code, string Account, decimal Weight)>();
+        // CostRatio = 快照价 / 摊薄成本，只在明细模式下有值，用于止损线调参
+        var samples = new List<(DateTime Date, string Code, decimal Weight, decimal? CostRatio)>();
         if (details.Count > 0)
         {
             foreach (var group in details.GroupBy(d => (d.SnapshotDate, d.Account)))
@@ -592,14 +592,16 @@ public class StockPortfolioService
                     : group.Sum(d => d.MarketValue);
                 if (equity <= 0) continue;
                 foreach (var d in group)
-                    samples.Add((d.SnapshotDate, d.Code, d.Account, d.MarketValue / equity));
+                    samples.Add((d.SnapshotDate, d.Code, d.MarketValue / equity,
+                        d.CostPrice > 0 && d.Price > 0 ? d.Price / d.CostPrice : null));
             }
             result.Source = "holdings";
         }
         else
         {
+            // 信号模式只有权重，没有成本价，止损线调参自动跳过
             foreach (var s in signals)
-                samples.Add((s.SignalDate, s.Code, s.Account, s.Weight));
+                samples.Add((s.SignalDate, s.Code, s.Weight, null));
             result.Source = "signals";
         }
 
@@ -616,67 +618,102 @@ public class StockPortfolioService
 
         var klines = await LoadKlinesAsync(samples.Select(s => s.Code).Distinct().Take(20), result.Days, ct);
 
-        // 候选阈值：默认围绕当前值给一组，用户可指定
-        var list = (thresholds ?? new[] { 0.30m, 0.35m, 0.40m, 0.45m, 0.50m })
-            .Select(t => Math.Clamp(t, 0.05m, 0.95m))
-            .Distinct()
-            .OrderBy(t => t)
-            .ToList();
-
-        // 全样本基准：不按权重筛，所有样本之后 5/20 日的平均涨跌
-        var baseF5 = new List<decimal>();
-        var baseF20 = new List<decimal>();
-        foreach (var s in samples)
+        // 对给定样本集合统计其后 5/20 日表现
+        (int measured, decimal f5, decimal f20, decimal down) Measure(IEnumerable<(DateTime Date, string Code, decimal Weight, decimal? CostRatio)> sel)
         {
-            var k = klines.GetValueOrDefault(s.Code);
-            var f5 = ForwardReturn(k, s.Date, 5);
-            var f20 = ForwardReturn(k, s.Date, 20);
-            if (f5.HasValue) baseF5.Add(f5.Value);
-            if (f20.HasValue) baseF20.Add(f20.Value);
-        }
-        result.Baseline = new StockThresholdCandidateDto
-        {
-            Threshold = -1m,   // -1 = 全样本基准（不按权重筛）
-            FlaggedCount = samples.Count,
-            Measured = baseF20.Count,
-            AvgForward5Pct = baseF5.Count > 0 ? baseF5.Average() : 0m,
-            AvgForward20Pct = baseF20.Count > 0 ? baseF20.Average() : 0m,
-            DownRate20 = baseF20.Count > 0 ? baseF20.Count(x => x < 0) / (decimal)baseF20.Count : 0m
-        };
-
-        foreach (var t in list)
-        {
-            var flagged = samples.Where(s => s.Weight > t).ToList();
-            var f5 = new List<decimal>();
-            var f20 = new List<decimal>();
-            foreach (var s in flagged)
+            var f5s = new List<decimal>();
+            var f20s = new List<decimal>();
+            foreach (var s in sel)
             {
                 var k = klines.GetValueOrDefault(s.Code);
                 var a = ForwardReturn(k, s.Date, 5);
                 var b = ForwardReturn(k, s.Date, 20);
-                if (a.HasValue) f5.Add(a.Value);
-                if (b.HasValue) f20.Add(b.Value);
+                if (a.HasValue) f5s.Add(a.Value);
+                if (b.HasValue) f20s.Add(b.Value);
             }
+            return (f20s.Count,
+                f5s.Count > 0 ? f5s.Average() : 0m,
+                f20s.Count > 0 ? f20s.Average() : 0m,
+                f20s.Count > 0 ? f20s.Count(x => x < 0) / (decimal)f20s.Count : 0m);
+        }
 
-            result.Candidates.Add(new StockThresholdCandidateDto
+        var baselineStat = Measure(samples);
+        var baseline = new StockThresholdCandidateDto
+        {
+            Threshold = -1m,   // -1 = 全样本基准（不做筛选）
+            FlaggedCount = samples.Count,
+            Measured = baselineStat.measured,
+            AvgForward5Pct = baselineStat.f5,
+            AvgForward20Pct = baselineStat.f20,
+            DownRate20 = baselineStat.down
+        };
+
+        // ---- 规则 1：集中度上限（权重 > 阈值 = 会被点名减仓）----
+        var concentrationThresholds = (thresholds ?? new[] { 0.30m, 0.35m, 0.40m, 0.45m, 0.50m })
+            .Select(t => Math.Clamp(t, 0.05m, 0.95m))
+            .Distinct()
+            .OrderBy(t => t)
+            .ToList();
+        var concentration = new StockRuleTuningGroupDto
+        {
+            Rule = "concentration",
+            Label = "集中度上限",
+            CurrentValue = MaxSingleWeight,
+            Baseline = baseline
+        };
+        foreach (var t in concentrationThresholds)
+        {
+            var flagged = samples.Where(s => s.Weight > t);
+            var stat = Measure(flagged);
+            concentration.Candidates.Add(new StockThresholdCandidateDto
             {
                 Threshold = t,
-                FlaggedCount = flagged.Count,
-                Measured = f20.Count,
-                AvgForward5Pct = f5.Count > 0 ? f5.Average() : 0m,
-                AvgForward20Pct = f20.Count > 0 ? f20.Average() : 0m,
-                DownRate20 = f20.Count > 0 ? f20.Count(x => x < 0) / (decimal)f20.Count : 0m,
-                // 被点名标的后 20 日平均涨跌 − 全样本基准：越负说明「被点名的那批确实更差」
-                Edge20Pct = f20.Count > 0 ? f20.Average() - result.Baseline.AvgForward20Pct : 0m
+                FlaggedCount = flagged.Count(),
+                Measured = stat.measured,
+                AvgForward5Pct = stat.f5,
+                AvgForward20Pct = stat.f20,
+                DownRate20 = stat.down,
+                Edge20Pct = stat.measured > 0 ? stat.f20 - baseline.AvgForward20Pct : 0m
             });
+        }
+        result.Groups.Add(concentration);
+
+        // ---- 规则 2：止损线（快照价 ≤ 成本 × 阈值 = 触发复核）----
+        var stopLosses = new[] { 0.70m, 0.75m, 0.80m, 0.85m, 0.90m };
+        var withCost = samples.Where(s => s.CostRatio.HasValue).ToList();
+        if (withCost.Count > 0)
+        {
+            var stopGroup = new StockRuleTuningGroupDto
+            {
+                Rule = "stoploss",
+                Label = "止损线",
+                CurrentValue = StopLossRatio,
+                Baseline = baseline
+            };
+            foreach (var t in stopLosses)
+            {
+                var flagged = withCost.Where(s => s.CostRatio!.Value <= t);
+                var stat = Measure(flagged);
+                stopGroup.Candidates.Add(new StockThresholdCandidateDto
+                {
+                    Threshold = t,
+                    FlaggedCount = flagged.Count(),
+                    Measured = stat.measured,
+                    AvgForward5Pct = stat.f5,
+                    AvgForward20Pct = stat.f20,
+                    DownRate20 = stat.down,
+                    Edge20Pct = stat.measured > 0 ? stat.f20 - baseline.AvgForward20Pct : 0m
+                });
+            }
+            result.Groups.Add(stopGroup);
         }
 
         result.Notes.Add(result.Source == "holdings"
-            ? $"回放样本 = {result.SampleCount} 条（{result.SnapshotDateCount} 个快照日 × 当日每条持仓）、{result.CodeCount} 个代码，日期 {result.FromDate:yyyy-MM-dd} ~ {result.ToDate:yyyy-MM-dd}；权重按当天该账户「市值 + 现金」重算"
-            : $"样本 = {result.SampleCount} 条规则信号、{result.CodeCount} 个代码，日期 {result.FromDate:yyyy-MM-dd} ~ {result.ToDate:yyyy-MM-dd}；没有快照明细，只能退回复盘信号（只在拍过快照的日子有样本）");
+            ? $"回放样本 = {result.SampleCount} 条（{result.SnapshotDateCount} 个快照日 × 当日每条持仓）、{result.CodeCount} 个代码，日期 {result.FromDate:yyyy-MM-dd} ~ {result.ToDate:yyyy-MM-dd}；权重按当天该账户「市值 + 现金」重算，止损线按快照价 / 摊薄成本"
+            : $"样本 = {result.SampleCount} 条规则信号、{result.CodeCount} 个代码，日期 {result.FromDate:yyyy-MM-dd} ~ {result.ToDate:yyyy-MM-dd}；没有快照明细，只能退回复盘信号（只在拍过快照的日子有样本，且算不出止损线）");
         if (klines.Count == 0)
             result.Notes.Add("本次没取到 K 线（行情接口不可用），只能看「会触发多少条」，涨跌结论为空");
-        else if (baseF20.Count == 0)
+        else if (baselineStat.measured == 0)
             result.Notes.Add("K 线取到了但样本之后不足 20 个交易日（例如样本太近），20 日结论为空");
         return result;
     }
