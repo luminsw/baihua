@@ -38,6 +38,20 @@ public class StockPortfolioService
     private const int MaxAiReviewBatches = 20;
 
     /// <summary>
+    /// 同时在飞的 K 线请求上限。
+    /// 串行时 40 个代码 = 40 个来回（每个 0.3~2s），面板点一次十几秒；
+    /// 放开并发则会被外部接口反制——东财直接重置连接、腾讯 WAF 返 501，
+    /// 结果从「慢」变成「整批失败」。6 是「明显变快、又没打出限流」的折中。
+    /// </summary>
+    private const int KlineFetchConcurrency = 6;
+
+    /// <summary>
+    /// K 线并发闸门。本服务注册为单例，所以实例闸门即全站闸门：
+    /// 多个面板同时展开时，总在飞数仍受控。（若将来改为 Scoped，需改回静态）
+    /// </summary>
+    private readonly SemaphoreSlim _klineGate = new(KlineFetchConcurrency, KlineFetchConcurrency);
+
+    /// <summary>
     /// 账本写操作的进程内闸门（单实例部署）。
     ///
     /// 为什么必须有：所有写操作都是「读持仓/现金 → 内存里改 → SaveChanges 写绝对值」
@@ -2061,32 +2075,55 @@ public class StockPortfolioService
         IEnumerable<string> codeList, int days, CancellationToken ct)
     {
         var bars = new Dictionary<string, List<StockBar>>(StringComparer.Ordinal);
-        foreach (var code in codeList.Distinct(StringComparer.Ordinal).Take(MaxPlanCodes))
+        var codes = codeList.Distinct(StringComparer.Ordinal).Take(MaxPlanCodes).ToList();
+        if (codes.Count == 0) return bars;
+
+        // 与 LoadKlinesAsync 同样并发限流：10 只票串行 = 最多要等 10 个来回
+        var results = await Task.WhenAll(codes.Select(code => FetchBarsAsync(code, days, ct)));
+        foreach (var (code, parsed) in results)
         {
-            try
-            {
-                var raw = await FetchKlineRawAsync(code, days + 60, ct);
-                if (raw == null) continue;
-                var parsed = new List<StockBar>();
-                foreach (var line in raw)
-                {
-                    var p = line.Split(',');
-                    if (p.Length < 3) continue;
-                    if (!DateTime.TryParse(p[0], out var d)) continue;
-                    if (!decimal.TryParse(p[2], out var close) || close <= 0) continue;
-                    var high = p.Length > 3 && decimal.TryParse(p[3], out var h) && h > 0 ? h : close;
-                    var low = p.Length > 4 && decimal.TryParse(p[4], out var l) && l > 0 ? l : close;
-                    parsed.Add(new StockBar(d.Date, close, high, low));
-                }
-                parsed.Sort((a, b) => a.Date.CompareTo(b.Date));
-                if (parsed.Count > 1) bars[code] = parsed;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "交易计划拉取 K 线失败: {Code}", code);
-            }
+            if (parsed is { Count: > 1 }) bars[code] = parsed;
         }
         return bars;
+    }
+
+    /// <summary>单个代码的 OHLC 解析（交易计划用）。失败返回 null，理由同 <see cref="FetchCloseAsync"/></summary>
+    private async Task<(string Code, List<StockBar>? Parsed)> FetchBarsAsync(
+        string code, int days, CancellationToken ct)
+    {
+        await _klineGate.WaitAsync(ct);
+        try
+        {
+            var raw = await FetchKlineRawAsync(code, days + 60, ct);
+            if (raw == null) return (code, null);
+
+            var parsed = new List<StockBar>();
+            foreach (var line in raw)
+            {
+                var p = line.Split(',');
+                if (p.Length < 3) continue;
+                if (!DateTime.TryParse(p[0], out var d)) continue;
+                if (!decimal.TryParse(p[2], out var close) || close <= 0) continue;
+                var high = p.Length > 3 && decimal.TryParse(p[3], out var h) && h > 0 ? h : close;
+                var low = p.Length > 4 && decimal.TryParse(p[4], out var l) && l > 0 ? l : close;
+                parsed.Add(new StockBar(d.Date, close, high, low));
+            }
+            parsed.Sort((a, b) => a.Date.CompareTo(b.Date));
+            return (code, parsed);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "交易计划拉取 K 线失败: {Code}", code);
+            return (code, null);
+        }
+        finally
+        {
+            _klineGate.Release();
+        }
     }
 
     /// <summary>
@@ -2123,6 +2160,7 @@ public class StockPortfolioService
     /// 按给定代码批量拉前复权日 K。
     /// maxCodes 默认 20（规则复盘够用）；AI 建议覆盖面更宽，调用方显式放宽到 40，
     /// 每多一个代码就多一次外部请求，所以仍然设上限，不能一次性打几十上百个。
+    /// 代码之间并发拉取（受 <see cref="KlineFetchConcurrency"/> 限流），结果按代码顺序汇总。
     /// </summary>
     private async Task<Dictionary<string, List<(DateTime Date, decimal Close)>>> LoadKlinesAsync(
         IEnumerable<string> codeList, int days, CancellationToken ct, int maxCodes = 20)
@@ -2130,31 +2168,57 @@ public class StockPortfolioService
         var klines = new Dictionary<string, List<(DateTime Date, decimal Close)>>(StringComparer.Ordinal);
 
         var codes = codeList.Distinct(StringComparer.Ordinal).Take(maxCodes).ToList();
-        foreach (var code in codes)
+        if (codes.Count == 0) return klines;
+
+        // WhenAll 保序：results 与 codes 一一对应，汇总顺序与串行版一致，便于对比排查
+        var results = await Task.WhenAll(codes.Select(code => FetchCloseAsync(code, days, ct)));
+        foreach (var (code, parsed) in results)
         {
-            try
-            {
-                var raw = await FetchKlineRawAsync(code, days + 60, ct);
-                if (raw == null) continue;
-                var parsed = new List<(DateTime Date, decimal Close)>();
-                foreach (var line in raw)
-                {
-                    var parts = line.Split(',');
-                    if (parts.Length < 3) continue;
-                    if (DateTime.TryParse(parts[0], out var d) && decimal.TryParse(parts[2], out var close))
-                        parsed.Add((d.Date, close));
-                }
-                // 显式排序：升序是「取最近一根 K 线」与「前瞻收益 FindIndex(Date >=)」共同的契约，
-                // 不再依赖上游接口的返回顺序。
-                parsed.Sort((a, b) => a.Date.CompareTo(b.Date));
-                if (parsed.Count > 1) klines[code] = parsed;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "复盘拉取 K 线失败: {Code}", code);
-            }
+            if (parsed is { Count: > 1 }) klines[code] = parsed;
         }
         return klines;
+    }
+
+    /// <summary>
+    /// 单个代码：拉原始行 → 解析成「日期 + 收盘」并升序。
+    /// 失败只记日志并返回 null，不把异常抛给批量调用方——一只票拿不到行情，
+    /// 不该让整张复盘表跟着报错。取消例外照常上抛，避免用户切走后还在打接口。
+    /// </summary>
+    private async Task<(string Code, List<(DateTime Date, decimal Close)>? Parsed)> FetchCloseAsync(
+        string code, int days, CancellationToken ct)
+    {
+        await _klineGate.WaitAsync(ct);
+        try
+        {
+            var raw = await FetchKlineRawAsync(code, days + 60, ct);
+            if (raw == null) return (code, null);
+
+            var parsed = new List<(DateTime Date, decimal Close)>();
+            foreach (var line in raw)
+            {
+                var parts = line.Split(',');
+                if (parts.Length < 3) continue;
+                if (DateTime.TryParse(parts[0], out var d) && decimal.TryParse(parts[2], out var close))
+                    parsed.Add((d.Date, close));
+            }
+            // 显式排序：升序是「取最近一根 K 线」与「前瞻收益 FindIndex(Date >=)」共同的契约，
+            // 不再依赖上游接口的返回顺序。
+            parsed.Sort((a, b) => a.Date.CompareTo(b.Date));
+            return (code, parsed);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "复盘拉取 K 线失败: {Code}", code);
+            return (code, null);
+        }
+        finally
+        {
+            _klineGate.Release();
+        }
     }
 
     /// <summary>信号日之后第 n 个交易日的涨跌幅；信号当天或之后第一根 K 线为基准</summary>

@@ -41,6 +41,8 @@ public sealed class FamilyModule : IBaihuaModule
         // === AI 调用与提示词（家庭域业务封装，底层 AiClientService 由宿主注册）===
         services.AddSingleton<DefaultPromptProvider>();
         services.AddSingleton<AiFunctionService>();
+        // 日 K 缓存：单例，全站共用（持仓/复盘/回放/交易计划/选股都经同一个抓取出口）
+        services.AddSingleton<StockKlineCache>();
         services.AddSingleton<StockAdvisorService>();
         services.AddSingleton<StockPortfolioService>();
         services.AddSingleton<StockFeeSettingsService>();

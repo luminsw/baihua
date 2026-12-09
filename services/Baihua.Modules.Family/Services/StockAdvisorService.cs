@@ -37,6 +37,9 @@ public class StockAdvisorService
     /// </summary>
     private readonly IDbContextFactory<FamilyDbContext>? _dbFactory;
 
+    /// <summary>日 K 缓存。可选依赖：传 null 时每次都打外部接口（单测/离线场景）。</summary>
+    private readonly StockKlineCache? _klineCache;
+
     private static readonly TimeSpan QuoteCacheTtl = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RecCacheTtl = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan EvalCacheTtl = TimeSpan.FromMinutes(5);
@@ -53,7 +56,8 @@ public class StockAdvisorService
         IHttpClientFactory httpFactory,
         IDistributedCache cache,
         ILogger<StockAdvisorService> logger,
-        IDbContextFactory<FamilyDbContext>? dbFactory = null)
+        IDbContextFactory<FamilyDbContext>? dbFactory = null,
+        StockKlineCache? klineCache = null)
     {
         _aiClient = aiClient;
         _aiSettings = aiSettings;
@@ -61,6 +65,7 @@ public class StockAdvisorService
         _cache = cache;
         _logger = logger;
         _dbFactory = dbFactory;
+        _klineCache = klineCache;
     }
 
     #region 候选池（A 股各行业龙头，供 AI 筛选）
@@ -321,9 +326,15 @@ public class StockAdvisorService
     /// 少一条兜底，补录/回放/调参/区间收益/交易计划就会一起失去行情，
     /// 结果「看着正常，其实全是成本价估算」。返回都统一成东财 klines 的逗号行格式，
     /// 见 <see cref="StockKlineSources"/>。
+    ///
+    /// 命中缓存时直接返回，不打外部接口：一次复盘要拉 20~40 个代码，
+    /// 面板收起再展开又重拉一遍，不缓存的话接口压力和等待时间都是几十倍。
     /// </summary>
     public async Task<List<string>?> FetchKlineAsync(string code, int days, CancellationToken ct)
     {
+        if (_klineCache != null && _klineCache.TryGet(code, days, out var cached))
+            return cached;
+
         var symbol = StockKlineSources.ToTencentSymbol(code);
         var attempts = new (string Source, string Url, bool Eastmoney)[]
         {
@@ -346,6 +357,7 @@ public class StockAdvisorService
                 {
                     if (!eastmoney)
                         _logger.LogInformation("K 线改用{Source}源: {Code} 请求 {Days} 日，返回 {Rows} 行", source, code, days, rows.Count);
+                    _klineCache?.Set(code, days, rows);
                     return rows;
                 }
             }
