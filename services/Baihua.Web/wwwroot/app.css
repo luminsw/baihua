@@ -2477,7 +2477,9 @@ body.baihua-qr-fullscreen-open {
 
     /* 语义色（柔和版） */
     --bh-success: #2f8f5b;
-    --bh-success-solid: #2f8f5b;
+    /* solid 是「白字压在上面的按钮底色」：#2f8f5b 对白字只有 4.04，低于 WCAG AA 4.5；
+       调深到 #2a7d50 是 5.05（色相不变），hover 再深一档到 #236a44。 */
+    --bh-success-solid: #2a7d50;
     --bh-success-bg: #eaf6ef;
     --bh-warning: #b3761b;
     --bh-warning-bg: #fdf4e3;
@@ -2527,7 +2529,7 @@ body.baihua-qr-fullscreen-open {
     --bh-border-strong: #3c4a5c;
 
     --bh-success: #6fc08e;
-    --bh-success-solid: #2f8f5b;
+    --bh-success-solid: #2a7d50;
     --bh-success-bg: rgba(47, 143, 91, 0.16);
     --bh-warning: #e0aa55;
     --bh-warning-bg: rgba(179, 118, 27, 0.18);
@@ -3050,8 +3052,8 @@ hr { border-color: var(--bh-border); opacity: 1; }
     color: #fff;
 }
 .btn-success:hover, .btn-success:active, .btn-success.active {
-    background-color: #27784c;
-    border-color: #27784c;
+    background-color: #236a44;
+    border-color: #236a44;
     color: #fff;
 }
 .btn-outline-primary {
@@ -3090,4 +3092,42 @@ hr { border-color: var(--bh-border); opacity: 1; }
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+/* =============================================
+   暗色模式 — Bootstrap 工具类补偿
+   =============================================
+   Bootstrap 5.3 只有 body / card / table 等翻转主题色，**工具类不翻转**：
+   .bg-light 走 --bs-light-rgb（恒为浅色），.text-dark 走 --bs-dark-rgb（恒为深色）。
+   于是暗色页面上凡是写了 bg-light 的区块（表单底、导入面板、<pre>、badge）
+   都会变成一块刺眼的浅色 + 深色字。本项目里有 16+ 处（StockAdvisor 各面板、
+   BrowseVault / Cards 的 badge），所以在这里统一覆盖，而不是逐处改 markup。
+
+   注意 .badge.bg-light.text-dark 这种「浅底深字」组合要一起覆盖，
+   否则背景变深后文字仍是深色、等于看不见。 */
+[data-bs-theme="dark"] .bg-light {
+    background-color: rgba(255, 255, 255, 0.04) !important;
+    border-color: rgba(255, 255, 255, 0.1) !important;
+    color: #c0c8d0;
+}
+
+/* badge / pre / code 等自带底色的元素：底色再深一点，文字跟随正文色 */
+[data-bs-theme="dark"] .badge.bg-light,
+[data-bs-theme="dark"] .bg-light.text-dark {
+    background-color: rgba(255, 255, 255, 0.09) !important;
+    border-color: rgba(255, 255, 255, 0.14) !important;
+    color: #c0c8d0 !important;
+}
+
+[data-bs-theme="dark"] pre.bg-light,
+[data-bs-theme="dark"] code.bg-light {
+    background-color: #1a1f2e !important;
+    border-color: #2d3548 !important;
+    color: #c8d4dc;
+}
+
+/* bg-light 里的表单文字跟随正文色（原先靠继承浅色块的深色字，暗色下会失配） */
+[data-bs-theme="dark"] .bg-light .form-text,
+[data-bs-theme="dark"] .bg-light .text-muted {
+    color: #91a0b0 !important;
 }

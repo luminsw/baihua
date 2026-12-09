@@ -42,7 +42,10 @@
                 <b class="small">@(_editingId.HasValue ? L["Stock2_EditTitle"] : L["Stock2_AddTitle"])</b>
                 <button class="btn btn-sm btn-link p-0" @onclick="CloseHoldingForm">@L["Stock2_Cancel"]</button>
             </div>
-            <div class="row g-2 align-items-end mb-2 p-2 bg-light rounded">
+            @* 不用 align-items-end：数量列比别的列多一行 form-text（「主板/创业板按 100 股整数倍」），
+               底部对齐会让它的 label 被顶到上一行、看起来像标签错位。改为顶部对齐 + 按钮列补一个空 label 占位，
+               保证所有输入框与「保存」按钮落在同一条水平线上。 *@
+            <div class="row g-2 mb-2 p-2 bg-light rounded">
                 <div class="col-6 col-md-2">
                     <label class="form-label small mb-1">@L["Stock2_FormCode"]</label>
                     <input class="form-control form-control-sm" maxlength="6" placeholder="600036"
@@ -69,6 +72,8 @@
                     <input class="form-control form-control-sm" list="stockAccounts" @bind="_hAccount" />
                 </div>
                 <div class="col-6 col-md-2">
+                    @* 空 label 占位：让按钮与其它列的输入框同高对齐，而不是顶到行首 *@
+                    <label class="form-label small mb-1 d-block" aria-hidden="true">&nbsp;</label>
                     <button class="btn btn-sm btn-success w-100" disabled="@_savingHolding" @onclick="SaveHoldingAsync">
                         @L["Stock2_Save"]
                     </button>
@@ -3157,9 +3162,12 @@ else
 
     .card.mb-4 > .card-body { padding: 1.1rem; }
 
+    /* label 用 ink-500 而不是 ink-400：ink-400（#738898）压在 bg-light（#f8f9fa）上
+       对比度只有 3.49，低于 WCAG AA 的 4.5；ink-500（#4f6572）是 5.74。
+       暗色下 ink-500（#a7b8c3）比 ink-400 更亮，对比度同样更高，两边都更稳。 */
     .card .form-label {
         font-size: 0.78rem;
-        color: var(--bh-ink-400);
+        color: var(--bh-ink-500);
         margin-bottom: 0.3rem;
         letter-spacing: 0.02em;
     }
