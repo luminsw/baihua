@@ -144,6 +144,77 @@ public class StockAdvisorDeepLinkTests
         }
     };
 
+    /// <summary>
+    /// 逐日回放的种子（完整版）：命中「可信度分布 / 20 日有值 + 基准 / high 档有值 / 漂移核对 / 日内表（超阈值 + 三档质量）/ 备注」。
+    /// </summary>
+    private static StockTradeReplayDto SeededReplay() => new()
+    {
+        GeneratedAt = new DateTime(2026, 12, 10, 15, 0, 0),
+        Days = 60,
+        Threshold = 0.40m,
+        DayCount = 42,
+        SampleCount = 128,
+        CodeCount = 9,
+        DriftChecked = 30,
+        DriftMismatch = 3,
+        QualityCounts = new Dictionary<string, int> { ["high"] = 64, ["medium"] = 40, ["low"] = 24 },
+        HighSampleCount = 64,
+        HighFlaggedCount = 11,
+        HighAvgForward20Pct = -2.35m,
+        HighBaselineAvgForward20Pct = 0.80m,
+        FlaggedCount = 22,
+        Measured20 = 18,
+        AvgForward20Pct = -1.85m,
+        BaselineAvgForward20Pct = 0.65m,
+        Measured20Short = 0,
+        RecentDays = new List<StockReplayDayDto>
+        {
+            new() { Date = new DateTime(2026, 12, 10), HoldingsCount = 5, MarketValue = 268000m,
+                    WeightBaseFromSnapshot = true, WeightBase = "snapshot", Quality = "low",
+                    TopCode = "600036", TopWeight = 0.52m },
+            new() { Date = new DateTime(2026, 12, 9), HoldingsCount = 5, MarketValue = 265400m,
+                    WeightBaseFromSnapshot = true, WeightBase = "snapshot", Quality = "medium",
+                    TopCode = "000001", TopWeight = 0.38m },
+            new() { Date = new DateTime(2026, 12, 8), HoldingsCount = 4, MarketValue = 259800m,
+                    WeightBaseFromSnapshot = false, WeightBase = "cashMissing", Quality = "high",
+                    TopCode = "600900", TopWeight = 0.31m },
+        },
+        Notes = new List<string> { "2 天缺现金快照，权重分母只含持仓市值", "起点股数为负的代码已剔除：000651" }
+    };
+
+    /// <summary>
+    /// 逐日回放的种子（无 20 日样本版）：命中「20 日 —（无走满 20 日样本）+ 短窗折算」
+    /// 与「high 档有样本但 20 日为空」两条分支——这两条最容易把 null 当 0 显示。
+    /// </summary>
+    private static StockTradeReplayDto SeededReplayShortWindow() => new()
+    {
+        GeneratedAt = new DateTime(2026, 12, 10, 15, 0, 0),
+        Days = 20,
+        Threshold = 0.40m,
+        DayCount = 12,
+        SampleCount = 36,
+        CodeCount = 4,
+        QualityCounts = new Dictionary<string, int> { ["high"] = 12, ["medium"] = 20, ["low"] = 4 },
+        HighSampleCount = 12,
+        HighFlaggedCount = 5,
+        HighAvgForward20Pct = null,
+        HighBaselineAvgForward20Pct = null,
+        FlaggedCount = 9,
+        Measured20 = 0,
+        AvgForward20Pct = null,
+        BaselineAvgForward20Pct = null,
+        Measured20Short = 6,
+        AvgForward20ShortPct = -1.12m,
+        AvgShortWindowDays = 8.5m,
+        RecentDays = new List<StockReplayDayDto>
+        {
+            new() { Date = new DateTime(2026, 12, 10), HoldingsCount = 3, MarketValue = 96000m,
+                    WeightBaseFromSnapshot = true, WeightBase = "snapshot", Quality = "medium",
+                    TopCode = "600036", TopWeight = 0.36m },
+        },
+        Notes = new List<string> { "回放窗口不足 20 个交易日，20 日一栏只能给短窗折算" }
+    };
+
     private static Mock<webui::Baihua.Web.Services.IApiService> CreateApi()
     {
         var api = new Mock<webui::Baihua.Web.Services.IApiService>(MockBehavior.Loose);
@@ -171,7 +242,7 @@ public class StockAdvisorDeepLinkTests
         api.Setup(a => a.GetStockBackupsAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StockBackupListDto());
         api.Setup(a => a.GetStockTradeReplayAsync(It.IsAny<int>(), It.IsAny<decimal>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new StockTradeReplayDto());
+            .ReturnsAsync(SeededReplay());
         api.Setup(a => a.GetStockFeesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StockFeeSettings());
         api.Setup(a => a.GetStockRuleReviewAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
@@ -258,12 +329,14 @@ public class StockAdvisorDeepLinkTests
         return n;
     }
 
-    private static async Task<string> RenderAsync(string uri)
+    private static async Task<string> RenderAsync(string uri, Action<Mock<webui::Baihua.Web.Services.IApiService>>? configure = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddLocalization();
-        services.AddSingleton(CreateApi().Object);
+        var api = CreateApi();
+        configure?.Invoke(api);
+        services.AddSingleton(api.Object);
         services.AddSingleton<IJSRuntime>(new NoopJsRuntime());
         services.AddSingleton<NavigationManager>(new QueryNavigationManager(uri));
 
@@ -352,12 +425,27 @@ public class StockAdvisorDeepLinkTests
     [InlineData("tuning", "StockAdvisor-deeplink-tuning.html")]
     [InlineData("recon", "StockAdvisor-deeplink-recon.html")]
     [InlineData("pnl", "StockAdvisor-deeplink-pnl.html")]
+    [InlineData("replay", "StockAdvisor-deeplink-replay.html")]
     public Task 深链展开面板渲染快照不变(string panel, string snapshotFile)
         => AssertSnapshotAsync(snapshotFile, $"http://localhost/stock-advisor?open={panel}");
 
-    private async Task AssertSnapshotAsync(string fileName, string uri)
+    /// <summary>
+    /// 逐日回放的第二个快照：换成「无 20 日样本 + 短窗折算」的种子。
+    /// 这条专门钉住「null 不能渲染成 0.00%」——只有换种子才覆盖得到，默认种子走的是有值分支。
+    /// </summary>
+    [Fact]
+    public Task 逐日回放无20日样本时渲染快照不变()
+        => AssertSnapshotAsync(
+            "StockAdvisor-deeplink-replay-short.html",
+            "http://localhost/stock-advisor?open=replay",
+            api => api.Setup(a => a.GetStockTradeReplayAsync(
+                    It.IsAny<int>(), It.IsAny<decimal>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(SeededReplayShortWindow()));
+
+    private async Task AssertSnapshotAsync(string fileName, string uri,
+        Action<Mock<webui::Baihua.Web.Services.IApiService>>? configure = null)
     {
-        var html = Normalize(await RenderAsync(uri));
+        var html = Normalize(await RenderAsync(uri, configure));
         var path = SnapshotPath(fileName);
 
         if (Environment.GetEnvironmentVariable("BAIHUA_REFRESH_SNAPSHOTS") == "1")

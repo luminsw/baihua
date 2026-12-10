@@ -1,0 +1,112 @@
+@*
+  逐日回放表 —— 原来是 StockAdvisorPage 里的 @if (_showReplay) 内联块。
+  纯展示组件：不注入 IApiService、不发请求、不改页面字段（规矩 5），
+  数据 / 加载态 / 错误都由父组件传入；取数仍在页面的 ToggleReplayPanel。
+  把成交流水重演成每日持仓，补「只在拍快照的日子才有样本」的稀疏。
+  对应深链：/stock-advisor?open=replay
+*@
+@if (Visible)
+{
+    <div class="p-2 bg-light rounded mt-2">
+        @if (!string.IsNullOrEmpty(Error))
+        {
+            <div class="small text-warning">@Error</div>
+        }
+        <div class="small text-muted mb-1">@L["Stock2_ReplayHint"]</div>
+        @if (Loading)
+        {
+            <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
+        }
+        else if (Replay != null)
+        {
+            <div class="small mb-1">
+                @L["Stock2_ReplayDays"] @Replay.DayCount · @L["Stock2_ReplaySamples"] @Replay.SampleCount
+                · @L["Stock2_ReplayFlagged"] @Replay.FlaggedCount
+                @if (Replay.QualityCounts.Count > 0)
+                {
+                    <span class="text-muted">
+                        · @L["Stock2_TuneQuality"]
+                        high @Replay.QualityCounts.GetValueOrDefault("high")
+                        / medium @Replay.QualityCounts.GetValueOrDefault("medium")
+                        / low @Replay.QualityCounts.GetValueOrDefault("low")
+                    </span>
+                }
+                @if (Replay.AvgForward20Pct.HasValue)
+                {
+                    <span> · 20 日 @StockUiText.Pct(Replay.AvgForward20Pct)（基准 @StockUiText.Pct(Replay.BaselineAvgForward20Pct)）</span>
+                }
+                else
+                {
+                    <span class="text-muted"> · 20 日 —（无走满 20 日的样本；基准 @StockUiText.Pct(Replay.BaselineAvgForward20Pct)）</span>
+                }
+                @if (Replay.HighSampleCount > 0)
+                {
+                    <span>
+                        · @L["Stock2_TuneHighOnly"] @Replay.HighFlaggedCount 条
+                        @if (Replay.HighAvgForward20Pct.HasValue)
+                        {
+                            <span>20 日 @StockUiText.Pct(Replay.HighAvgForward20Pct)（基准 @StockUiText.Pct(Replay.HighBaselineAvgForward20Pct)）</span>
+                        }
+                        else
+                        {
+                            <span class="text-muted">20 日 —</span>
+                        }
+                    </span>
+                }
+                @if (Replay.Measured20 == 0 && Replay.Measured20Short > 0)
+                {
+                    <span class="text-muted"> · 短窗（平均 @Replay.AvgShortWindowDays.ToString("F1") 日）@Replay.AvgForward20ShortPct.ToString("F2")% · @Replay.Measured20Short 条</span>
+                }                            @if (Replay.DriftChecked > 0)
+                {
+                    <span> · @L["Stock2_ReplayDrift"] @Replay.DriftMismatch/@Replay.DriftChecked</span>
+                }
+            </div>
+            @if (Replay.RecentDays.Count > 0)
+            {
+                <table class="table table-sm mb-1">
+                    <thead>
+                        <tr class="small">
+                            <th>@L["Stock2_ReplayDay"]</th>
+                            <th class="text-end">@L["Stock2_ReplayMv"]</th>
+                            <th>@L["Stock2_ReplayTop"]</th>
+                            <th class="text-end">@L["Stock2_ReplayTopPct"]</th>
+                            <th class="text-end">@L["Stock2_TuneQuality"]</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var d in Replay.RecentDays)
+                        {
+                            <tr class="small">
+                                <td>@d.Date.ToString("MM-dd")</td>
+                                <td class="text-end">@d.MarketValue.ToString("N0")</td>
+                                <td>@d.TopCode</td>
+                                <td class="text-end @(d.TopWeight > Replay.Threshold ? "text-danger" : "")">@((d.TopWeight * 100).ToString("F1"))%</td>
+                                <td class="text-end @(d.Quality == "low" ? "text-danger" : d.Quality == "medium" ? "text-warning" : "text-success")">@d.Quality</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+            @foreach (var n in Replay.Notes)
+            {
+                <div class="small text-muted">→ @n</div>
+            }
+        }
+    </div>
+}
+
+@code {
+    /// <summary>是否展开（父组件 _showReplay）。</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>回放结果（父组件调 GetStockTradeReplayAsync 后塞进来）。</summary>
+    [Parameter] public StockTradeReplayDto? Replay { get; set; }
+
+    /// <summary>父组件正在取数。</summary>
+    [Parameter] public bool Loading { get; set; }
+
+    /// <summary>取数失败的提示；正常时 null。</summary>
+    [Parameter] public string? Error { get; set; }
+
+    [Inject] private IStringLocalizer<SharedResources> L { get; set; } = default!;
+}
