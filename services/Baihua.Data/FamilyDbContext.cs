@@ -51,6 +51,7 @@ public class FamilyDbContext : DbContext
     public DbSet<StockRuleSignal> StockRuleSignals => Set<StockRuleSignal>();
     public DbSet<StockAiRecommendation> StockAiRecommendations => Set<StockAiRecommendation>();
     public DbSet<StockSnapshotHolding> StockSnapshotHoldings => Set<StockSnapshotHolding>();
+    public DbSet<StockAllocationPolicy> StockAllocationPolicies => Set<StockAllocationPolicy>();
 
     // 家庭病历本：成员档案 + 病历记录 + AI 诊断
     public DbSet<MedicalMember> MedicalMembers => Set<MedicalMember>();
@@ -572,6 +573,16 @@ public class FamilyDbContext : DbContext
             entity.Property(e => e.Account).HasMaxLength(50).HasDefaultValue("");
             entity.Property(e => e.Note).HasMaxLength(500).HasDefaultValue("");
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        // 投资政策单：单行（Id=1），ValueGeneratedNever 表示 Id 由代码指定而不是自增
+        modelBuilder.Entity<StockAllocationPolicy>(entity =>
+        {
+            entity.ToTable("StockAllocationPolicies");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedNever();
+            entity.Property(e => e.Note).HasMaxLength(500).HasDefaultValue("");
             entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });
 

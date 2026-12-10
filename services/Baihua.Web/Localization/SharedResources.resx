@@ -7028,6 +7028,102 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_ValuationExpensive" xml:space="preserve">
     <value>贵</value>
   </data>
+  <data name="Stock2_AllocationEntry" xml:space="preserve">
+    <value>配置比例 →</value>
+  </data>
+  <data name="Stock2_AllocationHint" xml:space="preserve">
+    <value>先答两个问题：这笔钱多久不用、最多能亏多少。比例由这两项推出来，不用猜；下面再把账本里的实际仓位拉出来对比。</value>
+  </data>
+  <data name="Stock2_AllocationLoading" xml:space="preserve">
+    <value>正在读取投资政策…</value>
+  </data>
+  <data name="Stock2_AllocationPrincipal" xml:space="preserve">
+    <value>本金（元）</value>
+  </data>
+  <data name="Stock2_AllocationPrincipalShort" xml:space="preserve">
+    <value>本金</value>
+  </data>
+  <data name="Stock2_AllocationTerm" xml:space="preserve">
+    <value>投资年限（年）</value>
+  </data>
+  <data name="Stock2_AllocationDrawdown" xml:space="preserve">
+    <value>可承受回撤（%）</value>
+  </data>
+  <data name="Stock2_AllocationSave" xml:space="preserve">
+    <value>保存政策</value>
+  </data>
+  <data name="Stock2_AllocationManual" xml:space="preserve">
+    <value>手动比例</value>
+  </data>
+  <data name="Stock2_AllocationManualToggle" xml:space="preserve">
+    <value>手动指定比例（默认按期限与回撤推导）</value>
+  </data>
+  <data name="Stock2_AllocationRisk" xml:space="preserve">
+    <value>风险档位</value>
+  </data>
+  <data name="Stock2_AllocationStock" xml:space="preserve">
+    <value>股票</value>
+  </data>
+  <data name="Stock2_AllocationBond" xml:space="preserve">
+    <value>债券</value>
+  </data>
+  <data name="Stock2_AllocationCash" xml:space="preserve">
+    <value>现金</value>
+  </data>
+  <data name="Stock2_AllocationBucket" xml:space="preserve">
+    <value>类别</value>
+  </data>
+  <data name="Stock2_AllocationTarget" xml:space="preserve">
+    <value>目标</value>
+  </data>
+  <data name="Stock2_AllocationActual" xml:space="preserve">
+    <value>实际</value>
+  </data>
+  <data name="Stock2_AllocationGap" xml:space="preserve">
+    <value>偏离</value>
+  </data>
+  <data name="Stock2_AllocationAction" xml:space="preserve">
+    <value>该怎么做</value>
+  </data>
+  <data name="Stock2_AllocationNoAssets" xml:space="preserve">
+    <value>账本里还没有市值和现金：先录一笔持仓或现金，才能算偏离。</value>
+  </data>
+  <data name="Stock2_AllocationNotes" xml:space="preserve">
+    <value>比例是怎么算出来的</value>
+  </data>
+  <data name="Stock2_AllocationPrincipalDiff" xml:space="preserve">
+    <value>本金与当前总资产的差</value>
+  </data>
+  <data name="Stock2_AllocationRiskConservative" xml:space="preserve">
+    <value>保守</value>
+  </data>
+  <data name="Stock2_AllocationRiskSteady" xml:space="preserve">
+    <value>稳健</value>
+  </data>
+  <data name="Stock2_AllocationRiskBalanced" xml:space="preserve">
+    <value>平衡</value>
+  </data>
+  <data name="Stock2_AllocationRiskAggressive" xml:space="preserve">
+    <value>进取</value>
+  </data>
+  <data name="Stock2_AllocationActStockOver" xml:space="preserve">
+    <value>超配 {0} 元：卖掉这么多，转到债券或现金</value>
+  </data>
+  <data name="Stock2_AllocationActStockUnder" xml:space="preserve">
+    <value>低配 {0} 元：从现金或债券里补进来</value>
+  </data>
+  <data name="Stock2_AllocationActHold" xml:space="preserve">
+    <value>在容忍带内（±5 个百分点），不用动</value>
+  </data>
+  <data name="Stock2_AllocationActCashOver" xml:space="preserve">
+    <value>现金偏多 {0} 元：拿去补股票，或按目标配债</value>
+  </data>
+  <data name="Stock2_AllocationActCashUnder" xml:space="preserve">
+    <value>现金偏少 {0} 元：卖一点股票补足，别把应急钱也买成票</value>
+  </data>
+  <data name="Stock2_AllocationActSelf" xml:space="preserve">
+    <value>账本外，按目标金额自行配置</value>
+  </data>
   <data name="Stock2_FeeHint" xml:space="preserve">
     <value>费率只影响「买入/卖出时估算的费用」与最低佣金摊薄提示，不改已落库的持仓成本。</value>
   </data>

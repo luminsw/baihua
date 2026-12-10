@@ -17,6 +17,7 @@ public class StockPortfolioController : ControllerBase
     private readonly StockFeeSettingsService _fees;
     private readonly StockLedgerBackupService _backup;
     private readonly StockValuationService _valuation;
+    private readonly StockAllocationService _allocation;
     private readonly ILogger<StockPortfolioController> _logger;
 
     public StockPortfolioController(
@@ -24,12 +25,14 @@ public class StockPortfolioController : ControllerBase
         StockFeeSettingsService fees,
         StockLedgerBackupService backup,
         StockValuationService valuation,
+        StockAllocationService allocation,
         ILogger<StockPortfolioController> logger)
     {
         _portfolio = portfolio;
         _fees = fees;
         _backup = backup;
         _valuation = valuation;
+        _allocation = allocation;
         _logger = logger;
     }
 
@@ -65,6 +68,41 @@ public class StockPortfolioController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "读取估值分位失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// 投资政策单：本金 / 期限 / 可承受回撤 → 股债现金目标比例。
+    /// 与「我的持仓」分开：这条回答的是「该配多少」，持仓回答的是「现在配了多少」。
+    /// </summary>
+    [HttpGet("allocation")]
+    public async Task<IActionResult> GetAllocationPolicy(CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _allocation.GetAsync(ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "读取投资政策单失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>保存投资政策单；校验不过返回 400 + 原因（界面直接显示那句话，不弹异常）</summary>
+    [HttpPost("allocation")]
+    public async Task<IActionResult> SaveAllocationPolicy(
+        [FromBody] StockAllocationSaveRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _allocation.SaveAsync(request, ct);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "保存投资政策单失败");
             return StatusCode(500, new { error = ex.Message });
         }
     }

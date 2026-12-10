@@ -336,6 +336,33 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<StockTradeReplayDto>(linked.Token) ?? new StockTradeReplayDto();
     }
 
+    /// <summary>投资政策单：一行数据，快调用即可（超时档位与费率一致）</summary>
+    public async Task<StockAllocationPolicyDto> GetStockAllocationAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync("/api/stock/allocation", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockAllocationPolicyDto>(linked.Token)
+               ?? new StockAllocationPolicyDto();
+    }
+
+    /// <summary>
+    /// 保存政策：400 也带结构化结果（校验原因在 Message 里），所以先读 body 再判状态码，
+    /// 否则界面只能显示「保存失败」而说不出哪里不对。
+    /// </summary>
+    public async Task<StockAllocationSaveResult> SaveStockAllocationAsync(
+        StockAllocationSaveRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/allocation", JsonContent.Create(request), linked.Token);
+        var result = await response.Content.ReadFromJsonAsync<StockAllocationSaveResult>(linked.Token)
+                     ?? new StockAllocationSaveResult { Success = false, Message = "服务端无响应" };
+        if (!response.IsSuccessStatusCode) result.Success = false;
+        return result;
+    }
+
     public async Task<StockFeeSettings> GetStockFeesAsync(CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);

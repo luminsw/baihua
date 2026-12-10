@@ -136,7 +136,7 @@ public class StockLedgerExportStreamTests
             .OrderBy(n => n, StringComparer.Ordinal).ToArray();
 
         Assert.Equal(expected, TopLevelNames(text).OrderBy(n => n, StringComparer.Ordinal).ToArray());
-        Assert.Equal(15, expected.Length);   // DTO 加字段时这条会先红，提醒两处同步
+        Assert.Equal(16, expected.Length);   // DTO 加字段时这条会先红，提醒两处同步（16 = 原 15 + Allocation）
     }
 
     [Fact]

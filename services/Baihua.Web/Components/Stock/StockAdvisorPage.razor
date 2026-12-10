@@ -182,6 +182,7 @@
             <div class="d-flex flex-wrap align-items-center gap-2 small mt-2">
                 <span class="bh-entry-group d-inline-flex flex-wrap align-items-center gap-2">
                     <span class="bh-entry-group-label text-muted">@L["Stock2_GroupFunds"]</span>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Allocation)">@L["Stock2_AllocationEntry"]</button>
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Capital)">@L["Stock2_CapitalEdit"]</button>
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Cash)">@L["Stock2_CashEdit"]</button>
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Nav)">@L["Stock2_NavEdit"]</button>
@@ -207,6 +208,12 @@
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Fees)">@L["Stock2_FeeEdit"]</button>
                 </span>
             </div>
+
+            @* 配置比例排在最前：它回答「该配多少」，下面几块回答「现在配了多少」；
+               市值与现金直接传页面已算好的数，不让组件再拉一遍行情 *@
+            <StockAllocationPanel Visible="@_panels.Allocation"
+                                  StockValue="@_portfolio.TotalMarketValue"
+                                  CashValue="@_portfolio.TotalCash" />
 
             <StockCapitalPanel Visible="@_panels.Capital" OnChanged="OnCapitalChangedAsync" />
 

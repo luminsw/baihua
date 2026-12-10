@@ -1,0 +1,367 @@
+@inject IApiService ApiService
+@inject IStringLocalizer<SharedResources> L
+
+@*
+    投资政策单（第 19 个面板）：把「本金 / 期限 / 能亏多少」换算成股、债、现金的目标比例，
+    再和账本里的实际仓位比一遍，给出「要不要动、动多少」。
+
+    属「自取数 + 只读入参」这一类（同 StockValuationPanel）：政策自己取、自己存，
+    但实际仓位来自页面的持仓总览（市值 / 现金），本组件不重新拉一遍行情——
+    多拉一次就是多一组外部请求，而页面已经把数字算好了。
+
+    为什么目标比例在服务端现算而不是存库：规则改了以后政策要自动跟着变，
+    否则库里存的 60% 是旧规则算的，界面显示的和实际口径就对不上了。
+    对应深链：/stock-advisor?open=allocation
+*@
+
+@if (Visible)
+{
+    <div id="stock-allocation-panel" class="p-2 bg-light rounded mt-2">
+        <div class="small text-muted mb-2">@L["Stock2_AllocationHint"]</div>
+
+        @if (_loading)
+        {
+            <div class="small text-muted">@L["Stock2_AllocationLoading"]</div>
+        }
+        else
+        {
+            @if (!string.IsNullOrEmpty(_error))
+            {
+                <div class="alert alert-warning py-1 px-2 small mb-2">@_error</div>
+            }
+
+            <div class="row g-2 align-items-end mb-2">
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1">@L["Stock2_AllocationPrincipal"]</label>
+                    <input type="number" step="1000" min="0" class="form-control form-control-sm" @bind="_principal" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1">@L["Stock2_AllocationTerm"]</label>
+                    <input type="number" step="1" min="0" max="60" class="form-control form-control-sm" @bind="_termYears" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1">@L["Stock2_AllocationDrawdown"]</label>
+                    <input type="number" step="1" min="0" max="100" class="form-control form-control-sm" @bind="_drawdown" />
+                </div>
+                <div class="col-6 col-md-2">
+                    @* 空 label 占位：与其它列同高对齐（同页面录入住表单的做法） *@
+                    <label class="form-label small mb-1 d-block" aria-hidden="true">&nbsp;</label>
+                    <button class="btn btn-sm btn-success w-100" disabled="@_saving" @onclick="SaveAsync">
+                        @L["Stock2_AllocationSave"]
+                    </button>
+                </div>
+            </div>
+
+            @if (!string.IsNullOrEmpty(_message))
+            {
+                <div class="alert @(_ok ? "alert-success" : "alert-warning") py-1 px-2 small mb-2">@_message</div>
+            }
+
+            @* 手动覆盖：规则推导是默认，但政策单得允许「我就想要 6/3/1」。
+               勾上才显示三个输入，避免默认路径上多三格要填的东西。 *@
+            <div class="form-check small mb-2">
+                <input class="form-check-input" type="checkbox" id="allocManual"
+                       checked="@_manual" @onchange="OnManualToggle" />
+                <label class="form-check-label" for="allocManual">@L["Stock2_AllocationManualToggle"]</label>
+            </div>
+            @if (_manual)
+            {
+                <div class="row g-2 align-items-end mb-2">
+                    <div class="col-4 col-md-2">
+                        <label class="form-label small mb-1">@L["Stock2_AllocationStock"] %</label>
+                        <input type="number" step="1" min="0" max="100" class="form-control form-control-sm" @bind="_mStock" />
+                    </div>
+                    <div class="col-4 col-md-2">
+                        <label class="form-label small mb-1">@L["Stock2_AllocationBond"] %</label>
+                        <input type="number" step="1" min="0" max="100" class="form-control form-control-sm" @bind="_mBond" />
+                    </div>
+                    <div class="col-4 col-md-2">
+                        <label class="form-label small mb-1">@L["Stock2_AllocationCash"] %</label>
+                        <input type="number" step="1" min="0" max="100" class="form-control form-control-sm" @bind="_mCash" />
+                    </div>
+                    <div class="col-12 col-md-4 small @(ManualSumOk ? "text-muted" : "text-danger")">
+                        合计 @((_mStock + _mBond + _mCash).ToString("F0"))%
+                        @if (!ManualSumOk)
+                        {
+                            <text>· 三项合计要等于 100%，否则不会被采纳</text>
+                        }
+                    </div>
+                </div>
+            }
+
+            @if (_policy != null)
+            {
+                <div class="d-flex flex-wrap align-items-center gap-3 small mb-2">
+                    <span>@L["Stock2_AllocationRisk"] <b>@RiskLabel(_policy.Risk)</b></span>
+                    <span>@L["Stock2_AllocationStock"] <b>@Pct(_policy.StockTargetPct)</b></span>
+                    <span>@L["Stock2_AllocationBond"] <b>@Pct(_policy.BondTargetPct)</b></span>
+                    <span>@L["Stock2_AllocationCash"] <b>@Pct(_policy.CashTargetPct)</b></span>
+                    @if (_policy.Manual)
+                    {
+                        <span class="badge bg-secondary">@L["Stock2_AllocationManual"]</span>
+                    }
+                </div>
+
+                @if (StockValue + CashValue <= 0)
+                {
+                    <div class="small text-muted">@L["Stock2_AllocationNoAssets"]</div>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-1">
+                            <thead>
+                                <tr class="small">
+                                    <th>@L["Stock2_AllocationBucket"]</th>
+                                    <th class="text-end">@L["Stock2_AllocationTarget"]</th>
+                                    <th class="text-end">@L["Stock2_AllocationActual"]</th>
+                                    <th class="text-end">@L["Stock2_AllocationGap"]</th>
+                                    <th>@L["Stock2_AllocationAction"]</th>
+                                </tr>
+                            </thead>
+                            <tbody class="small">
+                                @foreach (var g in _gaps)
+                                {
+                                    <tr>
+                                        <td>@BucketLabel(g.Bucket)</td>
+                                        <td class="text-end">
+                                            @Pct(g.TargetPct)
+                                            <span class="text-muted">≈ @g.TargetAmount.ToString("N0")</span>
+                                        </td>
+                                        <td class="text-end">@(g.ActualPct.HasValue ? Pct(g.ActualPct.Value) : "—")</td>
+                                        <td class="text-end">
+                                            @if (g.ActualPct.HasValue)
+                                            {
+                                                var dev = g.ActualPct.Value - g.TargetPct;
+                                                <span class="@(Math.Abs(dev) >= 5m ? "text-warning" : "text-muted")">
+                                                    @(dev >= 0 ? "+" : "")@dev.ToString("F1")pct
+                                                </span>
+                                            }
+                                            else
+                                            {
+                                                <span class="text-muted">—</span>
+                                            }
+                                        </td>
+                                        <td>@ActionText(g)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+
+                    @if (_policy.HasPolicy && _policy.Principal > 0m)
+                    {
+                        var diff = StockValue + CashValue - _policy.Principal;
+                        <div class="small text-muted">
+                            @L["Stock2_AllocationPrincipalDiff"]：
+                            <b class="@(diff >= 0 ? "text-danger" : "text-success")">@diff.ToString("N0")</b>
+                            <text>（@L["Stock2_AllocationPrincipalShort"] @_policy.Principal.ToString("N0")）</text>
+                        </div>
+                    }
+                }
+
+                @if (_policy.Notes.Count > 0)
+                {
+                    <details class="small text-muted mt-1">
+                        <summary>@L["Stock2_AllocationNotes"]</summary>
+                        <ul class="mb-0 mt-1">
+                            @foreach (var n in _policy.Notes)
+                            {
+                                <li>@n</li>
+                            }
+                        </ul>
+                    </details>
+                }
+            }
+        }
+    </div>
+}
+
+@code {
+    /// <summary>面板开关（页面持有）</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>持仓市值合计（页面的持仓总览已算好，这里只读）</summary>
+    [Parameter] public decimal StockValue { get; set; }
+
+    /// <summary>账本现金合计</summary>
+    [Parameter] public decimal CashValue { get; set; }
+
+    private StockAllocationPolicyDto? _policy;
+    private IReadOnlyList<StockAllocationGapDto> _gaps = Array.Empty<StockAllocationGapDto>();
+    private bool _wasVisible;
+    private bool _loading;
+    private bool _saving;
+    private bool _ok;
+    private string? _error;
+    private string? _message;
+
+    // 表单状态独立于 _policy：用户改到一半收起面板再展开，不该把输入冲掉
+    private decimal _principal;
+    private decimal _termYears = StockAllocationRules.DefaultTermYears;
+    private decimal _drawdown = 20m;
+
+    // 手动覆盖的三个格子：只在勾选后参与保存
+    private bool _manual;
+    private decimal _mStock;
+    private decimal _mBond;
+    private decimal _mCash;
+
+    private bool ManualSumOk => Math.Abs(_mStock + _mBond + _mCash - 100m) <= 0.5m;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Visible && !_wasVisible)
+        {
+            _wasVisible = true;
+            await LoadAsync();
+        }
+        else if (Visible && _wasVisible)
+        {
+            // 页面重拉过持仓（卖出、导入、改现金）后市值会变：偏离要跟着重算，
+            // 否则面板上还挂着上一次的「超配 9,000 元」
+            Recompute();
+        }
+        else if (!Visible && _wasVisible)
+        {
+            // 收起不动数据：下次展开走 _wasVisible 边沿，重新读一遍库里的政策
+            _wasVisible = false;
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            _policy = await ApiService.GetStockAllocationAsync();
+            _principal = Trim(_policy.Principal);
+            _termYears = Trim(_policy.TermYears > 0 ? _policy.TermYears : StockAllocationRules.DefaultTermYears);
+            _drawdown = Trim(_policy.MaxDrawdownPct);
+            _manual = _policy.Manual;
+            // 手动格子按「库里存的手动值」填；只填了推导结果的，用推导值当起点，改起来省事
+            _mStock = _policy.StockPct ?? _policy.StockTargetPct;
+            _mBond = _policy.BondPct ?? _policy.BondTargetPct;
+            _mCash = _policy.CashPct ?? _policy.CashTargetPct;
+            Recompute();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            _policy = null;
+            _gaps = Array.Empty<StockAllocationGapDto>();
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    /// <summary>只重算偏离，不重新读库：改输入时目标比例还是「已保存的那份」</summary>
+    private void Recompute()
+    {
+        if (_policy == null)
+        {
+            _gaps = Array.Empty<StockAllocationGapDto>();
+            return;
+        }
+
+        var targets = new StockAllocationTargets(
+            _policy.StockTargetPct, _policy.BondTargetPct, _policy.CashTargetPct,
+            StockAllocationRisk.Steady, _policy.Manual, _policy.Notes);
+
+        _gaps = StockAllocationRules.Compare(targets, StockValue, CashValue);
+    }
+
+    /// <summary>
+    /// 勾选手动覆盖：第一次勾上时把当前推导值抄进三个格子。
+    /// 从「规则算的 50/40/10」改一个数，比从 0 开始填三个数容易得多。
+    /// </summary>
+    private void OnManualToggle(ChangeEventArgs e)
+    {
+        _manual = e.Value is true or "true" or "on";
+        if (_manual && _policy != null && _mStock + _mBond + _mCash <= 0m)
+        {
+            _mStock = _policy.StockTargetPct;
+            _mBond = _policy.BondTargetPct;
+            _mCash = _policy.CashTargetPct;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        _message = null;
+        try
+        {
+            // 勾了手动但合计不等于 100 时不提交手动值：交给服务端回落规则推导，
+            // 而不是在这里静默改数（界面已经提示「不会被采纳」）
+            var manual = _manual && ManualSumOk;
+            var result = await ApiService.SaveStockAllocationAsync(new StockAllocationSaveRequest
+            {
+                Principal = _principal,
+                TermYears = _termYears,
+                MaxDrawdownPct = _drawdown,
+                StockPct = manual ? _mStock : null,
+                BondPct = manual ? _mBond : null,
+                CashPct = manual ? _mCash : null
+            });
+
+            _ok = result.Success;
+            _message = result.Message;
+            if (result.Policy != null)
+            {
+                _policy = result.Policy;
+                Recompute();
+            }
+        }
+        catch (Exception ex)
+        {
+            _ok = false;
+            _message = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private static string Pct(decimal value) => value.ToString("N0") + "%";
+
+    /// <summary>
+    /// 去掉 decimal 的尾随零。EF 把 decimal 存成 TEXT，读回来是 100000.0，
+    /// 直接绑到 number 输入框上会显示成「100000.0」——数字没算错，但看着像没填干净。
+    /// </summary>
+    private static decimal Trim(decimal value) => decimal.Parse(value.ToString("G29"));
+
+    private string BucketLabel(string bucket) => bucket switch
+    {
+        "stock" => L["Stock2_AllocationStock"],
+        "bond" => L["Stock2_AllocationBond"],
+        "cash" => L["Stock2_AllocationCash"],
+        _ => bucket
+    };
+
+    private string RiskLabel(string risk) => risk switch
+    {
+        "conservative" => L["Stock2_AllocationRiskConservative"],
+        "balanced" => L["Stock2_AllocationRiskBalanced"],
+        "aggressive" => L["Stock2_AllocationRiskAggressive"],
+        _ => L["Stock2_AllocationRiskSteady"]
+    };
+
+    /// <summary>
+    /// 「该怎么做」：同一句「超配」对股票是卖、对现金是买，所以动作要按类别拼，
+    /// 不能只给一个 over/under 让界面瞎猜。
+    /// </summary>
+    private string ActionText(StockAllocationGapDto g) => (g.Bucket, g.Action) switch
+    {
+        ("stock", "over") => string.Format(L["Stock2_AllocationActStockOver"], g.Amount.ToString("N0")),
+        ("stock", "under") => string.Format(L["Stock2_AllocationActStockUnder"], g.Amount.ToString("N0")),
+        ("cash", "over") => string.Format(L["Stock2_AllocationActCashOver"], g.Amount.ToString("N0")),
+        ("cash", "under") => string.Format(L["Stock2_AllocationActCashUnder"], g.Amount.ToString("N0")),
+        (_, "self") => L["Stock2_AllocationActSelf"],
+        _ => L["Stock2_AllocationActHold"]
+    };
+}

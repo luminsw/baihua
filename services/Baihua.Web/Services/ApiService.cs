@@ -105,6 +105,12 @@ namespace Baihua.Web.Services
         Task<StockBackupListDto> GetStockBackupsAsync(CancellationToken cancellationToken = default);
         Task<StockTradeReplayDto> GetStockTradeReplayAsync(int days = 120, decimal threshold = 0.40m, string? windowAnchor = null, CancellationToken cancellationToken = default);
         Task<StockTradeImportResult> ImportStockTradesAsync(StockTradeImportRequest request, CancellationToken cancellationToken = default);
+        /// <summary>投资政策单：本金 / 期限 / 可承受回撤 → 股债现金目标比例</summary>
+        Task<StockAllocationPolicyDto> GetStockAllocationAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>保存投资政策单（校验失败时 Success=false，Message 里有原因）</summary>
+        Task<StockAllocationSaveResult> SaveStockAllocationAsync(StockAllocationSaveRequest request, CancellationToken cancellationToken = default);
+
         Task<StockFeeSettings> GetStockFeesAsync(CancellationToken cancellationToken = default);
         Task<StockFeeSettings> SaveStockFeesAsync(StockFeeSettings settings, CancellationToken cancellationToken = default);
         Task<StockFeeSettings> ResetStockFeesAsync(CancellationToken cancellationToken = default);

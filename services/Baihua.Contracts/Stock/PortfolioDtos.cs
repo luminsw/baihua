@@ -1418,6 +1418,12 @@ public class StockLedgerExportDto
     public List<StockSnapshotHoldingExportRow> SnapshotHoldings { get; set; } = new();
     public List<StockRuleSignalExportRow> RuleSignals { get; set; } = new();
 
+    /// <summary>
+    /// 投资政策单（可选）。老备份里没有这一段，恢复时按「保持库里现状」处理，
+    /// 而不是把用户填过的政策清掉——替换语义针对的是账本条目，不是一条决策记录。
+    /// </summary>
+    public StockAllocationPolicyExportRow? Allocation { get; set; }
+
     public StockFeeSettings Fees { get; set; } = new();
 
     /// <summary>各表条数，方便肉眼核对「备份是不是全的」</summary>
@@ -1428,6 +1434,19 @@ public class StockLedgerExportDto
 }
 
 /// <summary>merge 恢复时同键不同值的裁决建议：keep = 库里优先（默认），overwrite = 用备份值覆盖非唯一键字段</summary>
+/// <summary>投资政策单的备份行（字段含义同 <see cref="StockAllocationPolicyDto"/>）</summary>
+public class StockAllocationPolicyExportRow
+{
+    public decimal Principal { get; set; }
+    public decimal TermYears { get; set; }
+    public decimal MaxDrawdownPct { get; set; }
+    public decimal? StockPct { get; set; }
+    public decimal? BondPct { get; set; }
+    public decimal? CashPct { get; set; }
+    public string Note { get; set; } = "";
+    public DateTime UpdatedAt { get; set; }
+}
+
 public class StockLedgerConflictDto
 {
     /// <summary>冲突所在表：holdings / cashes / snapshots</summary>

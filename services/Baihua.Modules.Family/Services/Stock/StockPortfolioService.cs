@@ -3509,6 +3509,16 @@ public class StockPortfolioService
                 Weight = s.Weight, Price = s.Price, Action = s.Action, Alert = s.Alert, CreatedAt = s.CreatedAt
             });
 
+        var policyRow = await db.StockAllocationPolicies.AsNoTracking()
+            .FirstOrDefaultAsync(p => p.Id == 1, ct);
+        await WriteValueAsync("Allocation", policyRow == null ? null : new StockAllocationPolicyExportRow
+        {
+            Principal = policyRow.Principal, TermYears = policyRow.TermYears,
+            MaxDrawdownPct = policyRow.MaxDrawdownPct,
+            StockPct = policyRow.StockPct, BondPct = policyRow.BondPct, CashPct = policyRow.CashPct,
+            Note = policyRow.Note, UpdatedAt = policyRow.UpdatedAt
+        });
+
         await WriteValueAsync("Fees", Fees);
         await WriteValueAsync("Counts", counts);
         await WriteValueAsync("Warnings", warnings);
@@ -3826,6 +3836,25 @@ public class StockPortfolioService
             Account = (s.Account ?? "").Trim(), Weight = s.Weight, Price = s.Price,
             Action = string.IsNullOrWhiteSpace(s.Action) ? "hold" : s.Action, Alert = s.Alert ?? "", CreatedAt = s.CreatedAt
         }));
+
+        // 政策单只有一行、不进条数统计：备份里有就写回；老备份没有这一段则保持库里现状
+        if (ledger.Allocation != null)
+        {
+            var pol = await db.StockAllocationPolicies.FirstOrDefaultAsync(x => x.Id == 1, ct);
+            if (pol == null)
+            {
+                pol = new StockAllocationPolicy { Id = 1 };
+                db.StockAllocationPolicies.Add(pol);
+            }
+            pol.Principal = ledger.Allocation.Principal;
+            pol.TermYears = ledger.Allocation.TermYears;
+            pol.MaxDrawdownPct = ledger.Allocation.MaxDrawdownPct;
+            pol.StockPct = ledger.Allocation.StockPct;
+            pol.BondPct = ledger.Allocation.BondPct;
+            pol.CashPct = ledger.Allocation.CashPct;
+            pol.Note = ledger.Allocation.Note ?? "";
+            pol.UpdatedAt = ledger.Allocation.UpdatedAt == default ? DateTime.Now : ledger.Allocation.UpdatedAt;
+        }
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);

@@ -247,6 +247,13 @@ public class StockAdvisorDeepLinkTests
             .ReturnsAsync(SeededReplay());
         api.Setup(a => a.GetStockFeesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StockFeeSettings());
+
+        api.Setup(a => a.GetStockAllocationAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StockAllocationPolicyDto
+            {
+                HasPolicy = false, TermYears = 3m, MaxDrawdownPct = 20m,
+                StockTargetPct = 50m, BondTargetPct = 40m, CashTargetPct = 10m, Risk = "steady"
+            });
         api.Setup(a => a.GetStockRuleReviewAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StockRuleReviewDto());
         api.Setup(a => a.GetStockAiReviewAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
@@ -495,6 +502,25 @@ public class StockAdvisorDeepLinkTests
         Assert.Contains("还没有持仓", html);
         // 说明文案在空态下也要在：它解释「分位」是什么，不能只在有数据时才出现
         Assert.Contains("相对它自己过去几年", html);
+    }
+
+    /// <summary>
+    /// 配置比例面板（第 19 个，后补）：深链只能覆盖空账本这一条——
+    /// 静态渲染里持仓是空的，所以面板展开、目标比例在、但偏离提示要说「先录持仓」。
+    /// 有市值时「目标 / 实际 / 该怎么做」三列的渲染由 StockAllocationPanelRenderTests 直接给种子盖。
+    /// </summary>
+    [Fact]
+    public async Task 深链展开配置面板时空账本提示可见()
+    {
+        var html = Normalize(await RenderAsync("http://localhost/stock-advisor?open=allocation"));
+
+        Assert.Equal(1, CountOf(html, PanelClass));
+        Assert.Contains("id=\"stock-allocation-panel\"", html);
+        Assert.Contains("稳健", html);
+        Assert.Contains("先录一笔持仓或现金", html);
+        // 三个目标比例都在：50%（股票）/ 40%（债券）/ 10%（现金）
+        Assert.Contains("50%", html);
+        Assert.Contains("40%", html);
     }
 
     /// <summary>

@@ -275,3 +275,38 @@ public class StockSnapshotHolding
 
     public DateTime CreatedAt { get; set; }
 }
+/// <summary>
+/// 投资政策单（单行表，Id 固定为 1）：把「本金 / 期限 / 能亏多少」换算成股、债、现金的目标比例。
+///
+/// 为什么独立成表而不是给 StockHoldings 加列：本库的初始化只补「缺失的表」，
+/// 不给已存在的表加列（见 <c>DatabaseInitializer</c>）；加列会让老库启动后直接「no such column」。
+/// 目标比例本身也不落库——它是政策的函数，存下来改规则之后就有两套真相。
+/// </summary>
+public class StockAllocationPolicy
+{
+    /// <summary>固定 1：家庭只有一张政策单（加多档等于又回到「没有政策」）</summary>
+    [Key]
+    public int Id { get; set; } = 1;
+
+    /// <summary>这笔投资打算放多少钱（用户视角的本金；与总资产的差就是盈亏）</summary>
+    public decimal Principal { get; set; }
+
+    /// <summary>计划投资年限（0 = 未填，按 3 年推导）</summary>
+    public decimal TermYears { get; set; }
+
+    /// <summary>能承受的最大回撤（正数，如 20 表示跌两成还拿得住）</summary>
+    public decimal MaxDrawdownPct { get; set; }
+
+    /// <summary>手动指定的股票比例（%）；三项都填且合计 100 时按手动，否则按规则推导</summary>
+    public decimal? StockPct { get; set; }
+
+    /// <summary>手动指定的债券比例（%），含义同 <see cref="StockPct"/></summary>
+    public decimal? BondPct { get; set; }
+
+    /// <summary>手动指定的现金比例（%），含义同 <see cref="StockPct"/></summary>
+    public decimal? CashPct { get; set; }
+
+    public string Note { get; set; } = "";
+
+    public DateTime UpdatedAt { get; set; }
+}
