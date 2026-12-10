@@ -332,6 +332,71 @@ CTA 文字 `#ffffff` 压 `#1d7f9e` = **4.58**（明暗同）；「浅色大块�
 实测（1400×1000，`/compute`）：暗色「浅色大块」= 0；`.tier-badge` 7.18 / 4.96；`.node-status.ok` 9.33 / 5.77；
 `.down` 6.43 / 4.55。基线 **120 → 113**（22 文件）。
 
+
+**第十七批（同日）**：KnowledgeGenerate 16→0，两处 `!important` 覆盖一起删
+
+`KnowledgeGenerate.razor`（`/generate`）有两个 `<style>` 块：旧层（306–423）与 2026 精修层（931–1047）。
+精修层已经令牌化了 `.ai-model-selector` / `.model-option(+hover/selected)` / `.topic-card(+hover)` / `.topic-cat`，
+旧层里真正还在供样式的是 `.form-group label`、`.model-options`（布局）、`.tag`、`.tag-default`、`.topic-title`、`.topic-desc`。
+这些全部换成令牌（`white`→`--bh-surface`、`#e0ecf4`→`--bh-brand-50`、`#2c3e50`→`--bh-ink-900`、`#8a97a0`→`--bh-ink-500`、
+`rgba(0,123,255,…)` 阴影→`color-mix(brand-500)`），并删掉标记里**从未使用**的 `.tag-paid` 整条。
+
+`app.css` 里两段 KnowledgeGenerate 覆盖同时删除：`/* ---- KnowledgeGenerate ---- */`（9 行，含 `.tag-default` / `.tag-paid` / `.new-vault-hint`）
+与末尾的 `/* ---- KnowledgeGenerate 灵感主题卡片网格 ---- */`（7 行，`!important` 版）——令牌化之后它们只会和页面抢。
+
+**新认识**：`.tag-default`（「默认」小徽标）第一版改成 `--bh-neutral-solid` 底 + `--bh-on-dark` 字，亮色只有 **4.09**（0.7rem 小字不达标）。
+改成 `--bh-surface-3` 底 + `--bh-border` 边 + `--bh-ink-700` 字后：亮 **10.72** / 暗 **9.85**。
+
+实测（`/generate`）：`.topic-title` 16.30 / 13.74、`.topic-desc` 6.11 / 7.47、`.topic-cat` 6.10 / 8.05、`.tag-default` 10.72 / 9.85。基线 **113 → 97**（21 文件）。
+
+**第十八批（同日）**：LocalModels 13→0，整段手写暗色块删除
+
+`LocalModels.razor`（`/local-models`）的 13 处全在一个 `<style>` 里，末尾还带着一段 `[data-bs-theme="dark"]` 嵌套覆盖。
+换令牌后那段暗色块**整段多余**（令牌自己翻转），直接删掉——这是本次最干净的一种「清」法。
+
+`--bs-*` 兜底写法（`var(--bs-secondary-bg, #f5f7fa)`）一并换成 `--bh-*`：`.prompt-card` → `--bh-surface-2`、
+`.prompt-text`（代码块）→ `--bh-code-bg` / `--bh-code-fg`、`.loading-spinner` / `.model-id-text` → `--bh-ink-500`、
+`.tool-generic` → `--bh-surface-3` / `--bh-ink-700`。`.tool-oms` 徽标改用 `--bh-success-solid` 底 + `--bh-on-cta` 字（**5.06** 明暗一致）。
+
+实测（`/local-models`）：`.prompt-card-desc` 5.83 / 6.91、`.prompt-text` 13.13 / 9.70、`.model-id-text` 5.68 / 8.29、`.tool-oms` 5.06 / 5.06。基线 **97 → 84**（20 文件）。
+
+**第十九批（同日）**：Health 9→0，顺手修掉全局表头色（所有页面受益）
+
+`Components/Pages/Health.razor` 里那段 `/* 暗色模式 — 健康检查页专属覆盖 */` 全是 `rgba(255,255,255,0.0x)` 与 `#c0c8d0` / `#2d3548` / `#232a3b` 的硬编码。
+全部换成 `--bh-surface{,-2,-3}` / `--bh-ink-700` / `--bh-border{,-strong}` 后，明暗都自动正确（`!important` 保留，因为压的是 Bootstrap 工具类）。
+
+**顺带发现并修掉一个全局问题**：`app.css` 里 `.table > thead th { color: var(--bh-ink-400) !important }`，
+亮色 `#738898` 压 `--bh-surface-2` 只有 **3.51**（全站所有表格表头都在这个值上）。改成 `--bh-ink-500` 后亮 **5.83** / 暗 **6.91**。
+
+实测（`/health`）：`.table-light th` 5.83 / 6.91、`.health-arch-diagram` 5.83 / 6.91、状态标签 14.63 / 9.85、`.progress` 13.90 / 7.67。基线 **84 → 75**（19 文件）。
+
+**第二十批（同日）**：QRToolPanel 9→0，新增 `--bh-qr-bg`
+
+二维码必须**始终白底**（扫码识别率），所以不能让它跟着暗色翻。做法是新增令牌 `--bh-qr-bg: #ffffff`（明暗同值，带注释说明原因），
+`app.css` 的 `:root` 与 `[data-bs-theme="dark"]` 各一份。其余 8 处：`#888`×2 → `--bh-ink-500`、`#c8d4dc` → `--bh-border-strong`、
+聚焦环 `#80bdff` + `rgba(0,123,255,.2)` → `--bh-brand-500` + `color-mix`、`.name-save` → `--bh-success-solid` / `--bh-on-cta`、
+`.name-save-msg.success` → `--bh-success-ink` + `color-mix`。
+
+**这个文件有两个 `<style>` 块，同一选择器定义了两次**：`.info-label` 在 689 行是 `#888`、在 806 行是 `--bh-ink-400`，后者赢，
+所以「只改第一处」会得到亮色 **3.68** 的假结论。改成两处都 `--bh-ink-500` 后才是 **6.11** / **7.47**。
+
+实测（`/qr-tool`）：`.info-label` 6.11 / 7.47、`.info-value` 16.30 / 13.74、二维码容器白底保持白（明暗一致）。基线 **75 → 66**（18 文件）。
+
+**第二十一批（同日）**：ServerMessages 8→0，页面私有变量体系整体映射到全局令牌
+
+`ServerMessages.razor`（`/server-messages`）是一套**页面私有的 `--msg-*` 变量**（亮色一套、`[data-bs-theme="dark"]` 再一套，共 20 行）。
+把亮色那套直接映射到全局令牌后，暗色那套变成完全相同的内容，于是**整块删除**：
+`--msg-border` → `--bh-border`、`--msg-surface-alt` → `--bh-surface-2`、`--msg-in-bubble` → `--bh-surface-3`、
+`--msg-text` → `--bh-ink-900`、`--msg-muted` → `--bh-ink-500`、`--msg-out-bubble` → `--bh-cta`、`--msg-out-text` → `--bh-on-cta`、
+`--msg-hover` / `--msg-active` → `color-mix(brand-500 8% / 16%)`。另外 `.server-msg-peer.active` 的 `rgba(46,139,175,0.4)` 与第二块里的
+`rgba(46,147,181,0.16)` 也换成 `color-mix`。
+
+**这轮最有价值的一条**：`--msg-out-bubble` 原来明暗都是 `--bh-brand-500`（暗色 `#49a4c2`），白字压上去只有 **2.85**；
+换成 `--bh-cta`（明暗同色 `#1d7f9e`）后是 **4.58**，和不达标的「白字压亮底」是同一个坑，只是藏在自己的变量体系里。
+
+实测（`/server-messages`，气泡为注入同名 DOM 后测量，因为真机无对话数据）：
+`.peer` 11.90 / 11.58、`in` 气泡 14.68 / 11.69、`out` 气泡 4.58 / 4.58、气泡时间 5.83 / 6.91。基线 **66 → 58**（17 文件）。
+
 ---
 
 ---
@@ -437,9 +502,9 @@ ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip 
 
 ### 1.5 页面内 `<style>` 里的硬编码浅色背景，9 个页面没有暗色覆盖
 
-> **当前进度（2026-12-10）**：按「每次改到某页就顺手清掉它」的方式推进，基线已从 528 处 / 42 文件降到 **141 处 / 26 文件**。
-> 表里这批页面已清零的是 `Achievements` / `DailyCard` / `Dashboard`；仍有残留的是 `BrowseVault`（25）、`KnowledgeGenerate`（16，上轮只清了 `#e0ecf4` 那几个浅底，别的字面量还在）、`Tasks`（14）、`LogErrors`（6）、`NoteDetail`（2）。
-> 另有 `Leaderboard`（32）、`LogSettings`（20）、`Onboarding`（19）、`InitializationTasks`（18）、`Quiz`（17）、`LocalModels`（13）等更大的户头还没动。
+> **当前进度（2026-12-10）**：按「每次改到某页就顺手清掉它」的方式推进，基线已从 528 处 / 42 文件降到 **58 处 / 17 文件**（共 21 批，逐批明细见下）。
+> 已清零（30 个文件）：`DailyHealthCheck` / `MainLayout` / `NavMenu` / `FamilyNavMenu` / `Dashboard` / `DailyCard` / `Achievements` / `Settings` / `MasterChat` / `BrowseVault` / `Leaderboard` / `LogSettings` / `Onboarding` / `InitializationTasks` / `Quiz` / `Tasks` / `Checkin` / `FamilyHome` / `FamilyLanding` / `ComputePool` / `KnowledgeGenerate` / `LocalModels` / `Health` / `QRToolPanel` / `ServerMessages` 等。
+> 仍剩 17 个文件：`FamilyBudget`(6) / `PromptTemplates`(6) / `LogErrors`(6) / `StockAdvisor`(5) / `MasterStage`(5) / `Studio`(5) / `Login`(3) / `MedicalRecords`(3) / `ApiCallPerformanceTab`(3) / `ComponentPerformanceTab`(3) / `E2EPerformanceTab`(3) / `ImageRecognition`(2) / `Learn`(2) / `NoteDetail`(2) / `ServiceUnavailable`(2) / `PairingRequestModal`(1) / `LearnGenerate`(1)。
 > 下面的原始描述保留作对照，不复述。
 
 **现象**：审计**没有**报出浅色块（因为这些页面在空数据/未展开状态下不渲染那些区块），但代码层面问题很明确：
