@@ -355,6 +355,23 @@ public class StockAdvisorDeepLinkTests
         }
     };
 
+    /// <summary>
+    /// 费率面板的种子：A 股万 2.5 / 最低 5 元 / 过户 0.001% / 印花税 0.05% / 摊薄阈值 1 万，
+    /// 分板块用默认（ETF 免印花税、可转债万 0.5 无门槛、港股通 0.1% 印花税）。
+    /// 与 DTO 默认值一致——这里显式写出来，是为了让快照里那几个小数有过改变更时能被拦住。
+    /// </summary>
+    private static StockFeeSettings SeededFees() => new()
+    {
+        CommissionRate = 0.00025m,
+        MinCommission = 5m,
+        TransferFeeRate = 0.00001m,
+        StampDutyRate = 0.0005m,
+        MinTicketValue = 10000m,
+        Fund = new StockFeeBoardSettings { CommissionRate = 0.00025m, MinCommission = 5m, TransferFeeRate = 0m, StampDutyRate = 0m },
+        Bond = new StockFeeBoardSettings { CommissionRate = 0.00005m, MinCommission = 0.1m, TransferFeeRate = 0m, StampDutyRate = 0m },
+        HkConnect = new StockFeeBoardSettings { CommissionRate = 0.00025m, MinCommission = 5m, TransferFeeRate = 0.000077m, StampDutyRate = 0.001m }
+    };
+
     private static int CountOf(string html, string needle)
     {
         var n = 0;
@@ -503,6 +520,29 @@ public class StockAdvisorDeepLinkTests
             api => api.Setup(a => a.GetStockTradeReplayAsync(
                     It.IsAny<int>(), It.IsAny<decimal>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(SeededReplayShortWindow()));
+
+    /// <summary>
+    /// 费率面板（A1 第七个）的锚点：14 个数字输入 + 保存/重置 + 两行示例费用。
+    /// 这面板全是双向绑定，快照只能证明「初值渲染对」；绑定是否可用要在真实页面点（见交接文档规矩 3）。
+    /// </summary>
+    [Fact]
+    public async Task 深链展开费率面板时输入框与保存按钮都在()
+    {
+        var html = await RenderAsync("http://localhost/stock-advisor?open=fees");
+        Assert.Equal(1, CountOf(html, PanelClass));
+        Assert.Equal(14, CountOf(html, "type=\"number\""));
+        Assert.Contains("分板块覆盖", html);
+        Assert.Contains("示例（买 1 万元）", html);
+    }
+
+    /// <summary>费率面板快照：种子给一套真实费率（万 2.5 / 最低 5 元 / 港股通印花税 0.1%），钉住数值格式化。</summary>
+    [Fact]
+    public Task 费率面板渲染快照不变()
+        => AssertSnapshotAsync(
+            "StockAdvisor-deeplink-fees.html",
+            "http://localhost/stock-advisor?open=fees",
+            api => api.Setup(a => a.GetStockFeesAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(SeededFees()));
 
     private async Task AssertSnapshotAsync(string fileName, string uri,
         Action<Mock<webui::Baihua.Web.Services.IApiService>>? configure = null)

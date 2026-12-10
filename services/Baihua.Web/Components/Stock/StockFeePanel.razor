@@ -1,0 +1,236 @@
+@inject IApiService ApiService
+@inject IStringLocalizer<SharedResources> L
+
+@*
+    费率设置面板 —— 原来是 StockAdvisorPage 里的 @if (_showFees) 内联块。
+    16 个输入框全是双向绑定，属「自取数」这一类（同 StockBackupPanel）：表单值留在组件内，
+    保存/重置直接打接口，父组件只通过 OnSaved 收到「持仓行的最低佣金摊薄提示该刷新了」这一条语义。
+    示例费用是实时算的（改参数立刻变），所以计算属性也搬进来，不再回读页面字段。
+    对应深链：/stock-advisor?open=fees
+*@
+
+@if (Visible)
+{
+    <div class="p-2 bg-light rounded mt-2">
+        <div class="small text-muted mb-1">@L["Stock2_FeeHint"]</div>
+        <div class="d-flex flex-wrap align-items-end gap-2">
+            <div>
+                <label class="form-label small mb-1">@L["Stock2_FeeCommissionRate"]</label>
+                <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:120px" @bind="_commissionRate" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">@L["Stock2_FeeMinCommission"]</label>
+                <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:100px" @bind="_minCommission" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">@L["Stock2_FeeTransfer"]</label>
+                <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:120px" @bind="_transferRate" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">@L["Stock2_FeeStamp"]</label>
+                <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:120px" @bind="_stampRate" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">@L["Stock2_FeeMinTicket"]</label>
+                <input type="number" step="1000" min="0" class="form-control form-control-sm" style="width:120px" @bind="_minTicket" />
+            </div>
+            <button class="btn btn-sm btn-success" disabled="@_saving" @onclick="SaveFeesAsync">@L["Stock2_Save"]</button>
+            <button class="btn btn-sm btn-outline-secondary" disabled="@_saving" @onclick="ResetFeesAsync">@L["Stock2_FeeReset"]</button>
+        </div>
+        <div class="small text-muted mt-2 mb-1">分板块覆盖（不填就沿用上面这套；ETF/可转债默认免印花税）：</div>
+        <div class="d-flex flex-wrap align-items-end gap-2">
+            <div>
+                <label class="form-label small mb-1">ETF/LOF 佣金率</label>
+                <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_fundCommission" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">ETF 最低佣金</label>
+                <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:100px" @bind="_fundMinCommission" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">ETF 过户/其他</label>
+                <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_fundTransfer" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">可转债 佣金率</label>
+                <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_bondCommission" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">可转债 最低佣金</label>
+                <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:110px" @bind="_bondMinCommission" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">港股通 佣金率</label>
+                <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkCommission" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">港股通 最低佣金</label>
+                <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkMinCommission" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">港股通 印花税</label>
+                <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkStamp" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">港股通 其他费率</label>
+                <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkOther" />
+            </div>
+        </div>
+        <div class="small text-muted mt-1">
+            示例（买 1 万元）：A 股 ≈ @CurrentBuyFeeExample.ToString("F2") 元 · ETF ≈ @FundBuyExample.ToString("F2") 元 · 可转债 ≈ @BondBuyExample.ToString("F2") 元
+        </div>
+        <div class="small text-muted mt-1">
+            示例：买 1 万元 ≈ @CurrentBuyFeeExample.ToString("F2") 元，卖 1 万元 ≈ @CurrentSellFeeExample.ToString("F2") 元
+        </div>
+        @if (!string.IsNullOrEmpty(_message))
+        {
+            <div class="small text-muted mt-1">@_message</div>
+        }
+    </div>
+}
+
+@code {
+    /// <summary>是否展开（父组件 _showFees）。</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>费率已变（保存或重置）：父组件收到后重拉持仓，最低佣金摊薄提示才会跟着改。</summary>
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private bool _wasVisible;
+    private bool _saving;
+    private string? _message;
+    private decimal _commissionRate = 0.00025m;
+    private decimal _minCommission = 5m;
+    private decimal _transferRate = 0.00001m;
+    private decimal _stampRate = 0.0005m;
+    private decimal _minTicket = 10000m;
+    // 分板块覆盖：ETF/LOF、可转债、港股通
+    private decimal _fundCommission = 0.00025m;
+    private decimal _fundMinCommission = 5m;
+    private decimal _fundTransfer = 0m;
+    private decimal _bondCommission = 0.00005m;
+    private decimal _bondMinCommission = 0.1m;
+    private decimal _hkCommission = 0.00025m;
+    private decimal _hkMinCommission = 5m;
+    private decimal _hkStamp = 0.001m;
+    private decimal _hkOther = 0.000077m;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Visible)
+        {
+            _wasVisible = false;
+            return;
+        }
+        if (_wasVisible) return;
+        _wasVisible = true;
+        _message = null;
+        await LoadFeesAsync();
+    }
+
+    private async Task LoadFeesAsync()
+    {
+        try
+        {
+            var f = await ApiService.GetStockFeesAsync();
+            ApplyFeeToForm(f);
+        }
+        catch (Exception ex)
+        {
+            _message = ex.Message;
+        }
+    }
+
+    private void ApplyFeeToForm(StockFeeSettings f)
+    {
+        _commissionRate = f.CommissionRate;
+        _minCommission = f.MinCommission;
+        _transferRate = f.TransferFeeRate;
+        _stampRate = f.StampDutyRate;
+        _minTicket = f.MinTicketValue;
+        _fundCommission = f.Fund?.CommissionRate ?? 0m;
+        _fundMinCommission = f.Fund?.MinCommission ?? 0m;
+        _fundTransfer = f.Fund?.TransferFeeRate ?? 0m;
+        _bondCommission = f.Bond?.CommissionRate ?? 0m;
+        _bondMinCommission = f.Bond?.MinCommission ?? 0m;
+        _hkCommission = f.HkConnect?.CommissionRate ?? 0m;
+        _hkMinCommission = f.HkConnect?.MinCommission ?? 0m;
+        _hkStamp = f.HkConnect?.StampDutyRate ?? 0m;
+        _hkOther = f.HkConnect?.TransferFeeRate ?? 0m;
+    }
+
+    private StockFeeSettings FeeFromForm() => new()
+    {
+        CommissionRate = _commissionRate,
+        MinCommission = _minCommission,
+        TransferFeeRate = _transferRate,
+        StampDutyRate = _stampRate,
+        MinTicketValue = _minTicket,
+        Fund = new StockFeeBoardSettings
+        {
+            CommissionRate = _fundCommission, MinCommission = _fundMinCommission,
+            TransferFeeRate = _fundTransfer, StampDutyRate = 0m
+        },
+        Bond = new StockFeeBoardSettings
+        {
+            CommissionRate = _bondCommission, MinCommission = _bondMinCommission,
+            TransferFeeRate = 0m, StampDutyRate = 0m
+        },
+        HkConnect = new StockFeeBoardSettings
+        {
+            CommissionRate = _hkCommission, MinCommission = _hkMinCommission,
+            TransferFeeRate = _hkOther, StampDutyRate = _hkStamp
+        }
+    };
+
+    // 表单里的值实时算一遍示例费用，改参数立刻看到买 1 万要花多少
+    private decimal CurrentBuyFeeExample => StockFeeMath.BuyFee(FeeFromForm(), 10000m);
+    private decimal CurrentSellFeeExample => StockFeeMath.SellFee(FeeFromForm(), 10000m);
+    private decimal FundBuyExample => StockFeeMath.BuyFee(FeeFromForm(), 10000m, "510300");
+    private decimal BondBuyExample => StockFeeMath.BuyFee(FeeFromForm(), 10000m, "113050");
+
+    private async Task SaveFeesAsync()
+    {
+        _message = null;
+        _saving = true;
+        try
+        {
+            var saved = await ApiService.SaveStockFeesAsync(FeeFromForm());
+            ApplyFeeToForm(saved);
+            _message = L["Stock2_FeeSaved"];
+            // 费率变了，持仓行的「最低佣金摊薄」提示要跟着刷新。
+            // 回调必须走静默刷新（showLoading:false）：否则父组件的 loading 门会把本组件销毁重建，
+            // 上面这行提示（以及 _saving 状态）当场蒸发，用户会以为「点了没反应」。
+            await OnSaved.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            _message = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task ResetFeesAsync()
+    {
+        _message = null;
+        _saving = true;
+        try
+        {
+            var reset = await ApiService.ResetStockFeesAsync();
+            ApplyFeeToForm(reset);
+            _message = L["Stock2_FeeResetDone"];
+            await OnSaved.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            _message = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

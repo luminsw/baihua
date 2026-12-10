@@ -609,84 +609,7 @@
 
             <StockReplayPanel Visible="@_showReplay" Replay="@_replay" Loading="@_replayLoading" Error="@_panelError" />
 
-            @if (_showFees)            {
-                <div class="p-2 bg-light rounded mt-2">
-                    <div class="small text-muted mb-1">@L["Stock2_FeeHint"]</div>
-                    <div class="d-flex flex-wrap align-items-end gap-2">
-                        <div>
-                            <label class="form-label small mb-1">@L["Stock2_FeeCommissionRate"]</label>
-                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:120px" @bind="_feeCommissionRate" />
-                        </div>
-                        <div>
-                            <label class="form-label small mb-1">@L["Stock2_FeeMinCommission"]</label>
-                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:100px" @bind="_feeMinCommission" />
-                        </div>
-                        <div>
-                            <label class="form-label small mb-1">@L["Stock2_FeeTransfer"]</label>
-                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:120px" @bind="_feeTransferRate" />
-                        </div>
-                        <div>
-                            <label class="form-label small mb-1">@L["Stock2_FeeStamp"]</label>
-                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:120px" @bind="_feeStampRate" />
-                        </div>
-                        <div>
-                            <label class="form-label small mb-1">@L["Stock2_FeeMinTicket"]</label>
-                            <input type="number" step="1000" min="0" class="form-control form-control-sm" style="width:120px" @bind="_feeMinTicket" />
-                        </div>
-                        <button class="btn btn-sm btn-success" disabled="@_feeSaving" @onclick="SaveFeesAsync">@L["Stock2_Save"]</button>
-                        <button class="btn btn-sm btn-outline-secondary" disabled="@_feeSaving" @onclick="ResetFeesAsync">@L["Stock2_FeeReset"]</button>
-                    </div>
-                    <div class="small text-muted mt-2 mb-1">分板块覆盖（不填就沿用上面这套；ETF/可转债默认免印花税）：</div>
-                    <div class="d-flex flex-wrap align-items-end gap-2">
-                        <div>
-                            <label class="form-label small mb-1">ETF/LOF 佣金率</label>
-                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_fundCommission" />
-                        </div>
-                        <div>
-                            <label class="form-label small mb-1">ETF 最低佣金</label>
-                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:100px" @bind="_fundMinCommission" />
-                        </div>
-                        <div>
-                            <label class="form-label small mb-1">ETF 过户/其他</label>
-                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_fundTransfer" />
-                        </div>
-                        <div>
-                            <label class="form-label small mb-1">可转债 佣金率</label>
-                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_bondCommission" />
-                        </div>
-                        <div>
-                            <label class="form-label small mb-1">可转债 最低佣金</label>
-                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:110px" @bind="_bondMinCommission" />
-                        </div>
-                        <div>
-                            <label class="form-label small mb-1">港股通 佣金率</label>
-                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkCommission" />
-                        </div>
-                        <div>
-                            <label class="form-label small mb-1">港股通 最低佣金</label>
-                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkMinCommission" />
-                        </div>
-                        <div>
-                            <label class="form-label small mb-1">港股通 印花税</label>
-                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkStamp" />
-                        </div>
-                        <div>
-                            <label class="form-label small mb-1">港股通 其他费率</label>
-                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkOther" />
-                        </div>
-                    </div>
-                    <div class="small text-muted mt-1">
-                        示例（买 1 万元）：A 股 ≈ @CurrentBuyFeeExample.ToString("F2") 元 · ETF ≈ @FundBuyExample.ToString("F2") 元 · 可转债 ≈ @BondBuyExample.ToString("F2") 元
-                    </div>
-                    <div class="small text-muted mt-1">
-                        示例：买 1 万元 ≈ @CurrentBuyFeeExample.ToString("F2") 元，卖 1 万元 ≈ @CurrentSellFeeExample.ToString("F2") 元
-                    </div>
-                    @if (!string.IsNullOrEmpty(_feeMessage))
-                    {
-                        <div class="small text-muted mt-1">@_feeMessage</div>
-                    }
-                </div>
-            }
+            <StockFeePanel Visible="@_showFees" OnSaved="OnFeesSavedAsync" />
         }
 
         @if (!string.IsNullOrEmpty(_portfolioError))
@@ -923,23 +846,6 @@ else
     private bool _planLoading;
     private string? _planError;
     private bool _showFees;
-    private bool _feeSaving;
-    private string? _feeMessage;
-    private decimal _feeCommissionRate = 0.00025m;
-    private decimal _feeMinCommission = 5m;
-    private decimal _feeTransferRate = 0.00001m;
-    private decimal _feeStampRate = 0.0005m;
-    private decimal _feeMinTicket = 10000m;
-    // 分板块覆盖：ETF/LOF、可转债、港股通
-    private decimal _fundCommission = 0.00025m;
-    private decimal _fundMinCommission = 5m;
-    private decimal _fundTransfer = 0m;
-    private decimal _bondCommission = 0.00005m;
-    private decimal _bondMinCommission = 0.1m;
-    private decimal _hkCommission = 0.00025m;
-    private decimal _hkMinCommission = 5m;
-    private decimal _hkStamp = 0.001m;
-    private decimal _hkOther = 0.000077m;
     private string? _panelError;
     private bool _importReplace;
     private bool _importConfirming;
@@ -1004,7 +910,7 @@ else
                     case "pnl": await TogglePnlPanel(); break;
                     case "backup": ToggleBackupPanel(); break;
                     case "replay": await ToggleReplayPanel(); break;
-                    case "fees": await ToggleFeePanel(); break;
+                    case "fees": ToggleFeePanel(); break;
                     // 未知 key 静默忽略：拼音/旧链接不该让整页报错
                 }
             }
@@ -1250,11 +1156,19 @@ else
         }
     }
 
-    private async Task LoadPortfolioAsync()
+    /// <param name="showLoading">
+    /// 是否走「加载中」分支。默认 true；**由子组件的回调触发刷新时必须传 false**——
+    /// 那圈 `@if (!_portfolioLoading && _portfolio != null)` 门会把里面所有面板组件一起销毁重建，
+    /// 子组件正在执行的处理器和它的提示文案会当场蒸发（费率保存后看不到「已保存」就是这么来的）。
+    /// </param>
+    private async Task LoadPortfolioAsync(bool showLoading = true)
     {
-        _portfolioLoading = true;
         _portfolioError = null;
-        StateHasChanged();
+        if (showLoading)
+        {
+            _portfolioLoading = true;
+            StateHasChanged();
+        }
         try
         {
             _portfolio = await ApiService.GetStockPortfolioAsync();
@@ -1399,7 +1313,6 @@ else
         }
         catch (Exception ex)
         {
-            _feeMessage = null;
             _panelError = ex.Message;
         }
     }
@@ -1488,7 +1401,8 @@ else
     /// <summary>备份恢复成功后账本已被换过：持仓要重拉，归因结果是旧账算出来的，直接清空。</summary>
     private async Task OnLedgerRestoredAsync()
     {
-        await LoadPortfolioAsync();
+        // 静默刷新：走「加载中」会把这几个面板组件一起销毁重建，备份面板刚写好的「已恢复」提示就没了
+        await LoadPortfolioAsync(showLoading: false);
         _pnl = new StockPnlAttributionDto();
     }
 
@@ -1512,112 +1426,10 @@ else
         }
     }
 
-    private async Task ToggleFeePanel()
-    {
-        _showFees = !_showFees;
-        _feeMessage = null;
-        if (!_showFees) return;
-        try
-        {
-            var f = await ApiService.GetStockFeesAsync();
-            ApplyFeeToForm(f);
-        }
-        catch (Exception ex)
-        {
-            _feeMessage = ex.Message;
-        }
-    }
+    private void ToggleFeePanel() => _showFees = !_showFees;
 
-    private void ApplyFeeToForm(StockFeeSettings f)
-    {
-        _feeCommissionRate = f.CommissionRate;
-        _feeMinCommission = f.MinCommission;
-        _feeTransferRate = f.TransferFeeRate;
-        _feeStampRate = f.StampDutyRate;
-        _feeMinTicket = f.MinTicketValue;
-        _fundCommission = f.Fund?.CommissionRate ?? 0m;
-        _fundMinCommission = f.Fund?.MinCommission ?? 0m;
-        _fundTransfer = f.Fund?.TransferFeeRate ?? 0m;
-        _bondCommission = f.Bond?.CommissionRate ?? 0m;
-        _bondMinCommission = f.Bond?.MinCommission ?? 0m;
-        _hkCommission = f.HkConnect?.CommissionRate ?? 0m;
-        _hkMinCommission = f.HkConnect?.MinCommission ?? 0m;
-        _hkStamp = f.HkConnect?.StampDutyRate ?? 0m;
-        _hkOther = f.HkConnect?.TransferFeeRate ?? 0m;
-    }
-
-    private StockFeeSettings FeeFromForm() => new()
-    {
-        CommissionRate = _feeCommissionRate,
-        MinCommission = _feeMinCommission,
-        TransferFeeRate = _feeTransferRate,
-        StampDutyRate = _feeStampRate,
-        MinTicketValue = _feeMinTicket,
-        Fund = new StockFeeBoardSettings
-        {
-            CommissionRate = _fundCommission, MinCommission = _fundMinCommission,
-            TransferFeeRate = _fundTransfer, StampDutyRate = 0m
-        },
-        Bond = new StockFeeBoardSettings
-        {
-            CommissionRate = _bondCommission, MinCommission = _bondMinCommission,
-            TransferFeeRate = 0m, StampDutyRate = 0m
-        },
-        HkConnect = new StockFeeBoardSettings
-        {
-            CommissionRate = _hkCommission, MinCommission = _hkMinCommission,
-            TransferFeeRate = _hkOther, StampDutyRate = _hkStamp
-        }
-    };
-
-    // 表单里的值实时算一遍示例费用，改参数立刻看到买 1 万要花多少
-    private decimal CurrentBuyFeeExample => StockFeeMath.BuyFee(FeeFromForm(), 10000m);
-    private decimal CurrentSellFeeExample => StockFeeMath.SellFee(FeeFromForm(), 10000m);
-    private decimal FundBuyExample => StockFeeMath.BuyFee(FeeFromForm(), 10000m, "510300");
-    private decimal BondBuyExample => StockFeeMath.BuyFee(FeeFromForm(), 10000m, "113050");
-
-    private async Task SaveFeesAsync()
-    {
-        _feeMessage = null;
-        _feeSaving = true;
-        try
-        {
-            var saved = await ApiService.SaveStockFeesAsync(FeeFromForm());
-            ApplyFeeToForm(saved);
-            _feeMessage = L["Stock2_FeeSaved"];
-            // 费率变了，持仓行的「最低佣金摊薄」提示要跟着刷新
-            await LoadPortfolioAsync();
-        }
-        catch (Exception ex)
-        {
-            _feeMessage = ex.Message;
-        }
-        finally
-        {
-            _feeSaving = false;
-        }
-    }
-
-    private async Task ResetFeesAsync()
-    {
-        _feeMessage = null;
-        _feeSaving = true;
-        try
-        {
-            var reset = await ApiService.ResetStockFeesAsync();
-            ApplyFeeToForm(reset);
-            _feeMessage = L["Stock2_FeeResetDone"];
-            await LoadPortfolioAsync();
-        }
-        catch (Exception ex)
-        {
-            _feeMessage = ex.Message;
-        }
-        finally
-        {
-            _feeSaving = false;
-        }
-    }
+    /// <summary>费率保存/重置后持仓行的「最低佣金摊薄」提示要跟着变：重拉持仓即可。</summary>
+    private Task OnFeesSavedAsync() => LoadPortfolioAsync(showLoading: false);
 
     private string BuildNavPolyline(Func<StockSnapshotDto, decimal> selector)
     {
