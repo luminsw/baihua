@@ -86,8 +86,8 @@ else
 
 <style>
     .prompt-card {
-        background: var(--bs-secondary-bg, #f5f7fa);
-        border: 1px solid var(--bs-border-color, #e0e4e8);
+        background: var(--bh-surface-2);
+        border: 1px solid var(--bh-border);
         border-radius: 10px;
         padding: 1.25rem;
     }
@@ -106,13 +106,13 @@ else
 
     .prompt-card-desc {
         font-size: 0.85rem;
-        color: var(--bs-secondary-color, #666);
+        color: var(--bh-ink-500);
         margin-bottom: 0.75rem;
     }
 
     .prompt-text {
-        background: var(--bs-dark, #1e1e2e);
-        color: #cdd6f4;
+        background: var(--bh-code-bg);
+        color: var(--bh-code-fg);
         border-radius: 8px;
         padding: 1rem;
         font-size: 0.8rem;
@@ -127,7 +127,7 @@ else
     .loading-spinner {
         padding: 2rem;
         text-align: center;
-        color: #666;
+        color: var(--bh-ink-500);
     }
 
     .model-name-text {
@@ -136,7 +136,7 @@ else
 
     .model-id-text {
         font-size: 0.75rem;
-        color: #888;
+        color: var(--bh-ink-500);
     }
 
     .tool-badge {
@@ -147,15 +147,12 @@ else
         font-weight: 500;
     }
 
-    .tool-oms { background: #e8f0e8; color: #3d7a4d; }
-    .tool-generic { background: var(--bh-border); color: #4a5860; }
-
-    [data-bs-theme="dark"] {
-        .loading-spinner { color: #91a0b0; }
-        .model-id-text { color: #8090a0; }
-        .tool-oms { background: rgba(61, 122, 77, 0.22); color: #8fc79e; }
-        .tool-generic { background: #2d3548; color: #c0c8d0; }
+    .tool-oms {
+        background: var(--bh-success-solid);
+        color: var(--bh-on-cta);
     }
+
+    .tool-generic { background: var(--bh-surface-3); color: var(--bh-ink-700); }
 </style>
 
 @code {
