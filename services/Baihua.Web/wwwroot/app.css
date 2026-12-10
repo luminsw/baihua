@@ -1789,19 +1789,8 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
 
     /* ---- Leaderboard（旧短选择器）：同上，已删除 ---- */
 
+    /* ---- KnowledgeGenerate：页面样式已于 2026-12-10 令牌化，覆盖（含 !important 版）已删除 ---- */
 
-    /* ---- KnowledgeGenerate ---- */
-    .generate-section, .model-option, .model-options {
-        background: #232a3b;
-        border-color: #2d3548;
-    }
-    .ai-model-selector { background: #1e2433; border-color: #3d4558; }
-    .model-option.selected { background: rgba(46,139,175,0.2); border-color: rgba(46,139,175,0.5); }
-    .tag-default { background: #2d3548; color: #91a0b0; }
-    .tag-paid { background: rgba(107,158,117,0.15); color: #91c090; }
-    .new-vault-hint { color: #91a0b0; }
-
-    /* ---- LogSettings ---- */
     /* ---- LogSettings：页面已令牌化，覆盖已删除（.loading-spinner 多页共用，保留） ---- */
     .loading-spinner {
         background: #232a3b;
@@ -2033,13 +2022,6 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     /* ---- Onboarding 向导 guide-button ---- */
     .onboarding-wizard .guide-button { background: var(--bh-cta) !important; color: var(--bh-on-cta) !important; }
 
-    /* ---- KnowledgeGenerate 灵感主题卡片网格 ---- */
-    /* 注：用 !important 确保覆盖 KnowledgeGenerate.razor scoped 样式亮色默认值 */
-    .topic-card { background: #232a3b !important; border-color: #3d4558 !important; }
-    .topic-card:hover { border-color: #5ab0d4 !important; box-shadow: 0 0 0 2px rgba(90,176,212,0.15) !important; }
-    .topic-cat { color: #5ab0d4 !important; background: rgba(46,139,175,0.15) !important; }
-    .topic-title { color: #d4d8dd !important; }
-    .topic-desc { color: #91a0b0 !important; }
 }
 
 /* 移动端 AI 状态徽章越界修复（审计 P3：375px 下左边缘被切） */
