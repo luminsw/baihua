@@ -1779,9 +1779,6 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
 
     /* ---- 遗留通用规则（原 HardwareBenchmark / ModelBenchmark 页面已删除，勿再按页新增） ---- */
     /* 仍被未令牌化的 FamilyHome / FamilyLanding 卡片依赖 */
-    .section { background: #232a3b; }
-    .section h2 { color: #d4d8dd; }
-    .section-desc { color: #91a0b0; }
     /* 仍被未令牌化的 ComputePool 依赖 */
     .tier-badge { background: #2d3548; color: #91a0b0; }
 
@@ -1791,12 +1788,6 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
 
     /* ---- Dashboard 家长看板（旧短选择器）：同上，已删除 ---- */
 
-    /* ---- FamilyHome ---- */
-    .family-hero, .feature-card, .feature-item {
-        background: #232a3b;
-    }
-    .family-hero h1, .family-hero h2 { color: #d4d8dd; }
-    .family-hero p { color: #91a0b0; }
 
     /* ---- Achievements（旧短选择器）：同上，已删除 ---- */
 
@@ -2020,32 +2011,7 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
    Achievements/Leaderboard/Dashboard/Quiz）
    ============================================= */
 [data-bs-theme="dark"] {
-    /* ---- FamilyLanding 家庭首页 ---- */
-    .family-landing .landing-header h1 { color: #e0e8ee; }
-    .family-landing .landing-subtitle { color: #91a0b0; }
-    .family-landing .loading { color: #91a0b0; }
-    .family-landing .empty-guide { background: #1e2433; border-color: #3d4558; }
-    .family-landing .empty-guide h2 { color: #d4d8dd; }
-    .family-landing .empty-guide p { color: #91a0b0; }
-    .family-landing .guide-button { background: var(--bh-brand-500); color: #fff; }
-    .family-landing .summary-card { background: #232a3b; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
-    .family-landing .summary-value { color: #e0e8ee; }
-    .family-landing .summary-label { color: #91a0b0; }
-    .family-landing .section-header h2 { color: #d4d8dd; }
-    .family-landing .section-link { color: #5ab0d4; }
-    .family-landing .member-card { background: #232a3b; border-color: #3d4558; }
-    .family-landing .member-name { color: #e0e8ee; }
-    .family-landing .m-label { color: #91a0b0; }
-    .family-landing .m-value { color: #d4d8dd; }
-    .family-landing .daily-card-shortcut { background: #232a3b; border-color: #3d4558; }
-    .family-landing .shortcut-title { color: #d4d8dd; }
-    .family-landing .shortcut-desc { color: #91a0b0; }
-    .family-landing .leaderboard-preview { background: #232a3b; border-color: #3d4558; }
-    .family-landing .leaderboard-row { border-color: #2d3548; }
-    .family-landing .lb-name { color: #d4d8dd; }
-    .family-landing .lb-score { color: #91a0b0; }
-    .family-landing .section-empty { background: #1e2433; border-color: #3d4558; }
-    .family-landing .section-empty p { color: #91a0b0; }
+    /* ---- FamilyLanding 家庭首页：页面样式已于 2026-12-10 令牌化，暗色覆盖已删除 ---- */
 
     /* ---- Onboarding 向导 ---- */
     .onboarding-wizard .onboarding-header { background: #1e2433; }

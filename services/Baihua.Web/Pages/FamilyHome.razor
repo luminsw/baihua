@@ -296,7 +296,7 @@
     }
 
     .alert-advice {
-        background: rgba(255, 255, 255, 0.65);
+        background: var(--bh-surface-3);
         border: 1px solid var(--bh-border);
         border-radius: 10px;
         padding: 0.7rem 0.9rem;
@@ -306,13 +306,9 @@
         color: var(--bh-ink-500);
     }
 
-    [data-bs-theme="dark"] .alert-advice {
-        background: rgba(255, 255, 255, 0.04);
-    }
-
     .alert-button {
-        background: var(--bh-brand-600);
-        color: #fff;
+        background: var(--bh-cta);
+        color: var(--bh-on-cta);
         border: none;
         padding: 0.45rem 0.95rem;
         border-radius: 9px;
@@ -404,7 +400,7 @@
 
     .device-meta {
         font-size: 0.75rem;
-        color: #5a6a72;
+        color: var(--bh-ink-500);
     }
 
     .device-more {
@@ -439,7 +435,7 @@
     .section-empty {
         padding: 2rem;
         text-align: center;
-        color: #5a6a72;
+        color: var(--bh-ink-500);
         background: var(--bh-surface-2);
         border-radius: 8px;
     }
@@ -448,50 +444,6 @@
         margin: 0;
     }
 
-    /* 暗色模式 */
-    [data-bs-theme="dark"] {
-        .alert-button {
-            background: rgba(255, 255, 255, 0.1);
-            color: #ff7a8c;
-        }
-        .alert-button:hover {
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-        }
-
-        .section-title {
-            color: #d4d8dd;
-        }
-
-        .section-empty {
-            background: rgba(255, 255, 255, 0.04);
-            color: #91a0b0;
-        }
-
-        .card {
-            background: #232a3b;
-            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-        }
-        .card:hover {
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
-        }
-
-        .card-header h3 {
-            color: #d4d8dd;
-        }
-
-        .device-item {
-            background: rgba(255, 255, 255, 0.05);
-        }
-
-        .device-name {
-            color: #d4d8dd;
-        }
-
-        .device-meta {
-            color: #708090;
-        }
-
-    }
 </style>
 
 @code {

@@ -226,8 +226,8 @@
         align-items: center;
         gap: 0.35rem;
         padding: 0.5rem 1.15rem;
-        background: var(--bh-brand-600);
-        color: #fff;
+        background: var(--bh-cta);
+        color: var(--bh-on-cta);
         border-radius: 10px;
         text-decoration: none;
         font-weight: 600;
@@ -236,7 +236,7 @@
         transition: background 0.15s ease, transform 0.15s ease;
     }
 
-    .guide-button:hover { background: var(--bh-brand-700); color: #fff; transform: translateY(-1px); }
+    .guide-button:hover { background: var(--bh-cta); filter: brightness(1.08); transform: translateY(-1px); }
 
     /* ---------- 汇总数字 ---------- */
     .family-summary {
@@ -354,7 +354,7 @@
         flex: 0 0 34px;
         border-radius: 50%;
         font-size: 1.05rem;
-        color: #fff;
+        color: var(--bh-on-cta);
         box-shadow: 0 1px 3px rgba(16, 34, 45, 0.16);
     }
 
@@ -387,7 +387,7 @@
     .m-label {
         margin-top: 0.1rem;
         font-size: 0.72rem;
-        color: var(--bh-ink-400);
+        color: var(--bh-ink-500);
     }
 
     /* ---------- 捷径卡片（每日卡片 / 题库） ---------- */
@@ -483,7 +483,7 @@
         flex: 0 0 28px;
         border-radius: 50%;
         font-size: 0.95rem;
-        color: #fff;
+        color: var(--bh-on-cta);
     }
 
     .lb-name {
@@ -556,7 +556,7 @@
         background: var(--bh-surface-3);
     }
 
-    .ob-step.active { color: #fff; background: var(--bh-brand-600); font-weight: 600; }
+    .ob-step.active { color: var(--bh-on-cta); background: var(--bh-cta); font-weight: 600; }
 
     /* ---------- 响应式 ---------- */
     @@media (max-width: 768px) {

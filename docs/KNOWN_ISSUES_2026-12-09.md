@@ -253,6 +253,31 @@ brand-500 在暗色下是浅青色，白字实测 **2.36**；圆点底色改 `--
 亮色五页与改动前一致（`/settings` `#ffffff`、`/browse` 卡片白底、`/family` 卡片白底）。
 截图：`Temp\` 下 `browse3-` / `set3-` / `logset3-` / `tasks3-` / `fam3-` 的 `-dark.png` / `-light.png`。
 
+**第十四批（同日）**：家庭系列两页（`FamilyHome` 10→0、`FamilyLanding` 5→0），解锁 `.section` 遗留规则
+
+这两页是最后挡着「`app.css` 里那条 `.section` 泄漏」的两块石头，所以一起做。
+
+`FamilyHome.razor` 里有一整套手写的 `[data-bs-theme="dark"] { ... }` 嵌套块（44 行），把 `.card` 写成 `#232a3b`、
+`.device-name` 写成 `#d4d8dd`、`.alert-button` 在暗色翻成「半透明白底 + `#ff7a8c` 粉字」。处理方式同前几批：
+基础样式全改令牌，整块删掉。`.alert-button` 原来是 `--bh-brand-600` 底 + `#fff` 字（暗色 brand-600 是 `#5cb4d0`，压白 ≈2.4），
+改成 `--bh-cta` / `--bh-on-cta`（4.58 双向）；`.alert-advice` 的 `rgba(255,255,255,0.65)` 与暗色 override 一并换成 `--bh-surface-3`；
+`.device-meta` / `.section-empty` 的 `#5a6a72` 换 `--bh-ink-500`。
+
+`FamilyLanding.razor` 只剩 5 处 `#fff`，全换 `--bh-on-cta`。顺带修了三处**用色方向错误**（不是字面量问题，量出来的）：
+`.m-label` 用 `--bh-ink-400`，亮色 3.51 / 暗色 4.73 → `--bh-ink-500` 后 **5.83 / 6.91**；`.guide-button` 底是
+`--bh-brand-600`（暗色 `#5cb4d0`）压白字，改 `--bh-cta`，hover 从「更亮的 brand-700」改成 `brightness(1.08)`；
+`.ob-step.active` 同样从 `--bh-brand-600` 改 `--bh-cta`。
+
+`app.css` 侧删了 3 处：`/* ---- FamilyHome ---- */`（`.family-hero` / `.feature-card` / `.feature-item` —— 这三个类在页面里
+**已无使用**）、`/* ---- FamilyLanding 家庭首页 ---- */` 整段 26 行、以及**那条泄漏的 `.section` / `.section h2` / `.section-desc`**。
+`.section` 删掉是安全的：FamilyHome 自己的 `.section` 只有 `margin-bottom`，亮色下本来就是透明（背景由页面容器给），
+暗色靠 app.css 那条 `#232a3b` 反而和亮色不一致。只留 `.tier-badge`（ComputePool 未令牌化）。
+
+实测（1400×1000）：暗色 `/`（FamilyHome）卡片 `rgb(29,38,51)` = `#1d2633`、标题 10.65、`.section-title` 11.82、
+`.core-value-text` 7.39；暗色 `/family`（FamilyLanding）摘要卡 `#1d2633`、`.summary-value` 13.74、`.m-label` 6.91。
+「浅色大块」计数：暗色 `/family` = 0，暗色 `/` = 1 —— 那一个是**二维码图片本身的白底**，属正常。
+基线 **141 → 126**（26 → 24 文件）。
+
 ---
 
 ---
