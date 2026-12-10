@@ -2498,6 +2498,11 @@ body.baihua-qr-fullscreen-open {
     --bh-danger-deep: #a03030;
     --bh-danger-bg: #fbeceb;
 
+    /* 中性实心按钮（「取消」「重置」这类不带语义的次要动作）。
+       不能直接用 --bh-ink-500 当底色：暗色下 ink-500 是浅色，白字会糊。 */
+    --bh-neutral-solid: #5a6a72;
+    --bh-neutral-solid-hover: #4b5961;
+
     /* 侧边栏 / 移动菜单这类「始终深色」的表面：明暗两套主题都不翻转，
        所以单独一组常量，不放进 [data-bs-theme="dark"] 块里。
        这些值原本以字面量散落在 MainLayout / NavMenu 里，收拢后行为完全等价。 */
@@ -2531,6 +2536,20 @@ body.baihua-qr-fullscreen-open {
     --bh-tier-diamond: #6fc3d8;
     --bh-tier-diamond-bg: #eefaff;
     --bh-tier-diamond-fg: #1b6d80;
+
+    /* 主对话的阶段徽标（1..5 五个阶段各一色，语义是「进展到第几步」）。
+       亮色是浅底深字，暗色块里换成深底浅字；颜色值按 WCAG 反算过，
+       原先的 #e65100 在 #fff3e0 上只有 3.43，这里压深到 #a84200（5.5）。 */
+    --bh-stage-1-bg: #e8f5e9;
+    --bh-stage-1-fg: #2e7d32;
+    --bh-stage-2-bg: #e3f2fd;
+    --bh-stage-2-fg: #1565c0;
+    --bh-stage-3-bg: #fff3e0;
+    --bh-stage-3-fg: #a84200;
+    --bh-stage-4-bg: #fce4ec;
+    --bh-stage-4-fg: #c62828;
+    --bh-stage-5-bg: #f3e5f5;
+    --bh-stage-5-fg: #6a1b9a;
 
     /* 形状与阴影 */
     --bh-radius-sm: 8px;
@@ -2587,6 +2606,10 @@ body.baihua-qr-fullscreen-open {
     --bh-danger: #e58a86;
     --bh-danger-bg: rgba(192, 67, 63, 0.18);
 
+    /* 中性实心按钮：暗色下比亮色略提一档，仍压得住白字（实测 7.5） */
+    --bh-neutral-solid: #46566a;
+    --bh-neutral-solid-hover: #3a4759;
+
     /* 成就等级色在暗色下换成「深底浅字」：浅色金属片铺在深色页面上会亮成一排白斑 */
     --bh-tier-bronze-bg: #3a2d20;
     --bh-tier-bronze-fg: #e0b183;
@@ -2598,6 +2621,19 @@ body.baihua-qr-fullscreen-open {
     --bh-tier-platinum-fg: #9fc3d8;
     --bh-tier-diamond-bg: #1c3a44;
     --bh-tier-diamond-fg: #7fd4e8;
+
+    /* 阶段徽标暗色版：深底浅字 */
+    --bh-stage-1-bg: rgba(46, 125, 50, 0.2);
+    --bh-stage-1-fg: #66bb6a;
+    --bh-stage-2-bg: rgba(21, 101, 192, 0.2);
+    --bh-stage-2-fg: #64b5f6;
+    --bh-stage-3-bg: rgba(230, 81, 0, 0.2);
+    --bh-stage-3-fg: #ffb74d;
+    --bh-stage-4-bg: rgba(198, 40, 40, 0.2);
+    /* #ef5350 压在半透明红底上实测 4.0（12px 小字不够），提亮到 #ff8a85 → 5.97 */
+    --bh-stage-4-fg: #ff8a85;
+    --bh-stage-5-bg: rgba(106, 27, 154, 0.2);
+    --bh-stage-5-fg: #ce93d8;
 
     --bh-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
     --bh-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 16px rgba(0, 0, 0, 0.22);
