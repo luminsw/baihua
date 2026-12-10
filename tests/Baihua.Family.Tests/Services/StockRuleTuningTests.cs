@@ -230,6 +230,23 @@ public class StockRuleTuningTests
     }
 
     [Fact]
+    public async Task Tuning_MinHoldingsCandidates_AlwaysIncludeCurrentValue()
+    {
+        // 历史最多 1 只：按「最大持仓 + 1」只给到门槛 2，算不出当前值 3。
+        // 当前值必须补进来，否则标题写「当前 3 只」而表里没有这一行，等于看不到当前设置的效果
+        var factory = await NewDbAsync(db =>
+            AddSnapshotDay(db, DateTime.Today.AddDays(-15), ("600001", 100m)));
+        var svc = NewService(factory);
+
+        var result = await svc.GetRuleTuningAsync(180);
+
+        var min = result.Groups.Single(g => g.Rule == "minholdings");
+        Assert.Equal(new[] { 1m, 2m, 3m }, min.Candidates.Select(c => c.Threshold).ToArray());
+        // 门槛 3 > 历史最大持仓 1 → 一条都不判（这是真实结论，不是缺陷）
+        Assert.Equal(0, min.Candidates.Single(c => c.Threshold == 3m).FlaggedCount);
+    }
+
+    [Fact]
     public async Task Tuning_StopLossGroup_UsesPriceOverCost()
     {
         // 6 个样本，Price/Cost 分别为 0.75 / 0.82 / 0.95 / 1.05 / 0.90 / 1.20
@@ -398,5 +415,156 @@ public class StockRuleTuningTests
         Assert.Equal(1, result.WeightBaseCounts[StockWeightBase.CashMissing]);
         Assert.Equal(1, result.WeightBaseCounts[StockWeightBase.CashNegative]);
         Assert.Contains(result.Notes, n => n.Contains("上限值") && n.Contains("无现金记录"));
+    }
+
+    /// <summary>造一天带真实成本价/价格的快照：移动止损和止盈都靠这两项，不能用「价格恒为 1」的简化数据</summary>
+    private static void AddPriceDay(FamilyDbContext db, DateTime date, string account,
+        params (string Code, decimal Cost, decimal Price)[] rows)
+    {
+        db.StockDailySnapshots.Add(new StockDailySnapshot
+        {
+            SnapshotDate = date, Account = account, HoldingCount = rows.Length,
+            CostValue = rows.Sum(r => r.Cost * 100m), MarketValue = rows.Sum(r => r.Price * 100m),
+            Cash = 0m, Equity = 100m, Principal = 100m, RealProfit = 0m,
+            CreatedAt = DateTime.UtcNow
+        });
+        foreach (var (code, cost, price) in rows)
+            db.StockSnapshotHoldings.Add(new StockSnapshotHolding
+            {
+                SnapshotDate = date, Account = account, Code = code, Name = code,
+                Shares = 100m, CostPrice = cost, Price = price, MarketValue = price * 100m,
+                CreatedAt = DateTime.UtcNow
+            });
+    }
+
+    [Fact]
+    public async Task Tuning_TrailingGroup_FlagsByDrawdownFromRecordedPeak()
+    {
+        // A：10 → 20 → 17（回撤 15%）；D：10 → 20 → 18.5（回撤 7.5%）；
+        // B：峰值 10（从没赚过）→ 归 S1 管，移动止损不该再报一次；
+        // B2：峰值 11，恰好 = 成本 ×1.1 → 边界上「高点浮盈 ≥10%」要求严格大于，同样跳过
+        var d1 = DateTime.Today.AddDays(-12);
+        var d2 = DateTime.Today.AddDays(-6);
+        var factory = await NewDbAsync(db =>
+        {
+            AddPriceDay(db, d1, "E2E-T", ("600001", 10m, 20m), ("600004", 10m, 20m),
+                ("600002", 10m, 10m), ("600009", 10m, 11m));
+            AddPriceDay(db, d2, "E2E-T", ("600001", 10m, 17m), ("600004", 10m, 18.5m),
+                ("600002", 10m, 9m), ("600009", 10m, 8m));
+        });
+        var svc = NewService(factory);
+
+        var result = await svc.GetRuleTuningAsync(180);
+
+        var trailing = result.Groups.Single(g => g.Rule == "trailing");
+        Assert.Equal(0.10m, trailing.CurrentValue);
+        Assert.Equal(new[] { 0.05m, 0.08m, 0.10m, 0.15m, 0.20m },
+            trailing.Candidates.Select(c => c.Threshold).ToArray());
+
+        // t=5%：A（17 ≤ 19）+ D（18.5 ≤ 19）
+        Assert.Equal(2, trailing.Candidates.Single(c => c.Threshold == 0.05m).FlaggedCount);
+        // t=8%：线 18.4，只剩 A
+        Assert.Equal(1, trailing.Candidates.Single(c => c.Threshold == 0.08m).FlaggedCount);
+        // t=10%：线 18，仍只有 A（D 的 18.5 在线之上）
+        Assert.Equal(1, trailing.Candidates.Single(c => c.Threshold == 0.10m).FlaggedCount);
+        // t=20%：线 16，A 的 17 也在线之上 → 一条都不判。
+        // B2 此刻价格 8 ≤ 线 8.8，但它高点只赚了 10%（不严格大于）已被排除；
+        // 若这条边界写错，这一档会变成 1
+        Assert.Equal(0, trailing.Candidates.Single(c => c.Threshold == 0.20m).FlaggedCount);
+
+        Assert.Contains(result.Notes, n => n.Contains("移动止损") && n.Contains("最高价"));
+    }
+
+    [Fact]
+    public async Task Tuning_TrailingGroup_PeakNeverBorrowsFutureHigh()
+    {
+        // d1 价 10（成本 10），d2 冲到 20，d3 回到 17。
+        // d1 那天的「截至当日最高价」必须是 10，不能是后面才出现的 20：
+        // 否则 d1 会被算成「从 20 回撤 50%」，凭空多一条假信号
+        var d1 = DateTime.Today.AddDays(-20);
+        var d2 = DateTime.Today.AddDays(-12);
+        var d3 = DateTime.Today.AddDays(-5);
+        var factory = await NewDbAsync(db =>
+        {
+            AddPriceDay(db, d1, "E2E-T", ("600001", 10m, 10m));
+            AddPriceDay(db, d2, "E2E-T", ("600001", 10m, 20m));
+            AddPriceDay(db, d3, "E2E-T", ("600001", 10m, 17m));
+        });
+        var svc = NewService(factory);
+
+        var result = await svc.GetRuleTuningAsync(180);
+
+        var trailing = result.Groups.Single(g => g.Rule == "trailing");
+        // 只有 d3 那条：d1 峰值 10（没赚过、跳过），d2 价格就在峰值上（回撤 0）
+        Assert.Equal(1, trailing.Candidates.Single(c => c.Threshold == 0.10m).FlaggedCount);
+    }
+
+    [Fact]
+    public async Task Tuning_TakeProfitGroup_FlagsByGainOverCost()
+    {
+        // 成本 1，价格 0.75 / 0.82 / 0.95 / 1.05 / 0.90 / 1.20 → 浮盈 +20% 的只有一条
+        var ratios = new[] { 0.75m, 0.82m, 0.95m, 1.05m, 0.90m, 1.20m };
+        var date = DateTime.Today.AddDays(-30);
+        var factory = await NewDbAsync(db =>
+        {
+            db.StockDailySnapshots.Add(new StockDailySnapshot
+            {
+                SnapshotDate = date, Account = "E2E-P", HoldingCount = ratios.Length, CostValue = 600m,
+                MarketValue = 600m, Cash = 0m, Equity = 600m, Principal = 600m, RealProfit = 0m,
+                CreatedAt = DateTime.UtcNow
+            });
+            for (var i = 0; i < ratios.Length; i++)
+                db.StockSnapshotHoldings.Add(new StockSnapshotHolding
+                {
+                    SnapshotDate = date, Account = "E2E-P", Code = $"60001{i}", Name = $"标的{i}",
+                    Shares = 100m, CostPrice = 1m, Price = ratios[i], MarketValue = ratios[i] * 100m,
+                    CreatedAt = DateTime.UtcNow
+                });
+        });
+        var svc = NewService(factory);
+
+        var result = await svc.GetRuleTuningAsync(180);
+
+        var tp = result.Groups.Single(g => g.Rule == "takeprofit");
+        Assert.Equal(0.30m, tp.CurrentValue);
+        Assert.Equal(new[] { 0.15m, 0.20m, 0.30m, 0.40m, 0.50m },
+            tp.Candidates.Select(c => c.Threshold).ToArray());
+        // 判定用「≥」：+20% 在 15% 与 20% 两档都算
+        Assert.Equal(1, tp.Candidates.Single(c => c.Threshold == 0.15m).FlaggedCount);
+        Assert.Equal(1, tp.Candidates.Single(c => c.Threshold == 0.20m).FlaggedCount);
+        Assert.Equal(0, tp.Candidates.Single(c => c.Threshold == 0.30m).FlaggedCount);
+        Assert.Contains(result.Notes, n => n.Contains("止盈表") && n.Contains("强势"));
+    }
+
+    [Fact]
+    public async Task Tuning_SignalOnlySamples_SkipPriceBasedGroups()
+    {
+        // 早期信号只有权重、没有价格与成本：止损 / 移动止损 / 止盈三组都该缺席，
+        // 而不是给出一张「所有阈值都 0 条」的空表（那会让人以为阈值太松）
+        var factory = await NewDbAsync(SeedSignals);
+        var svc = NewService(factory);
+
+        var result = await svc.GetRuleTuningAsync(180);
+
+        Assert.Equal("signals", result.Source);
+        Assert.DoesNotContain(result.Groups, g => g.Rule == "trailing");
+        Assert.DoesNotContain(result.Groups, g => g.Rule == "takeprofit");
+        Assert.DoesNotContain(result.Groups, g => g.Rule == "stoploss");
+    }
+
+    [Fact]
+    public async Task Tuning_EveryGroupCarriesReadingHint()
+    {
+        var factory = await NewDbAsync(db =>
+            AddPriceDay(db, DateTime.Today.AddDays(-10), "E2E-R",
+                ("600001", 10m, 17m), ("600002", 10m, 9m), ("600003", 10m, 21m)));
+        var svc = NewService(factory);
+
+        var result = await svc.GetRuleTuningAsync(180);
+
+        Assert.NotEmpty(result.Groups);
+        Assert.All(result.Groups, g => Assert.False(string.IsNullOrWhiteSpace(g.Reading)));
+        // 止盈表的「超额为正」是「卖早了」，不能跟止损表共用一句「误伤」的说法
+        Assert.Contains(result.Groups, g => g.Rule == "takeprofit" && g.Reading.Contains("卖早"));
     }
 }

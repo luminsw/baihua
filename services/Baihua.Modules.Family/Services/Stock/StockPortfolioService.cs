@@ -50,6 +50,25 @@ public class StockPortfolioService
     /// <summary>集中度规则的最小持仓数：少于 3 只时「占比高」是结构必然，不判超配</summary>
     private const int MinHoldingsForConcentration = 3;
 
+    /// <summary>
+    /// 调参回放用的一个样本（某个快照日、某账户、某代码）。
+    ///
+    /// 为什么保留绝对的 Price / CostPrice 而不只留 CostRatio：移动止损要判
+    /// 「价格 ≤ max(成本 × 0.85, 峰值 × (1−t))」，这是一条绝对价格的比较，
+    /// 只有比值反推不出线位。信号模式的样本没有价格与成本，两项都填 0，
+    /// 依赖价格的规则（止损线 / 移动止损 / 止盈）会自动跳过这些样本。
+    /// </summary>
+    private readonly record struct TuningSample(
+        DateTime Date, string Account, string Code, decimal Weight,
+        decimal? CostRatio, decimal Price, decimal CostPrice,
+        string WeightBase, string Quality);
+
+    /// <summary>移动止损调参时向前多找多少天的快照算峰值：窗口第一天也要有个参照高点</summary>
+    private const int TuningPeakLookbackDays = 365;
+
+    /// <summary>峰值回放最多读多少行快照明细（超出会截断并在备注里说明）</summary>
+    private const int MaxTuningPeakRows = 20000;
+
     /// <summary>AI 建议复盘最多统计的记录数（防止几十批之后接口变慢）</summary>
     private const int MaxAiReviewRows = 500;
 
@@ -1240,8 +1259,10 @@ public class StockPortfolioService
         const int MaxTuningDetails = 3000;
         List<StockRuleSignal> signals;
         List<StockSnapshotHolding> details;
+        List<StockSnapshotHolding> peakSnapshots;
         var equities = new Dictionary<(DateTime Date, string Account), decimal>();
         var cashes = new Dictionary<(DateTime Date, string Account), decimal>();
+        var peakCutoff = cutoff.AddDays(-TuningPeakLookbackDays);
         using (var db = await _dbFactory.CreateDbContextAsync(ct))
         {
             signals = await db.StockRuleSignals
@@ -1270,6 +1291,24 @@ public class StockPortfolioService
                 equities[(s.SnapshotDate, s.Account)] = s.Equity;
                 cashes[(s.SnapshotDate, s.Account)] = s.Cash;
             }
+            // 移动止损的峰值来源：比调参窗口再往前多读一年。
+            // 只读窗口内的话，窗口第一天的样本「峰值 = 当天价」，回撤恒为 0、永远不触发，
+            // 前半段样本会白丢；往前多读一年就够让第一天也有参照高点。
+            // 降序取再排回升序：万一超过行数上限，砍掉的是「最早的那段」，
+            // 而不是最近的高点（最近的高点才是当前持仓的移动止损线）。
+            peakSnapshots = await db.StockSnapshotHoldings
+                .AsNoTracking()
+                .Where(s => s.SnapshotDate >= peakCutoff)
+                .OrderByDescending(s => s.SnapshotDate)
+                .Take(MaxTuningPeakRows + 1)
+                .ToListAsync(ct);
+            if (peakSnapshots.Count > MaxTuningPeakRows)
+            {
+                peakSnapshots.RemoveRange(MaxTuningPeakRows, peakSnapshots.Count - MaxTuningPeakRows);
+                result.Truncated = true;
+                result.Notes.Add($"峰值回放快照超过 {MaxTuningPeakRows} 行，最早的一段没有参与「最高价」累计：移动止损表的点名条数会偏少");
+            }
+            peakSnapshots.Sort((a, b) => a.SnapshotDate.CompareTo(b.SnapshotDate));
         }
 
         result.SignalCount = signals.Count;
@@ -1283,8 +1322,9 @@ public class StockPortfolioService
         // 权重样本：优先用快照日的逐条持仓明细回放（每天每码一个样本），
         // 早期版本只存了聚合快照，才退回「规则信号」那批样本
         // CostRatio = 快照价 / 摊薄成本，只在明细模式下有值，用于止损线调参
+        // Price / CostPrice 保留绝对值：移动止损要跟「max(成本, 峰值) 算出来的线位」比，比值反推不出线
         // Quality = 样本可信度档：调参样本的股数直接取自快照明细（天然可信），所以只由分母口径决定
-        var samples = new List<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio, string WeightBase, string Quality)>();
+        var samples = new List<TuningSample>();
         if (details.Count > 0)
         {
             foreach (var group in details.GroupBy(d => (d.SnapshotDate, d.Account)))
@@ -1299,17 +1339,20 @@ public class StockPortfolioService
                     : hasSnap ? StockWeightBase.Snapshot : StockWeightBase.CashMissing;
                 var quality = StockSampleQuality.Of(weightBase, sharesVerified: true);
                 foreach (var d in group)
-                    samples.Add((d.SnapshotDate, d.Account ?? "", d.Code, d.MarketValue / equity,
-                        d.CostPrice > 0 && d.Price > 0 ? d.Price / d.CostPrice : null, weightBase, quality));
+                    samples.Add(new TuningSample(d.SnapshotDate, d.Account ?? "", d.Code ?? "",
+                        d.MarketValue / equity,
+                        d.CostPrice > 0 && d.Price > 0 ? d.Price / d.CostPrice : null,
+                        d.Price, d.CostPrice, weightBase, quality));
             }
             result.Source = "holdings";
         }
         else
         {
-            // 信号模式只有权重，没有成本价，止损线调参自动跳过；分母不可考 → 一律 low
+            // 信号模式只有权重，没有价格与成本价：止损线 / 移动止损 / 止盈三组自动跳过；分母不可考 → 一律 low
             foreach (var s in signals)
-                samples.Add((s.SignalDate, s.Account ?? "", s.Code, s.Weight, null,
-                    StockWeightBase.Signal, StockSampleQuality.Of(StockWeightBase.Signal, sharesVerified: false)));
+                samples.Add(new TuningSample(s.SignalDate, s.Account ?? "", s.Code ?? "", s.Weight,
+                    null, 0m, 0m, StockWeightBase.Signal,
+                    StockSampleQuality.Of(StockWeightBase.Signal, sharesVerified: false)));
             result.Source = "signals";
         }
 
@@ -1375,7 +1418,7 @@ public class StockPortfolioService
         var klines = await LoadKlinesAsync(samples.Select(s => s.Code).Distinct().Take(20), result.Days, ct);
 
         // 对给定样本集合统计其后 5/20 日表现
-        (int measured, int measured5, decimal f5, decimal f20, decimal down, int shortCount, decimal shortAvg) Measure(IEnumerable<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio, string WeightBase, string Quality)> sel)
+        (int measured, int measured5, decimal f5, decimal f20, decimal down, int shortCount, decimal shortAvg) Measure(IEnumerable<TuningSample> sel)
         {
             var f5s = new List<decimal>();
             var f20s = new List<decimal>();
@@ -1410,11 +1453,10 @@ public class StockPortfolioService
         // Edge 必须各自对本档基准算：high 档候选减 high 档基准，不能减全样本基准（那是两个样本集的均值之差）。
         StockThresholdCandidateDto BuildCandidate(
             decimal threshold,
-            IEnumerable<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio, string WeightBase, string Quality)> flaggedSel,
+            IEnumerable<TuningSample> flaggedSel,
             (int measured, int measured5, decimal f5, decimal f20, decimal down, int shortCount, decimal shortAvg) stat)
         {
-            var flagged = flaggedSel as IList<(DateTime Date, string Account, string Code, decimal Weight, decimal? CostRatio, string WeightBase, string Quality)>
-                          ?? flaggedSel.ToList();
+            var flagged = flaggedSel as IList<TuningSample> ?? flaggedSel.ToList();
             var highFlagged = flagged.Where(s => s.Quality == StockSampleQuality.High).ToList();
             var highStat = Measure(highFlagged);
             return new StockThresholdCandidateDto
@@ -1461,7 +1503,8 @@ public class StockPortfolioService
             Rule = "concentration",
             Label = "集中度上限",
             CurrentValue = MaxSingleWeight,
-            Baseline = baseline
+            Baseline = baseline,
+            Reading = "超额为负（点名后跑输基准）= 仓位过重的票确实容易掉，阈值有用；为正 = 阈值太紧，把强票也判成了超配"
         };
         foreach (var t in concentrationThresholds)
         {
@@ -1480,7 +1523,8 @@ public class StockPortfolioService
                 Rule = "stoploss",
                 Label = "止损线",
                 CurrentValue = StopLossRatio,
-                Baseline = baseline
+                Baseline = baseline,
+                Reading = "超额为负（点名后跑输基准）= 这条线确实躲开了下跌；为正 = 线设得太紧，把后来涨回来的票卖在坑里"
             };
             foreach (var t in stopLosses)
             {
@@ -1490,7 +1534,82 @@ public class StockPortfolioService
             result.Groups.Add(stopGroup);
         }
 
-        // ---- 规则 3：最小持仓数（持仓少于 m 只时「占比高」是结构必然，不该判超配）----
+        // 移动止损要跟「绝对价格线」比：价格 ≤ max(成本 × 0.85, 峰值 × (1 − t))，
+        // 只有 CostRatio 反推不出线位，所以这条规则只统计有价格、有成本的样本
+        var priced = samples.Where(s => s.CostPrice > 0 && s.Price > 0).ToList();
+
+        // 截至每个快照日的「系统记录到的最高价」：按 (代码, 账户) 累计前缀最大值。
+        // 前缀从 peakCutoff（窗口前推一年）开始累计，所以窗口第一天的样本也有参照高点；
+        // 中途清仓再买回会把上一轮的波峰算进来——与持仓页的 ComputePeakPrices 口径一致，
+        // 都在文案里说「系统记录到的最高价」而不是「历史最高」。
+        var peakAsOf = new Dictionary<(DateTime Date, string Account, string Code), decimal>();
+        foreach (var g in peakSnapshots.GroupBy(s => (Code: (s.Code ?? "").Trim(), Account: (s.Account ?? "").Trim())))
+        {
+            var running = 0m;
+            foreach (var s in g)   // peakSnapshots 已按日期升序
+            {
+                if (s.Price > running) running = s.Price;
+                peakAsOf[(s.SnapshotDate.Date, g.Key.Account, g.Key.Code)] = running;
+            }
+        }
+
+        // ---- 规则 3：移动止损（自峰值回撤 ≥ 阈值，且高点曾浮盈 ≥ 10%）----
+        if (priced.Count > 0 && peakAsOf.Count > 0)
+        {
+            var trailing = new StockRuleTuningGroupDto
+            {
+                Rule = "trailing",
+                Label = "移动止损回撤",
+                CurrentValue = TrailingStopRatio,
+                Baseline = baseline,
+                Reading = "超额为负（点名后跑输基准）= 回撤后确实继续跌，这条线躲对了；为正 = 卖飞，回撤只是上涨中的歇脚"
+            };
+            foreach (var t in new[] { 0.05m, 0.08m, 0.10m, 0.15m, 0.20m })
+            {
+                var flagged = priced.Where(s =>
+                {
+                    if (!peakAsOf.TryGetValue((s.Date.Date, s.Account, s.Code), out var peak) || peak <= 0) return false;
+                    // 高点没赚过：这个下跌归「止损线」管。两条一起报＝同一个下跌被数两遍
+                    if (peak <= s.CostPrice * (1m + TrailingMinPeakGain)) return false;
+                    var line = Math.Max(s.CostPrice * StopLossRatio, peak * (1m - t));
+                    return s.Price <= line;
+                }).ToList();
+                trailing.Candidates.Add(BuildCandidate(t, flagged, Measure(flagged)));
+            }
+            result.Groups.Add(trailing);
+            // 候选档 5%~20% 时「峰值 ×(1−t)」恒高于「成本 ×0.85」（因为已要求高点浮盈 ≥10%），
+            // 所以成本兜底在这几档里不生效——想更紧只需减小 t，不会被成本线卡住
+            result.Notes.Add(
+                $"移动止损的峰值口径 = 本地日快照记录到的最高价（从调参窗口往前多找 {TuningPeakLookbackDays} 天累计）；" +
+                "导入账本之前的波峰拿不到，所以早期样本的回撤会偏小、点名条数偏少。" +
+                $"只在「高点浮盈 ≥ {TrailingMinPeakGain:P0}」时才判，与止损线不重叠（此时峰值线恒高于成本线）");
+        }
+
+        // ---- 规则 4：分批止盈线（浮盈 ≥ 阈值）----
+        if (priced.Count > 0)
+        {
+            var takeProfit = new StockRuleTuningGroupDto
+            {
+                Rule = "takeprofit",
+                Label = "分批止盈线",
+                CurrentValue = TakeProfitRatio,
+                Baseline = baseline,
+                Reading = "超额为正（点名后还在涨）= 卖早了；为负 = 到这条线后确实转弱，止盈及时。也要看「点名条数 ÷ 样本数」是否高得离谱"
+            };
+            foreach (var t in new[] { 0.15m, 0.20m, 0.30m, 0.40m, 0.50m })
+            {
+                var flagged = priced.Where(s => s.Price >= s.CostPrice * (1m + t)).ToList();
+                takeProfit.Candidates.Add(BuildCandidate(t, flagged, Measure(flagged)));
+            }
+            result.Groups.Add(takeProfit);
+            // 诚实提示：止盈样本天然是强势股，跑赢基准不等于「卖飞」
+            result.Notes.Add(
+                "止盈表的读法跟止损表相反：超额为正说明「点名之后还在涨」。但被点名的样本天生是浮盈 30% 以上的强势股，" +
+                "强势本来就会延续，所以单看某一档为正不能证明卖飞——要看阈值从 15% 抬到 50% 时超额是变大还是变小：" +
+                "抬阈值后超额明显变小，说明「早止盈」错过了后面那段；几乎不变说明这条线只是把已经走完的涨幅记了一笔");
+        }
+
+        // ---- 规则 5：最小持仓数（持仓少于 m 只时「占比高」是结构必然，不该判超配）----
         if (result.Source == "holdings" && countPerDay.Count > 0)
         {
             var maxDayCount = countPerDay.Values.Max();
@@ -1499,12 +1618,18 @@ public class StockPortfolioService
                 Rule = "minholdings",
                 Label = "最小持仓数",
                 CurrentValue = MinHoldingsForConcentration,
-                Baseline = baseline
+                Baseline = baseline,
+                Reading = "这一行只决定「集中度规则从几只起生效」：门槛越高，被判超配的日子越少，不是越严越好"
             };
-            // 候选 1..min(4, 历史最大持仓数+1)：保留「当前值 3」与「门槛=最大+1 永久关闭」两档，
+            // 候选 1..min(4, 历史最大持仓数+1)：保留「当前值」与「门槛=最大+1 永久关闭」两档，
             // 历史最多 2 只时不必给出永远 0 命中的 3/4 档。
+            // 当前值必须无条件补进来：历史持仓比门槛还少时（比如只有 1 只、门槛 3），
+            // 上面那段范围算不出 3，标题写着「当前 3 只」表里却没有这一行——用户看不到当前设置的效果。
             var candidates = Enumerable.Range(1, Math.Min(4, maxDayCount + 1))
                 .Select(m => (decimal)m)
+                .Append(MinHoldingsForConcentration)
+                .Distinct()
+                .OrderBy(m => m)
                 .ToList();
             foreach (var m in candidates)
             {

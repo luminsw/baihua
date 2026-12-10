@@ -41,6 +41,11 @@
             @foreach (var g in Tuning.Groups)
             {
                 <div class="fw-semibold small mt-1">@g.Label <span class="text-muted">· @L["Stock2_TuneCurrentValue"] @StockUiText.Threshold(g.CurrentValue, g.Rule)</span></div>
+                @* 同一种「超额为正」，在止损表和止盈表里的含义正好相反；这行字是给用户读表用的，不是装饰 *@
+                @if (!string.IsNullOrWhiteSpace(g.Reading))
+                {
+                    <div class="small text-muted mb-1">@g.Reading</div>
+                }
                 <div class="table-responsive">
                 <table class="table table-sm mb-1">
                     <thead>

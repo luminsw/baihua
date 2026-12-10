@@ -39,9 +39,14 @@ public static class StockUiText
     /// 必须长得一样，否则用户没法横向对比。
     /// </summary>
     public static string Threshold(decimal value, string? rule)
-        => string.Equals(rule, "minholdings", StringComparison.OrdinalIgnoreCase)
-            ? value.ToString("F0") + " 只"
-            : (value * 100m).ToString("F0") + "%";
+        => rule?.ToLowerInvariant() switch
+        {
+            "minholdings" => value.ToString("F0") + " 只",
+            // 回撤与止盈带符号：写成「−10% / +30%」一眼能看出是往下让还是往上够
+            "trailing" => "−" + (value * 100m).ToString("F0") + "%",
+            "takeprofit" => "+" + (value * 100m).ToString("F0") + "%",
+            _ => (value * 100m).ToString("F0") + "%"
+        };
 
     /// <summary>推荐条件文本：策略 · 行业 · 周期，全空时写「综合/全部」</summary>
     public static string ConditionText(string? strategy, string? industry, string? horizon)

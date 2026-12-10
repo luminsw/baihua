@@ -1051,11 +1051,18 @@ public class StockThresholdCandidateDto
 /// <summary>一条规则的阈值敏感性（规则名 + 当前值 + 基准 + 各档候选）</summary>
 public class StockRuleTuningGroupDto
 {
-    /// <summary>concentration = 集中度上限；stoploss = 止损线</summary>
+    /// <summary>concentration = 集中度上限；stoploss = 止损线；trailing = 移动止损回撤；takeprofit = 分批止盈线</summary>
     public string Rule { get; set; } = "";
 
-    /// <summary>展示名（集中度上限 / 止损线）</summary>
+    /// <summary>展示名（集中度上限 / 止损线 / 移动止损回撤 / 分批止盈线）</summary>
     public string Label { get; set; } = "";
+
+    /// <summary>
+    /// 这张表怎么读（一句话）。不同规则的「超额为正」含义相反：
+    /// 止损类被点名后还跑赢基准 = 误伤；止盈类被点名后还跑赢 = 卖飞。
+    /// 界面直接显示这句话，避免用户用同一套直觉去看两种表。
+    /// </summary>
+    public string Reading { get; set; } = "";
 
     /// <summary>当前生效的阈值</summary>
     public decimal CurrentValue { get; set; }
