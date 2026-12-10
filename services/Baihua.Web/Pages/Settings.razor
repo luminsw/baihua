@@ -1492,7 +1492,8 @@
     }
 
     .provider-url {
-        color: var(--bh-ink-400);
+        /* ink-400 压白卡只有 3.68，URL 是 0.82rem 小字，提到 ink-500（5.82） */
+        color: var(--bh-ink-500);
         font-size: 0.82rem;
         word-break: break-all;
     }

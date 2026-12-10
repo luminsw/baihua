@@ -1433,120 +1433,131 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
    暗色模式 — 布局框架 & 全局样式覆盖
    覆盖 MainLayout 框架 + 所有页面通用组件
    ============================================= */
+/* =============================================
+   暗色模式 — 全局兼容层（2026-12-10 收敛）
+   历史遗留：这里曾是一份独立维护的「暗色配色表」——用 #232a3b / #2d3548 /
+   #c0c8d0 这套字面量把颜色再写一遍，与文件末尾「视觉刷新 v2」的 --bh-*
+   令牌体系并存。因为本段选择器带 [data-bs-theme="dark"] 前缀（0,2,0），
+   反而压掉了 v2 里用令牌写的同名规则，于是同一块界面被两套色值来回打架
+   （典型症状：暗色下 .empty-state 仍是旧的 #232a3b，而不是 --bh-surface-2）。
+   收敛后的口径：只保留 v2 与页面样式都没覆盖到的组件（笔记正文、AI 对话、
+   搜索、设备、引导向导等），颜色一律引用 --bh-* 令牌；源码里已经不存在的
+   选择器（.page-link / .tier-range / .comparison-table 等）一并删除。
+   ============================================= */
 [data-bs-theme="dark"] {
     /* ---- 页面最外层 ---- */
     body {
-        background: #1a1f2e;
-        color: #d4d8dd;
+        background: var(--layout-main-bg);
+        color: var(--bh-ink-700);
     }
 
     /* ---- 通用卡片 ---- */
     .card {
-        background: #232a3b;
-        border-color: #2d3548;
-        color: #c0c8d0;
+        background: var(--bh-surface);
+        border-color: var(--bh-border);
+        color: var(--bh-ink-700);
     }
     .card p {
-        color: #91a0b0;
+        color: var(--bh-ink-500);
     }
 
     /* ---- Dashboard ---- */
     .section-header h2 {
-        color: #d4d8dd;
+        color: var(--bh-ink-900);
     }
     .note-title {
-        color: #91b8d0;
+        color: var(--bh-brand-600);
     }
 
-    /* ---- 笔记详情正文（暗色适配）---- */
+    /* ---- 笔记详情正文（markdown 渲染结果，v2 未覆盖）---- */
     .note-body {
-        color: #d4d8dd;
+        color: var(--bh-ink-700);
     }
     .note-body p,
     .note-body li,
     .note-body em {
-        color: #d4d8dd;
+        color: var(--bh-ink-700);
     }
     .note-body h1, .note-body h2, .note-body h3, .note-body h4,
     .note-body strong {
-        color: #eef2f6;
+        color: var(--bh-ink-900);
     }
     .note-body blockquote {
-        background: rgba(255,255,255,0.04);
-        border-left-color: #2d3548;
-        color: #a8b0b8;
+        background: var(--bh-surface-2);
+        border-left-color: var(--bh-border);
+        color: var(--bh-ink-500);
     }
     .note-body code {
-        background: #2d3548;
-        color: #c8d4dc;
+        background: var(--bh-surface-3);
+        color: var(--bh-code-fg);
     }
     .note-body pre {
-        background: #1a1f2e;
-        border: 1px solid #2d3548;
+        background: var(--bh-code-bg);
+        border: 1px solid var(--bh-border);
     }
     .note-body table th,
     .note-body table td {
-        border-color: #2d3548;
+        border-color: var(--bh-border);
     }
     .note-body hr {
-        border-color: #2d3548;
+        border-color: var(--bh-border);
     }
 
     /* ---- 任务列表 ---- */
     .task-item {
-        background: #232a3b;
-        border-color: #2d3548;
+        background: var(--bh-surface);
+        border-color: var(--bh-border);
     }
     .task-type {
-        color: #91b8d0;
+        color: var(--bh-brand-600);
     }
     .status-running {
-        background: rgba(46,139,175,0.15);
-        color: #7ab8d0;
+        background: color-mix(in srgb, var(--bh-brand-500) 15%, transparent);
+        color: var(--bh-brand-600);
     }
     .status-failed {
-        background: rgba(200,60,60,0.1);
-        color: #e08080;
+        background: color-mix(in srgb, var(--bh-danger) 12%, transparent);
+        color: var(--bh-danger);
     }
     .progress-bar {
-        background: #2d3548;
+        background: var(--bh-surface-3);
     }
 
     /* ---- 搜索 ---- */
     .search-box {
-        background: #232a3b;
-        border-color: #2d3548;
-        color: #c0c8d0;
+        background: var(--bh-surface);
+        border-color: var(--bh-border-strong);
+        color: var(--bh-ink-700);
     }
     .result-item {
-        background: #232a3b;
-        border-color: #2d3548;
+        background: var(--bh-surface);
+        border-color: var(--bh-border);
     }
     .result-item:hover {
-        background: #2a3040;
+        background: var(--bh-surface-3);
     }
     .no-results {
-        color: #8090a0;
+        color: var(--bh-ink-400);
     }
 
     /* ---- 设置/表单 ---- */
     .settings-form, .form-group select, .form-group input,
     .form-control, .form-select {
-        background-color: #1e2433;
-        border-color: #3d4558;
-        color: #c0c8d0;
+        background-color: var(--bh-surface-2);
+        border-color: var(--bh-border-strong);
+        color: var(--bh-ink-700);
     }
-    .form-floating > label, label.form-label {
-        color: #91a0b0;
+    label.form-label {
+        color: var(--bh-ink-500);
     }
     /* 注：这里曾有 .text-muted { color:#708090 !important }，与下方「描述/次要文字」
-       的统一规则（#91a0b0，5.36 达标）打架并把它压掉。已删除，只保留统一规则。 */
+       的统一规则打架并把它压掉。已删除，只保留统一规则。 */
 
     /* ---- 页面通用背景 ---- */
     .card-body, .note-content-card, .result-group {
-        background: #232a3b;
-        border-color: #2d3548;
-        color: #c0c8d0;
+        background: var(--bh-surface);
+        border-color: var(--bh-border);
+        color: var(--bh-ink-700);
     }
 
     /* ---- 标签 ---- */
@@ -1556,32 +1567,29 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
 
     /* ---- 表格 ---- */
     table, .table {
-        color: #c0c8d0;
-    }
-    .table-striped tbody tr:nth-of-type(odd) {
-        background-color: rgba(255,255,255,0.03);
+        color: var(--bh-ink-700);
     }
 
     /* ---- Alert ---- */
     .alert-info {
-        background: rgba(46,139,175,0.15);
-        border-color: rgba(46,139,175,0.3);
-        color: #91c0d8;
+        background: color-mix(in srgb, var(--bh-brand-500) 15%, transparent);
+        border-color: color-mix(in srgb, var(--bh-brand-500) 30%, transparent);
+        color: var(--bh-brand-600);
     }
     .alert-warning {
-        background: rgba(255,152,0,0.1);
-        border-color: rgba(255,152,0,0.3);
-        color: #e0a050;
+        background: var(--bh-warning-bg);
+        border-color: color-mix(in srgb, var(--bh-warning) 30%, transparent);
+        color: var(--bh-warning-ink);
     }
 
     /* ---- 侧边栏已内建暗色，微调 ---- */
     .sidebar {
-        background: linear-gradient(180deg, #141d28 0%, #1a2735 100%);
+        background: var(--layout-sidebar-gradient);
     }
 
     /* ---- 通用文字增强 ---- */
     strong, b, .fw-bold {
-        color: #e0e4ea;
+        color: var(--bh-ink-900);
     }
     /* 排除组件自己的按钮/卡片链接：它们的 color 由页面令牌决定（.cta-btn 压 --bh-cta 底必须白字） */
     a:not(.btn):not(.nav-link):not(.quick-link):not(.cta-btn):not(.guide-button):not(.section-link) {
@@ -1590,16 +1598,16 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
 
     /* ---- 代码块 ---- */
     code, pre {
-        background: #1a1f2e;
-        color: #c0c8d0;
-        border-color: #2d3548;
+        background: var(--bh-code-bg);
+        color: var(--bh-code-fg);
+        border-color: var(--bh-border);
     }
 
-    /* ---- 模态框 ---- */
+    /* ---- 模态框（v2 未覆盖 .modal-content）---- */
     .modal-content {
-        background: #232a3b;
-        border-color: #3d4558;
-        color: #c0c8d0;
+        background: var(--bh-surface);
+        border-color: var(--bh-border-strong);
+        color: var(--bh-ink-700);
     }
 
     /* ---- 面包屑 ---- */
@@ -1607,421 +1615,252 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
         background: transparent;
     }
     .breadcrumb-item {
-        color: #91a0b0;
-    }
-
-    /* ---- Chat / Messages ---- */
-    .message-bubble {
-        background: #2d3548;
-    }
-
-    /* ---- 分页 ---- */
-    .page-link {
-        background-color: #232a3b;
-        border-color: #3d4558;
-        color: #91b8d0;
-    }
-    .page-item.active .page-link {
-        background-color: var(--bh-brand-500);
-        border-color: var(--bh-brand-500);
-    }
-    .page-item.disabled .page-link {
-        background-color: #1a1f2e;
-        color: #556;
+        color: var(--bh-ink-500);
     }
 
     /* ---- 下拉选择 ---- */
     .enhanced-select-trigger {
-        background: #1e2433;
-        border-color: #3d4558;
-        color: #c0c8d0;
+        background: var(--bh-surface-2);
+        border-color: var(--bh-border-strong);
+        color: var(--bh-ink-700);
     }
     .enhanced-select-dropdown {
-        background: #232a3b;
-        border-color: #3d4558;
+        background: var(--bh-surface);
+        border-color: var(--bh-border-strong);
     }
     .enhanced-select-option {
-        color: #c0c8d0;
+        color: var(--bh-ink-700);
     }
     .enhanced-select-option:hover {
-        background: #363d52;
+        background: var(--bh-surface-3);
     }
 
     /* ---- 各页面高频卡片/区块 ---- */
-    .model-card, .hw-card, .machine-card, .ai-provider-card,
-    .daily-card-page, .daily-card-front, .daily-card-back,
-    .log-block, .log-entry, .log-section, .log-area,
-    .leaderboard-row, .player-row, .benchmark-row,
-    .knowledge-section, .knowledge-block, .knowledge-area,
-    .vault-item, .vault-card, .note-card, .note-item,
-    .chat-message, .chat-bubble,
-    .settings-section, .settings-panel, .settings-block,
-    .metric-card, .stat-card, .info-card, .detail-card,
+    .vault-item, .note-card,
+    .stat-card,
     .result-item, .result-group, .group-items,
-    .section-body, .panel-body, .card-body:not(.bg-*),
-    .chart-container, .chart-area, .progress-section,
-    .family-card, .family-section, .family-panel {
-        background: #232a3b;
-        border-color: #2d3548;
+    .card-body:not(.bg-*) {
+        background: var(--bh-surface);
+        border-color: var(--bh-border);
     }
 
     /* ---- 标题文字 ---- */
     h1, h2, h3, h4, h5, h6,
-    .section-title, .panel-title, .block-title, .page-title,
-    .model-name, .provider-name, .benchmark-title, .card-title,
-    .machine-name, .log-title, .metric-label, .stat-label,
+    .section-title, .page-title,
+    .card-title, .metric-label, .stat-label,
     strong, b, .fw-bold, .fw-semibold {
-        color: #d4d8dd;
+        color: var(--bh-ink-900);
     }
 
     /* ---- 描述/次要文字 ---- */
-    .text-secondary, .text-muted, .small-text,
-    .model-desc, .provider-desc, .benchmark-desc,
-    .card-desc, .item-desc, .log-desc, .stat-desc,
-    .card-meta, .item-meta, .log-meta,
-    .section-desc, .panel-desc, .block-desc,
+    .text-secondary, .text-muted,
+    .card-desc,
+    .card-meta,
+    .section-desc,
     .note-title, .task-type {
-        color: #91a0b0;
+        color: var(--bh-ink-500);
     }
 
-    /* ---- 标签/徽章/芯片（保持语义色但降低亮度） ---- */
-    .tag, .chip, .badge, .badge-pill:not(.badge-light),
-    [class*="-chip"]:not(.btn), [class*="-badge"]:not(.badge-light) {
-        filter: brightness(0.85);
-    }
-
-    /* ---- 代码块 ---- */
-    .code-block, .code-area, .code-box, .code-section,
-    .markdown-body pre, .markdown-body code {
-        background: #1a1f2e;
-        border-color: #2d3548;
-        color: #b8c8d8;
-    }
+    /* 说明：这里原有两组 «标签/徽章/芯片 → filter: brightness(.85)» 和
+       «平台色 → brightness(.7)» 的批量压暗。令牌体系里每个语义色都已按
+       WCAG 反算过对比度，再套一层 filter 等于在看不见的地方把对比度打八五折
+       （getComputedStyle 取不到 filter 的效果，所以之前的实测值全都偏乐观）。
+       两组规则已删除，颜色交给令牌。 */
 
     /* ---- 加载/空状态 ---- */
-    .skeleton, .skeleton-text, .skeleton-block,
-    .loading-state, .empty-state, .placeholder {
-        background: #232a3b;
-        color: #708090;
+    .skeleton, .empty-state {
+        background: var(--bh-surface-2);
+        color: var(--bh-ink-500);
     }
-    .loading-state p, .empty-state p {
-        color: #91a0b0;
+    .empty-state p {
+        color: var(--bh-ink-500);
     }
 
     /* ---- 消息/AI 对话 ---- */
-    .message-user .message-text {
-        background: var(--bh-brand-500);
-        color: #fff;
-    }
-    .message-assistant .message-text,
-    .message-ai .message-text {
-        background: #2d3548;
-        color: #d4d8dd;
-    }
-    .message-time {
-        color: #708090;
-    }
+    /* 用户气泡：旧值是 --bh-brand-500（暗色 #49a4c2）+ 白字只有 2.85，改 --bh-cta 后 4.58 */
+    .message.user .message-content { background: var(--bh-cta); color: var(--bh-on-cta); }
+    .message.user .message-text { background: var(--bh-cta); color: var(--bh-on-cta); }
+    .message.ai .message-content { background: var(--bh-surface-3); color: var(--bh-ink-700); }
+    .message.ai .message-text { background: var(--bh-surface-3); color: var(--bh-ink-700); }
+    .message-time { color: var(--bh-ink-500) !important; }
+    .msg-action-btn { color: var(--bh-ink-500); background: var(--bh-surface-3); border-color: var(--bh-border-strong); }
+    .msg-action-btn:hover { background: var(--bh-border-strong); color: var(--bh-ink-900); }
+    .tool-call-badge { background: var(--bh-surface-3); color: var(--bh-ink-500); border-color: var(--bh-border-strong); }
+    .typing-indicator span { background: var(--bh-neutral-solid); }
+    .chat-container { border-color: var(--bh-border-strong); }
+    .chat-input { background: var(--bh-surface); border-color: var(--bh-border-strong); }
+    /* Markdown 渲染元素 */
+    .message-text h1, .message-text h2, .message-text h3, .message-text h4 { color: var(--bh-ink-900); }
+    .message-text blockquote { background: var(--bh-surface-2); color: var(--bh-ink-500); }
+    .message-text code { background: var(--bh-code-bg); color: var(--bh-code-fg); }
+    .message-text th { background: var(--bh-surface-3); }
+    .message-text td { border-color: var(--bh-border-strong); }
+    .message-text strong { color: var(--bh-ink-900); }
+    .message-text hr { border-color: var(--bh-border-strong); }
+    .message-text a { color: var(--bh-brand-600); }
 
     /* ---- 内联代码 ---- */
     code:not(pre code), kbd {
-        background: rgba(46,139,175,0.15);
-        color: #91c8e0;
+        background: color-mix(in srgb, var(--bh-brand-500) 15%, transparent);
+        color: var(--bh-brand-600);
     }
 
     /* ---- 提示框 ---- */
     .alert:not(.alert-info):not(.alert-warning) {
-        background: #232a3b;
-        border-color: #3d4558;
-        color: #c0c8d0;
+        background: var(--bh-surface);
+        border-color: var(--bh-border-strong);
+        color: var(--bh-ink-700);
     }
     .alert-success {
-        background: rgba(46,139,175,0.12);
-        border-color: rgba(46,139,175,0.3);
-        color: #91c8d0;
+        background: var(--bh-success-bg);
+        border-color: color-mix(in srgb, var(--bh-success) 30%, transparent);
+        color: var(--bh-success-ink);
     }
     .alert-danger {
-        background: rgba(200,60,60,0.1);
-        border-color: rgba(200,60,60,0.3);
-        color: #e0a0a0;
+        background: var(--bh-danger-bg);
+        border-color: color-mix(in srgb, var(--bh-danger) 30%, transparent);
+        color: var(--bh-danger);
     }
 
     /* ---- 进度条 ---- */
-    .progress-track, .progress-bg {
-        background: #2d3548;
-    }
-    .progress-fill, .progress-bar-fill {
-        filter: brightness(0.9);
+    .progress-track {
+        background: var(--bh-surface-3);
     }
 
     /* ---- Tab/导航 ---- */
-    .tab-group, .tab-bar, .tab-row,
-    .nav-tabs:not(.nav), .nav-pills:not(.nav) {
-        border-color: #2d3548;
-    }
-    .tab-item:not(.active), .tab-btn:not(.active) {
-        color: #708090;
+    .tab-group,
+    .nav-tabs:not(.nav) {
+        border-color: var(--bh-border);
     }
 
     /* ---- Settings 页面 ---- */
-    .model-name { color: #c0c8d0; }
-    .form-group label, .form-text { color: #91a0b0; }
-
-    /* ---- DailyCard（旧短选择器）：同上，已删除 ---- */
+    .form-group label, .form-text,
+    .provider-id, .provider-url, .provider-header { color: var(--bh-ink-500); }
+    .card-loading, .no-card, .no-card-icon { color: var(--bh-ink-500); }
 
     /* ---- LocalModels 页面 ---- */
-    .deploy-card, .deploy-section, .deploy-header, .deploy-step,
-    .deploy-progress, .deploy-logs,
-    .downloaded-section, .downloaded-table-header,
-    .details-sections, .model-item, .model-row {
-        background: #232a3b;
-        border-color: #2d3548;
+    .model-item, .model-row {
+        background: var(--bh-surface);
+        border-color: var(--bh-border);
     }
-    .digest-text { color: #91a0b0; }
 
     /* ---- Dashboard (通用 metric/stat) ---- */
-    .metric-value, .stat-number { color: #d4d8dd; }
-    .metric-label, .stat-label { color: #91a0b0; }
-
-    /* ---- Dashboard 家长看板（旧短选择器）：同上，已删除 ---- */
-
-
-    /* ---- Achievements（旧短选择器）：同上，已删除 ---- */
-
-    /* ---- Leaderboard（旧短选择器）：同上，已删除 ---- */
-
-    /* ---- KnowledgeGenerate：页面样式已于 2026-12-10 令牌化，覆盖（含 !important 版）已删除 ---- */
+    .metric-value { color: var(--bh-ink-900); }
+    .metric-label, .stat-label { color: var(--bh-ink-500); }
 
     /* ---- LogSettings：页面已令牌化，覆盖已删除（.loading-spinner 多页共用，保留） ---- */
     .loading-spinner {
-        background: #232a3b;
-        border-color: #2d3548;
+        background: var(--bh-surface);
+        border-color: var(--bh-border);
     }
-
-    /* ---- Messages ---- */
-    .ai-info-bar, .ai-info-sep, .chat-controls,
-    .ai-not-ready {
-        background: #232a3b;
-        border-color: #2d3548;
-    }
-
-    /* ---- Login ---- */
-    .login-page {
-        background: linear-gradient(135deg, #1a2634 0%, #162030 100%);
-    }
-    .login-card {
-        background: #232a3b;
-    }
-    .login-header h1 { color: #d4d8dd; }
-    .login-footer p { color: #708090; }
 
     /* ---- Tasks ---- */
-    .connection-status { background: #232a3b; color: #c0c8d0; }
-
-    /* ==== 最终批量覆盖 ==== */
-    /* 表格行列 */
-    .downloaded-table-row, .running-table-row, .running-table-header,
-    .downloaded-table-header, .history-table,
-    .comparison-table {
-        background: #232a3b;
-    }
-    /* .leaderboard-table / .port-table 已移出：对应页面（Leaderboard / LogSettings）已令牌化，保留会被本段 0,2,0 压掉 */
-    .downloaded-table-row:nth-child(even), .running-table-row:nth-child(even) {
-        background: rgba(255,255,255,0.03);
-    }
-
-    /* 所有tier/speed/level/platform类 → 降低亮度 */
-    [class*="tier-"]:not(.tier-desc):not(.tier-title):not(.tier-label):not(.tier-recommended),
-    [class*="speed-"], [class*="level-"],
-    [class*="-badge"], .score-badge, .rec-badge, .vram-badge,
-    .platform-badge, .streak-badge {
-        filter: brightness(0.85);
-    }
-
-    /* tier/level 文字色 */
-    .tier-desc, .tier-title, .tier-label, .rec-desc,
-    .platform-model, .platform-name, .spec-label, .spec-value,
-    .sub-text, .tier-review, .tier-cpu, .tier-cpu-only,
-    .tier-range, .tops-value {
-        color: #91a0b0;
-    }
-
-    /* section/group 头 */
-    .tier-group-header, .tier-header, .tier-group,
-    .tier-card, .tier-cards, .tier-model,
-    .tier-recommended, .tier-table-wrapper,
-    .llamacpp-section, .llamacpp-config-form,
-    .load-model-section, .custom-card-form,
-    .config-row, .model-edit-row {
-        background: #232a3b;
-        border-color: #2d3548;
-    }
-
-    /* 平台色暗化 */
-    .amd, .intel, .apple, .nvidia,
-    .tool-llamacpp, .tool-lmstudio, .tool-ollama,
-    .speed-fast, .speed-medium, .speed-slow, .speed-very-slow,
-    .suitability-good, .suitability-ok, .suitability-slow,
-    .btn-forgot, .btn-hard, .btn-remember {
-        filter: brightness(0.7);
-    }
-
-    /* 成就弹窗按钮保色 */
-    .btn-achievement-close, .btn-achievement-next { filter: brightness(0.85); }
-
-    /* 部件状态 */
-    .tool-item, .model-requirements, .model-size,
-    .hw-title, .hw-value, .hw-detail,
-    .memory-summary, .llamacpp-section-title,
-    .preset-label, .preset-checkbox,
-    .card-loading, .no-card, .no-card-icon {
-        color: #91a0b0;
-    }
-
-    /* 表单辅助 */
-    .form-text, .provider-id, .provider-url, .provider-header {
-        color: #91a0b0;
-    }
-
-    /* model tier 文字 */
-    .tier-gb, .tier-model-name, .tier-model-meta, .tier-model-params {
-        color: #c0c8d0;
-    }
-
-    /* ---- Tasks 任务页：页面已令牌化，.task-notes-list 覆盖已删除（下方按钮色为全局调色板，保留） ---- */
-    .btn-secondary { background-color: #3d4558; color: #c0c8d0; border-color: #4a5268; }
-    .btn-secondary:hover { background-color: #4a5268; color: #d4d8dd; }
-    .btn-danger { background-color: #7a2028; color: #e0a0a0; border-color: #8a3038; }
-    .btn-danger:hover { background-color: #8a3038; }
-    .btn-outline-danger { color: #e08080; border-color: rgba(220,53,69,0.3); }
-    .btn-outline-danger:hover { background-color: #7a2028; color: #e0a0a0; border-color: #c94c4c; }
-
-
-    /* ---- Messages/AI对话 ---- */
-    .message.user .message-content { background: var(--bh-brand-500); color: #fff; }
-    .message.ai .message-content { background: #2d3548; color: #d4d8dd; }
-    .message.user .message-text { background: var(--bh-brand-500); color: #fff; }
-    .message.ai .message-text { background: #2d3548; color: #d4d8dd; }
-    .chat-container { border-color: #3d4558; }
-    .chat-input { background: #232a3b; border-color: #3d4558; }
-    .typing-indicator span { background: #5a6a72; }
-    .message-time { color: #708090 !important; }
-    .msg-action-btn { color: #91a0b0; background: #2d3548; border-color: #3d4558; }
-    .msg-action-btn:hover { background: #363d52; color: #c0c8d0; }
-    .tool-call-badge { background: #2d3548; color: #91a0b0; border-color: #3d4558; }
-    .selector-group { background: #1e2433; border-color: #3d4558; }
-    .selector-group label { color: #91a0b0; }
-    .selector-group select { background: #1e2433; border-color: #3d4558; color: #c0c8d0; }
-    .model-selector-bar { background: #232a3b; border-color: #2d3548; }
-    .local-model-item { background: #1e2433; border-color: #3d4558; }
-    .local-model-item:hover { background: #2a3040; }
-    .local-model-item.active { background: #1a3038; color: #91c8d0; border-color: #2d4558; }
-    .local-model-item.active .local-model-type { background: var(--bh-brand-500); }
-    .local-model-size, .local-model-type { color: #91a0b0; }
-    .ai-info-badge { background: linear-gradient(135deg, #1e3040 0%, #1a2a38 100%); color: #91c8d0; border-color: #2d4558; }
-    .ai-info-badge.ai-not-ready { background: linear-gradient(135deg, #302820 0%, #382a20 100%); color: #d0a070; border-color: #4a3a28; }
-    /* Markdown 渲染元素 */
-    .message-text h1, .message-text h2, .message-text h3, .message-text h4 { color: #d4d8dd; }
-    .message-text blockquote { background: #1e2433; color: #91a0b0; }
-    .message-text code { background: #232a3b; color: #91c8d0; }
-    .message-text th { background: #232a3b; }
-    .message-text td { border-color: #3d4558; }
-    .message-text strong { color: #d4d8dd; }
-    .message-text hr { border-color: #3d4558; }
-    .message-text a { color: #91c8d0; }
+    .connection-status { background: var(--bh-surface); color: var(--bh-ink-700); }
 
     /* ---- AiMetrics ---- */
-    .metrics-cards .metric-card { background: #232a3b; }
-    .metrics-section .trend-chart { background: #232a3b; }
-    .metric-value, .metric-trend { color: #d4d8dd; }
-    .metric-unit, .metric-period { color: #91a0b0; }
-    .metric-label { color: #91a0b0; }
+    .metrics-cards .metric-card { background: var(--bh-surface); }
+    .metrics-section .trend-chart { background: var(--bh-surface); }
+    .metric-value, .metric-trend { color: var(--bh-ink-900); }
+    .metric-unit, .metric-period { color: var(--bh-ink-500); }
+    .metric-label { color: var(--bh-ink-500); }
 
     /* ---- Search 搜索页 ---- */
-    .search-result-item { background: #232a3b; border-color: #2d3548; }
-    .search-result-item:hover { background: #2a3040; }
-    .search-highlight { color: #d4d8dd; }
-    .search-meta { color: #708090; }
-    .search-empty { color: #91a0b0; }
-    .ai-answer-box { background: #1e2433; border-color: #3d4558; color: #c0c8d0; }
+    .search-highlight { color: var(--bh-ink-900); }
+    .search-meta { color: var(--bh-ink-400); }
+    .search-empty { color: var(--bh-ink-500); }
+    .ai-answer-box { background: var(--bh-surface-2); border-color: var(--bh-border-strong); color: var(--bh-ink-700); }
 
     /* ---- 搜索页补充 ---- */
-    .result-group { background: #232a3b; border-color: #2d3548; }
-    .group-items { background: #232a3b; }
-    .group-items .result-item { background: #1e2433; border-color: #3d4558; }
-    .group-items .result-item:hover { background: #2a3040; }
-    .result-header h3 { color: #d4d8dd; }
-    .result-item h3 { color: #d4d8dd; }
-    .result-item .preview { color: #91a0b0; }
-    .result-item .meta { color: #708090; }
-    .search-tips { background: #232a3b; border-color: #2d3548; }
-    .search-tips h3 { color: #d4d8dd; }
-    .search-tips ul, .search-tips li { color: #91a0b0; border-color: #2d3548; }
-    .search-chips { background: #232a3b; }
-    .search-chip { background: #2d3548; border-color: #3d4558; color: #91a0b0; }
-    .search-chip:hover { background: #363d52; color: #c0c8d0; }
-    .chip-remove { color: #708090; }
-    .chip-remove:hover { color: #d4d8dd; background: #3d4558; }
+    .result-group { background: var(--bh-surface); border-color: var(--bh-border); }
+    .group-items { background: var(--bh-surface); }
+    .group-items .result-item { background: var(--bh-surface-2); border-color: var(--bh-border-strong); }
+    .group-items .result-item:hover { background: var(--bh-surface-3); }
+    .result-header h3 { color: var(--bh-ink-900); }
+    .result-item h3 { color: var(--bh-ink-900); }
+    .result-item .preview { color: var(--bh-ink-500); }
+    .result-item .meta { color: var(--bh-ink-400); }
+    .search-tips { background: var(--bh-surface); border-color: var(--bh-border); }
+    .search-tips h3 { color: var(--bh-ink-900); }
+    .search-tips ul, .search-tips li { color: var(--bh-ink-500); border-color: var(--bh-border); }
+    .search-chips { background: var(--bh-surface); }
+    .search-chip { background: var(--bh-surface-3); border-color: var(--bh-border-strong); color: var(--bh-ink-700); }
+    .search-chip:hover { background: var(--bh-border-strong); color: var(--bh-ink-900); }
+    .chip-remove { color: var(--bh-ink-400); }
+    .chip-remove:hover { color: var(--bh-ink-900); background: var(--bh-border-strong); }
 
     /* ---- 搜索结果分类条 ---- */
-    .group-header { background: #2d3548; border-color: #3d4558; }
-    .group-header:hover { background: #363d52; }
-    .group-header h3 { color: #d4d8dd; }
+    .group-header { background: var(--bh-surface-3); border-color: var(--bh-border-strong); }
+    .group-header:hover { background: var(--bh-border-strong); }
+    .group-header h3 { color: var(--bh-ink-900); }
 
     /* ---- FamilyHome 最近浏览/搜索 ---- */
-    .note-card { background: #232a3b; box-shadow: 0 2px 8px rgba(0,0,0,0.3); }
-    .note-card:hover { box-shadow: 0 4px 12px rgba(0,0,0,0.5); }
-    .section-loading { color: #91a0b0; }
-    .section-empty { color: #708090; }
+    .note-card { background: var(--bh-surface); box-shadow: var(--bh-shadow-md); }
+    .note-card:hover { box-shadow: var(--bh-shadow-lg); }
+    .section-loading { color: var(--bh-ink-500); }
+    .section-empty { color: var(--bh-ink-400); }
 
     /* ---- Devices 设备管理 ---- */
-    .device-card { background: #232a3b; border-color: #2d3548; }
-    .device-name { color: #d4d8dd; }
-    .device-meta, .device-status { color: #91a0b0; }
-    .device-tag { background: #2d3548; color: #91a0b0; }
-    .device-actions { border-color: #2d3548; }
-    .device-pairing { background: #1e2433; border-color: #3d4558; }
+    .device-card { background: var(--bh-surface); border-color: var(--bh-border); }
+    .device-name { color: var(--bh-ink-900); }
+    .device-meta, .device-status { color: var(--bh-ink-500); }
+    .device-tag { background: var(--bh-surface-3); color: var(--bh-ink-500); }
+    .device-actions { border-color: var(--bh-border); }
+    .device-pairing { background: var(--bh-surface-2); border-color: var(--bh-border-strong); }
 
     /* ---- FamilyHome 卡片文字 ---- */
-    .card h3, .card-title { color: #d4d8dd; }
+    .card h3, .card-title { color: var(--bh-ink-900); }
+
+    /* ---- 全局按钮调色板（Bootstrap 语义按钮在暗色下要换成深底）---- */
+    .btn-secondary {
+        background-color: var(--bh-neutral-solid);
+        color: var(--bh-on-cta);
+        border-color: var(--bh-neutral-solid);
+    }
+    .btn-secondary:hover {
+        background-color: var(--bh-neutral-solid-hover);
+        color: var(--bh-on-cta);
+        border-color: var(--bh-neutral-solid-hover);
+    }
+    .btn-danger {
+        background-color: var(--bh-danger-solid);
+        color: var(--bh-on-danger);
+        border-color: var(--bh-danger-solid);
+    }
+    .btn-danger:hover {
+        background-color: var(--bh-danger-solid-hover);
+        color: var(--bh-on-danger);
+    }
+    .btn-outline-danger {
+        color: var(--bh-danger);
+        border-color: color-mix(in srgb, var(--bh-danger) 30%, transparent);
+    }
+    .btn-outline-danger:hover {
+        background-color: var(--bh-danger-solid);
+        color: var(--bh-on-danger);
+        border-color: var(--bh-danger);
+    }
 }
 
 /* =============================================
-   暗色模式 — 家庭系列页面（FamilyLanding/Checkin/DailyCard/
-   Achievements/Leaderboard/Dashboard/Quiz）
+   暗色模式 — 家庭系列页面
+   （FamilyLanding / Checkin / DailyCard / Achievements / Leaderboard /
+     Dashboard / Quiz 的逐页覆盖已随 1.5 令牌化全部删除，此处只剩下面两处
+     v2 未覆盖的组件）
    ============================================= */
 [data-bs-theme="dark"] {
-    /* ---- FamilyLanding 家庭首页：页面样式已于 2026-12-10 令牌化，暗色覆盖已删除 ---- */
-
     /* ---- Onboarding 向导 ---- */
-    .onboarding-wizard .onboarding-header { background: #1e2433; }
-    .onboarding-wizard .onboarding-card { background: #232a3b; border-color: #3d4558; }
-    .onboarding-wizard .onboarding-card h2 { color: #e0e8ee; }
-    .onboarding-wizard .onboarding-card p { color: #91a0b0; }
-    .onboarding-wizard .onboarding-form input { background: #1e2433; border-color: #3d4558; color: #d4d8dd; }
-    .onboarding-wizard .ob-step { background: #2d3548; color: #91a0b0; }
-    .onboarding-wizard .ob-step.active { background: var(--bh-brand-500); color: #fff; }
-
-    /* ---- Checkin 学习打卡：页面样式已于 2026-12-10 令牌化，暗色覆盖已删除 ---- */
-
-    /* ---- DailyCard 每日卡片：页面样式已于 2026-12-10 令牌化，暗色覆盖已删除 ---- */
-
-    /* ---- Achievements 成就：页面样式已于 2026-12-10 令牌化，暗色覆盖已删除 ---- */
-
-    /* ---- Leaderboard 排行榜：页面样式已于 2026-12-10 令牌化，暗色覆盖已删除 ---- */
-
-    /* ---- Dashboard 家长看板：页面样式已于 2026-12-10 令牌化，暗色覆盖已删除 ---- */
-
-    /* ---- Quiz 家庭测验：已于 2026-12-10 全面令牌化，逐条暗色覆盖已删除 ---- */
-
-    /* ---- 全局 cta-btn：Dashboard / Checkin 页面样式已直接用 --bh-cta 令牌，!important 覆盖已删除 ---- */
-
-    /* ---- Dashboard 空提示 + GrowthTimeline 空态 ---- */
-    .empty-hint { color: #91a0b0; }
-    .empty-hint p { color: #91a0b0; }
-
-    /* ---- Onboarding 向导 guide-button ---- */
+    .onboarding-wizard .onboarding-header { background: var(--bh-surface-2); }
+    .onboarding-wizard .onboarding-card { background: var(--bh-surface); border-color: var(--bh-border-strong); }
+    .onboarding-wizard .onboarding-card h2 { color: var(--bh-ink-900); }
+    .onboarding-wizard .onboarding-card p { color: var(--bh-ink-500); }
+    .onboarding-wizard .onboarding-form input { background: var(--bh-surface-2); border-color: var(--bh-border-strong); color: var(--bh-ink-700); }
+    .onboarding-wizard .ob-step { background: var(--bh-surface-3); color: var(--bh-ink-500); }
+    .onboarding-wizard .ob-step.active { background: var(--bh-cta); color: var(--bh-on-cta); }
+    /* 页面里 .guide-button 自带 :hover/激活态，用 !important 压住 */
     .onboarding-wizard .guide-button { background: var(--bh-cta) !important; color: var(--bh-on-cta) !important; }
 
+    /* ---- Dashboard 空提示 + GrowthTimeline 空态 ---- */
+    .empty-hint, .empty-hint p { color: var(--bh-ink-500); }
 }
 
 /* 移动端 AI 状态徽章越界修复（审计 P3：375px 下左边缘被切） */
