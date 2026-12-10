@@ -46,12 +46,12 @@
         background:
             radial-gradient(900px 480px at 15% 0%, rgba(74, 168, 200, 0.22), transparent 70%),
             radial-gradient(700px 420px at 95% 100%, rgba(46, 147, 181, 0.18), transparent 70%),
-            linear-gradient(160deg, #102a37 0%, #14384a 55%, #102735 100%);
+            var(--bh-login-wall);
         padding: 1.5rem;
     }
 
     .login-card {
-        background: #ffffff;
+        background: var(--bh-login-card);
         border-radius: 20px;
         box-shadow: 0 24px 64px rgba(8, 24, 32, 0.38);
         padding: 2.5rem 2.25rem;
@@ -84,7 +84,7 @@
         display: block;
         margin: 0 auto 0.75rem;
         border-radius: 16px;
-        background: #fff5f7;
+        background: var(--bh-login-logo-bg);
         padding: 6px;
         box-shadow: 0 6px 18px rgba(46, 147, 181, 0.16);
     }

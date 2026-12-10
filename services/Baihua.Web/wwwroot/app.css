@@ -2172,6 +2172,11 @@ body.baihua-qr-fullscreen-open {
     /* 二维码必须保持白底（扫码识别率），明暗两套主题一致 */
     --bh-qr-bg: #ffffff;
 
+    /* 登录页是固定视觉（深青色墙 + 白卡），不跟随明暗主题，所以只定义在 :root */
+    --bh-login-wall: linear-gradient(160deg, #102a37 0%, #14384a 55%, #102735 100%);
+    --bh-login-card: #ffffff;
+    --bh-login-logo-bg: #fff5f7;
+
     /* 中性实心按钮（「取消」「重置」这类不带语义的次要动作）。
        不能直接用 --bh-ink-500 当底色：暗色下 ink-500 是浅色，白字会糊。 */
     --bh-neutral-solid: #5a6a72;
