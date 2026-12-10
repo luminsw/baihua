@@ -30,9 +30,9 @@
         <span>@L["Stock2_PortfolioHeader"]</span>
         @* flex-shrink-0 + text-nowrap：窄屏下这三个按钮曾被挤成「粘/贴/导/入」竖排一个字一行 *@
         <div class="d-flex gap-2 flex-shrink-0">
-            <button class="btn btn-sm btn-outline-primary text-nowrap" @onclick="ToggleImportPanel">@L["Stock2_Import"]</button>
-            <button class="btn btn-sm btn-outline-primary text-nowrap" @onclick="ToggleTradeImportPanel">@L["Stock2_TradeImport"]</button>
-            <button class="btn btn-sm btn-primary text-nowrap" @onclick="ToggleHoldingForm">@L["Stock2_AddHolding"]</button>
+            <button class="btn btn-sm btn-outline-primary text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Import)">@L["Stock2_Import"]</button>
+            <button class="btn btn-sm btn-outline-primary text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.TradeImport)">@L["Stock2_TradeImport"]</button>
+            <button class="btn btn-sm btn-primary text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.HoldingForm)">@L["Stock2_AddHolding"]</button>
         </div>
     </div>
     <div class="card-body">
@@ -42,7 +42,7 @@
                 <option value="@a"></option>
             }
         </datalist>
-        @if (_showHoldingForm)
+        @if (_panels.HoldingForm)
         {
             <div class="d-flex justify-content-between align-items-center mb-2">
                 <b class="small">@(_editingId.HasValue ? L["Stock2_EditTitle"] : L["Stock2_AddTitle"])</b>
@@ -88,9 +88,9 @@
             <div class="small text-muted mb-2">@L["Stock2_FormHint"]</div>
         }
 
-        <StockPasteImportPanel Visible="@_showImport" OnImported="OnPasteImportedAsync" OnClose="ClosePasteImportPanel" />
+        <StockPasteImportPanel Visible="@_panels.Import" OnImported="OnPasteImportedAsync" OnClose="ClosePasteImportPanel" />
 
-        <StockTradeImportPanel Visible="@_showTradeImport" OnImported="OnTradeImportedAsync" />
+        <StockTradeImportPanel Visible="@_panels.TradeImport" OnImported="OnTradeImportedAsync" />
 
         @if (!string.IsNullOrEmpty(_holdingMessage))
         {
@@ -182,59 +182,59 @@
             <div class="d-flex flex-wrap align-items-center gap-2 small mt-2">
                 <span class="bh-entry-group d-inline-flex flex-wrap align-items-center gap-2">
                     <span class="bh-entry-group-label text-muted">@L["Stock2_GroupFunds"]</span>
-                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleCapitalPanel">@L["Stock2_CapitalEdit"]</button>
-                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleCashPanel">@L["Stock2_CashEdit"]</button>
-                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleNavPanel">@L["Stock2_NavEdit"]</button>
-                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="TogglePerfPanel">@L["Stock2_PerfEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Capital)">@L["Stock2_CapitalEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Cash)">@L["Stock2_CashEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Nav)">@L["Stock2_NavEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Perf)">@L["Stock2_PerfEdit"]</button>
                 </span>
                 <span class="text-muted opacity-50 d-none d-md-inline">|</span>
                 <span class="bh-entry-group d-inline-flex flex-wrap align-items-center gap-2">
                     <span class="bh-entry-group-label text-muted">@L["Stock2_GroupReview"]</span>
-                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleReviewPanel">@L["Stock2_ReviewEdit"]</button>
-                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleAiReviewPanel">AI 建议复盘</button>
-                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleReplayPanel">@L["Stock2_ReplayEntry"]</button>
-                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleTuningPanel">@L["Stock2_TuneEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Review)">@L["Stock2_ReviewEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.AiReview)">AI 建议复盘</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Replay)">@L["Stock2_ReplayEntry"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Tuning)">@L["Stock2_TuneEdit"]</button>
                 </span>
                 <span class="text-muted opacity-50 d-none d-md-inline">|</span>
                 <span class="bh-entry-group d-inline-flex flex-wrap align-items-center gap-2">
                     <span class="bh-entry-group-label text-muted">@L["Stock2_GroupOps"]</span>
-                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleDiagPanel">@L["Stock2_DiagEdit"]</button>
-                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleReconPanel">@L["Stock2_ReconEdit"]</button>
-                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleTradeList">@L["Stock2_TradesPanelHeader"]</button>
-                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="TogglePnlPanel">@L["Stock2_PnlEdit"]</button>
-                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleBackupPanel">@L["Stock2_BackupEntry"]</button>
-                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleFeePanel">@L["Stock2_FeeEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Diag)">@L["Stock2_DiagEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Recon)">@L["Stock2_ReconEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.TradeList)">@L["Stock2_TradesPanelHeader"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Pnl)">@L["Stock2_PnlEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Backup)">@L["Stock2_BackupEntry"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Fees)">@L["Stock2_FeeEdit"]</button>
                 </span>
             </div>
 
-            <StockCapitalPanel Visible="@_showCapital" OnChanged="OnCapitalChangedAsync" />
+            <StockCapitalPanel Visible="@_panels.Capital" OnChanged="OnCapitalChangedAsync" />
 
-            <StockCashPanel Visible="@_showCash" Cashes="@_portfolio.Cashes" OnChanged="OnCashChangedAsync" />
+            <StockCashPanel Visible="@_panels.Cash" Cashes="@_portfolio.Cashes" OnChanged="OnCashChangedAsync" />
 
-            <StockNavPanel Visible="@_showNav" OnChanged="OnNavChangedAsync" />
+            <StockNavPanel Visible="@_panels.Nav" OnChanged="OnNavChangedAsync" />
 
-            <StockPerfPanel Visible="@_showPerf" Perf="@_perf" Error="@_panelError" />
+            <StockPerfPanel Visible="@_panels.Perf" Perf="@_perf" Error="@_panelError" />
 
-            <StockRuleReviewPanel Visible="_showReview" />
+            <StockRuleReviewPanel Visible="_panels.Review" />
 
-            <StockAiReviewPanel Visible="_showAiReview" />
+            <StockAiReviewPanel Visible="_panels.AiReview" />
 
-            <StockRuleTuningPanel Visible="@_showTuning" Tuning="@_tuning" Loading="@_tuningLoading" Error="@_panelError" />
+            <StockRuleTuningPanel Visible="@_panels.Tuning" Tuning="@_tuning" Loading="@_tuningLoading" Error="@_panelError" />
 
-            <StockDiagnosticsPanel Visible="_showDiag" />
+            <StockDiagnosticsPanel Visible="_panels.Diag" />
 
             @* 流水独立成组件：它自己管分页和筛选条件，塞回页面会把入口区上下文撑散 *@
-            <StockTradeListPanel Visible="_showTradeList" Accounts="_accounts" />
+            <StockTradeListPanel Visible="_panels.TradeList" Accounts="_accounts" />
 
-            <StockReconciliationPanel Visible="@_showRecon" Recon="@_recon" Loading="@_reconLoading" Error="@_panelError" />
+            <StockReconciliationPanel Visible="@_panels.Recon" Recon="@_recon" Loading="@_reconLoading" Error="@_panelError" />
 
-            <StockPnlPanel Visible="@_showPnl" Pnl="@_pnl" Loading="@_pnlLoading" Error="@_panelError" />
+            <StockPnlPanel Visible="@_panels.Pnl" Pnl="@_pnl" Loading="@_pnlLoading" Error="@_panelError" />
 
-            <StockBackupPanel Visible="@_showBackup" OnRestored="OnLedgerRestoredAsync" />
+            <StockBackupPanel Visible="@_panels.Backup" OnRestored="OnLedgerRestoredAsync" />
 
-            <StockReplayPanel Visible="@_showReplay" Replay="@_replay" Loading="@_replayLoading" Error="@_panelError" />
+            <StockReplayPanel Visible="@_panels.Replay" Replay="@_replay" Loading="@_replayLoading" Error="@_panelError" />
 
-            <StockFeePanel Visible="@_showFees" OnSaved="OnFeesSavedAsync" />
+            <StockFeePanel Visible="@_panels.Fees" OnSaved="OnFeesSavedAsync" />
         }
 
         @if (!string.IsNullOrEmpty(_portfolioError))
@@ -352,7 +352,9 @@ else
     private StockPortfolioResponse? _portfolio;
     private bool _portfolioLoading = true;
     private string? _portfolioError;
-    private bool _showHoldingForm;
+    // 17 个面板开关统一收在这里（原来是一串 private bool _showXxx），
+    // 深链 ?open=key 与页头按钮走同一个入口 TogglePanelAsync，见 StockPanelSwitches.cs
+    private readonly StockPanelSwitches _panels = new();
     private string _hCode = "";
     private decimal? _hShares;
     // 数量输入的步进与下限跟着板块走（科创板 200 起 1 股递增、北交所 100 起 1 股递增）
@@ -376,53 +378,29 @@ else
     private int? _pendingDeleteId;
     private string _deleteConfirmText = "";
 
-    // 粘贴导入（只留开关，其余状态在 StockPasteImportPanel 内）
-    private bool _showImport;
-    // 成交明细导入（只留开关，其余状态在 StockTradeImportPanel 内）
-    private bool _showTradeImport;
+    // 各面板的「数据 + 忙态」仍归页面（这些面板是纯展示，数据由页面拉）；开关本身在 _panels。
     private List<string> _accounts = new();
-    // 现金（只留开关，其余状态在 StockCashPanel 内）
-    private bool _showCash;
-    // 分红 / 送股配股（同上：只留指针与提示，表单在组件内）
+    // 分红 / 送股配股（只留指针与提示，表单在组件内）
     private StockHoldingDto? _divHolding;
     private bool _divOk;
     private string? _divMessage;
     private StockHoldingDto? _bonusHolding;
     private bool _bonusOk;
     private string? _bonusMessage;
-    // 出入金 + 账户间调拨（只留开关，其余状态在 StockCapitalPanel 内；分页状态也在里面）
-    private bool _showCapital;
-    // 净值曲线 + 历史快照补录（只留开关；序列、补录预览、忙态都在 StockNavPanel 内）
-    private bool _showNav;
-    // 区间收益 / 规则复盘 / 费率
-    private bool _showPerf;
     private StockPerformanceDto _perf = new();
-    private bool _showReview;
-    private bool _showTuning;
     private bool _tuningLoading;
     private StockRuleTuningDto _tuning = new();
-    private bool _showDiag;
-    // 持仓 ⇄ 流水对账
-    private bool _showRecon;
-    private bool _showTradeList;
     private bool _reconLoading;
     private StockReconciliationDto _recon = new();
-    // 收益归因
-    private bool _showPnl;
     private bool _pnlLoading;
     private StockPnlAttributionDto _pnl = new();
-    private bool _showBackup;
-    private bool _showReplay;
     private bool _replayLoading;
     private StockTradeReplayDto? _replay;
-    // AI 建议复盘（历史推荐之后涨了还是跌了）：数据与加载状态在 StockAiReviewPanel 内部
-    private bool _showAiReview;
 
     /// <summary>买入交易计划（价位 / 股数 / 止损），按需点按钮才算，避免每次加载都多打一次 K 线接口</summary>
     private StockTradePlanResponse? _tradePlan;
     private bool _planLoading;
     private string? _planError;
-    private bool _showFees;
     private string? _panelError;
 
     protected override async Task OnInitializedAsync()
@@ -441,8 +419,9 @@ else
     /// <summary>
     /// 深链入口：?open=diag,recon 时初始化就展开对应门控面板，便于分享/收藏与静态渲染测试。
     ///
-    /// 关键：走各面板的 Toggle 方法而不是直接设 _showXxx=true —— nav/perf/tuning/recon/pnl/replay/fees
-    /// 在展开时会顺带加载数据（见各自 Toggle），直接设 bool 会得到「面板展开但空数据」的假象。
+    /// key → 面板的对照表在 <see cref="StockPanelKeys"/>，翻开关并补数据统一走 <see cref="TogglePanelAsync"/>——
+    /// 别直接置 bool：perf/tuning/recon/pnl/replay 要页面拉数据、nav/fees/diag 那批由组件自己拉，
+    /// 只翻开关会得到「面板展开但空数据」的假象。
     /// 解析顺序：先整体 Uri 解码、再按逗号拆分 —— AuthenticationMiddleware 会把 query 值重新转义（逗号 → %2C），
     /// 若先拆后解，"a,b" 会被当成一个非法 key（真实页面实测：带 cli-token 的 ?open=a,b 一个面板都不展开）。
     /// 非法 key 静默忽略（不影响页面其余部分）。
@@ -462,39 +441,77 @@ else
             {
                 var key = rawKey.Trim();
                 if (!seen.Add(key)) continue; // 重复 key 只开一次，避免 Toggle 取反又关掉
-                switch (key.ToLowerInvariant())
-                {
-                    case "holding": ToggleHoldingForm(); break;
-                    case "import": ToggleImportPanel(); break;
-                    case "tradeimport": ToggleTradeImportPanel(); break;
-                    case "cash": ToggleCashPanel(); break;
-                    case "capital": ToggleCapitalPanel(); break;
-                    case "nav": ToggleNavPanel(); break;
-                    case "perf": await TogglePerfPanel(); break;
-                    case "review": ToggleReviewPanel(); break;
-                    case "aireview": ToggleAiReviewPanel(); break;
-                    case "tuning": await ToggleTuningPanel(); break;
-                    case "diag": ToggleDiagPanel(); break;
-                    case "recon": await ToggleReconPanel(); break;
-                    case "trades": ToggleTradeList(); break;
-                    case "pnl": await TogglePnlPanel(); break;
-                    case "backup": ToggleBackupPanel(); break;
-                    case "replay": await ToggleReplayPanel(); break;
-                    case "fees": ToggleFeePanel(); break;
-                    // 未知 key 静默忽略：拼音/旧链接不该让整页报错
-                }
+                // 未知 key 静默忽略（旧链接 / 拼音错字不该让整页报错）
+                if (StockPanelKeys.Parse(key) is not { } panel) continue;
+                await TogglePanelAsync(panel);
             }
+        }
+    }
+
+    /// <summary>
+    /// 所有面板开关的唯一入口：页头/面板里的按钮、深链 <c>?open=key</c> 都走这里。
+    ///
+    /// 为什么要统一：面板展开时有一半要顺带拉数据（perf/tuning/recon/pnl/replay 是纯展示型，
+    /// 数据得页面给），另一半展开时自己取数（cash/capital/nav/fees/diag/trades/backup/replay 那些自取数组件）。
+    /// 以前是 17 个 ToggleXxx + 深链里一段 17 臂 switch，改一个面板要同时改两处；
+    /// 现在只有这里一处，深链只是「把 key 解析成枚举再调进来」。
+    /// **别为了走深链直接置 bool** —— 那会得到「面板展开但空数据」的假象。
+    /// </summary>
+    private async Task TogglePanelAsync(StockPanel panel)
+    {
+        // 录入表单不是纯开关：展开时要清空上一次的输入、退出编辑态，走它自己的方法
+        if (panel == StockPanel.HoldingForm)
+        {
+            ToggleHoldingForm();
+            return;
+        }
+        if (!_panels.Toggle(panel)) return;   // 收起来就到此为止，不必拉数据
+
+        _panelError = null;
+        switch (panel)
+        {
+            case StockPanel.Perf:
+                try { _perf = await ApiService.GetStockPerformanceAsync(); }
+                catch (Exception ex) { _panelError = ex.Message; }
+                break;
+            case StockPanel.Tuning:
+                _tuningLoading = true;
+                try { _tuning = await ApiService.GetStockRuleTuningAsync(); }
+                catch (Exception ex) { _panelError = ex.Message; }
+                finally { _tuningLoading = false; }
+                break;
+            case StockPanel.Recon:
+                _reconLoading = true;
+                try { _recon = await ApiService.GetStockReconciliationAsync(); }
+                catch (Exception ex) { _panelError = ex.Message; }
+                finally { _reconLoading = false; }
+                break;
+            case StockPanel.Pnl:
+                _pnlLoading = true;
+                try { _pnl = await ApiService.GetStockPnlAttributionAsync(); }
+                catch (Exception ex) { _panelError = ex.Message; }
+                finally { _pnlLoading = false; }
+                break;
+            case StockPanel.Replay:
+                _replayLoading = true;
+                try { _replay = await ApiService.GetStockTradeReplayAsync(120, 0.40m); }
+                catch (Exception ex) { _panelError = ex.Message; }
+                finally { _replayLoading = false; }
+                break;
+            default:
+                // 其余面板展开时由组件自己取数（自取数型），页面不再代劳
+                break;
         }
     }
 
     private void ToggleHoldingForm()
     {
-        if (_showHoldingForm)
+        if (_panels.HoldingForm)
         {
             CloseHoldingForm();
             return;
         }
-        _showHoldingForm = true;
+        _panels.HoldingForm = true;
         _editingId = null;
         _hCode = "";
         _hShares = null;
@@ -506,14 +523,14 @@ else
 
     private void CloseHoldingForm()
     {
-        _showHoldingForm = false;
+        _panels.HoldingForm = false;
         _editingId = null;
         _holdingMessage = null;
     }
 
     private void StartEdit(StockHoldingDto h)
     {
-        _showHoldingForm = true;
+        _panels.HoldingForm = true;
         _editingId = h.Id;
         _hCode = h.Code;
         _hShares = h.Shares;
@@ -533,7 +550,7 @@ else
         _bonusHolding = null;
         _sellHolding = h;
         _sellMessage = null;
-        _showHoldingForm = false;
+        _panels.HoldingForm = false;
     }
 
     private void CloseSellPanel()
@@ -556,15 +573,11 @@ else
         await LoadPortfolioAsync(showLoading: false);
     }
 
-    private void ToggleImportPanel() => _showImport = !_showImport;
-
     /// <summary>粘贴导入写库后账本变了：静默重拉持仓（走 loading 门会把面板连提示一起销毁，见规矩 14）。</summary>
     private Task OnPasteImportedAsync() => LoadPortfolioAsync(showLoading: false);
 
     /// <summary>导入干净收尾时组件请求收起面板——开关归页面所有，组件不直接改。</summary>
-    private void ClosePasteImportPanel() => _showImport = false;
-
-    private void ToggleTradeImportPanel() => _showTradeImport = !_showTradeImport;
+    private void ClosePasteImportPanel() => _panels.Import = false;
 
     /// <summary>成交明细落库后账本变了，重拉持仓。静默刷新，别把刚显示「导入成功」的面板一起销毁。</summary>
     private Task OnTradeImportedAsync() => LoadPortfolioAsync(showLoading: false);
@@ -598,118 +611,20 @@ else
         }
     }
 
-    private void ToggleCashPanel() => _showCash = !_showCash;
-
-    private void ToggleCapitalPanel() => _showCapital = !_showCapital;
-
     /// <summary>现金变了：静默重拉持仓（总资产、权重、集中度都跟着变），别把面板连提示一起销毁</summary>
     private Task OnCashChangedAsync() => LoadPortfolioAsync(showLoading: false);
 
     /// <summary>出入金/调拨变了：同上，本金与现金都受影响</summary>
     private Task OnCapitalChangedAsync() => LoadPortfolioAsync(showLoading: false);
 
-    /// <summary>净值面板的开关：快照由 StockNavPanel 自己在展开时拉，这里不再代劳</summary>
-    private void ToggleNavPanel() => _showNav = !_showNav;
-
     /// <summary>补录改写了历史快照：持仓的本金/总资产口径跟着变，静默重拉（别把面板连提示一起销毁）</summary>
     private Task OnNavChangedAsync() => LoadPortfolioAsync(showLoading: false);
 
     private string ActionLabel(string action) => StockUiText.ActionLabel(L, action);
 
-    private async Task TogglePerfPanel()
-    {
-        _showPerf = !_showPerf;
-        if (!_showPerf) return;
-        try
-        {
-            _perf = await ApiService.GetStockPerformanceAsync();
-        }
-        catch (Exception ex)
-        {
-            _panelError = ex.Message;
-        }
-    }
-
-    /// <summary>规则复盘的请求在 StockRuleReviewPanel 内部，这里只负责开关</summary>
-    private void ToggleReviewPanel() => _showReview = !_showReview;
-
-    /// <summary>AI 建议复盘：首次展开才请求（可能要拉几十个代码的 K 线，不适合进页面初始化）</summary>
-    private void ToggleAiReviewPanel() => _showAiReview = !_showAiReview;
-
-    private async Task ToggleTuningPanel()
-    {
-        _showTuning = !_showTuning;
-        _panelError = null;
-        if (!_showTuning) return;
-        _tuningLoading = true;
-        try
-        {
-            _tuning = await ApiService.GetStockRuleTuningAsync();
-        }
-        catch (Exception ex)
-        {
-            _panelError = ex.Message;
-        }
-        finally
-        {
-            _tuningLoading = false;
-        }
-    }
-
     /// <summary>调参组里的门槛值怎么显示：百分比规则显示「40%」，最小持仓数显示「3 只」</summary>
     /// <summary>可为空的涨跌幅：无样本显示「—」，不能渲染成 0.00%（会被读成「恰好没涨没跌」）</summary>
     private static string FmtOptPct(decimal? value) => StockUiText.Pct(value);
-
-    /// <summary>体检的请求在 StockDiagnosticsPanel 内部，这里只负责开关</summary>
-    private void ToggleDiagPanel() => _showDiag = !_showDiag;
-
-    /// <summary>流水的加载与分页都在 StockTradeListPanel 内部，这里同样只负责开关</summary>
-    private void ToggleTradeList() => _showTradeList = !_showTradeList;
-
-    private async Task ToggleReconPanel()
-    {
-        _showRecon = !_showRecon;
-        _panelError = null;
-        if (!_showRecon) return;
-        _reconLoading = true;
-        try
-        {
-            _recon = await ApiService.GetStockReconciliationAsync();
-        }
-        catch (Exception ex)
-        {
-            _panelError = ex.Message;
-        }
-        finally
-        {
-            _reconLoading = false;
-        }
-    }
-
-    private async Task TogglePnlPanel()
-    {
-        _showPnl = !_showPnl;
-        _panelError = null;
-        if (!_showPnl) return;
-        _pnlLoading = true;
-        try
-        {
-            _pnl = await ApiService.GetStockPnlAttributionAsync();
-        }
-        catch (Exception ex)
-        {
-            _panelError = ex.Message;
-        }
-        finally
-        {
-            _pnlLoading = false;
-        }
-    }
-
-    private void ToggleBackupPanel()
-    {
-        _showBackup = !_showBackup;
-    }
 
     /// <summary>备份恢复成功后账本已被换过：持仓要重拉，归因结果是旧账算出来的，直接清空。</summary>
     private async Task OnLedgerRestoredAsync()
@@ -718,28 +633,6 @@ else
         await LoadPortfolioAsync(showLoading: false);
         _pnl = new StockPnlAttributionDto();
     }
-
-    private async Task ToggleReplayPanel()
-    {
-        _showReplay = !_showReplay;
-        _panelError = null;
-        if (!_showReplay) return;
-        _replayLoading = true;
-        try
-        {
-            _replay = await ApiService.GetStockTradeReplayAsync(120, 0.40m);
-        }
-        catch (Exception ex)
-        {
-            _panelError = ex.Message;
-        }
-        finally
-        {
-            _replayLoading = false;
-        }
-    }
-
-    private void ToggleFeePanel() => _showFees = !_showFees;
 
     /// <summary>费率保存/重置后持仓行的「最低佣金摊薄」提示要跟着变：重拉持仓即可。</summary>
     private Task OnFeesSavedAsync() => LoadPortfolioAsync(showLoading: false);
@@ -751,7 +644,7 @@ else
         _bonusHolding = null;
         _divHolding = h;
         _divMessage = null;
-        _showHoldingForm = false;
+        _panels.HoldingForm = false;
     }
 
     private void CloseDividendPanel()
@@ -776,7 +669,7 @@ else
         _divHolding = null;
         _bonusHolding = h;
         _bonusMessage = null;
-        _showHoldingForm = false;
+        _panels.HoldingForm = false;
     }
 
     private void CloseBonusPanel()
