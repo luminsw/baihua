@@ -645,7 +645,7 @@ ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip 
 
 ---
 
-### 2.2 `StockAdvisor.razor` 仍在 3244 行，且有页面级 `<style>` 覆盖全局规则
+### 2.2 `StockAdvisor.razor` 仍在 3244 行，且有页面级 `<style>` 覆盖全局规则【样式已收敛 2026-12-10，正文拆出独立组件】
 
 **事实**：`StockAdvisor.razor` 现有 **3244 行**（第七轮抽走三个面板后是 3056，之后又涨回来了）。页面内的 `<style>` 里有 `.card .form-label { color: var(--bh-ink-400) }`——这条规则**覆盖了全局 `.form-label`**，本轮就是它把标签对比度压到 3.49（已改为 `--bh-ink-500` 修掉）。
 
@@ -661,7 +661,15 @@ ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip 
 > 2. **两处真实低对比度**：`.card .table > thead th` 从 `ink-400`（3.51）改 `ink-500`；文末免责声明 `.text-muted.small.mt-4` 从 `ink-400`（3.68）改 `ink-500`（实测 5.68 / 8.29）。
 > 3. 顺手确认：页面所有 `.card` / `details` 都在 `.sa-page` 内（探针实测「页面外命中数 = 0」），所以这次收敛不会有元素掉样式。
 >
-> **拆分没做，原因**：本页当前**没有持仓数据**，`@if` 分支里绝大部分 markup 永远不会渲染，写不出可对比的前后基准。3127 行 markup 要按卡片拆成组件，涉及 83 个方法和大量 `@bind`/事件回传，在没有 bUnit 也没有测试数据的情况下盲拆，等于用「能编译」冒充「没改坏」。要拆需要先补两件事：① 项目加 `bunit` 写一个「空数据下渲染不抛异常」的冒烟测试；② 造一份 3～5 条的持仓 + 流水种子数据，让持仓表、集中度、卖出评估这些分支真的渲染出来。这两件做完再拆，才有验收基准。
+> 4. **渲染冒烟测试 + 页面壳拆分（2026-12-10 补做）**：先写 `tests/Baihua.Family.Tests/Web/StockAdvisorRenderTests.cs`，用框架自带的 `Microsoft.AspNetCore.Components.Web.HtmlRendering.HtmlRenderer` 渲染整页（**没有引 bUnit**，零新增 NuGet 依赖），断言「空数据下渲染完成 + `.sa-page` / `card mb-4` / `form-select` / `text-muted small mt-4` 四个锚点都在」。
+>    写的过程中撞到两堵墙，都记下来：
+>    - **`@rendermode InteractiveServer` 无法静态渲染**：`HtmlRenderer` 走到 `Renderer.ResolveComponentForRenderMode` 直接抛 `NotSupportedException: the current platform does not support the render mode 'InteractiveServerRenderMode'`。所以测试不能直接渲染页面类型。
+>    - **`Program` 二义性**：`Baihua.Web` 与 `Baihua.Server` 都有顶层 `Program`，测试项目一引用 `Baihua.Web`，既有的 Mvc.Testing 用例立刻 CS0433。解法是 csproj 里的 `<ProjectReference ...><Aliases>webui</Aliases></ProjectReference>`，测试文件首行 `extern alias webui;`，类型写成 `webui::Baihua.Web.Components.Stock.StockAdvisorPage`。
+>    - 于是顺手做了**页面壳 / 正文分离**（这一步本身就是拆分的第一步，也是测试唯一的落地缝）：`Pages/StockAdvisor.razor` 现在只剩 **19 行**——`@page` + `@rendermode` + `<StockAdvisorPage />`；3252 行正文（`@using`/`@inject`/`<PageTitle>`/markup/`@code`/`<style>`）原样搬到 `Components/Stock/StockAdvisorPage.razor`，是纯搬移，没有改任何逻辑。好处：正文组件没有 `@rendermode`，可以被 HtmlRenderer 直接实例化，后面按卡片再拆时每一步都有冒烟测试兜着。
+>
+> **验收**：`dotnet test --filter StockAdvisorRenderTests` 通过；全量 **1840 个**测试全绿（原 1839 + 新增 1）；`bh build webui` 后 `sa2-probe.js` 实测与拆分前完全一致——表单标签 6.11 / 7.47、免责声明 5.68 / 8.29、`.sa-page` 根节点存在、页面外 `.card` / `details` 命中数均为 0；明暗截图显示持仓卡从「AI 正在拉取行情」加载态走到了完整的空态（总资产 0 / 可用现金 0 / 诊断入口全渲染），说明组件确实挂载并跑完了 `OnInitializedAsync`。
+>
+> **拆分没做完的部分**：正文组件仍是 3252 行，按卡片（持仓表 / 分析条件 / 建议列表 / 流水 / 诊断）进一步切分没做。原因不变——本页**没有持仓数据**，`@if` 分支里绝大部分 markup 永远不会渲染，切分前后没有可对比的基准。下一步是造 3～5 条持仓 + 流水种子数据，让持仓表、集中度、卖出评估这些分支真的渲染出来，再把冒烟测试的锚点从「四个 class」升级成「每个卡片各一组锚点」。
 
 
 ---

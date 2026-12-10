@@ -1,0 +1,3252 @@
+@using Baihua.Contracts.Stock
+@using System.Text.Json
+@using Microsoft.AspNetCore.Components.Forms
+@using Baihua.Web.Components
+@using Baihua.Web.Components.Stock
+@inject Baihua.Web.Services.IApiService ApiService
+@inject IJSRuntime JSRuntime
+@inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
+
+<PageTitle>@L["Stock_PageTitle"]</PageTitle>
+
+@* 页面根节点：本页 <style> 里的规则全部挂在 .sa-page 下。
+   <style> 不是 scoped 的，里面的 .card / .card .table / details / .loading-spinner
+   会以更高优先级盖掉 app.css 里的全局同名规则（本页表头曾是 ink-400，把全局刚修好的
+   ink-500 又压回 3.51）。加根节点后这些规则的作用域被钉在本页，后续把这块 markup
+   抽成组件时也不会带出去。 *@
+<div class="sa-page">
+
+<div class="bh-page-header">
+    <div>
+        <h1 class="bh-page-title">@L["Stock_Title"]</h1>
+        <p class="bh-page-sub">@L["Stock_Subtitle"]</p>
+    </div>
+</div>
+
+<!-- 我的持仓：全部由规则计算，不调用 AI -->
+<div class="card mb-4">
+    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <span>@L["Stock2_PortfolioHeader"]</span>
+        @* flex-shrink-0 + text-nowrap：窄屏下这三个按钮曾被挤成「粘/贴/导/入」竖排一个字一行 *@
+        <div class="d-flex gap-2 flex-shrink-0">
+            <button class="btn btn-sm btn-outline-primary text-nowrap" @onclick="ToggleImportPanel">@L["Stock2_Import"]</button>
+            <button class="btn btn-sm btn-outline-primary text-nowrap" @onclick="ToggleTradeImportPanel">@L["Stock2_TradeImport"]</button>
+            <button class="btn btn-sm btn-primary text-nowrap" @onclick="ToggleHoldingForm">@L["Stock2_AddHolding"]</button>
+        </div>
+    </div>
+    <div class="card-body">
+        <datalist id="stockAccounts">
+            @foreach (var a in _accounts)
+            {
+                <option value="@a"></option>
+            }
+        </datalist>
+        @if (_showHoldingForm)
+        {
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <b class="small">@(_editingId.HasValue ? L["Stock2_EditTitle"] : L["Stock2_AddTitle"])</b>
+                <button class="btn btn-sm btn-link p-0" @onclick="CloseHoldingForm">@L["Stock2_Cancel"]</button>
+            </div>
+            @* 不用 align-items-end：数量列比别的列多一行 form-text（「主板/创业板按 100 股整数倍」），
+               底部对齐会让它的 label 被顶到上一行、看起来像标签错位。改为顶部对齐 + 按钮列补一个空 label 占位，
+               保证所有输入框与「保存」按钮落在同一条水平线上。 *@
+            <div class="row g-2 mb-2 p-2 bg-light rounded">
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1">@L["Stock2_FormCode"]</label>
+                    <input class="form-control form-control-sm" maxlength="6" placeholder="600036"
+                           disabled="@(_editingId.HasValue)"
+                           @bind="_hCode" @bind:event="oninput" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1">@L["Stock2_FormShares"]</label>
+                    <input type="number" step="@(_hLotStep)" min="@(_hLotMin)" class="form-control form-control-sm"
+                           @bind="_hShares" />
+                    <div class="form-text small">@StockTradingUnit.Rule(_hCode?.Trim())</div>
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1">@L["Stock2_FormCost"]</label>
+                    <input type="number" step="0.01" min="0" class="form-control form-control-sm"
+                           @bind="_hCost" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1">@L["Stock2_FormDate"]</label>
+                    <input type="date" class="form-control form-control-sm" @bind="_hDate" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1">@L["Stock2_FormAccount"]</label>
+                    <input class="form-control form-control-sm" list="stockAccounts" @bind="_hAccount" />
+                </div>
+                <div class="col-6 col-md-2">
+                    @* 空 label 占位：让按钮与其它列的输入框同高对齐，而不是顶到行首 *@
+                    <label class="form-label small mb-1 d-block" aria-hidden="true">&nbsp;</label>
+                    <button class="btn btn-sm btn-success w-100" disabled="@_savingHolding" @onclick="SaveHoldingAsync">
+                        @L["Stock2_Save"]
+                    </button>
+                </div>
+            </div>
+            <div class="small text-muted mb-2">@L["Stock2_FormHint"]</div>
+        }
+
+        @if (_showImport)
+        {
+            <div class="p-2 bg-light rounded mb-2">
+                <div class="small text-muted mb-1">@L["Stock2_ImportHint"]</div>
+                <textarea class="form-control form-control-sm" rows="7" style="font-family:Consolas,monospace;font-size:12px"
+                          placeholder="@L["Stock2_ImportPlaceholder"]"
+                          @bind="_importText" @bind:event="oninput"></textarea>
+                <div class="d-flex flex-wrap align-items-center gap-3 mt-2">
+                    <div>
+                        <label class="form-label small mb-1" for="importAccount">@L["Stock2_ImportAccount"]</label>
+                        <input class="form-control form-control-sm" id="importAccount" style="width:120px" list="stockAccounts" @bind="_importAccount" />
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="importReplace" @bind="_importReplace" />
+                        <label class="form-check-label small" for="importReplace">@L["Stock2_ImportReplace"]</label>
+                    </div>
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@_importing" @onclick="PreviewImportAsync">@L["Stock2_ImportPreview"]</button>
+                    <button class="btn btn-sm btn-success" disabled="@_importing" @onclick="RunImportAsync">@L["Stock2_ImportRun"]</button>
+                </div>
+                @if (!string.IsNullOrEmpty(_importMessage))
+                {
+                    <div class="alert @(_importOk ? "alert-success" : "alert-warning") py-1 px-2 small mt-2 mb-1">@_importMessage</div>
+                }
+                @if (_importDiff is not null)
+                {
+                    <div class="small mt-1">
+                        <span class="badge bg-success me-1">@string.Format(L["Stock2_ImportDiffAdd"], _importDiff.Added)</span>
+                        <span class="badge bg-warning text-dark me-1">@string.Format(L["Stock2_ImportDiffUpdate"], _importDiff.Updated)</span>
+                        <span class="badge bg-danger me-1">@string.Format(L["Stock2_ImportDiffRemove"], _importDiff.Removed)</span>
+                        <span class="badge bg-secondary">@string.Format(L["Stock2_ImportDiffSame"], _importDiff.Unchanged)</span>
+                    </div>
+                }
+                @foreach (var e in _importErrors)
+                {
+                    <div class="small text-muted">· @e</div>
+                }
+                @foreach (var w in _importWarnings)
+                {
+                    <div class="small text-warning">⚠ @w</div>
+                }
+            </div>
+        }
+
+        @if (_showTradeImport)
+        {
+            <div class="p-2 bg-light rounded mb-2">
+                <div class="small text-muted mb-1">@L["Stock2_TradeImportHint"]</div>
+                <textarea class="form-control form-control-sm" rows="7" style="font-family:Consolas,monospace;font-size:12px"
+                          placeholder="@L["Stock2_TradeImportPlaceholder"]"
+                          @bind="_tradeImportText" @bind:event="oninput"></textarea>
+                <div class="d-flex flex-wrap align-items-center gap-3 mt-2">
+                    <div>
+                        <label class="form-label small mb-1" for="tradeImportAccount">@L["Stock2_ImportAccount"]</label>
+                        <input class="form-control form-control-sm" id="tradeImportAccount" style="width:120px" list="stockAccounts" @bind="_tradeImportAccount" />
+                    </div>
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@_tradeImporting" @onclick="PreviewTradeImportAsync">@L["Stock2_ImportPreview"]</button>
+                    <button class="btn btn-sm btn-success" disabled="@_tradeImporting" @onclick="RunTradeImportAsync">@L["Stock2_TradeImportRun"]</button>
+                </div>
+                @if (!string.IsNullOrEmpty(_tradeImportMessage))
+                {
+                    <div class="alert @(_tradeImportOk ? "alert-success" : "alert-warning") py-1 px-2 small mt-2 mb-1">@_tradeImportMessage</div>
+                }
+                @if (_tradeImportResult is not null)
+                {
+                    <div class="small mt-1 mb-1">
+                        <span class="badge bg-success me-1">@string.Format(L["Stock2_TradeImportApplied"], _tradeImportResult.Applied)</span>
+                        <span class="badge bg-secondary me-1">@string.Format(L["Stock2_TradeImportSkipped"], _tradeImportResult.Skipped)</span>
+                        <span class="badge bg-danger">@string.Format(L["Stock2_TradeImportRejected"], _tradeImportResult.Rejected)</span>
+                    </div>
+                    @foreach (var row in _tradeImportResult.Rows.Where(r => r.Status != "applied"))
+                    {
+                        <div class="small text-muted">· 第 @row.LineNo 行 @row.Code @(row.Side == "buy" ? "买入" : "卖出") @row.Shares.ToString("N0") 股 —— @row.Message</div>
+                    }
+                    @foreach (var e in _tradeImportResult.Errors)
+                    {
+                        <div class="small text-muted">· @e</div>
+                    }
+                }
+            </div>
+        }
+
+        @if (!string.IsNullOrEmpty(_holdingMessage))
+        {
+            <div class="alert alert-warning py-1 px-2 small mb-2">@_holdingMessage</div>
+        }
+
+        @if (_portfolioLoading)
+        {
+            <div class="text-muted small">@L["Stock_Loading"]</div>
+        }
+        else if (_portfolio == null || _portfolio.Holdings.Count == 0)
+        {
+            <div class="text-muted small">
+                @L["Stock2_Empty"]
+                <div class="mt-1">录完持仓后，这里会自动算出仓位权重、集中度提示、止损线触发情况与区间收益；也可以用「粘贴导入」把券商 App 的持仓直接粘进来。</div>
+            </div>
+        }
+        else
+        {
+            <div class="d-flex justify-content-end mb-1">
+                <StockCopyButton FileName="持仓表" Text="复制持仓" Headers="@HoldingCsvHeaders" Rows="@HoldingCsvRows" />
+            </div>
+            <div class="table-responsive">
+            <table class="table table-sm table-hover align-middle mb-2">
+                <thead>
+                    <tr>
+                        <th>@L["Stock2_ColName"]</th>
+                        <th class="text-end">@L["Stock2_ColShares"]</th>
+                        <th class="text-end">@L["Stock2_ColCost"]</th>
+                        <th class="text-end">@L["Stock2_ColPrice"]</th>
+                        <th class="text-end">@L["Stock2_ColPnl"]</th>
+                        <th class="text-end">@L["Stock2_ColWeight"]</th>
+                        <th>@L["Stock2_ColAction"]</th>
+                        <th style="width:110px"></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var h in _portfolio.Holdings)
+                    {
+                        <tr>
+                            <td><b>@h.Name</b> <code class="small">@h.Code</code>
+                                <small class="text-muted d-block">@(string.IsNullOrEmpty(h.Account) ? "—" : h.Account)</small>
+                            </td>
+                            <td class="text-end">@h.Shares</td>
+                            <td class="text-end">@h.CostPrice.ToString("F2")</td>
+                            <td class="text-end">@(h.HasQuote ? h.Price.ToString("F2") : "—")</td>
+                            <td class="text-end @(h.Pnl >= 0 ? "text-danger" : "text-success")">
+                                @(h.HasQuote ? $"{h.Pnl:N0}（{h.PnlPct:F2}%）" : "—")
+                            </td>
+                            <td class="text-end">@h.Weight.ToString("P1")
+                                @if (h.AccountCount > 1)
+                                {
+                                    <small class="text-muted d-block">@string.Format(L["Stock2_CrossWeight"], h.CrossAccountWeight.ToString("P1"))</small>
+                                }
+                            </td>
+                            <td>
+                                <span class="badge @(h.Action == "hold" ? "bg-secondary" : h.Action == "reduce" ? "bg-warning text-dark" : "bg-danger")">
+                                    @(h.Action == "reduce" ? L["Stock2_ActionReduce"].Value
+                                        : h.Action == "review" ? L["Stock2_ActionReview"].Value
+                                        : L["Stock2_ActionHold"].Value)
+                                </span>
+                                @foreach (var a in h.Alerts)
+                                {
+                                    <div class="small text-muted">@a</div>
+                                }
+                            </td>
+                            <td class="text-end text-nowrap">
+                                <button class="btn btn-sm btn-outline-primary py-0 px-1" title="@L["Stock2_Edit"]"
+                                        @onclick="() => StartEdit(h)">✎</button>
+                                <button class="btn btn-sm btn-outline-warning py-0 px-1" title="@L["Stock2_Sell"]"
+                                        @onclick="() => StartSell(h)">@L["Stock2_SellShort"]</button>
+                                <button class="btn btn-sm btn-outline-success py-0 px-1" title="@L["Stock2_Dividend"]"
+                                        @onclick="() => StartDividend(h)">@L["Stock2_DividendShort"]</button>
+                                <button class="btn btn-sm btn-outline-info py-0 px-1" title="@L["Stock2_Bonus"]"
+                                        @onclick="() => StartBonus(h)">@L["Stock2_BonusShort"]</button>
+                                <button class="btn btn-sm btn-outline-danger py-0 px-1" title="@L["Stock2_Delete"]"
+                                        @onclick="() => RequestDelete(h)">×</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            </div>
+
+            @if (_portfolio.CodeExposures.Count(e => e.AccountCount > 1 || e.Overweight) > 0)
+            {
+                <div class="mb-2">
+                    <div class="small text-muted mb-1">@L["Stock2_ExposureHeader"]</div>
+                    <table class="table table-sm mb-0">
+                        <thead>
+                            <tr class="small">
+                                <th>@L["Stock2_ColName"]</th>
+                                <th class="text-end">@L["Stock2_ExposureWeight"]</th>
+                                <th>@L["Stock2_ExposureAccounts"]</th>
+                                <th class="text-end">@L["Stock2_ExposureSuggest"]</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var e in _portfolio.CodeExposures.Where(x => x.AccountCount > 1 || x.Overweight))
+                            {
+                                <tr class="small">
+                                    <td>@e.Name <code>@e.Code</code></td>
+                                    <td class="text-end @(e.Overweight ? "text-warning fw-bold" : "")">@e.Weight.ToString("P1")</td>
+                                    <td>@string.Join(" / ", e.Accounts)</td>
+                                    <td class="text-end">@(e.Overweight ? $"卖 {e.SuggestSellValue:N0}" : "—")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+
+            @if (_sellHolding != null)
+            {
+                <div class="p-2 bg-light rounded mb-2">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <b class="small">@string.Format(L["Stock2_SellPanelHeader"], _sellHolding.Name, _sellHolding.Code)
+                            <span class="text-muted">· @(string.IsNullOrEmpty(_sellHolding.Account) ? "默认" : _sellHolding.Account)</span>
+                        </b>
+                        <button class="btn btn-sm btn-link p-0" @onclick="CloseSellPanel">@L["Stock2_Cancel"]</button>
+                    </div>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_SellShares"]</label>
+                            <input type="number" step="1" min="1" max="@_sellHolding.Shares" class="form-control form-control-sm" @bind="_sellShares" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_SellPrice"]</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_sellPrice" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_SellFee"]</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_sellFee" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_FormDate"]</label>
+                            <input type="date" class="form-control form-control-sm" @bind="_sellDate" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <button class="btn btn-sm btn-warning w-100" disabled="@_selling" @onclick="SubmitSellAsync">@L["Stock2_SellRun"]</button>
+                        </div>
+                    </div>
+                    <div class="small text-muted mt-1">@L["Stock2_SellHint"]</div>
+                </div>
+            }
+            @if (!string.IsNullOrEmpty(_sellMessage))
+            {
+                <div class="alert @(_sellOk ? "alert-success" : "alert-warning") py-1 px-2 small mb-2">@_sellMessage</div>
+            }
+
+            @if (_divHolding != null)
+            {
+                <div class="p-2 bg-light rounded mb-2">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <b class="small">@string.Format(L["Stock2_DividendHeader"], _divHolding.Name, _divHolding.Code)
+                            <span class="text-muted">· @(string.IsNullOrEmpty(_divHolding.Account) ? "默认" : _divHolding.Account)</span>
+                        </b>
+                        <button class="btn btn-sm btn-link p-0" @onclick="CloseDividendPanel">@L["Stock2_Cancel"]</button>
+                    </div>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_DividendAmount"]</label>
+                            <input type="number" step="0.01" min="0.01" class="form-control form-control-sm" @bind="_divAmount" />
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="form-label small mb-1">@L["Stock2_Note"]</label>
+                            <input class="form-control form-control-sm" @bind="_divNote" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <button class="btn btn-sm btn-success w-100" disabled="@_divSaving" @onclick="SubmitDividendAsync">@L["Stock2_DividendRun"]</button>
+                        </div>
+                    </div>
+                    <div class="small text-muted mt-1">@L["Stock2_DividendHint"]</div>
+                </div>
+            }
+            @if (!string.IsNullOrEmpty(_divMessage))
+            {
+                <div class="alert @(_divOk ? "alert-success" : "alert-warning") py-1 px-2 small mb-2">@_divMessage</div>
+            }
+
+            @if (_bonusHolding != null)
+            {
+                <div class="p-2 bg-light rounded mb-2">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <b class="small">@string.Format(L["Stock2_BonusHeader"], _bonusHolding.Name, _bonusHolding.Code)
+                            <span class="text-muted">· @(string.IsNullOrEmpty(_bonusHolding.Account) ? "默认" : _bonusHolding.Account) · 当前 @_bonusHolding.Shares.ToString("N0") 股 @@ @_bonusHolding.CostPrice.ToString("F2")</span>
+                        </b>
+                        <button class="btn btn-sm btn-link p-0" @onclick="CloseBonusPanel">@L["Stock2_Cancel"]</button>
+                    </div>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_BonusShares"]</label>
+                            <input type="number" step="1" min="1" class="form-control form-control-sm" @bind="_bonusShares" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_BonusPrice"]</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_bonusPrice" />
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="form-label small mb-1">@L["Stock2_Note"]</label>
+                            <input class="form-control form-control-sm" @bind="_bonusNote" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <button class="btn btn-sm btn-success w-100" disabled="@_bonusSaving" @onclick="SubmitBonusAsync">@L["Stock2_BonusRun"]</button>
+                        </div>
+                    </div>
+                    <div class="small text-muted mt-1">@L["Stock2_BonusHint"]</div>
+                </div>
+            }
+            @if (!string.IsNullOrEmpty(_bonusMessage))
+            {
+                <div class="alert @(_bonusOk ? "alert-success" : "alert-warning") py-1 px-2 small mb-2">@_bonusMessage</div>
+            }
+
+            <div class="d-flex flex-wrap gap-3 small">
+                <span>@L["Stock2_TotalCost"] @_portfolio.TotalCost.ToString("N0")</span>
+                <span>@L["Stock2_TotalValue"] @_portfolio.TotalMarketValue.ToString("N0")</span>
+                <span>
+                    @L["Stock2_TotalPnl"]
+                    <b class="@(_portfolio.TotalPnl >= 0 ? "text-danger" : "text-success")">
+                        @_portfolio.TotalPnl.ToString("N0")（@_portfolio.TotalPnlPct.ToString("F2")%）
+                    </b>
+                </span>
+            </div>
+            @foreach (var w in _portfolio.Warnings)
+            {
+                <div class="small text-warning mt-1">⚠ @w</div>
+            }
+        }
+
+        @if (!_portfolioLoading && _portfolio != null)
+        {
+            <div class="d-flex flex-wrap gap-3 small mt-2 border-top pt-2">
+                <span>@L["Stock2_TotalAssets"] <b>@_portfolio.TotalAssets.ToString("N0")</b></span>
+                <span>@L["Stock2_Cash"] @_portfolio.TotalCash.ToString("N0")</span>
+                <span>@L["Stock2_Position"] @_portfolio.PositionRatio.ToString("P1")</span>
+                <span>@L["Stock2_Principal"] @_portfolio.TotalPrincipal.ToString("N0")</span>
+                <span>
+                    @L["Stock2_RealProfit"]
+                    <b class="@(_portfolio.RealProfit >= 0 ? "text-danger" : "text-success")">@_portfolio.RealProfit.ToString("N0")</b>
+                    @if (_portfolio.TotalPrincipal > 0)
+                    {
+                        <text>（@_portfolio.RealReturnPct.ToString("F2")%）</text>
+                    }
+                </span>
+            </div>
+
+            @* 入口单独一行并按用途分组：13 个链接和统计数字混排时，窄屏下会连成一片、看不出哪些是一类。
+               每组各包一层 inline-flex，换行以「组」为单位，避免某个按钮孤零零落到行首、看不出属于哪组 *@
+            <div class="d-flex flex-wrap align-items-center gap-2 small mt-2">
+                <span class="bh-entry-group d-inline-flex flex-wrap align-items-center gap-2">
+                    <span class="bh-entry-group-label text-muted">@L["Stock2_GroupFunds"]</span>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleCapitalPanel">@L["Stock2_CapitalEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleCashPanel">@L["Stock2_CashEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleNavPanel">@L["Stock2_NavEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="TogglePerfPanel">@L["Stock2_PerfEdit"]</button>
+                </span>
+                <span class="text-muted opacity-50 d-none d-md-inline">|</span>
+                <span class="bh-entry-group d-inline-flex flex-wrap align-items-center gap-2">
+                    <span class="bh-entry-group-label text-muted">@L["Stock2_GroupReview"]</span>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleReviewPanel">@L["Stock2_ReviewEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleAiReviewPanel">AI 建议复盘</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleReplayPanel">@L["Stock2_ReplayEntry"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleTuningPanel">@L["Stock2_TuneEdit"]</button>
+                </span>
+                <span class="text-muted opacity-50 d-none d-md-inline">|</span>
+                <span class="bh-entry-group d-inline-flex flex-wrap align-items-center gap-2">
+                    <span class="bh-entry-group-label text-muted">@L["Stock2_GroupOps"]</span>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleDiagPanel">@L["Stock2_DiagEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleReconPanel">@L["Stock2_ReconEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleTradeList">@L["Stock2_TradesPanelHeader"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="TogglePnlPanel">@L["Stock2_PnlEdit"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleBackupPanel">@L["Stock2_BackupEntry"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="ToggleFeePanel">@L["Stock2_FeeEdit"]</button>
+                </span>
+            </div>
+
+            @if (_showCapital)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_CapitalHint"]</div>
+                    <div class="d-flex flex-wrap align-items-end gap-2">
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_CapitalType"]</label>
+                            <select class="form-select form-select-sm" @bind="_capType">
+                                <option value="deposit">@L["Stock2_CapitalDeposit"]</option>
+                                <option value="withdraw">@L["Stock2_CapitalWithdraw"]</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_CashAccount"]</label>
+                            <input class="form-control form-control-sm" list="stockAccounts" style="width:130px" @bind="_capAccount" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_CapitalAmount"]</label>
+                            <input type="number" step="0.01" min="0.01" class="form-control form-control-sm" style="width:150px" @bind="_capAmount" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_Note"]</label>
+                            <input class="form-control form-control-sm" style="width:170px" @bind="_capNote" />
+                        </div>
+                        <button class="btn btn-sm btn-success" disabled="@_capSaving" @onclick="SaveCapitalAsync">@L["Stock2_Save"]</button>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-end gap-2 mt-2 pt-2 border-top">
+                        <span class="small text-muted">账户间调拨（内部转账，不改本金）：</span>
+                        <div>
+                            <label class="form-label small mb-1">转出</label>
+                            <input class="form-control form-control-sm" list="stockAccounts" style="width:120px" @bind="_trFrom" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">转入</label>
+                            <input class="form-control form-control-sm" list="stockAccounts" style="width:120px" @bind="_trTo" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">金额</label>
+                            <input type="number" step="0.01" min="0.01" class="form-control form-control-sm" style="width:130px" @bind="_trAmount" />
+                        </div>
+                        <button class="btn btn-sm btn-outline-primary" disabled="@_trSaving" @onclick="TransferAsync">调拨</button>
+                    </div>
+                    @if (!string.IsNullOrEmpty(_trMessage))
+                    {
+                        <div class="small text-muted mt-1">@_trMessage</div>
+                    }
+                    @if (_capFlows.Items.Count > 0)
+                    {
+                        <div id="capitalList" class="mt-2 small">
+                            @foreach (var f in _capFlows.Items)
+                            {
+                                <div class="d-flex align-items-center gap-2">
+                                    <span>
+                                        @f.FlowDate.ToString("yyyy-MM-dd")
+                                        @(f.Type switch
+                                        {
+                                            "deposit" => L["Stock2_CapitalDeposit"].Value,
+                                            "withdraw" => L["Stock2_CapitalWithdraw"].Value,
+                                            "transfer_in" => "调入",
+                                            "transfer_out" => "调出",
+                                            _ => f.Type
+                                        })
+                                        @f.Amount.ToString("N0") 元
+                                        @(string.IsNullOrEmpty(f.Account) ? "" : $"· {f.Account}")
+                                        @(string.IsNullOrEmpty(f.Note) ? "" : $"· {f.Note}")
+                                    </span>
+                                    <button class="btn btn-sm btn-link p-0 text-danger" title="@L["Stock2_Delete"]"
+                                            @onclick="() => DeleteCapitalAsync(f.Id)">×</button>
+                                </div>
+                            }
+                            <div class="d-flex flex-wrap align-items-center gap-2 mt-1 text-muted">
+                                <span id="capitalSummary">共 @_capFlows.Total 条 · 第 @_capFlows.Page/@(_capFlows.TotalPages == 0 ? 1 : _capFlows.TotalPages) 页</span>
+                                <span id="capitalNet">净入金 @_capFlows.NetAmount.ToString("N0") 元</span>
+                                @if (!string.IsNullOrEmpty(_capFlows.Hint))
+                                {
+                                    <span class="text-warning">@_capFlows.Hint</span>
+                                }
+                                @if (_capFlows.HasPrev || _capFlows.HasNext)
+                                {
+                                    <button id="capitalPagePrev" class="btn btn-sm btn-outline-secondary py-0" disabled="@(!_capFlows.HasPrev)"
+                                            @onclick="() => ChangeCapitalPageAsync(-1)">上一页</button>
+                                    <button id="capitalPageNext" class="btn btn-sm btn-outline-secondary py-0" disabled="@(!_capFlows.HasNext)"
+                                            @onclick="() => ChangeCapitalPageAsync(1)">下一页</button>
+                                }
+                            </div>
+                        </div>
+                    }
+                    @if (!string.IsNullOrEmpty(_capMessage))
+                    {
+                        <div class="small text-muted mt-1">@_capMessage</div>
+                    }
+                </div>
+            }
+
+            @if (_showCash)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_CashHint"]</div>
+                    <div class="d-flex flex-wrap align-items-end gap-2">
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_CashAccount"]</label>
+                            <input class="form-control form-control-sm" list="stockAccounts" style="width:130px" @bind="_cashAccount" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_CashAmount"]</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:150px" @bind="_cashAmount" />
+                        </div>
+                        <button class="btn btn-sm btn-success" disabled="@_savingCash" @onclick="SaveCashAsync">@L["Stock2_Save"]</button>
+                    </div>
+                    @if (_portfolio.Cashes.Count > 0)
+                    {
+                        <div class="mt-2 small">
+                            @foreach (var c in _portfolio.Cashes)
+                            {
+                                <div class="d-flex align-items-center gap-2">
+                                    <span>@(string.IsNullOrEmpty(c.Account) ? L["Stock2_CashDefault"].Value : c.Account)：@c.Cash.ToString("N0") 元</span>
+                                    <button class="btn btn-sm btn-link p-0 text-danger" title="@L["Stock2_Delete"]" @onclick="() => ClearCashAsync(c.Account)">×</button>
+                                </div>
+                            }
+                        </div>
+                    }
+                    @if (!string.IsNullOrEmpty(_cashMessage))
+                    {
+                        <div class="small text-muted mt-1">@_cashMessage</div>
+                    }
+                </div>
+            }
+
+            @if (_showNav)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_NavHint"]</div>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                        <button class="btn btn-sm btn-outline-secondary" disabled="@_navSaving" @onclick="TakeSnapshotAsync">@L["Stock2_NavTake"]</button>
+                        @if (!string.IsNullOrEmpty(_navMessage))
+                        {
+                            <span class="small text-muted">@_navMessage</span>
+                        }
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                        <span class="small text-muted">补录历史：</span>
+                        <input type="date" class="form-control form-control-sm" style="width:150px"
+                               max="@DateTime.Today.AddDays(-1).ToString("yyyy-MM-dd")"
+                               @bind="_backfillDate" disabled="@_backfillBusy" />
+                        <button class="btn btn-sm btn-outline-secondary" disabled="@_backfillBusy" @onclick="PreviewBackfillAsync">预览</button>
+                        <button class="btn btn-sm btn-outline-primary" disabled="@(_backfillBusy || _backfillResult == null)" @onclick="ConfirmBackfillAsync">确认补录</button>
+                        @if (_backfillBusy)
+                        {
+                            <span class="small text-muted">正在按该日收盘价重算…</span>
+                        }
+                    </div>
+                    @if (!string.IsNullOrEmpty(_backfillMessage))
+                    {
+                        <div class="small @(_backfillOk ? "text-success" : "text-danger") mb-2">@_backfillMessage</div>
+                    }
+                    @if (_backfillResult is { Rows.Count: > 0 })
+                    {
+                        <table class="table table-sm small mb-2">
+                            <thead>
+                                <tr>
+                                    <th>账户</th><th class="text-end">持仓</th><th class="text-end">市值</th>
+                                    <th class="text-end">现金</th><th class="text-end">总资产</th><th class="text-end">本金</th>
+                                    <th class="text-end">真实收益</th><th>当天</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var r in _backfillResult.Rows)
+                                {
+                                    <tr>
+                                        <td>@(string.IsNullOrEmpty(r.Account) ? "未指定" : r.Account)</td>
+                                        <td class="text-end">@r.HoldingsCount</td>
+                                        <td class="text-end">@r.MarketValue.ToString("N2")</td>
+                                        <td class="text-end">@(_backfillResult.Rows.Any(x => x.CashRecorded) || r.Cash != 0 ? r.Cash.ToString("N2") : "—")</td>
+                                        <td class="text-end">@r.Equity.ToString("N2")</td>
+                                        <td class="text-end">@r.Principal.ToString("N2")</td>
+                                        <td class="text-end">@r.RealProfit.ToString("N2")</td>
+                                        <td>@(r.Exists ? "覆盖" : "新增")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                        @foreach (var w in _backfillResult.Warnings)
+                        {
+                            <div class="small text-warning-emphasis">@w</div>
+                        }
+                    }
+                    @if (_snapshots.Points.Count == 0)
+                    {
+                        <div class="small text-muted">@L["Stock2_NavEmpty"]</div>
+                    }
+                    else
+                    {
+                        @if (_snapshots.Points.Count > 1)
+                        {
+                            <svg width="360" height="64" viewBox="0 0 360 64" class="mb-1">
+                                <polyline fill="none" style="stroke: var(--bh-brand-500); stroke-width: 1.5"
+                                          points="@NavPolyline()" />
+                                <polyline fill="none" stroke-dasharray="3,3" style="stroke: var(--bh-ink-300); stroke-width: 1"
+                                          points="@NavPrincipalPolyline()" />
+                            </svg>
+                            <div class="small text-muted mb-1">
+                                @_snapshots.FirstDate?.ToString("yyyy-MM-dd") → @_snapshots.LastDate?.ToString("yyyy-MM-dd")
+                                · 蓝线 总资产，灰虚线 本金
+                            </div>
+                        }
+                        <table class="table table-sm mb-0">
+                            <thead>
+                                <tr class="small">
+                                    <th>@L["Stock2_NavDate"]</th>
+                                    <th class="text-end">@L["Stock2_TotalAssets"]</th>
+                                    <th class="text-end">@L["Stock2_Principal"]</th>
+                                    <th class="text-end">@L["Stock2_RealProfit"]</th>
+                                    <th class="text-end">@L["Stock2_NavReturn"]</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var p in _snapshots.Points.OrderByDescending(x => x.Date).Take(8))
+                                {
+                                    <tr class="small">
+                                        <td>@p.Date.ToString("MM-dd")</td>
+                                        <td class="text-end">@p.Equity.ToString("N0")</td>
+                                        <td class="text-end">@p.Principal.ToString("N0")</td>
+                                        <td class="text-end @(p.RealProfit >= 0 ? "text-danger" : "text-success")">@p.RealProfit.ToString("N0")</td>
+                                        <td class="text-end">@p.RealReturnPct.ToString("F2")%</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </div>
+            }
+
+            @if (_showPerf)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_PerfHint"]</div>
+                    @if (!string.IsNullOrEmpty(_panelError))
+                    {
+                        <div class="small text-warning">@_panelError</div>
+                    }
+                    @if (_perf.Periods.Count == 0)
+                    {
+                        <div class="small text-muted">@L["Stock2_PerfEmpty"]</div>
+                    }
+                    else
+                    {
+                        <table class="table table-sm mb-0">
+                            <thead>
+                                <tr class="small">
+                                    <th>@L["Stock2_PerfPeriod"]</th>
+                                    <th class="text-end">@L["Stock2_TotalAssets"]</th>
+                                    <th class="text-end">@L["Stock2_PerfNetFlow"]</th>
+                                    <th class="text-end">@L["Stock2_PerfProfit"]</th>
+                                    <th class="text-end">@L["Stock2_PerfReturn"]</th>
+                                    <th class="text-end">@L["Stock2_PerfTwr"]</th>
+                                    <th class="text-end">@L["Stock2_PerfDrawdown"]</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var p in _perf.Periods)
+                                {
+                                    <tr class="small">
+                                        <td>@(p.Days == 0 ? L["Stock2_PerfAll"].Value : $"{p.Days} 日")</td>
+                                        <td class="text-end">@p.StartEquity.ToString("N0") → @p.EndEquity.ToString("N0")</td>
+                                        <td class="text-end">@p.NetFlow.ToString("N0")</td>
+                                        <td class="text-end @(p.Profit >= 0 ? "text-danger" : "text-success")">@p.Profit.ToString("N0")</td>
+                                        <td class="text-end @(p.ReturnPct >= 0 ? "text-danger" : "text-success")">@p.ReturnPct.ToString("F2")%</td>
+                                        <td class="text-end fw-semibold @(p.TwrPct >= 0 ? "text-danger" : "text-success")">@p.TwrPct.ToString("F2")%</td>
+                                        <td class="text-end">@p.MaxDrawdownPct.ToString("F2")%</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                        <div class="small text-muted mt-1">@L["Stock2_PerfNote"]</div>
+                    }
+                </div>
+            }
+
+            <StockRuleReviewPanel Visible="_showReview" />
+
+            <StockAiReviewPanel Visible="_showAiReview" />
+
+            @if (_showTuning)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_TuneHint"]</div>
+                    @if (!_tuningLoading && _tuning.Groups.Count > 0)
+                    {
+                        <div class="small mb-1">
+                            @(_tuning.Source == "holdings" ? L["Stock2_TuneSourceHoldings"] : L["Stock2_TuneSourceSignals"])
+                            <span class="text-muted">· @L["Stock2_TuneSampleCount"] @_tuning.SampleCount</span>
+                            @if (_tuning.QualityCounts.Count > 0)
+                            {
+                                <span class="text-muted">
+                                    · @L["Stock2_TuneQuality"]
+                                    high @_tuning.QualityCounts.GetValueOrDefault("high")
+                                    / medium @_tuning.QualityCounts.GetValueOrDefault("medium")
+                                    / low @_tuning.QualityCounts.GetValueOrDefault("low")
+                                </span>
+                            }
+                        </div>
+                    }
+                    @if (_tuningLoading)
+                    {
+                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
+                    }
+                    else if (_tuning.Groups.Count == 0)
+                    {
+                        <div class="small text-muted">@L["Stock2_TuneEmpty"]</div>
+                    }
+                    else
+                    {
+                        @foreach (var g in _tuning.Groups)
+                        {
+                            <div class="fw-semibold small mt-1">@g.Label <span class="text-muted">· @L["Stock2_TuneCurrentValue"] @FmtTune(g.CurrentValue, g.Rule)</span></div>
+                            <div class="table-responsive">
+                            <table class="table table-sm mb-1">
+                                <thead>
+                                    <tr class="small">
+                                        <th>@L["Stock2_TuneThreshold"]</th>
+                                        <th class="text-end">@L["Stock2_TuneFlagged"]</th>
+                                        <th class="text-end">@L["Stock2_ReviewF5"]</th>
+                                        <th class="text-end">@L["Stock2_ReviewF20"]</th>
+                                        <th class="text-end">@L["Stock2_TuneDownRate"]</th>
+                                        <th class="text-end">@L["Stock2_TuneEdge"]</th>
+                                        <th class="text-end" title="只用 high 档样本（快照分母 + 股数被快照明细校验过）重算">@L["Stock2_TuneHighOnly"] · @L["Stock2_TuneFlagged"]</th>
+                                        <th class="text-end">@L["Stock2_TuneHighOnly"] · @L["Stock2_ReviewF20"]</th>
+                                        <th class="text-end">@L["Stock2_TuneHighOnly"] · @L["Stock2_TuneEdge"]</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr class="small text-muted">
+                                        <td>@L["Stock2_TuneBaseline"]</td>
+                                        <td class="text-end">@g.Baseline.FlaggedCount</td>
+                                        @if (g.Baseline.Measured5 == 0)
+                                        {
+                                            <td class="text-end" title="没有能算出 5 日涨跌的样本">—</td>
+                                        }
+                                        else
+                                        {
+                                            <td class="text-end">@g.Baseline.AvgForward5Pct.ToString("F2")%</td>
+                                        }
+                                        @if (g.Baseline.Measured == 0)
+                                        {
+                                            <td class="text-end" title="没有走满 20 个交易日的样本，无法计算">—</td>
+                                            <td class="text-end">—</td>
+                                        }
+                                        else
+                                        {
+                                            <td class="text-end">@g.Baseline.AvgForward20Pct.ToString("F2")%</td>
+                                            <td class="text-end">@(g.Baseline.DownRate20 * 100m).ToString("F0")%</td>
+                                        }
+                                        <td class="text-end">—</td>
+                                        @if (g.Baseline.HighOnly is { } hb)
+                                        {
+                                            <td class="text-end">@hb.FlaggedCount</td>
+                                            @if (hb.Measured == 0)
+                                            {
+                                                <td class="text-end" title="high 档没有走满 20 个交易日的样本">—</td>
+                                            }
+                                            else
+                                            {
+                                                <td class="text-end">@hb.AvgForward20Pct.ToString("F2")%</td>
+                                            }
+                                            <td class="text-end">—</td>
+                                        }
+                                        else
+                                        {
+                                            <td class="text-end">—</td>
+                                            <td class="text-end">—</td>
+                                            <td class="text-end">—</td>
+                                        }
+                                    </tr>
+                                    @foreach (var c in g.Candidates)
+                                    {
+                                        <tr class="small @(c.Threshold == g.CurrentValue ? "table-warning" : "")">
+                                            <td>
+                                                @FmtTune(c.Threshold, g.Rule)
+                                                @if (c.Threshold == g.CurrentValue)
+                                                {
+                                                    <span class="badge bg-secondary ms-1">@L["Stock2_TuneCurrent"]</span>
+                                                }
+                                            </td>
+                                            <td class="text-end">@c.FlaggedCount</td>
+                                            @if (c.Measured5 == 0)
+                                            {
+                                                <td class="text-end" title="没有能算出 5 日涨跌的样本">—</td>
+                                            }
+                                            else
+                                            {
+                                                <td class="text-end">@c.AvgForward5Pct.ToString("F2")%</td>
+                                            }
+                                            @if (c.Measured == 0)
+                                            {
+                                                <td class="text-end" title="没有走满 20 个交易日的样本，无法计算">—</td>
+                                                <td class="text-end">—</td>
+                                            }
+                                            else
+                                            {
+                                                <td class="text-end">@c.AvgForward20Pct.ToString("F2")%</td>
+                                                <td class="text-end">@(c.DownRate20 * 100m).ToString("F0")%</td>
+                                            }
+                                            @if (c.Edge20Pct is { } edge)
+                                            {
+                                                <td class="text-end @(edge <= 0 ? "text-success" : "text-danger")">@edge.ToString("F2")%</td>
+                                            }
+                                            else
+                                            {
+                                                <td class="text-end">—</td>
+                                            }
+                                            @if (c.HighOnly is { } h)
+                                            {
+                                                <td class="text-end">@h.FlaggedCount</td>
+                                                @if (h.Measured == 0)
+                                                {
+                                                    <td class="text-end" title="high 档没有走满 20 个交易日的样本">—</td>
+                                                }
+                                                else
+                                                {
+                                                    <td class="text-end">@h.AvgForward20Pct.ToString("F2")%</td>
+                                                }
+                                                @if (h.Edge20Pct is { } hedge)
+                                                {
+                                                    <td class="text-end @(hedge <= 0 ? "text-success" : "text-danger")">@hedge.ToString("F2")%</td>
+                                                }
+                                                else
+                                                {
+                                                    <td class="text-end" title="high 档基准或候选没有完整 20 日样本">—</td>
+                                                }
+                                            }
+                                            else
+                                            {
+                                                <td class="text-end">—</td>
+                                                <td class="text-end">—</td>
+                                                <td class="text-end">—</td>
+                                            }
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                            </div>
+                        }
+                        <div class="small text-muted">
+                            @foreach (var n in _tuning.Notes)
+                            {
+                                <div>@n</div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+
+            <StockDiagnosticsPanel Visible="_showDiag" />
+
+            @* 流水独立成组件：它自己管分页和筛选条件，塞回页面会把入口区上下文撑散 *@
+            <StockTradeListPanel Visible="_showTradeList" Accounts="_accounts" />
+
+            @if (_showRecon)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_ReconHint"]</div>
+                    @if (_reconLoading)
+                    {
+                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
+                    }
+                    else
+                    {
+                        <div class="small text-muted mb-1">
+                            @L["Stock2_ReconStats"] @_recon.CheckedCount · @L["Stock2_ReconDiff"] @_recon.DiffCount
+                            · @_recon.Summary
+                        </div>
+                        @foreach (var r in _recon.Items)
+                        {
+                            <div class="border rounded px-2 py-1 mb-1">
+                                <div class="small">
+                                    @if (r.Status == "ok")
+                                    {
+                                        <span class="badge bg-success me-1">@L["Stock2_DiagOk"]</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge bg-warning text-dark me-1">@L["Stock2_ReconDiffLabel"]</span>
+                                    }
+                                    <span class="fw-semibold">@r.Code @r.Name</span>
+                                    <span class="text-muted">· @(string.IsNullOrEmpty(r.Account) ? "默认账户" : r.Account)</span>
+                                </div>
+                                <div class="small text-muted">
+                                    @L["Stock2_ReconHolding"] @r.HoldingShares.ToString("N0") · @L["Stock2_ReconLedger"] @r.LedgerShares.ToString("N0")
+                                    @if (r.ShareDiff != 0)
+                                    {
+                                        <span class="text-danger"> · @L["Stock2_ReconShareDiff"] @r.ShareDiff.ToString("N0")</span>
+                                    }
+                                    @if (r.LedgerCostPrice.HasValue)
+                                    {
+                                        <span> · @L["Stock2_ReconCost"] @r.HoldingCostPrice.ToString("F2") / @r.LedgerCostPrice.Value.ToString("F2")</span>
+                                    }
+                                    @if (r.LedgerCostValue.HasValue)
+                                    {
+                                        <span> · @L["Stock2_ReconCostValue"] @r.HoldingCostValue.ToString("N2") / @r.LedgerCostValue.Value.ToString("N2")</span>
+                                        @if (r.CostValueDiff > 0.01m)
+                                        {
+                                            <span class="text-danger"> · @L["Stock2_ReconShareDiff"] @r.CostValueDiff.ToString("N2")</span>
+                                        }
+                                    }
+                                </div>
+                                @if (!string.IsNullOrEmpty(r.Note))
+                                {
+                                    <div class="small text-muted">→ @r.Note</div>
+                                }
+                            </div>
+                        }
+                    }
+                </div>
+            }
+
+            @if (_showPnl)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_PnlHint"]</div>
+                    @if (_pnlLoading)
+                    {
+                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
+                    }
+                    else
+                    {
+                        <table class="table table-sm mb-1">
+                            <thead>
+                                <tr class="small">
+                                    <th>@L["Stock2_PnlAccount"]</th>
+                                    <th class="text-end">@L["Stock2_PnlUnrealized"]</th>
+                                    <th class="text-end">@L["Stock2_PnlRealized"]</th>
+                                    <th class="text-end">@L["Stock2_PnlDividend"]</th>
+                                    <th class="text-end">@L["Stock2_PnlTotal"]</th>
+                                    <th class="text-end">@L["Stock2_RealProfit"]</th>
+                                    <th class="text-end">@L["Stock2_PnlVariance"]</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var i in _pnl.Items)
+                                {
+                                    <tr class="small">
+                                        <td>@(string.IsNullOrEmpty(i.Account) ? "默认账户" : i.Account)</td>
+                                        <td class="text-end">@i.Unrealized.ToString("N0")</td>
+                                        <td class="text-end">@i.Realized.ToString("N0")</td>
+                                        <td class="text-end">@i.Dividend.ToString("N0")</td>
+                                        <td class="text-end fw-semibold">@i.TotalPnl.ToString("N0")</td>
+                                        <td class="text-end">@i.RealProfit.ToString("N0")</td>
+                                        <td class="text-end @(Math.Abs(i.Variance) > 1 ? "text-danger" : "")">@i.Variance.ToString("N0")</td>
+                                    </tr>
+                                    @if (!string.IsNullOrEmpty(i.Note))
+                                    {
+                                        <tr class="small"><td colspan="7" class="text-muted">→ @i.Note</td></tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                        <div class="small text-muted">@_pnl.Summary</div>
+                    }
+                </div>
+            }
+
+            @if (_showBackup)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_BackupHint"]</div>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <button id="stock-export-btn" class="btn btn-sm btn-outline-secondary" disabled="@_backupBusy" @onclick="ExportLedgerAsync">@L["Stock2_BackupExport"]</button>
+                        <label class="btn btn-sm btn-outline-secondary mb-0 disabled" style="pointer-events:@(_backupBusy ? "none" : "auto")">
+                            @L["Stock2_BackupImport"]
+                            <InputFile OnChange="OnLedgerFileSelected" accept=".json,application/json" class="d-none" />
+                        </label>
+                        <button class="btn btn-sm btn-danger" disabled="@(!_backupConfirming || _backupBusy)" @onclick="ConfirmRestoreAsync">@L["Stock2_BackupConfirm"]</button>
+                        <button class="btn btn-sm btn-outline-primary" disabled="@_backupBusy" @onclick="BackupNowAsync">@L["Stock2_BackupNow"]</button>
+                    </div>
+                    <div class="small d-flex flex-wrap align-items-center gap-2 mt-1">
+                        <span class="text-muted">导出范围：</span>
+                        <select id="stock-export-scope" class="form-select form-select-sm" style="width:auto" data-enhanced-mode="native" @bind="_exportScope">
+                            <option value="full">整本</option>
+                            <option value="7d">最近 7 天</option>
+                            <option value="30d">最近 30 天</option>
+                            <option value="custom">自定义起点</option>
+                        </select>
+                        @if (_exportScope == "custom")
+                        {
+                            <input id="stock-export-since" type="datetime-local" class="form-control form-control-sm" style="width:auto"
+                                   @bind="_exportSinceLocal" @bind:format="yyyy-MM-ddTHH:mm" />
+                        }
+                        @if (_exportScope != "full")
+                        {
+                            <span class="text-warning-emphasis">
+                                <i class="bi bi-exclamation-triangle me-1"></i>增量档只含该时点之后新增记录，恢复时必须选「合并补缺」，不能用「整本替换」
+                            </span>
+                        }
+                    </div>
+                    <div class="small d-flex flex-wrap align-items-center gap-2 mt-1">
+                        <span class="text-muted">恢复模式：</span>
+                        <button type="button" class="btn btn-xs @(_restoreMode == "replace" ? "btn-primary" : "btn-outline-secondary")" disabled="@_backupBusy" @onclick="SetRestoreReplace">整本替换</button>
+                        <button type="button" class="btn btn-xs @(_restoreMode == "merge" ? "btn-primary" : "btn-outline-secondary")" disabled="@_backupBusy" @onclick="SetRestoreMerge">合并补缺</button>
+                        @if (_restoreMode == "merge")
+                        {
+                            <span class="text-muted">同键不同值：</span>
+                            <button type="button" class="btn btn-xs @(_onConflict == "keep" ? "btn-primary" : "btn-outline-secondary")" disabled="@_backupBusy" @onclick="SetConflictKeep">库里优先</button>
+                            <button type="button" class="btn btn-xs @(_onConflict == "overwrite" ? "btn-warning" : "btn-outline-secondary")" disabled="@_backupBusy" @onclick="SetConflictOverwrite">备份覆盖</button>
+                        }
+                    </div>
+                    @if (_backupList != null)
+                    {
+                        <div class="small text-muted mt-1">
+                            @L["Stock2_BackupDir"] @_backupList.Directory · @L["Stock2_BackupKeep"] @_backupList.Keep
+                            @if (_backupList.Files.Count > 0)
+                            {
+                                <span> · @L["Stock2_BackupLatest"] @_backupList.Files[0].FileName（@_backupList.Files.Count 份）</span>
+                            }
+                            else
+                            {
+                                <span> · @L["Stock2_BackupNone"]</span>
+                            }
+                        </div>
+                        @* 同盘时用警示色：这种情况下备份防得住误删，防不住盘坏，而用户通常默认「有备份就安全」 *@
+                        @if (!string.IsNullOrEmpty(_backupList.Layout.Hint))
+                        {
+                            <div class="small mt-1 @(_backupList.Layout.SameVolume == "same" ? "text-warning-emphasis" : "text-muted")">
+                                <i class="bi bi-hdd-stack me-1"></i>@_backupList.Layout.Hint
+                            </div>
+                        }
+                    }
+                    @if (_backupFileName != null)
+                    {
+                        <div class="small text-muted mt-1">→ @_backupFileName</div>
+                    }
+                    @if (!string.IsNullOrEmpty(_backupMessage))
+                    {
+                        <div id="stock-backup-message" class="small mt-1 @(_backupOk ? "text-success" : "text-danger")">@_backupMessage</div>
+                    }
+                    @if (_previewConflicts.Count > 0)
+                    {
+                        <div class="small mt-2">
+                            <div class="fw-semibold">同键不同值（@(_onConflict == "overwrite" ? "确认后按备份覆盖" : "确认后保留库里")）：</div>
+                            <div class="table-responsive mt-1">
+                                <table class="table table-sm table-bordered mb-0">
+                                    <thead><tr><th>表</th><th>键</th><th>字段</th><th>库里</th><th>备份</th></tr></thead>
+                                    <tbody>
+                                        @foreach (var c in _previewConflicts.Take(50))
+                                        {
+                                            <tr><td>@c.Table</td><td>@c.Key</td><td>@c.Field</td><td>@c.DbValue</td><td>@c.BackupValue</td></tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                            @if (_previewConflicts.Count > 50)
+                            {
+                                <div class="text-muted">仅显示前 50 条，共 @_previewConflicts.Count 条</div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+
+            @if (_showReplay)
+            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_ReplayHint"]</div>
+                    @if (_replayLoading)
+                    {
+                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
+                    }
+                    else if (_replay != null)
+                    {
+                        <div class="small mb-1">
+                            @L["Stock2_ReplayDays"] @_replay.DayCount · @L["Stock2_ReplaySamples"] @_replay.SampleCount
+                            · @L["Stock2_ReplayFlagged"] @_replay.FlaggedCount
+                            @if (_replay.QualityCounts.Count > 0)
+                            {
+                                <span class="text-muted">
+                                    · @L["Stock2_TuneQuality"]
+                                    high @_replay.QualityCounts.GetValueOrDefault("high")
+                                    / medium @_replay.QualityCounts.GetValueOrDefault("medium")
+                                    / low @_replay.QualityCounts.GetValueOrDefault("low")
+                                </span>
+                            }
+                            @if (_replay.AvgForward20Pct.HasValue)
+                            {
+                                <span> · 20 日 @FmtOptPct(_replay.AvgForward20Pct)（基准 @FmtOptPct(_replay.BaselineAvgForward20Pct)）</span>
+                            }
+                            else
+                            {
+                                <span class="text-muted"> · 20 日 —（无走满 20 日的样本；基准 @FmtOptPct(_replay.BaselineAvgForward20Pct)）</span>
+                            }
+                            @if (_replay.HighSampleCount > 0)
+                            {
+                                <span>
+                                    · @L["Stock2_TuneHighOnly"] @_replay.HighFlaggedCount 条
+                                    @if (_replay.HighAvgForward20Pct.HasValue)
+                                    {
+                                        <span>20 日 @FmtOptPct(_replay.HighAvgForward20Pct)（基准 @FmtOptPct(_replay.HighBaselineAvgForward20Pct)）</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">20 日 —</span>
+                                    }
+                                </span>
+                            }
+                            @if (_replay.Measured20 == 0 && _replay.Measured20Short > 0)
+                            {
+                                <span class="text-muted"> · 短窗（平均 @_replay.AvgShortWindowDays.ToString("F1") 日）@_replay.AvgForward20ShortPct.ToString("F2")% · @_replay.Measured20Short 条</span>
+                            }                            @if (_replay.DriftChecked > 0)
+                            {
+                                <span> · @L["Stock2_ReplayDrift"] @_replay.DriftMismatch/@_replay.DriftChecked</span>
+                            }
+                        </div>
+                        @if (_replay.RecentDays.Count > 0)
+                        {
+                            <table class="table table-sm mb-1">
+                                <thead>
+                                    <tr class="small">
+                                        <th>@L["Stock2_ReplayDay"]</th>
+                                        <th class="text-end">@L["Stock2_ReplayMv"]</th>
+                                        <th>@L["Stock2_ReplayTop"]</th>
+                                        <th class="text-end">@L["Stock2_ReplayTopPct"]</th>
+                                        <th class="text-end">@L["Stock2_TuneQuality"]</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var d in _replay.RecentDays)
+                                    {
+                                        <tr class="small">
+                                            <td>@d.Date.ToString("MM-dd")</td>
+                                            <td class="text-end">@d.MarketValue.ToString("N0")</td>
+                                            <td>@d.TopCode</td>
+                                            <td class="text-end @(d.TopWeight > _replay.Threshold ? "text-danger" : "")">@((d.TopWeight * 100).ToString("F1"))%</td>
+                                            <td class="text-end @(d.Quality == "low" ? "text-danger" : d.Quality == "medium" ? "text-warning" : "text-success")">@d.Quality</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        }
+                        @foreach (var n in _replay.Notes)
+                        {
+                            <div class="small text-muted">→ @n</div>
+                        }
+                    }
+                </div>
+            }
+
+            @if (_showFees)            {
+                <div class="p-2 bg-light rounded mt-2">
+                    <div class="small text-muted mb-1">@L["Stock2_FeeHint"]</div>
+                    <div class="d-flex flex-wrap align-items-end gap-2">
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_FeeCommissionRate"]</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:120px" @bind="_feeCommissionRate" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_FeeMinCommission"]</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:100px" @bind="_feeMinCommission" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_FeeTransfer"]</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:120px" @bind="_feeTransferRate" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_FeeStamp"]</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:120px" @bind="_feeStampRate" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">@L["Stock2_FeeMinTicket"]</label>
+                            <input type="number" step="1000" min="0" class="form-control form-control-sm" style="width:120px" @bind="_feeMinTicket" />
+                        </div>
+                        <button class="btn btn-sm btn-success" disabled="@_feeSaving" @onclick="SaveFeesAsync">@L["Stock2_Save"]</button>
+                        <button class="btn btn-sm btn-outline-secondary" disabled="@_feeSaving" @onclick="ResetFeesAsync">@L["Stock2_FeeReset"]</button>
+                    </div>
+                    <div class="small text-muted mt-2 mb-1">分板块覆盖（不填就沿用上面这套；ETF/可转债默认免印花税）：</div>
+                    <div class="d-flex flex-wrap align-items-end gap-2">
+                        <div>
+                            <label class="form-label small mb-1">ETF/LOF 佣金率</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_fundCommission" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">ETF 最低佣金</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:100px" @bind="_fundMinCommission" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">ETF 过户/其他</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_fundTransfer" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">可转债 佣金率</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_bondCommission" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">可转债 最低佣金</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:110px" @bind="_bondMinCommission" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">港股通 佣金率</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkCommission" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">港股通 最低佣金</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkMinCommission" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">港股通 印花税</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkStamp" />
+                        </div>
+                        <div>
+                            <label class="form-label small mb-1">港股通 其他费率</label>
+                            <input type="number" step="0.00001" min="0" class="form-control form-control-sm" style="width:110px" @bind="_hkOther" />
+                        </div>
+                    </div>
+                    <div class="small text-muted mt-1">
+                        示例（买 1 万元）：A 股 ≈ @CurrentBuyFeeExample.ToString("F2") 元 · ETF ≈ @FundBuyExample.ToString("F2") 元 · 可转债 ≈ @BondBuyExample.ToString("F2") 元
+                    </div>
+                    <div class="small text-muted mt-1">
+                        示例：买 1 万元 ≈ @CurrentBuyFeeExample.ToString("F2") 元，卖 1 万元 ≈ @CurrentSellFeeExample.ToString("F2") 元
+                    </div>
+                    @if (!string.IsNullOrEmpty(_feeMessage))
+                    {
+                        <div class="small text-muted mt-1">@_feeMessage</div>
+                    }
+                </div>
+            }
+        }
+
+        @if (!string.IsNullOrEmpty(_portfolioError))
+        {
+            <div class="alert alert-warning mt-2 mb-0 py-1 px-2 small">@_portfolioError</div>
+        }
+    </div>
+</div>
+
+<ConfirmDialog Title="@L["Stock2_DeleteTitle"]"
+               Message="@_deleteConfirmText"
+               Visible="@(_pendingDeleteId.HasValue)"
+               OnConfirm="ConfirmDeleteAsync"
+               OnCancel="CancelDelete" />
+
+<ConfirmDialog Title="@L["Stock2_ImportConfirmTitle"]"
+               Message="@string.Format(L["Stock2_ImportConfirm"], _importAccount)"
+               Visible="@_importConfirming"
+               OnConfirm="ConfirmImportAsync"
+               OnCancel="CancelImport" />
+
+<!-- 分析条件 -->
+<div class="card mb-4">
+    <div class="card-header">@L["Stock_AnalysisHeader"]</div>
+    <div class="card-body">
+        <div class="row g-3 align-items-start">
+            <div class="col-12">
+                <label class="form-label small text-muted">@L["Stock_StrategyLabel"]</label>
+                <select class="form-select" @bind="_strategy">
+                    <option value="">@L["Stock_Strategy_All"]</option>
+                    <option value="value">@L["Stock_Strategy_Value"]</option>
+                    <option value="growth">@L["Stock_Strategy_Growth"]</option>
+                    <option value="technical">@L["Stock_Strategy_Technical"]</option>
+                    <option value="dividend">@L["Stock_Strategy_Dividend"]</option>
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label small text-muted">@L["Stock_IndustryLabel"]</label>
+                <select class="form-select" @bind="_industry">
+                    <option value="">@L["Stock_IndustryAll"]</option>
+                    @foreach (var ind in _industries)
+                    {
+                        <option value="@ind">@ind</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label small text-muted">@L["Stock_HorizonLabel"]</label>
+                <select class="form-select" @bind="_horizon">
+                    <option value="">@L["Stock_Horizon_All"]</option>
+                    <option value="short">@L["Stock_Horizon_Short"]</option>
+                    <option value="long">@L["Stock_Horizon_Long"]</option>
+                </select>
+            </div>
+        </div>
+        <div class="row g-3 mt-1">
+            <div class="col-12">
+                <label class="form-label small text-muted">@L["Stock_PromptLabel"]</label>
+                <div class="d-flex gap-2">
+                    <input class="form-control" placeholder="@L["Stock_PromptPlaceholder"]"
+                           @bind="_prompt" @bind:event="oninput" />
+                    <button class="btn btn-outline-secondary text-nowrap" title="@L["Stock_ResetPromptTitle"]" @onclick="ResetPrompt">@L["Stock_ResetPrompt"]</button>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label small text-muted">@L["Stock_HistoryLabel"]</label>
+                <select class="form-select" data-enhanced-mode="dropdown" @bind="_selectedHistory" @bind:after="OnHistorySelected">
+                    <option value="">@L["Stock_HistoryPlaceholder"]</option>
+                    @foreach (var p in _promptHistory)
+                    {
+                        <option value="@p">@(p.Length > 28 ? p[..28] + "…" : p)</option>
+                    }
+                </select>
+            </div>
+        </div>
+        <div class="mt-3 d-flex align-items-center">
+            <div class="btn-group me-3" role="group">
+                <button class="btn btn-sm @(_tab == "buy" ? "btn-primary" : "btn-outline-primary")" @onclick='() => SwitchTabAsync("buy")'>@L["Stock_TabBuy"]</button>
+                <button class="btn btn-sm @(_tab == "sell" ? "btn-danger" : "btn-outline-danger")" @onclick='() => SwitchTabAsync("sell")'>@L["Stock_TabSell"]</button>
+            </div>
+            <button class="btn btn-primary" disabled="@_loading" @onclick="LoadRecommendationsAsync">
+                @(_loading ? L["Stock_Analyzing"] : L["Stock_StartAnalysis"])
+            </button>
+            <button class="btn btn-outline-secondary ms-2" disabled="@_loading" @onclick="() => RefreshRecommendationsAsync()">
+                @L["Stock_ForceRefreshSkipCache"]
+            </button>
+            <span class="small text-muted ms-2">
+                @L["Stock_CacheHint"]
+            </span>
+        </div>
+    </div>
+</div>
+
+@if (_loading)
+{
+    <div class="loading-spinner">@L["Stock_Loading"]</div>
+}
+else if (!string.IsNullOrEmpty(_error))
+{
+    <div class="alert alert-warning" role="alert">
+        <b>@L["Stock_AnalysisFailed"]</b>@_error
+        <div class="mt-2">
+            <button class="btn btn-sm btn-outline-secondary" @onclick="LoadRecommendationsAsync">@L["Stock_Retry"]</button>
+        </div>
+    </div>
+}
+else
+{
+    <div class="card mb-4">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <span>
+                @(_tab == "sell" ? L["Stock_TopSell"] : L["Stock_TopBuy"])
+                <span class="badge bg-secondary ms-2">@ConditionLabel()</span>
+            </span>
+            <span class="text-muted small">@string.Format(L["Stock_ModelLabel"], _result?.Model, _result?.GeneratedAt.ToString("HH:mm:ss"))</span>
+        </div>
+        <div class="card-body">
+            @if (_result == null || _result.Recommendations.Count == 0)
+            {
+                <div class="text-muted">@L["Stock_NoResult"]</div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                <table class="table table-hover align-middle">
+                    <thead>
+                        <tr>
+                            <th style="width:52px">#</th>
+                            <th>@L["Stock_ColCode"]</th>
+                            <th>@L["Stock_ColName"]</th>
+                            <th style="width:220px">@L["Stock_ColScore"]</th>
+                            <th>@L["Stock_ColAction"]</th>
+                            <th>@L["Stock_ColReason"]</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @for (var i = 0; i < _result.Recommendations.Count; i++)
+                        {
+                            var r = _result.Recommendations[i];
+                            var color = r.Score >= 80 ? "bg-success" : r.Score >= 60 ? "bg-primary" : "bg-warning";
+                            <tr>
+                                <td class="text-muted">@(i + 1)</td>
+                                <td><code>@r.Code</code></td>
+                                <td><b>@r.Name</b></td>
+                                <td>
+                                    <div class="d-flex align-items-center gap-2">
+                                        <div class="progress flex-grow-1" style="height:10px">
+                                            <div class="progress-bar @(_tab == "sell" ? "bg-danger" : color)" style="width:@(r.Score)%"></div>
+                                        </div>
+                                        <span class="small fw-bold">@r.Score</span>
+                                    </div>
+                                </td>
+                                <td><span class="badge @(_tab == "sell" ? "bg-danger" : "bg-primary")">@r.Action</span></td>
+                                <td class="small">@r.Reason</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                </div>
+            }
+
+            <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+                <button class="btn btn-sm btn-outline-primary" disabled="@(_planLoading || _result == null || _result.Recommendations.Count == 0)"
+                        @onclick="LoadTradePlansAsync">
+                    @(_planLoading ? "正在算交易计划…" : "算交易计划（什么价买 / 买多少 / 跌到哪止损）")
+                </button>
+                <span class="small text-muted">按组合总资产与日 K 波动算仓位，不判断标的优劣</span>
+            </div>
+
+            @if (!string.IsNullOrEmpty(_planError))
+            {
+                <div class="small text-warning mt-1">@_planError</div>
+            }
+
+            @if (_tradePlan != null)
+            {
+                var plan = _tradePlan;
+                <div class="mt-3">
+                    <div class="small text-muted mb-2">
+                        总资产 <b>@plan.TotalAssets.ToString("N0")</b> 元
+                        （@(plan.CashRecorded ? $"可用现金 {plan.AvailableCash:N0} 元" : "未录现金，市值按成本价估")），
+                        单票上限 <b>@plan.MaxPositionPct.ToString("N0")%</b>，
+                        可执行 <b>@plan.Plans.Count(p => p.CanBuy)</b> / @plan.Plans.Count 只。
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle small mb-2">
+                            <thead>
+                                <tr>
+                                    <th>代码</th>
+                                    <th>名称</th>
+                                    <th class="text-end">参考价</th>
+                                    <th class="text-end">入场区间</th>
+                                    <th class="text-end">止损（幅度）</th>
+                                    <th class="text-end">目标 2R</th>
+                                    <th class="text-end">建议股数</th>
+                                    <th class="text-end">预算</th>
+                                    <th class="text-end">预估占用</th>
+                                    <th class="text-end">止损亏损（占资产）</th>
+                                    <th style="min-width:220px">说明</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var p in plan.Plans)
+                                {
+                                    <tr class="@(p.CanBuy ? "" : "table-warning")">
+                                        <td class="text-nowrap"><code>@p.Code</code></td>
+                                        <td class="text-nowrap">@p.Name</td>
+                                        <td class="text-end text-nowrap">
+                                            @p.Price.ToString("F2")
+                                            <div class="text-muted" style="font-size:.72rem">@(p.HasQuote ? "实时" : p.PriceDate == default ? "无" : p.PriceDate.ToString("MM-dd") + " 收盘")</div>
+                                        </td>
+                                        <td class="text-end">@p.EntryLow.ToString("F2") ~ @p.EntryHigh.ToString("F2")</td>
+                                        <td class="text-end">
+                                            @p.StopPrice.ToString("F2")
+                                            <div class="text-danger" style="font-size:.72rem">@p.StopPct.ToString("F2")%</div>
+                                        </td>
+                                        <td class="text-end">
+                                            @p.TargetPrice.ToString("F2")
+                                            <div class="text-muted" style="font-size:.72rem">+@p.TargetPct.ToString("F2")%</div>
+                                        </td>
+                                        <td class="text-end fw-bold">@(p.Shares > 0 ? p.Shares.ToString("N0") : "—")</td>
+                                        <td class="text-end">@p.Budget.ToString("N0")</td>
+                                        <td class="text-end">
+                                            @(p.EstCash > 0 ? p.EstCash.ToString("N0") : "—")
+                                            <div class="text-muted" style="font-size:.72rem">费 @p.EstFee.ToString("F2")</div>
+                                        </td>
+                                        <td class="text-end">
+                                            @(p.RiskAmount > 0 ? p.RiskAmount.ToString("N0") : "—")
+                                            <div class="text-muted" style="font-size:.72rem">@p.RiskPctOfAssets.ToString("F2")%</div>
+                                        </td>
+                                        <td style="font-size:.78rem">
+                                            @if (p.Notes.Count == 0)
+                                            {
+                                                <span class="text-muted">—</span>
+                                            }
+                                            else
+                                            {
+                                                @foreach (var n in p.Notes)
+                                                {
+                                                    <div>@n</div>
+                                                }
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    <details class="small text-muted">
+                        <summary>口径说明</summary>
+                        <ul class="mb-0 mt-1">
+                            @foreach (var n in plan.Notes)
+                            {
+                                <li>@n</li>
+                            }
+                        </ul>
+                    </details>
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="card mb-4">
+        <div class="card-header">@L["Stock_EvaluationHeader"]</div>
+        <div class="card-body">
+            <div class="d-flex gap-2 align-items-center">
+                <input class="form-control" style="max-width:200px" placeholder="@L["Stock_CodePlaceholder"]"
+                       @bind="_holdingCode" @bind:event="oninput" />
+                <button class="btn btn-primary" disabled="@_evaluating" @onclick="() => EvaluateAsync()">
+                    @(_evaluating ? L["Stock_Analyzing"] : L["Stock_Analyze"])
+                </button>
+                <button class="btn btn-outline-secondary" disabled="@_evaluating" @onclick="() => EvaluateAsync(refresh: true)">
+                    @L["Stock_ForceRefresh"]
+                </button>
+            </div>
+
+            @if (_evaluationError != null)
+            {
+                <div class="alert alert-warning mt-3 mb-0">⚠️ @_evaluationError</div>
+            }
+            @if (_evaluation != null)
+            {
+                var sell = _evaluation.Action == "sell";
+                <div class="alert @(sell ? "alert-danger" : "alert-success") mt-3 mb-0">
+                    <div class="d-flex align-items-center gap-3">
+                        <span style="font-size:1.6rem">@(sell ? "🔴" : "🟢")</span>
+                        <div>
+                            <b>@string.Format(L["Stock_EvalAdvice"], _evaluation.Name, _evaluation.Code, sell ? L["Stock_Sell"] : L["Stock_Hold"])</b>
+                            <span class="badge @(sell ? "bg-danger" : "bg-success") ms-2">@string.Format(L["Stock_Confidence"], _evaluation.Confidence)</span>
+                            <div class="small mt-1">@_evaluation.Reason</div>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@if (_result?.Raw is { Length: > 0 })
+{
+    <details class="small text-muted">
+        <summary>@L["Stock_RawOutput"]</summary>
+        <pre class="mt-2 p-2 bg-light border rounded" style="white-space:pre-wrap;max-height:300px;overflow:auto">@_result.Raw</pre>
+    </details>
+}
+
+<div class="text-muted small mt-4 border-top pt-2">
+    @L["Stock_DisclaimerPart1"]<b>@L["Stock_DisclaimerBold"]</b>@L["Stock_DisclaimerPart2"]
+</div>
+
+</div>@* /.sa-page *@
+
+@code {
+    private const string PromptHistoryKey = "stock.promptHistory";
+    private const int PromptHistoryMax = 10;
+
+    private StockRecommendationResponse? _result;
+    private bool _loading = true;
+    private string? _error;
+
+    private string _strategy = "";
+    private string _industry = "";
+    private string _horizon = "";
+    private string _tab = "buy";
+    private string _prompt = "";
+    private string _selectedHistory = "";
+    private List<string> _promptHistory = new();
+    private List<string> _industries = new();
+
+    private string _holdingCode = "";
+    private bool _evaluating;
+    private StockEvaluationResponse? _evaluation;
+    private string? _evaluationError;
+
+    // 持仓账本（规则计算）
+    private StockPortfolioResponse? _portfolio;
+    private bool _portfolioLoading = true;
+    private string? _portfolioError;
+    private bool _showHoldingForm;
+    private string _hCode = "";
+    private decimal? _hShares;
+    // 数量输入的步进与下限跟着板块走（科创板 200 起 1 股递增、北交所 100 起 1 股递增）
+    private decimal _hLotStep => StockTradingUnit.Step(_hCode?.Trim());
+    private decimal _hLotMin => StockTradingUnit.MinShares(_hCode?.Trim());
+    private decimal? _hCost;
+    private DateTime _hDate = DateTime.Today;
+    private string _hAccount = "招行";
+    private bool _savingHolding;
+    private string? _holdingMessage;
+    private int? _editingId;
+
+    // 卖出登记 / 删除确认
+    private StockHoldingDto? _sellHolding;
+    private decimal? _sellShares;
+    private decimal? _sellPrice;
+    private decimal? _sellFee;
+    private DateTime _sellDate = DateTime.Today;
+    private bool _selling;
+    private string? _sellMessage;
+    private bool _sellOk;
+    private int? _pendingDeleteId;
+    private string _deleteConfirmText = "";
+
+    // 粘贴导入
+    private bool _showImport;
+    // 成交明细导入
+    private bool _showTradeImport;
+    private bool _tradeImporting;
+    private string _tradeImportText = "";
+    private string _tradeImportAccount = "";
+    private string? _tradeImportMessage;
+    private bool _tradeImportOk;
+    private StockTradeImportResult? _tradeImportResult;
+    private string _importText = "";
+    private string _importAccount = "招行";
+    private List<string> _importWarnings = new();
+    private List<string> _accounts = new();
+    private bool _showCash;
+    private string _cashAccount = "";
+    private decimal? _cashAmount;
+    private bool _savingCash;
+    private string? _cashMessage;
+    private StockHoldingDto? _divHolding;
+    private decimal? _divAmount;
+    private string _divNote = "";
+    private bool _divSaving;
+    private bool _divOk;
+    private string? _divMessage;
+    private StockHoldingDto? _bonusHolding;
+    private decimal? _bonusShares;
+    private decimal? _bonusPrice = 0m;
+    private string _bonusNote = "";
+    private bool _bonusSaving;
+    private bool _bonusOk;
+    private string? _bonusMessage;
+    private bool _showCapital;
+    private string _capType = "deposit";
+    private string _capAccount = "";
+    private decimal? _capAmount;
+    private string _capNote = "";
+    private bool _capSaving;
+    private string? _capMessage;
+    private StockCapitalFlowPageDto _capFlows = new();
+    private int _capPage = 1;
+    private const int CapPageSize = 10;
+    // 账户间调拨（内部转账）：不改本金，两边现金一减一加
+    private string _trFrom = "";
+    private string _trTo = "";
+    private decimal? _trAmount;
+    private bool _trSaving;
+    private string? _trMessage;
+    // 净值曲线（日终快照）
+    private bool _showNav;
+    private bool _navSaving;
+    private string? _navMessage;
+    private StockSnapshotSeriesDto _snapshots = new();
+    // 历史快照补录：只补今天之前（今天的用「立即记录」）
+    private DateTime _backfillDate = DateTime.Today.AddDays(-1);
+    private bool _backfillBusy;
+    private string? _backfillMessage;
+    private bool _backfillOk = true;
+    private StockSnapshotBackfillResult? _backfillResult;
+    // 区间收益 / 规则复盘 / 费率
+    private bool _showPerf;
+    private StockPerformanceDto _perf = new();
+    private bool _showReview;
+    private bool _showTuning;
+    private bool _tuningLoading;
+    private StockRuleTuningDto _tuning = new();
+    private bool _showDiag;
+    // 持仓 ⇄ 流水对账
+    private bool _showRecon;
+    private bool _showTradeList;
+    private bool _reconLoading;
+    private StockReconciliationDto _recon = new();
+    // 收益归因
+    private bool _showPnl;
+    private bool _pnlLoading;
+    private StockPnlAttributionDto _pnl = new();
+    private bool _showBackup;
+    private bool _backupBusy;
+    private bool _backupConfirming;
+    private bool _backupOk;
+    private string? _backupMessage;
+    private string? _backupFileName;
+    private string _restoreMode = "replace";
+    private string _onConflict = "keep";
+    private List<StockLedgerConflictDto> _previewConflicts = new();
+    private StockLedgerExportDto? _pendingLedger;
+    private StockBackupListDto? _backupList;
+    // 导出范围：full / 7d / 30d / custom。增量档只带 since 之后新增的记录，
+    // 文件名带 -incremental，消息里也提醒「必须 merge 恢复」，避免拿去 replace 把历史删光。
+    private string _exportScope = "full";
+    private DateTime _exportSinceLocal = DateTime.Now.AddDays(-7);
+    private bool _showReplay;
+    private bool _replayLoading;
+    private StockTradeReplayDto? _replay;
+    // AI 建议复盘（历史推荐之后涨了还是跌了）：数据与加载状态在 StockAiReviewPanel 内部
+    private bool _showAiReview;
+
+    /// <summary>买入交易计划（价位 / 股数 / 止损），按需点按钮才算，避免每次加载都多打一次 K 线接口</summary>
+    private StockTradePlanResponse? _tradePlan;
+    private bool _planLoading;
+    private string? _planError;
+    private bool _showFees;
+    private bool _feeSaving;
+    private string? _feeMessage;
+    private decimal _feeCommissionRate = 0.00025m;
+    private decimal _feeMinCommission = 5m;
+    private decimal _feeTransferRate = 0.00001m;
+    private decimal _feeStampRate = 0.0005m;
+    private decimal _feeMinTicket = 10000m;
+    // 分板块覆盖：ETF/LOF、可转债、港股通
+    private decimal _fundCommission = 0.00025m;
+    private decimal _fundMinCommission = 5m;
+    private decimal _fundTransfer = 0m;
+    private decimal _bondCommission = 0.00005m;
+    private decimal _bondMinCommission = 0.1m;
+    private decimal _hkCommission = 0.00025m;
+    private decimal _hkMinCommission = 5m;
+    private decimal _hkStamp = 0.001m;
+    private decimal _hkOther = 0.000077m;
+    private string? _panelError;
+    private bool _importReplace;
+    private bool _importConfirming;
+    private bool _importing;
+    private StockImportResult? _importDiff;
+    private string? _importMessage;
+    private bool _importOk;
+    private List<string> _importErrors = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        // 行业下拉选项 + 最近提示词历史 + 默认条件自动分析
+        _prompt = L["Stock_DefaultPrompt"];
+        await LoadPortfolioAsync();
+        try { _industries = await ApiService.GetStockIndustriesAsync(); } catch { }
+        await LoadPromptHistoryAsync();
+        await LoadRecommendationsAsync();
+    }
+
+    private void ToggleHoldingForm()
+    {
+        if (_showHoldingForm)
+        {
+            CloseHoldingForm();
+            return;
+        }
+        _showHoldingForm = true;
+        _editingId = null;
+        _hCode = "";
+        _hShares = null;
+        _hCost = null;
+        _hDate = DateTime.Today;
+        _hAccount = "招行";
+        _holdingMessage = null;
+    }
+
+    private void CloseHoldingForm()
+    {
+        _showHoldingForm = false;
+        _editingId = null;
+        _holdingMessage = null;
+    }
+
+    private void StartEdit(StockHoldingDto h)
+    {
+        _showHoldingForm = true;
+        _editingId = h.Id;
+        _hCode = h.Code;
+        _hShares = h.Shares;
+        _hCost = h.CostPrice;
+        _hDate = h.OpenDate;
+        _hAccount = h.Account;
+        _holdingMessage = null;
+        _sellHolding = null;
+    }
+
+    private void StartSell(StockHoldingDto h)
+    {
+        _divHolding = null;
+        _sellHolding = h;
+        _sellShares = h.SuggestSellShares > 0 && h.SuggestSellShares <= h.Shares ? h.SuggestSellShares : h.Shares;
+        _sellPrice = h.HasQuote && h.Price > 0 ? h.Price : h.CostPrice;
+        _sellFee = null;
+        _sellDate = DateTime.Today;
+        _sellMessage = null;
+        _showHoldingForm = false;
+    }
+
+    private void CloseSellPanel()
+    {
+        _sellHolding = null;
+        _sellMessage = null;
+    }
+
+    private void ToggleImportPanel()
+    {
+        _showImport = !_showImport;
+        _importMessage = null;
+        _importErrors.Clear();
+        _importWarnings.Clear();
+        _importDiff = null;
+    }
+
+    /// <summary>只预览差异（不写库）：覆盖导入前先看清会新增/更新/删除几条</summary>
+    private void ToggleTradeImportPanel()
+    {
+        _showTradeImport = !_showTradeImport;
+        _tradeImportMessage = null;
+        _tradeImportResult = null;
+    }
+
+    private async Task PreviewTradeImportAsync() => await RunTradeImportCoreAsync(true);
+
+    private async Task RunTradeImportAsync() => await RunTradeImportCoreAsync(false);
+
+    private async Task RunTradeImportCoreAsync(bool dryRun)
+    {
+        _tradeImportMessage = null;
+        _tradeImportResult = null;
+        if (string.IsNullOrWhiteSpace(_tradeImportText))
+        {
+            _tradeImportMessage = L["Stock2_ImportEmpty"];
+            _tradeImportOk = false;
+            return;
+        }
+        // 成交明细要落到具体账户：空账户会让流水和持仓归到「默认账户」，跨账户就对不上
+        if (string.IsNullOrWhiteSpace(_tradeImportAccount))
+        {
+            _tradeImportMessage = L["Stock2_ImportNeedAccount"];
+            _tradeImportOk = false;
+            return;
+        }
+
+        _tradeImporting = true;
+        try
+        {
+            var result = await ApiService.ImportStockTradesAsync(new StockTradeImportRequest
+            {
+                Text = _tradeImportText,
+                Account = _tradeImportAccount.Trim(),
+                DryRun = dryRun
+            });
+            _tradeImportResult = result;
+            _tradeImportOk = result.Success;
+            _tradeImportMessage = result.Message;
+            if (result.Success && !dryRun && result.Applied > 0)
+            {
+                _tradeImportText = "";
+                await LoadPortfolioAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _tradeImportOk = false;
+            _tradeImportMessage = ex.Message;
+        }
+        finally
+        {
+            _tradeImporting = false;
+        }
+    }
+
+    private async Task PreviewImportAsync()
+    {
+        _importMessage = null;
+        _importErrors.Clear();
+        _importWarnings.Clear();
+        _importDiff = null;
+        if (string.IsNullOrWhiteSpace(_importText))
+        {
+            _importOk = false;
+            _importMessage = L["Stock2_ImportEmpty"];
+            return;
+        }
+        if (_importReplace && string.IsNullOrWhiteSpace(_importAccount))
+        {
+            _importOk = false;
+            _importMessage = L["Stock2_ImportNeedAccount"];
+            return;
+        }
+
+        _importing = true;
+        try
+        {
+            var result = await ApiService.ImportStockHoldingsAsync(new StockImportRequest
+            {
+                Text = _importText,
+                Replace = _importReplace,
+                Account = _importAccount.Trim(),
+                DryRun = true
+            });
+            _importOk = result.Success;
+            _importMessage = result.Message;
+            _importErrors = result.Errors;
+            _importWarnings = result.Warnings;
+            _importDiff = result.Success ? result : null;
+        }
+        catch (Exception ex)
+        {
+            _importOk = false;
+            _importMessage = ex.Message;
+        }
+        finally
+        {
+            _importing = false;
+        }
+    }
+
+    private async Task RunImportAsync()
+    {
+        _importMessage = null;
+        _importErrors.Clear();
+        _importWarnings.Clear();
+        if (string.IsNullOrWhiteSpace(_importText))
+        {
+            _importOk = false;
+            _importMessage = L["Stock2_ImportEmpty"];
+            return;
+        }
+        if (_importReplace && string.IsNullOrWhiteSpace(_importAccount))
+        {
+            _importOk = false;
+            _importMessage = L["Stock2_ImportNeedAccount"];
+            return;
+        }
+        if (_importReplace)
+        {
+            _importConfirming = true;
+            return;
+        }
+        await DoImportAsync();
+    }
+
+    private void CancelImport() => _importConfirming = false;
+
+    private async Task ConfirmImportAsync()
+    {
+        _importConfirming = false;
+        await DoImportAsync();
+    }
+
+    private async Task DoImportAsync()
+    {
+        _importing = true;
+        _importDiff = null;
+        try
+        {
+            var result = await ApiService.ImportStockHoldingsAsync(new StockImportRequest
+            {
+                Text = _importText,
+                Replace = _importReplace,
+                Account = _importAccount.Trim()
+            });
+            _importOk = result.Success;
+            _importMessage = result.Message;
+            _importErrors = result.Errors;
+            _importWarnings = result.Warnings;
+            if (result.Success)
+            {
+                await LoadPortfolioAsync();
+                if (result.Errors.Count == 0 && result.Warnings.Count == 0)
+                {
+                    _showImport = false;
+                    _importText = "";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _importOk = false;
+            _importMessage = ex.Message;
+        }
+        finally
+        {
+            _importing = false;
+        }
+    }
+
+    private async Task LoadPortfolioAsync()
+    {
+        _portfolioLoading = true;
+        _portfolioError = null;
+        StateHasChanged();
+        try
+        {
+            _portfolio = await ApiService.GetStockPortfolioAsync();
+            // 已有账户名（下拉候选），失败不影响主流程
+            try { _accounts = await ApiService.GetStockAccountsAsync(); } catch { }
+            try
+            {
+                _capFlows = await ApiService.GetStockCapitalFlowsAsync(
+                    new StockCapitalFlowQuery { Page = _capPage, PageSize = CapPageSize });
+            }
+            catch { }
+        }
+        catch (Exception ex)
+        {
+            _portfolioError = ex.Message;
+        }
+        finally
+        {
+            _portfolioLoading = false;
+        }
+    }
+
+    /// <summary>翻出入金页：只重拉这一张表，不把持仓/账户/快照全刷一遍</summary>
+    private async Task ChangeCapitalPageAsync(int delta)
+    {
+        var next = _capPage + delta;
+        if (next < 1) return;
+        _capPage = next;
+        try
+        {
+            _capFlows = await ApiService.GetStockCapitalFlowsAsync(
+                new StockCapitalFlowQuery { Page = _capPage, PageSize = CapPageSize });
+        }
+        catch (Exception ex) { _capMessage = ex.Message; }
+    }
+
+    private void ToggleCashPanel()
+    {
+        _showCash = !_showCash;
+        _cashMessage = null;
+    }
+
+    private void ToggleCapitalPanel()
+    {
+        _showCapital = !_showCapital;
+        _capMessage = null;
+    }
+
+    private async Task ToggleNavPanel()
+    {
+        _showNav = !_showNav;
+        _navMessage = null;
+        if (_showNav) await LoadSnapshotsAsync();
+    }
+
+    private async Task LoadSnapshotsAsync()
+    {
+        try
+        {
+            _snapshots = await ApiService.GetStockSnapshotsAsync();
+        }
+        catch (Exception ex)
+        {
+            _navMessage = ex.Message;
+        }
+    }
+
+    private async Task TakeSnapshotAsync()
+    {
+        _navMessage = null;
+        _navSaving = true;
+        try
+        {
+            var result = await ApiService.TakeStockSnapshotAsync();
+            _navMessage = result.Message;
+            await LoadSnapshotsAsync();
+        }
+        catch (Exception ex)
+        {
+            _navMessage = ex.Message;
+        }
+        finally
+        {
+            _navSaving = false;
+        }
+    }
+
+    /// <summary>
+    /// 补录历史快照：先预览（dryRun）看清单，确认后才写库。
+    /// 只补今天之前——今天的用「立即记录」，盘中实时价才有意义。
+    /// </summary>
+    private async Task PreviewBackfillAsync() => await RunBackfillAsync(dryRun: true);
+
+    private async Task ConfirmBackfillAsync() => await RunBackfillAsync(dryRun: false);
+
+    private async Task RunBackfillAsync(bool dryRun)
+    {
+        _backfillMessage = null;
+        var date = _backfillDate.Date;
+        _backfillBusy = true;
+        try
+        {
+            var result = await ApiService.BackfillStockSnapshotAsync(new StockSnapshotBackfillRequest
+            {
+                Date = date.Date, DryRun = dryRun
+            });
+            _backfillOk = result.Success;
+            _backfillMessage = result.Message;
+            _backfillResult = result.Success ? result : null;
+            if (result.Success && !dryRun)
+            {
+                await LoadSnapshotsAsync();
+                await LoadPortfolioAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _backfillOk = false;
+            _backfillMessage = ex.Message;
+            _backfillResult = null;
+        }
+        finally
+        {
+            _backfillBusy = false;
+        }
+    }
+
+    /// <summary>把快照序列画成 360×64 的折线（总资产与本金共用同一纵轴，两条线才可比）</summary>
+    private string NavPolyline() => BuildNavPolyline(p => p.Equity);
+
+    private string NavPrincipalPolyline() => BuildNavPolyline(p => p.Principal);
+
+    private string ActionLabel(string action) => StockUiText.ActionLabel(L, action);
+
+    /// <summary>持仓表导出：列顺序与界面一致，方便对照；没有行情时留空而不是填 0</summary>
+    private IReadOnlyList<string> HoldingCsvHeaders =>
+    [
+        "名称", "代码", "账户", "股数", "成本价", "现价", "浮动盈亏", "盈亏%", "仓位权重", "动作"
+    ];
+
+    private IReadOnlyList<IReadOnlyList<string>> HoldingCsvRows
+        => (_portfolio?.Holdings ?? new List<StockHoldingDto>())
+            .Select(h => (IReadOnlyList<string>)new[]
+            {
+                h.Name,
+                h.Code,
+                h.Account ?? "",
+                h.Shares.ToString("0.####"),
+                h.CostPrice.ToString("F3"),
+                h.HasQuote ? h.Price.ToString("F2") : "",
+                h.HasQuote ? h.Pnl.ToString("F2") : "",
+                h.HasQuote ? h.PnlPct.ToString("F2") : "",
+                h.Weight.ToString("P2"),
+                StockUiText.ActionLabel(L, h.Action)
+            })
+            .ToList();
+
+    private async Task TogglePerfPanel()
+    {
+        _showPerf = !_showPerf;
+        if (!_showPerf) return;
+        try
+        {
+            _perf = await ApiService.GetStockPerformanceAsync();
+        }
+        catch (Exception ex)
+        {
+            _feeMessage = null;
+            _panelError = ex.Message;
+        }
+    }
+
+    /// <summary>规则复盘的请求在 StockRuleReviewPanel 内部，这里只负责开关</summary>
+    private void ToggleReviewPanel() => _showReview = !_showReview;
+
+    /// <summary>AI 建议复盘：首次展开才请求（可能要拉几十个代码的 K 线，不适合进页面初始化）</summary>
+    private void ToggleAiReviewPanel() => _showAiReview = !_showAiReview;
+
+    private async Task ToggleTuningPanel()
+    {
+        _showTuning = !_showTuning;
+        _panelError = null;
+        if (!_showTuning) return;
+        _tuningLoading = true;
+        try
+        {
+            _tuning = await ApiService.GetStockRuleTuningAsync();
+        }
+        catch (Exception ex)
+        {
+            _panelError = ex.Message;
+        }
+        finally
+        {
+            _tuningLoading = false;
+        }
+    }
+
+    /// <summary>调参组里的门槛值怎么显示：百分比规则显示「40%」，最小持仓数显示「3 只」</summary>
+    private string FmtTune(decimal value, string? rule)
+        => string.Equals(rule, "minholdings", StringComparison.OrdinalIgnoreCase)
+            ? value.ToString("F0") + " 只"
+            : (value * 100m).ToString("F0") + "%";
+
+    /// <summary>可为空的涨跌幅：无样本显示「—」，不能渲染成 0.00%（会被读成「恰好没涨没跌」）</summary>
+    private static string FmtOptPct(decimal? value) => StockUiText.Pct(value);
+
+    /// <summary>体检的请求在 StockDiagnosticsPanel 内部，这里只负责开关</summary>
+    private void ToggleDiagPanel() => _showDiag = !_showDiag;
+
+    /// <summary>流水的加载与分页都在 StockTradeListPanel 内部，这里同样只负责开关</summary>
+    private void ToggleTradeList() => _showTradeList = !_showTradeList;
+
+    private async Task ToggleReconPanel()
+    {
+        _showRecon = !_showRecon;
+        _panelError = null;
+        if (!_showRecon) return;
+        _reconLoading = true;
+        try
+        {
+            _recon = await ApiService.GetStockReconciliationAsync();
+        }
+        catch (Exception ex)
+        {
+            _panelError = ex.Message;
+        }
+        finally
+        {
+            _reconLoading = false;
+        }
+    }
+
+    private async Task TogglePnlPanel()
+    {
+        _showPnl = !_showPnl;
+        _panelError = null;
+        if (!_showPnl) return;
+        _pnlLoading = true;
+        try
+        {
+            _pnl = await ApiService.GetStockPnlAttributionAsync();
+        }
+        catch (Exception ex)
+        {
+            _panelError = ex.Message;
+        }
+        finally
+        {
+            _pnlLoading = false;
+        }
+    }
+
+    private void ToggleBackupPanel()
+    {
+        _showBackup = !_showBackup;
+        _backupMessage = null;
+        _backupOk = false;
+        _backupConfirming = false;
+        _backupFileName = null;
+        _pendingLedger = null;
+        if (!_showBackup) return;
+        _ = LoadBackupListAsync();
+    }
+
+    private async Task ToggleReplayPanel()
+    {
+        _showReplay = !_showReplay;
+        _panelError = null;
+        if (!_showReplay) return;
+        _replayLoading = true;
+        try
+        {
+            _replay = await ApiService.GetStockTradeReplayAsync(120, 0.40m);
+        }
+        catch (Exception ex)
+        {
+            _panelError = ex.Message;
+        }
+        finally
+        {
+            _replayLoading = false;
+        }
+    }
+
+    private async Task LoadBackupListAsync()
+    {
+        try
+        {
+            _backupList = await ApiService.GetStockBackupsAsync();
+        }
+        catch (Exception ex)
+        {
+            _backupMessage = ex.Message;
+        }
+    }
+
+    private async Task BackupNowAsync()
+    {
+        _backupBusy = true;
+        _backupMessage = null;
+        try
+        {
+            var r = await ApiService.CreateStockBackupAsync();
+            _backupOk = r.Success;
+            _backupMessage = r.Message;
+            await LoadBackupListAsync();
+        }
+        catch (Exception ex)
+        {
+            _backupMessage = ex.Message;
+        }
+        finally
+        {
+            _backupBusy = false;
+        }
+    }
+
+    /// <summary>导出范围 → UTC 起点。服务端按 CreatedAt(UTC) 过滤；自定义输入按服务器本地时区换算。</summary>
+    private DateTime? GetExportSinceUtc() => _exportScope switch
+    {
+        "7d" => DateTime.UtcNow.AddDays(-7),
+        "30d" => DateTime.UtcNow.AddDays(-30),
+        "custom" => DateTime.SpecifyKind(_exportSinceLocal, DateTimeKind.Local).ToUniversalTime(),
+        _ => null
+    };
+
+    private async Task ExportLedgerAsync()
+    {
+        _backupBusy = true;
+        _backupMessage = null;
+        _backupOk = false;
+        try
+        {
+            var download = await ApiService.DownloadStockLedgerAsync(GetExportSinceUtc());
+            var isIncremental = download.IsIncremental;
+            var scopeTag = isIncremental ? "-incremental" : "";
+            var name = $"baihua-stock-ledger-{DateTime.Now:yyyyMMdd-HHmmss}{scopeTag}.json";
+            // blob 下载：不再 JsonSerializer + Uri.EscapeDataString + data: URL 三连复制内存
+            await JSRuntime.InvokeVoidAsync("downloadBlob", name,
+                Convert.ToBase64String(download.Bytes), "application/json");
+            _backupOk = true;
+            _backupMessage = $"已导出（{(isIncremental ? "增量档" : "整本")}）→ {name}（{download.Bytes.Length:N0} 字节）";
+            if (isIncremental)
+                _backupMessage += "；恢复时请选「合并补缺」，不要用「整本替换」";
+        }
+        catch (Exception ex)
+        {
+            _backupMessage = ex.Message;
+        }
+        finally
+        {
+            _backupBusy = false;
+        }
+    }
+
+    private void SetRestoreReplace() => _restoreMode = "replace";
+    private void SetRestoreMerge() => _restoreMode = "merge";
+    private void SetConflictKeep() => _onConflict = "keep";
+    private void SetConflictOverwrite() => _onConflict = "overwrite";
+
+    private async Task OnLedgerFileSelected(InputFileChangeEventArgs e)
+    {
+        _backupBusy = true;
+        _backupMessage = null;
+        _backupOk = false;
+        _backupConfirming = false;
+        _pendingLedger = null;
+        _backupFileName = null;
+        _previewConflicts = new();
+        try
+        {
+            var file = e.File;
+            if (file.Size > 20 * 1024 * 1024)
+            {
+                _backupMessage = "备份文件超过 20MB，不像是账本，已拒绝";
+                return;
+            }
+            using var stream = file.OpenReadStream(20 * 1024 * 1024);
+            using var reader = new StreamReader(stream);
+            var text = await reader.ReadToEndAsync();
+            StockLedgerExportDto? ledger;
+            try
+            {
+                ledger = JsonSerializer.Deserialize<StockLedgerExportDto>(text,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            }
+            catch (Exception ex)
+            {
+                _backupMessage = "不是合法的 JSON 备份：" + ex.Message;
+                return;
+            }
+            if (ledger == null)
+            {
+                _backupMessage = "备份内容为空";
+                return;
+            }
+
+            _backupFileName = file.Name;
+            // 先预检（Confirm=false），把「将写入多少条」摆出来，再让用户点确认
+            var preview = await ApiService.RestoreStockLedgerAsync(new StockLedgerRestoreRequest
+            {
+                Mode = _restoreMode, OnConflict = _onConflict, Confirm = false, Ledger = ledger
+            });
+            _backupOk = preview.Success;
+            _backupMessage = preview.Message;
+            _previewConflicts = preview.Conflicts;
+            if (preview.Success)
+            {
+                _pendingLedger = ledger;
+                _backupConfirming = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            _backupMessage = ex.Message;
+        }
+        finally
+        {
+            _backupBusy = false;
+        }
+    }
+
+    private async Task ConfirmRestoreAsync()
+    {
+        if (_pendingLedger == null) return;
+        _backupBusy = true;
+        _backupMessage = null;
+        try
+        {
+            var result = await ApiService.RestoreStockLedgerAsync(new StockLedgerRestoreRequest
+            {
+                Mode = _restoreMode, OnConflict = _onConflict, Confirm = true, Ledger = _pendingLedger
+            });
+            _backupOk = result.Success;
+            _backupMessage = result.Success
+                ? $"{L["Stock2_BackupDone"]}：{result.Message}"
+                : result.Message;
+            if (result.Success && result.Warnings.Count > 0)
+                _backupMessage += "；" + string.Join("；", result.Warnings);
+
+            _backupConfirming = false;
+            _pendingLedger = null;
+            _previewConflicts = new();
+            if (result.Success)
+            {
+                await LoadPortfolioAsync();
+                _pnl = new StockPnlAttributionDto();
+            }
+        }
+        catch (Exception ex)
+        {
+            _backupMessage = ex.Message;
+        }
+        finally
+        {
+            _backupBusy = false;
+        }
+    }
+
+    private async Task ToggleFeePanel()
+    {
+        _showFees = !_showFees;
+        _feeMessage = null;
+        if (!_showFees) return;
+        try
+        {
+            var f = await ApiService.GetStockFeesAsync();
+            ApplyFeeToForm(f);
+        }
+        catch (Exception ex)
+        {
+            _feeMessage = ex.Message;
+        }
+    }
+
+    private void ApplyFeeToForm(StockFeeSettings f)
+    {
+        _feeCommissionRate = f.CommissionRate;
+        _feeMinCommission = f.MinCommission;
+        _feeTransferRate = f.TransferFeeRate;
+        _feeStampRate = f.StampDutyRate;
+        _feeMinTicket = f.MinTicketValue;
+        _fundCommission = f.Fund?.CommissionRate ?? 0m;
+        _fundMinCommission = f.Fund?.MinCommission ?? 0m;
+        _fundTransfer = f.Fund?.TransferFeeRate ?? 0m;
+        _bondCommission = f.Bond?.CommissionRate ?? 0m;
+        _bondMinCommission = f.Bond?.MinCommission ?? 0m;
+        _hkCommission = f.HkConnect?.CommissionRate ?? 0m;
+        _hkMinCommission = f.HkConnect?.MinCommission ?? 0m;
+        _hkStamp = f.HkConnect?.StampDutyRate ?? 0m;
+        _hkOther = f.HkConnect?.TransferFeeRate ?? 0m;
+    }
+
+    private StockFeeSettings FeeFromForm() => new()
+    {
+        CommissionRate = _feeCommissionRate,
+        MinCommission = _feeMinCommission,
+        TransferFeeRate = _feeTransferRate,
+        StampDutyRate = _feeStampRate,
+        MinTicketValue = _feeMinTicket,
+        Fund = new StockFeeBoardSettings
+        {
+            CommissionRate = _fundCommission, MinCommission = _fundMinCommission,
+            TransferFeeRate = _fundTransfer, StampDutyRate = 0m
+        },
+        Bond = new StockFeeBoardSettings
+        {
+            CommissionRate = _bondCommission, MinCommission = _bondMinCommission,
+            TransferFeeRate = 0m, StampDutyRate = 0m
+        },
+        HkConnect = new StockFeeBoardSettings
+        {
+            CommissionRate = _hkCommission, MinCommission = _hkMinCommission,
+            TransferFeeRate = _hkOther, StampDutyRate = _hkStamp
+        }
+    };
+
+    // 表单里的值实时算一遍示例费用，改参数立刻看到买 1 万要花多少
+    private decimal CurrentBuyFeeExample => StockFeeMath.BuyFee(FeeFromForm(), 10000m);
+    private decimal CurrentSellFeeExample => StockFeeMath.SellFee(FeeFromForm(), 10000m);
+    private decimal FundBuyExample => StockFeeMath.BuyFee(FeeFromForm(), 10000m, "510300");
+    private decimal BondBuyExample => StockFeeMath.BuyFee(FeeFromForm(), 10000m, "113050");
+
+    private async Task SaveFeesAsync()
+    {
+        _feeMessage = null;
+        _feeSaving = true;
+        try
+        {
+            var saved = await ApiService.SaveStockFeesAsync(FeeFromForm());
+            ApplyFeeToForm(saved);
+            _feeMessage = L["Stock2_FeeSaved"];
+            // 费率变了，持仓行的「最低佣金摊薄」提示要跟着刷新
+            await LoadPortfolioAsync();
+        }
+        catch (Exception ex)
+        {
+            _feeMessage = ex.Message;
+        }
+        finally
+        {
+            _feeSaving = false;
+        }
+    }
+
+    private async Task ResetFeesAsync()
+    {
+        _feeMessage = null;
+        _feeSaving = true;
+        try
+        {
+            var reset = await ApiService.ResetStockFeesAsync();
+            ApplyFeeToForm(reset);
+            _feeMessage = L["Stock2_FeeResetDone"];
+            await LoadPortfolioAsync();
+        }
+        catch (Exception ex)
+        {
+            _feeMessage = ex.Message;
+        }
+        finally
+        {
+            _feeSaving = false;
+        }
+    }
+
+    private string BuildNavPolyline(Func<StockSnapshotDto, decimal> selector)
+    {
+        var pts = _snapshots.Points;
+        if (pts.Count < 2) return "";
+        var values = pts.Select(selector).ToList();
+        var min = values.Min();
+        var max = values.Max();
+        // 序列完全水平时给一个假区间，避免除零把线画到图纸外
+        if (max - min < 1m) max = min + 1m;
+        const double width = 356, height = 52, left = 2, top = 6;
+        var coords = new List<string>(pts.Count);
+        for (var i = 0; i < values.Count; i++)
+        {
+            var x = left + width * i / (values.Count - 1);
+            var y = top + height - height * (double)((values[i] - min) / (max - min));
+            coords.Add($"{x:F1},{y:F1}");
+        }
+        return string.Join(" ", coords);
+    }
+
+    /// <summary>账户间调拨：一次写两条配对流水，组合本金不变、两边账户收益率都不失真</summary>
+    private async Task TransferAsync()
+    {
+        _trMessage = null;
+        if (_trAmount is null or <= 0)
+        {
+            _trMessage = "金额必须大于 0";
+            return;
+        }
+        if (_trFrom.Trim() == _trTo.Trim())
+        {
+            _trMessage = "转出与转入不能是同一个账户";
+            return;
+        }
+
+        _trSaving = true;
+        try
+        {
+            var result = await ApiService.TransferStockCapitalAsync(new StockCapitalTransferRequest
+            {
+                FromAccount = _trFrom.Trim(),
+                ToAccount = _trTo.Trim(),
+                Amount = _trAmount.Value
+            });
+            _trMessage = result.Message;
+            if (result.Success)
+            {
+                _trAmount = null;
+                _capPage = 1;                 // 调拨会新增两条流水，回到第 1 页
+                await LoadPortfolioAsync();   // 组合与出入金列表一起刷新
+            }
+        }
+        catch (Exception ex)
+        {
+            _trMessage = ex.Message;
+        }
+        finally
+        {
+            _trSaving = false;
+        }
+    }
+
+    private async Task SaveCapitalAsync()
+    {
+        _capMessage = null;
+        if (_capAmount is null or <= 0)
+        {
+            _capMessage = L["Stock2_CapitalInvalid"];
+            return;
+        }
+        _capSaving = true;
+        try
+        {
+            var result = await ApiService.RecordStockCapitalFlowAsync(new StockCapitalFlowRequest
+            {
+                Account = _capAccount.Trim(),
+                Type = _capType,
+                Amount = _capAmount.Value,
+                Note = _capNote
+            });
+            _capMessage = result.Message;
+            if (result.Success)
+            {
+                _capAmount = null;
+                _capNote = "";
+                _capPage = 1; // 新记录按时间倒序排在最前，回到第 1 页才看得到
+                await LoadPortfolioAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _capMessage = ex.Message;
+        }
+        finally
+        {
+            _capSaving = false;
+        }
+    }
+
+    private async Task DeleteCapitalAsync(int id)
+    {
+        _capMessage = null;
+        try
+        {
+            var result = await ApiService.DeleteStockCapitalFlowAsync(id);
+            _capMessage = result.Message;
+            if (result.Success) { _capPage = 1; await LoadPortfolioAsync(); }
+        }
+        catch (Exception ex)
+        {
+            _capMessage = ex.Message;
+        }
+    }
+
+    private async Task SaveCashAsync()
+    {
+        _cashMessage = null;
+        if (_cashAmount is null or < 0)
+        {
+            _cashMessage = L["Stock2_CashInvalid"];
+            return;
+        }
+        _savingCash = true;
+        try
+        {
+            var result = await ApiService.SetStockCashAsync(new StockCashRequest
+            {
+                Account = _cashAccount.Trim(),
+                Cash = _cashAmount.Value
+            });
+            _cashMessage = result.Message;
+            if (result.Success)
+            {
+                _cashAmount = null;
+                await LoadPortfolioAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _cashMessage = ex.Message;
+        }
+        finally
+        {
+            _savingCash = false;
+        }
+    }
+
+    private async Task ClearCashAsync(string account)
+    {
+        _cashMessage = null;
+        try
+        {
+            var result = await ApiService.SetStockCashAsync(new StockCashRequest { Account = account, Cash = 0m });
+            _cashMessage = result.Message;
+            if (result.Success) await LoadPortfolioAsync();
+        }
+        catch (Exception ex)
+        {
+            _cashMessage = ex.Message;
+        }
+    }
+
+    private void StartDividend(StockHoldingDto h)
+    {
+        _divHolding = h;
+        _divAmount = null;
+        _divNote = "";
+        _divMessage = null;
+        _sellHolding = null;
+    }
+
+    private void CloseDividendPanel() => _divHolding = null;
+
+    private void StartBonus(StockHoldingDto h)
+    {
+        _bonusHolding = h;
+        _bonusShares = null;
+        _bonusPrice = 0m;
+        _bonusNote = "";
+        _bonusMessage = null;
+        _sellHolding = null;
+        _divHolding = null;
+    }
+
+    private void CloseBonusPanel() => _bonusHolding = null;
+
+    private async Task SubmitBonusAsync()
+    {
+        _bonusMessage = null;
+        if (_bonusHolding is null) return;
+        if (_bonusShares is null or <= 0)
+        {
+            _bonusOk = false;
+            _bonusMessage = L["Stock2_BonusInvalid"];
+            return;
+        }
+        _bonusSaving = true;
+        try
+        {
+            var result = await ApiService.RecordStockBonusAsync(new StockBonusRequest
+            {
+                Code = _bonusHolding.Code,
+                Account = _bonusHolding.Account,
+                Shares = _bonusShares.Value,
+                Price = _bonusPrice ?? 0m,
+                Note = _bonusNote
+            });
+            _bonusOk = result.Success;
+            _bonusMessage = result.Message;
+            if (result.Success)
+            {
+                await LoadPortfolioAsync();
+                _bonusHolding = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            _bonusOk = false;
+            _bonusMessage = ex.Message;
+        }
+        finally
+        {
+            _bonusSaving = false;
+        }
+    }
+
+    private async Task SubmitDividendAsync()
+    {
+        _divMessage = null;
+        if (_divHolding is null) return;
+        if (_divAmount is null or <= 0)
+        {
+            _divOk = false;
+            _divMessage = L["Stock2_DividendInvalid"];
+            return;
+        }
+        _divSaving = true;
+        try
+        {
+            var result = await ApiService.RecordStockDividendAsync(new StockDividendRequest
+            {
+                Code = _divHolding.Code,
+                Account = _divHolding.Account,
+                Amount = _divAmount.Value,
+                Note = _divNote
+            });
+            _divOk = result.Success;
+            _divMessage = result.Message;
+            if (result.Success)
+            {
+                await LoadPortfolioAsync();
+                _divHolding = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            _divOk = false;
+            _divMessage = ex.Message;
+        }
+        finally
+        {
+            _divSaving = false;
+        }
+    }
+
+    private async Task SaveHoldingAsync()
+    {
+        _holdingMessage = null;
+        var code = (_hCode ?? "").Trim();
+        if (!_editingId.HasValue && (code.Length != 6 || !code.All(char.IsDigit)))
+        {
+            _holdingMessage = L["Stock2_InvalidCode"];
+            return;
+        }
+        if (_hShares is null or <= 0 || _hCost is null or <= 0)
+        {
+            _holdingMessage = L["Stock2_SharesRequired"];
+            return;
+        }
+        // 交易单位按板块判：主板 100 股整数倍、科创板 200 股起 1 股递增、北交所 100 股起 1 股递增。
+        // 编辑已存在的零股持仓（导入/送股产生）不在此拦，服务端按「整数股」放行。
+        if (!_editingId.HasValue)
+        {
+            var lotError = StockTradingUnit.Validate(_hShares.Value, code);
+            if (lotError != null)
+            {
+                _holdingMessage = lotError;
+                return;
+            }
+        }
+
+        var request = new StockHoldingRequest
+        {
+            Code = code,
+            Shares = _hShares.Value,
+            CostPrice = _hCost.Value,
+            OpenDate = _hDate,
+            Account = _hAccount
+        };
+        _savingHolding = true;
+        try
+        {
+            var result = _editingId.HasValue
+                ? await ApiService.UpdateStockHoldingAsync(_editingId.Value, request)
+                : await ApiService.AddStockHoldingAsync(request);
+            _holdingMessage = result.Message;
+            if (result.Success)
+            {
+                CloseHoldingForm();
+                await LoadPortfolioAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _holdingMessage = ex.Message;
+        }
+        finally
+        {
+            _savingHolding = false;
+        }
+    }
+
+    private void RequestDelete(StockHoldingDto h)
+    {
+        _pendingDeleteId = h.Id;
+        _deleteConfirmText = string.Format(L["Stock2_DeleteConfirm"], h.Name, h.Code);
+    }
+
+    private void CancelDelete() => _pendingDeleteId = null;
+
+    private async Task ConfirmDeleteAsync()
+    {
+        var id = _pendingDeleteId;
+        _pendingDeleteId = null;
+        if (id is null) return;
+
+        _portfolioError = null;
+        try
+        {
+            var result = await ApiService.DeleteStockHoldingAsync(id.Value);
+            if (!result.Success) _portfolioError = result.Message;
+            if (_editingId == id) CloseHoldingForm();
+            if (_sellHolding?.Id == id) CloseSellPanel();
+            await LoadPortfolioAsync();
+        }
+        catch (Exception ex)
+        {
+            _portfolioError = ex.Message;
+        }
+    }
+
+    private async Task SubmitSellAsync()
+    {
+        if (_sellHolding is null) return;
+        _sellMessage = null;
+        // 卖出不要求整手：A 股允许卖零股（送股、配股、导入的余量），只校验不超过持仓
+        if (_sellShares is null or <= 0)
+        {
+            _sellOk = false;
+            _sellMessage = string.Format(L["Stock2_SellSharesRequired"], _sellShares);
+            return;
+        }
+        if (_sellShares.Value > _sellHolding.Shares)
+        {
+            _sellOk = false;
+            _sellMessage = string.Format(L["Stock2_SellTooMany"], _sellHolding.Shares);
+            return;
+        }
+        if (_sellPrice is null or <= 0)
+        {
+            _sellOk = false;
+            _sellMessage = L["Stock2_SellPriceRequired"];
+            return;
+        }
+
+        _selling = true;
+        try
+        {
+            var result = await ApiService.SellStockAsync(new StockSellRequest
+            {
+                Code = _sellHolding.Code,
+                Account = _sellHolding.Account,
+                Shares = _sellShares.Value,
+                Price = _sellPrice.Value,
+                Fee = _sellFee,
+                TradeDate = _sellDate
+            });
+            _sellOk = result.Success;
+            _sellMessage = result.Message;
+            if (result.Success)
+            {
+                CloseSellPanel();
+                await LoadPortfolioAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _sellOk = false;
+            _sellMessage = ex.Message;
+        }
+        finally
+        {
+            _selling = false;
+        }
+    }
+
+    private async Task LoadPromptHistoryAsync()
+    {
+        try
+        {
+            var json = await JSRuntime.InvokeAsync<string?>("localStorage.getItem", PromptHistoryKey);
+            if (!string.IsNullOrEmpty(json))
+                _promptHistory = JsonSerializer.Deserialize<List<string>>(json) ?? new List<string>();
+        }
+        catch { /* localStorage 不可用时忽略 */ }
+    }
+
+    private void OnHistorySelected()
+    {
+        var selected = _selectedHistory;
+        if (!string.IsNullOrEmpty(selected))
+            _prompt = selected;
+        _selectedHistory = ""; // 选完即复位，避免下拉停在旧值
+    }
+
+    private void ResetPrompt() => _prompt = L["Stock_DefaultPrompt"];
+
+    private void SavePromptToHistory(string prompt)
+    {
+        if (string.IsNullOrWhiteSpace(prompt)) return;
+        var p = prompt.Trim();
+        _promptHistory.RemoveAll(x => x == p);
+        _promptHistory.Insert(0, p);
+        if (_promptHistory.Count > PromptHistoryMax)
+            _promptHistory.RemoveRange(PromptHistoryMax, _promptHistory.Count - PromptHistoryMax);
+        _ = JSRuntime.InvokeVoidAsync("localStorage.setItem", PromptHistoryKey,
+            JsonSerializer.Serialize(_promptHistory));
+    }
+
+    private string ConditionLabel()
+    {
+        var parts = new List<string>();
+        parts.Add(_strategy switch
+        {
+            "value" => L["Stock_CondStrategy_Value"],
+            "growth" => L["Stock_CondStrategy_Growth"],
+            "technical" => L["Stock_CondStrategy_Technical"],
+            "dividend" => L["Stock_CondStrategy_Dividend"],
+            _ => L["Stock_CondStrategy_All"]
+        });
+        parts.Add(string.IsNullOrEmpty(_industry) ? L["Stock_IndustryAll"] : _industry);
+        parts.Add(_horizon switch
+        {
+            "short" => L["Stock_CondHorizon_Short"],
+            "long" => L["Stock_CondHorizon_Long"],
+            _ => L["Stock_CondHorizon_All"]
+        });
+        return string.Join(" ｜ ", parts);
+    }
+
+    private async Task SwitchTabAsync(string tab)
+    {
+        if (_tab == tab) return;
+        _tab = tab;
+        await LoadRecommendationsCoreAsync(refresh: false);
+    }
+
+    private async Task LoadRecommendationsAsync()
+    {
+        await LoadRecommendationsCoreAsync(refresh: false);
+    }
+
+    private async Task RefreshRecommendationsAsync()
+    {
+        await LoadRecommendationsCoreAsync(refresh: true);
+    }
+
+    private async Task LoadRecommendationsCoreAsync(bool refresh)
+    {
+        _loading = true;
+        _error = null;
+        _result = null;
+        // 换了推荐结果，旧计划就过期了：不清掉会让人以为这只票还在新名单里
+        _tradePlan = null;
+        _planError = null;
+        StateHasChanged();
+        try
+        {
+            SavePromptToHistory(_prompt);
+            _result = await ApiService.GetStockRecommendationsAsync(_strategy, _industry, _horizon, _prompt, _tab, refresh);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>
+    /// 交易计划：把当前推荐里的代码交给后端算「买多少股 / 什么价买 / 跌到哪止损」。
+    /// 它只做仓位算术（ATR + 总资产 + 费率），不重复判断标的优劣，所以卖出方向也能算——
+    /// 那回答的是「如果我现在要买这只，按纪律会买多少」，不是「该不该买」。
+    /// </summary>
+    private async Task LoadTradePlansAsync()
+    {
+        if (_result == null || _result.Recommendations.Count == 0) return;
+        _planLoading = true;
+        _planError = null;
+        StateHasChanged();
+        try
+        {
+            var codes = _result.Recommendations.Select(r => r.Code).ToList();
+            _tradePlan = await ApiService.GetStockTradePlansAsync(codes);
+        }
+        catch (Exception ex)
+        {
+            _planError = ex.Message;
+        }
+        finally
+        {
+            _planLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task EvaluateAsync(bool refresh = false)
+    {
+        var code = _holdingCode.Trim();
+        if (code.Length == 0) return;
+
+        _evaluating = true;
+        _evaluation = null;
+        _evaluationError = null;
+        StateHasChanged();
+        try
+        {
+            _evaluation = await ApiService.EvaluateStockAsync(code, refresh);
+        }
+        catch (Exception ex)
+        {
+            _evaluationError = ex.Message;
+        }
+        finally
+        {
+            _evaluating = false;
+            StateHasChanged();
+        }
+    }
+}
+
+<style>
+    /* ---------- 股票建议：筛选卡与结果表 ----------
+       所有选择器都挂在页面根节点 .sa-page 下：这段 <style> 全站生效（不是 scoped），
+       原来直接写 .card / .card .table / details / .loading-spinner，会以更高优先级
+       盖掉 app.css 里的全局同名规则。收敛到本页之后，全局规则改一处就能到这页。 */
+    /* 窄屏下让分组名独占一行：否则一组的按钮换行后，落单的那个会孤零零挂在行首，看不出属于哪组 */
+    @* 注意：style 块里的 @media 必须写成 @@media，否则 Razor 会把它当 C# 表达式解析 *@
+    @@media (max-width: 767.98px) {
+        .sa-page .bh-entry-group {
+            flex-basis: 100%;
+        }
+
+        .sa-page .bh-entry-group > .bh-entry-group-label {
+            flex-basis: 100%;
+        }
+    }
+
+    .sa-page .card.mb-4 {
+        background: var(--bh-surface);
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius-lg);
+        box-shadow: var(--bh-shadow-xs);
+    }
+
+    .sa-page .card.mb-4 > .card-header {
+        background: var(--bh-surface-2);
+        border-bottom: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius-lg) var(--bh-radius-lg) 0 0;
+        font-weight: 600;
+        color: var(--bh-ink-700);
+        font-size: 0.92rem;
+        padding: 0.7rem 1.1rem;
+    }
+
+    .sa-page .card.mb-4 > .card-body { padding: 1.1rem; }
+
+    /* label 用 ink-500 而不是 ink-400：ink-400 压在 bg-light 上对比度只有 3.49，低于 WCAG AA 的 4.5；ink-500 是 5.74。
+   暗色下 ink-500 比 ink-400 更亮，对比度同样更高，两边都更稳。 */
+    .sa-page .card .form-label {
+        font-size: 0.78rem;
+        color: var(--bh-ink-500);
+        margin-bottom: 0.3rem;
+        letter-spacing: 0.02em;
+    }
+
+    /* 买入 / 卖出：分段控件 */
+    .sa-page .card .btn-group[role="group"] {
+        padding: 3px;
+        background: var(--bh-surface-3);
+        border-radius: 10px;
+        gap: 3px;
+    }
+
+    .sa-page .card .btn-group[role="group"] .btn {
+        border: none !important;
+        border-radius: 8px !important;
+        font-size: 0.85rem;
+        padding: 0.3rem 0.9rem;
+        background: transparent;
+        color: var(--bh-ink-500);
+    }
+
+    .sa-page .card .btn-group[role="group"] .btn-primary {
+        background: var(--bh-surface) !important;
+        color: var(--bh-brand-700) !important;
+        font-weight: 600;
+        box-shadow: var(--bh-shadow-xs);
+    }
+
+    .sa-page .card .btn-group[role="group"] .btn-danger {
+        background: var(--bh-surface) !important;
+        color: var(--bh-danger) !important;
+        font-weight: 600;
+        box-shadow: var(--bh-shadow-xs);
+    }
+
+    .sa-page .card .btn-group[role="group"] .btn-outline-primary,
+    .sa-page .card .btn-group[role="group"] .btn-outline-danger {
+        background: transparent !important;
+        color: var(--bh-ink-500) !important;
+    }
+
+    /* 结果表 */
+    .sa-page .card .table { font-size: 0.87rem; margin-bottom: 0; }
+
+    /* 表头用 ink-500：ink-400 压 surface-2 只有 3.51，和全局 .table > thead th 的口径保持一致 */
+    .sa-page .card .table > thead th {
+        font-size: 0.72rem;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        color: var(--bh-ink-500);
+        border-bottom: 1px solid var(--bh-border);
+        white-space: nowrap;
+    }
+
+    .sa-page .card .table > tbody > tr:hover { background: var(--bh-surface-2); }
+    .sa-page .card .table td { color: var(--bh-ink-700); vertical-align: middle; }
+    .sa-page .card .table code { color: var(--bh-brand-700); background: var(--bh-brand-50); padding: 1px 5px; border-radius: 5px; }
+
+    .sa-page .card .progress { background: var(--bh-surface-3); border-radius: 999px; }
+    .sa-page .card .progress-bar { border-radius: 999px; }
+
+    .sa-page .card .badge { font-weight: 600; padding: 0.32em 0.6em; border-radius: 7px; }
+    .sa-page .card .card-header .badge { background: var(--bh-brand-50) !important; color: var(--bh-brand-700) !important; }
+
+    .sa-page .loading-spinner {
+        padding: 2.5rem 1rem;
+        text-align: center;
+        color: var(--bh-ink-500);
+        font-size: 0.9rem;
+    }
+
+    /* 免责声明：ink-400 压白底只有 3.68，这行是真要读的文字，用 ink-500（5.82） */
+    .sa-page .text-muted.small.mt-4 { color: var(--bh-ink-500) !important; }
+    .sa-page details > summary { color: var(--bh-ink-500); cursor: pointer; }
+    .sa-page details pre { background: var(--bh-surface-2) !important; border-color: var(--bh-border) !important; }
+</style>
+</style>
