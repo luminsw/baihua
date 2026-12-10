@@ -1,0 +1,71 @@
+@*
+  收益归因表 —— 原来是 StockAdvisorPage 里的 @if (_showPnl) 内联块。
+  纯展示组件：不注入 IApiService、不发请求、不改页面字段（规矩 5），
+  数据 / 加载态 / 错误都由父组件传入；取数仍在页面的 TogglePnlPanel。
+  对应深链：/stock-advisor?open=pnl
+*@
+@if (Visible)
+{
+    <div class="p-2 bg-light rounded mt-2">
+        @if (!string.IsNullOrEmpty(Error))
+        {
+            <div class="small text-warning">@Error</div>
+        }
+        <div class="small text-muted mb-1">@L["Stock2_PnlHint"]</div>
+        @if (Loading)
+        {
+            <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
+        }
+        else
+        {
+            <table class="table table-sm mb-1">
+                <thead>
+                    <tr class="small">
+                        <th>@L["Stock2_PnlAccount"]</th>
+                        <th class="text-end">@L["Stock2_PnlUnrealized"]</th>
+                        <th class="text-end">@L["Stock2_PnlRealized"]</th>
+                        <th class="text-end">@L["Stock2_PnlDividend"]</th>
+                        <th class="text-end">@L["Stock2_PnlTotal"]</th>
+                        <th class="text-end">@L["Stock2_RealProfit"]</th>
+                        <th class="text-end">@L["Stock2_PnlVariance"]</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var i in Pnl.Items)
+                    {
+                        <tr class="small">
+                            <td>@(string.IsNullOrEmpty(i.Account) ? "默认账户" : i.Account)</td>
+                            <td class="text-end">@i.Unrealized.ToString("N0")</td>
+                            <td class="text-end">@i.Realized.ToString("N0")</td>
+                            <td class="text-end">@i.Dividend.ToString("N0")</td>
+                            <td class="text-end fw-semibold">@i.TotalPnl.ToString("N0")</td>
+                            <td class="text-end">@i.RealProfit.ToString("N0")</td>
+                            <td class="text-end @(Math.Abs(i.Variance) > 1 ? "text-danger" : "")">@i.Variance.ToString("N0")</td>
+                        </tr>
+                        @if (!string.IsNullOrEmpty(i.Note))
+                        {
+                            <tr class="small"><td colspan="7" class="text-muted">→ @i.Note</td></tr>
+                        }
+                    }
+                </tbody>
+            </table>
+            <div class="small text-muted">@Pnl.Summary</div>
+        }
+    </div>
+}
+
+@code {
+    /// <summary>是否展开（父组件 _showPnl）。</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>归因结果（父组件调 GetStockPnlAttributionAsync 后塞进来）。</summary>
+    [Parameter] public StockPnlAttributionDto Pnl { get; set; } = new();
+
+    /// <summary>父组件正在取数。</summary>
+    [Parameter] public bool Loading { get; set; }
+
+    /// <summary>取数失败的提示；正常时 null。</summary>
+    [Parameter] public string? Error { get; set; }
+
+    [Inject] private IStringLocalizer<SharedResources> L { get; set; } = default!;
+}

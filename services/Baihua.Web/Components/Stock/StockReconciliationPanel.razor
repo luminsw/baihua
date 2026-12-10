@@ -1,0 +1,83 @@
+@*
+  持仓 ⇄ 流水对账表 —— 原来是 StockAdvisorPage 里的 @if (_showRecon) 内联块。
+  纯展示组件：不注入 IApiService、不发请求、不改页面字段（规矩 5），
+  数据 / 加载态 / 错误都由父组件传入；取数仍在页面的 ToggleReconPanel。
+  对应深链：/stock-advisor?open=recon
+*@
+@if (Visible)
+{
+    <div class="p-2 bg-light rounded mt-2">
+        @if (!string.IsNullOrEmpty(Error))
+        {
+            <div class="small text-warning">@Error</div>
+        }
+        <div class="small text-muted mb-1">@L["Stock2_ReconHint"]</div>
+        @if (Loading)
+        {
+            <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
+        }
+        else
+        {
+            <div class="small text-muted mb-1">
+                @L["Stock2_ReconStats"] @Recon.CheckedCount · @L["Stock2_ReconDiff"] @Recon.DiffCount
+                · @Recon.Summary
+            </div>
+            @foreach (var r in Recon.Items)
+            {
+                <div class="border rounded px-2 py-1 mb-1">
+                    <div class="small">
+                        @if (r.Status == "ok")
+                        {
+                            <span class="badge bg-success me-1">@L["Stock2_DiagOk"]</span>
+                        }
+                        else
+                        {
+                            <span class="badge bg-warning text-dark me-1">@L["Stock2_ReconDiffLabel"]</span>
+                        }
+                        <span class="fw-semibold">@r.Code @r.Name</span>
+                        <span class="text-muted">· @(string.IsNullOrEmpty(r.Account) ? "默认账户" : r.Account)</span>
+                    </div>
+                    <div class="small text-muted">
+                        @L["Stock2_ReconHolding"] @r.HoldingShares.ToString("N0") · @L["Stock2_ReconLedger"] @r.LedgerShares.ToString("N0")
+                        @if (r.ShareDiff != 0)
+                        {
+                            <span class="text-danger"> · @L["Stock2_ReconShareDiff"] @r.ShareDiff.ToString("N0")</span>
+                        }
+                        @if (r.LedgerCostPrice.HasValue)
+                        {
+                            <span> · @L["Stock2_ReconCost"] @r.HoldingCostPrice.ToString("F2") / @r.LedgerCostPrice.Value.ToString("F2")</span>
+                        }
+                        @if (r.LedgerCostValue.HasValue)
+                        {
+                            <span> · @L["Stock2_ReconCostValue"] @r.HoldingCostValue.ToString("N2") / @r.LedgerCostValue.Value.ToString("N2")</span>
+                            @if (r.CostValueDiff > 0.01m)
+                            {
+                                <span class="text-danger"> · @L["Stock2_ReconShareDiff"] @r.CostValueDiff.ToString("N2")</span>
+                            }
+                        }
+                    </div>
+                    @if (!string.IsNullOrEmpty(r.Note))
+                    {
+                        <div class="small text-muted">→ @r.Note</div>
+                    }
+                </div>
+            }
+        }
+    </div>
+}
+
+@code {
+    /// <summary>是否展开（父组件 _showRecon）。</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>对账结果（父组件调 GetStockReconciliationAsync 后塞进来）。</summary>
+    [Parameter] public StockReconciliationDto Recon { get; set; } = new();
+
+    /// <summary>父组件正在取数。</summary>
+    [Parameter] public bool Loading { get; set; }
+
+    /// <summary>取数失败的提示；正常时 null。</summary>
+    [Parameter] public string? Error { get; set; }
+
+    [Inject] private IStringLocalizer<SharedResources> L { get; set; } = default!;
+}

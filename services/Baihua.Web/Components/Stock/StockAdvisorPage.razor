@@ -601,109 +601,9 @@
             @* 流水独立成组件：它自己管分页和筛选条件，塞回页面会把入口区上下文撑散 *@
             <StockTradeListPanel Visible="_showTradeList" Accounts="_accounts" />
 
-            @if (_showRecon)
-            {
-                <div class="p-2 bg-light rounded mt-2">
-                    <div class="small text-muted mb-1">@L["Stock2_ReconHint"]</div>
-                    @if (_reconLoading)
-                    {
-                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
-                    }
-                    else
-                    {
-                        <div class="small text-muted mb-1">
-                            @L["Stock2_ReconStats"] @_recon.CheckedCount · @L["Stock2_ReconDiff"] @_recon.DiffCount
-                            · @_recon.Summary
-                        </div>
-                        @foreach (var r in _recon.Items)
-                        {
-                            <div class="border rounded px-2 py-1 mb-1">
-                                <div class="small">
-                                    @if (r.Status == "ok")
-                                    {
-                                        <span class="badge bg-success me-1">@L["Stock2_DiagOk"]</span>
-                                    }
-                                    else
-                                    {
-                                        <span class="badge bg-warning text-dark me-1">@L["Stock2_ReconDiffLabel"]</span>
-                                    }
-                                    <span class="fw-semibold">@r.Code @r.Name</span>
-                                    <span class="text-muted">· @(string.IsNullOrEmpty(r.Account) ? "默认账户" : r.Account)</span>
-                                </div>
-                                <div class="small text-muted">
-                                    @L["Stock2_ReconHolding"] @r.HoldingShares.ToString("N0") · @L["Stock2_ReconLedger"] @r.LedgerShares.ToString("N0")
-                                    @if (r.ShareDiff != 0)
-                                    {
-                                        <span class="text-danger"> · @L["Stock2_ReconShareDiff"] @r.ShareDiff.ToString("N0")</span>
-                                    }
-                                    @if (r.LedgerCostPrice.HasValue)
-                                    {
-                                        <span> · @L["Stock2_ReconCost"] @r.HoldingCostPrice.ToString("F2") / @r.LedgerCostPrice.Value.ToString("F2")</span>
-                                    }
-                                    @if (r.LedgerCostValue.HasValue)
-                                    {
-                                        <span> · @L["Stock2_ReconCostValue"] @r.HoldingCostValue.ToString("N2") / @r.LedgerCostValue.Value.ToString("N2")</span>
-                                        @if (r.CostValueDiff > 0.01m)
-                                        {
-                                            <span class="text-danger"> · @L["Stock2_ReconShareDiff"] @r.CostValueDiff.ToString("N2")</span>
-                                        }
-                                    }
-                                </div>
-                                @if (!string.IsNullOrEmpty(r.Note))
-                                {
-                                    <div class="small text-muted">→ @r.Note</div>
-                                }
-                            </div>
-                        }
-                    }
-                </div>
-            }
+            <StockReconciliationPanel Visible="@_showRecon" Recon="@_recon" Loading="@_reconLoading" Error="@_panelError" />
 
-            @if (_showPnl)
-            {
-                <div class="p-2 bg-light rounded mt-2">
-                    <div class="small text-muted mb-1">@L["Stock2_PnlHint"]</div>
-                    @if (_pnlLoading)
-                    {
-                        <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
-                    }
-                    else
-                    {
-                        <table class="table table-sm mb-1">
-                            <thead>
-                                <tr class="small">
-                                    <th>@L["Stock2_PnlAccount"]</th>
-                                    <th class="text-end">@L["Stock2_PnlUnrealized"]</th>
-                                    <th class="text-end">@L["Stock2_PnlRealized"]</th>
-                                    <th class="text-end">@L["Stock2_PnlDividend"]</th>
-                                    <th class="text-end">@L["Stock2_PnlTotal"]</th>
-                                    <th class="text-end">@L["Stock2_RealProfit"]</th>
-                                    <th class="text-end">@L["Stock2_PnlVariance"]</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach (var i in _pnl.Items)
-                                {
-                                    <tr class="small">
-                                        <td>@(string.IsNullOrEmpty(i.Account) ? "默认账户" : i.Account)</td>
-                                        <td class="text-end">@i.Unrealized.ToString("N0")</td>
-                                        <td class="text-end">@i.Realized.ToString("N0")</td>
-                                        <td class="text-end">@i.Dividend.ToString("N0")</td>
-                                        <td class="text-end fw-semibold">@i.TotalPnl.ToString("N0")</td>
-                                        <td class="text-end">@i.RealProfit.ToString("N0")</td>
-                                        <td class="text-end @(Math.Abs(i.Variance) > 1 ? "text-danger" : "")">@i.Variance.ToString("N0")</td>
-                                    </tr>
-                                    @if (!string.IsNullOrEmpty(i.Note))
-                                    {
-                                        <tr class="small"><td colspan="7" class="text-muted">→ @i.Note</td></tr>
-                                    }
-                                }
-                            </tbody>
-                        </table>
-                        <div class="small text-muted">@_pnl.Summary</div>
-                    }
-                </div>
-            }
+            <StockPnlPanel Visible="@_showPnl" Pnl="@_pnl" Loading="@_pnlLoading" Error="@_panelError" />
 
             @if (_showBackup)
             {
@@ -1247,10 +1147,12 @@ else
         // 行业下拉选项 + 最近提示词历史 + 默认条件自动分析
         _prompt = L["Stock_DefaultPrompt"];
         await LoadPortfolioAsync();
+        // 深链面板要最先展开：它只依赖持仓/账户，不该排在「默认条件自动分析」后面——
+        // 那条路径冷启动会调 AI 拉行情（10~60 秒），深链链接打开后要干等这么久才见面板。
+        await OpenDeepLinkedPanelsAsync();
         try { _industries = await ApiService.GetStockIndustriesAsync(); } catch { }
         await LoadPromptHistoryAsync();
         await LoadRecommendationsAsync();
-        await OpenDeepLinkedPanelsAsync();
     }
 
     /// <summary>
@@ -1258,7 +1160,9 @@ else
     ///
     /// 关键：走各面板的 Toggle 方法而不是直接设 _showXxx=true —— nav/perf/tuning/recon/pnl/replay/fees
     /// 在展开时会顺带加载数据（见各自 Toggle），直接设 bool 会得到「面板展开但空数据」的假象。
-    /// 解析用 Uri.UnescapeDataString + 逗号分隔，非法 key 静默忽略（不影响页面其余部分）。
+    /// 解析顺序：先整体 Uri 解码、再按逗号拆分 —— AuthenticationMiddleware 会把 query 值重新转义（逗号 → %2C），
+    /// 若先拆后解，"a,b" 会被当成一个非法 key（真实页面实测：带 cli-token 的 ?open=a,b 一个面板都不展开）。
+    /// 非法 key 静默忽略（不影响页面其余部分）。
     /// </summary>
     private async Task OpenDeepLinkedPanelsAsync()
     {
@@ -1271,9 +1175,9 @@ else
             var kv = part.Split('=', 2);
             if (kv.Length != 2 || !string.Equals(Uri.UnescapeDataString(kv[0]), "open", StringComparison.OrdinalIgnoreCase))
                 continue;
-            foreach (var rawKey in kv[1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (var rawKey in Uri.UnescapeDataString(kv[1]).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                var key = Uri.UnescapeDataString(rawKey).Trim();
+                var key = rawKey.Trim();
                 if (!seen.Add(key)) continue; // 重复 key 只开一次，避免 Toggle 取反又关掉
                 switch (key.ToLowerInvariant())
                 {

@@ -44,6 +44,106 @@ public class StockAdvisorDeepLinkTests
     /// Loose Mock + 给所有「面板展开时会调」的 API 配空 DTO，避免 Moq 默认给 null 导致子组件 NRE。
     /// 这些 API 的入参/返回都是值对象，空 DTO 足以让面板走「空态」分支。
     /// </summary>
+    /// <summary>
+    /// 对账面板的种子：三条覆盖三种分支——ok 行（绿徽标、无差异）、
+    /// shares 差异行（黄徽标 + 股数差值 + 成本总额差值）、no_ledger 行（LedgerCostPrice 为 null，成本口径整段不渲染）。
+    /// </summary>
+    private static StockReconciliationDto SeededRecon() => new()
+    {
+        GeneratedAt = new DateTime(2026, 12, 10, 15, 0, 0),
+        CheckedCount = 3,
+        DiffCount = 2,
+        Summary = "2 处需要核对，其余一致",
+        Items = new List<StockReconciliationItemDto>
+        {
+            new()
+            {
+                Account = "默认",
+                Code = "600036",
+                Name = "招商银行",
+                HoldingShares = 1000,
+                LedgerShares = 1000,
+                HoldingCostPrice = 35.20m,
+                LedgerCostPrice = 35.20m,
+                HoldingCostValue = 35200m,
+                LedgerCostValue = 35200m,
+                Status = "ok"
+            },
+            new()
+            {
+                Account = "融资户",
+                Code = "000001",
+                Name = "平安银行",
+                HoldingShares = 2000,
+                LedgerShares = 1800,
+                ShareDiff = 200,
+                HoldingCostPrice = 11.10m,
+                LedgerCostPrice = 11.05m,
+                HoldingCostValue = 22200m,
+                LedgerCostValue = 19890m,
+                CostValueDiff = 2310m,
+                Status = "shares",
+                Note = "有 200 股没有买入流水，可能是手工改过台账"
+            },
+            new()
+            {
+                Account = "",
+                Code = "600900",
+                Name = "长江电力",
+                HoldingShares = 500,
+                LedgerShares = 0,
+                ShareDiff = 500,
+                HoldingCostPrice = 27.30m,
+                HoldingCostValue = 13650m,
+                Status = "no_ledger",
+                Note = "这笔持仓完全没有流水，无法重放成本"
+            }
+        }
+    };
+
+    /// <summary>
+    /// 归因面板的种子：两行——默认账户（Account 为空，要渲染成「默认账户」）与融资户；
+    /// 第二行 Variance 大于 1（要带 text-danger）且有 Note（要多渲染一行说明）。
+    /// </summary>
+    private static StockPnlAttributionDto SeededPnl() => new()
+    {
+        GeneratedAt = new DateTime(2026, 12, 10, 15, 0, 0),
+        Unrealized = 8600m,
+        Realized = 3200m,
+        Dividend = 640m,
+        TotalPnl = 12440m,
+        Principal = 200000m,
+        RealProfit = 12750m,
+        Variance = 310m,
+        Summary = "差额 310 元，疑似分红未记账",
+        Items = new List<StockPnlAttributionItemDto>
+        {
+            new()
+            {
+                Account = "",
+                Unrealized = 5200m,
+                Realized = 1800m,
+                Dividend = 640m,
+                TotalPnl = 7640m,
+                Principal = 120000m,
+                RealProfit = 7640m,
+                Variance = 0m
+            },
+            new()
+            {
+                Account = "融资户",
+                Unrealized = 3400m,
+                Realized = 1400m,
+                Dividend = 0m,
+                TotalPnl = 4800m,
+                Principal = 80000m,
+                RealProfit = 5110m,
+                Variance = 310m,
+                Note = "有两笔费用没进流水"
+            }
+        }
+    };
+
     private static Mock<webui::Baihua.Web.Services.IApiService> CreateApi()
     {
         var api = new Mock<webui::Baihua.Web.Services.IApiService>(MockBehavior.Loose);
@@ -65,9 +165,9 @@ public class StockAdvisorDeepLinkTests
         api.Setup(a => a.GetStockDiagnosticsAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StockDiagnosticsDto());
         api.Setup(a => a.GetStockReconciliationAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new StockReconciliationDto());
+            .ReturnsAsync(SeededRecon());
         api.Setup(a => a.GetStockPnlAttributionAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new StockPnlAttributionDto());
+            .ReturnsAsync(SeededPnl());
         api.Setup(a => a.GetStockBackupsAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StockBackupListDto());
         api.Setup(a => a.GetStockTradeReplayAsync(It.IsAny<int>(), It.IsAny<decimal>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -203,6 +303,18 @@ public class StockAdvisorDeepLinkTests
         Assert.Equal(2, CountOf(html, PanelClass));
     }
 
+    /// <summary>
+    /// 逗号被整体编码成 %2C 时也要拆开。
+    /// 真实页面就长这样：AuthenticationMiddleware 用 cli-token 换 cookie 时会重新转义 query，
+    /// 于是浏览器地址栏成了 ?open=recon%2Cpnl，先拆后解的写法会把它当成一个非法 key → 一个面板都不展开。
+    /// </summary>
+    [Fact]
+    public async Task 编码后的逗号仍能拆分多个key()
+    {
+        var html = await RenderAsync("http://localhost/stock-advisor?open=recon%2Cpnl");
+        Assert.Equal(2, CountOf(html, PanelClass));
+    }
+
     /// <summary>URL 编码 + 重复 key：解码后只展开一次（Toggle 取反两次会关掉，必须去重）。</summary>
     [Fact]
     public async Task 重复key只展开一次()
@@ -238,6 +350,8 @@ public class StockAdvisorDeepLinkTests
     [Theory]
     [InlineData("perf", "StockAdvisor-deeplink-perf.html")]
     [InlineData("tuning", "StockAdvisor-deeplink-tuning.html")]
+    [InlineData("recon", "StockAdvisor-deeplink-recon.html")]
+    [InlineData("pnl", "StockAdvisor-deeplink-pnl.html")]
     public Task 深链展开面板渲染快照不变(string panel, string snapshotFile)
         => AssertSnapshotAsync(snapshotFile, $"http://localhost/stock-advisor?open={panel}");
 
