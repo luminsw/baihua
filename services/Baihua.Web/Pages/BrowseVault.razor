@@ -515,9 +515,9 @@
     }
 
     .filter-chip.active {
-        background: var(--bh-brand-600);
-        border-color: var(--bh-brand-600);
-        color: #fff;
+        background: var(--bh-cta);
+        border-color: var(--bh-cta);
+        color: var(--bh-on-cta);
         font-weight: 600;
     }
 
@@ -577,9 +577,9 @@
     }
 
     .vault-folder-card .btn-outline-primary:hover {
-        background: var(--bh-brand-600);
-        border-color: var(--bh-brand-600);
-        color: #fff;
+        background: var(--bh-cta);
+        border-color: var(--bh-cta);
+        color: var(--bh-on-cta);
     }
 
     /* 卡片内标签统一为柔和中性 chip，避免红/蓝/灰混杂 */
@@ -616,7 +616,7 @@
         height: auto;
     }
     .note-markdown-content pre {
-        background: #f5f5f5;
+        background: var(--bh-surface-3);
         padding: 1rem;
         border-radius: 6px;
         overflow-x: auto;
@@ -630,7 +630,7 @@
     .note-markdown-content blockquote {
         border-left: 4px solid var(--bh-border-strong);
         padding-left: 1rem;
-        color: #5a6a72;
+        color: var(--bh-ink-500);
         margin-left: 0;
     }
     .note-markdown-content table {
@@ -649,8 +649,8 @@
         width: 100%;
         padding: 10px 16px;
         border: none;
-        background: white;
-        color: #333;
+        background: var(--bh-surface);
+        color: var(--bh-ink-700);
         cursor: pointer;
         text-align: left;
         display: flex;
@@ -661,17 +661,17 @@
         background: var(--bh-surface-2);
     }
     .playlist-active {
-        background: #0d6efd;
-        color: white;
+        background: var(--bh-cta);
+        color: var(--bh-on-cta);
     }
 
     .listen-current-card {
-        border: 1px solid #eee;
+        border: 1px solid var(--bh-border);
         border-radius: 6px;
         padding: 16px;
     }
     .listen-current-content {
-        color: #666;
+        color: var(--bh-ink-500);
         font-size: 14px;
         max-height: 200px;
         overflow-y: auto;
@@ -681,29 +681,29 @@
     .listen-playlist-container {
         max-height: 300px;
         overflow-y: auto;
-        border: 1px solid #eee;
+        border: 1px solid var(--bh-border);
         border-radius: 6px;
     }
     .listen-playlist-header {
         padding: 8px 16px;
-        color: #666;
+        color: var(--bh-ink-500);
         font-size: 14px;
-        border-bottom: 1px solid #eee;
+        border-bottom: 1px solid var(--bh-border);
         position: sticky;
         top: 0;
-        background: white;
+        background: var(--bh-surface);
         z-index: 1;
     }
     .listen-category-header {
         padding: 6px 16px;
-        background: #f0f2f5;
-        color: #555;
+        background: var(--bh-surface-3);
+        color: var(--bh-ink-500);
         font-size: 12px;
         font-weight: 600;
-        border-bottom: 1px solid #e0e0e0;
+        border-bottom: 1px solid var(--bh-border);
     }
     .listen-played-check {
-        color: #999;
+        color: var(--bh-ink-400);
         font-size: 12px;
     }
 
@@ -724,8 +724,8 @@
     }
 
     .note-chip:hover {
-        background: var(--bh-brand-500);
-        color: white;
+        background: var(--bh-cta);
+        color: var(--bh-on-cta);
     }
 
     .note-chip .chip-title {
@@ -738,23 +738,23 @@
 
     .note-chip .chip-meta {
         font-size: 0.75rem;
-        color: #5a6a72;
+        color: var(--bh-ink-500);
         display: block;
         margin-top: 0.15rem;
     }
 
     [data-bs-theme="dark"] .note-chip {
-        background: #2d3548;
-        color: #c0c8d0;
+        background: var(--bh-surface-3);
+        color: var(--bh-ink-700);
     }
 
     [data-bs-theme="dark"] .note-chip:hover {
-        background: var(--bh-brand-500);
-        color: white;
+        background: var(--bh-cta);
+        color: var(--bh-on-cta);
     }
 
     [data-bs-theme="dark"] .note-chip .chip-meta {
-        color: #708090;
+        color: var(--bh-ink-400);
     }
 </style>
 
@@ -1478,7 +1478,7 @@
 
     .browse-page .filter-chip:hover { border-color: var(--bh-brand-500); color: var(--bh-brand-700); }
 
-    /* 用 --bh-cta 而不是 --bh-brand-600：暗色下 brand-600 会翻成 #5cb4d0，
+    /* 用 --bh-cta 而不是 --bh-brand-600：暗色下 brand-600 会翻成一个浅青色，
        白字只有 2.36；--bh-cta 明暗同一值，白字 4.58 达标 */
     .browse-page .filter-chip.active {
         background: var(--bh-cta);
