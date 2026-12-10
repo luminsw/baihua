@@ -108,7 +108,7 @@
     .sidebar {
         flex-shrink: 0;
         transition: transform 0.3s ease;
-        color: rgba(220, 235, 245, 0.9);
+        color: var(--bh-on-dark);
         background: var(--layout-sidebar-gradient);
     }
 
@@ -128,8 +128,8 @@
         align-items: center;
         gap: 8px;
         padding: 10px 20px;
-        background: linear-gradient(135deg, #c94c4c 0%, #a03030 100%);
-        color: #fff;
+        background: linear-gradient(135deg, var(--bh-danger) 0%, var(--bh-danger-deep) 100%);
+        color: var(--bh-on-cta);
         font-size: 0.9rem;
         font-weight: 500;
     }
@@ -147,7 +147,7 @@
         border-radius: 50%;
         border: none;
         background: var(--layout-fab-bg);
-        color: #fff;
+        color: var(--bh-on-cta);
         font-size: 1.2rem;
         cursor: pointer;
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
@@ -158,12 +158,12 @@
     }
 
     .fab-btn:hover {
-        background: #2e8baf;
+        background: var(--bh-brand-500);
         transform: scale(1.05);
     }
 
     .fab-btn.active {
-        background: #2e8baf;
+        background: var(--bh-brand-500);
         transform: rotate(90deg);
     }
 
@@ -243,7 +243,7 @@
         left: 15px;
         z-index: 1001;
         background: var(--layout-mobile-menu-bg);
-        color: white;
+        color: var(--bh-on-dark-strong);
         border: none;
         border-radius: 5px;
         width: 40px;
@@ -287,8 +287,8 @@
     }
 
     .ai-not-configured {
-        background: linear-gradient(135deg, #ffebee 0%, #ffcdd2 100%);
-        border-color: #c94c4c;
+        background: var(--bh-danger-bg);
+        border-color: var(--bh-danger);
     }
 
     .ai-icon {
@@ -321,11 +321,11 @@
     }
 
     .ai-indicator.online {
-        color: #6b9e75;
+        color: var(--bh-success);
     }
 
     .ai-indicator.offline {
-        color: #c94c4c;
+        color: var(--bh-danger);
     }
 
     /* 桌面端：隐藏移动端菜单按钮 */

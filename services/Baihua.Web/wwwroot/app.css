@@ -2495,7 +2495,22 @@ body.baihua-qr-fullscreen-open {
     --bh-warning: #b3761b;
     --bh-warning-bg: #fdf4e3;
     --bh-danger: #c0433f;
+    --bh-danger-deep: #a03030;
     --bh-danger-bg: #fbeceb;
+
+    /* 侧边栏 / 移动菜单这类「始终深色」的表面：明暗两套主题都不翻转，
+       所以单独一组常量，不放进 [data-bs-theme="dark"] 块里。
+       这些值原本以字面量散落在 MainLayout / NavMenu 里，收拢后行为完全等价。 */
+    --bh-on-dark: rgba(220, 235, 245, 0.9);          /* 侧栏主文字 */
+    --bh-on-dark-strong: #ffffff;                     /* 悬停/激活时的强调文字 */
+    --bh-on-dark-soft: rgba(214, 231, 240, 0.82);     /* 导航项默认文字 */
+    --bh-on-dark-muted: rgba(168, 194, 210, 0.5);     /* 分组标题 */
+    --bh-on-dark-hover-bg: rgba(255, 255, 255, 0.06);
+    --bh-on-dark-active-bg: rgba(74, 168, 200, 0.22);
+    --bh-on-dark-active-ring: rgba(120, 200, 226, 0.22);
+    --bh-on-dark-accent: #6cc3de;                     /* 激活指示条 */
+    --bh-on-dark-scroll: rgba(255, 255, 255, 0.15);
+    --bh-on-dark-scroll-hover: rgba(255, 255, 255, 0.25);
 
     /* 形状与阴影 */
     --bh-radius-sm: 8px;

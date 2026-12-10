@@ -32,7 +32,7 @@
         font-weight: 600;
         text-transform: uppercase;
         letter-spacing: 0.08em;
-        color: rgba(168, 194, 210, 0.5);
+        color: var(--bh-on-dark-muted);
         padding: 0.4rem 0.75rem 0.3rem;
         margin-bottom: 0.2rem;
         user-select: none;
@@ -42,7 +42,7 @@
         position: relative;
         display: flex;
         align-items: center;
-        color: rgba(214, 231, 240, 0.82);
+        color: var(--bh-on-dark-soft);
         text-decoration: none;
         padding: 0.55rem 0.75rem;
         border-radius: 9px;
@@ -52,15 +52,15 @@
     }
 
     .nav-group a:hover {
-        background: rgba(255, 255, 255, 0.06);
-        color: #fff;
+        background: var(--bh-on-dark-hover-bg);
+        color: var(--bh-on-dark-strong);
     }
 
     .nav-group a.active {
-        background: rgba(74, 168, 200, 0.22);
-        color: #fff;
+        background: var(--bh-on-dark-active-bg);
+        color: var(--bh-on-dark-strong);
         font-weight: 600;
-        box-shadow: inset 0 0 0 1px rgba(120, 200, 226, 0.22);
+        box-shadow: inset 0 0 0 1px var(--bh-on-dark-active-ring);
     }
 
     .nav-group a.active::before {
@@ -71,7 +71,7 @@
         bottom: 22%;
         width: 3px;
         border-radius: 0 3px 3px 0;
-        background: #6cc3de;
+        background: var(--bh-on-dark-accent);
     }
 
     .nav-icon {
@@ -99,11 +99,11 @@
     }
 
     .nav-menu::-webkit-scrollbar-thumb {
-        background: rgba(255, 255, 255, 0.15);
+        background: var(--bh-on-dark-scroll);
         border-radius: 3px;
     }
 
     .nav-menu::-webkit-scrollbar-thumb:hover {
-        background: rgba(255, 255, 255, 0.25);
+        background: var(--bh-on-dark-scroll-hover);
     }
 </style>
