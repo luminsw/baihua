@@ -1,0 +1,272 @@
+@inject IApiService ApiService
+@inject IStringLocalizer<SharedResources> L
+
+@*
+    出入金 + 账户间调拨面板 —— 原来是 StockAdvisorPage 里的 @if (_showCapital) 内联块。
+    属「自取数」这一类（同 StockFeePanel / StockCashPanel）：两组表单的绑定值、两个忙态、
+    两条提示，以及下方那张分页流水的页码状态，全部留在组件内。
+
+    分页状态归组件，理由：`_capFlows` 原本只在块内被引用（流水列表 + 上下页 + 净入金），
+    页面别处没读过它——所以没有「别的面板也要看这一页」的约束，不必当参数传上去。
+    原来这张表是在 LoadPortfolioAsync 里顺带拉的（页面初次加载就拉、面板收起也在拉），
+    搬进来后改成「展开时拉 / 翻页时拉 / 增删改成功后拉」，少一次冷启动请求、语义也更清楚。
+
+    ⚠ 保存/调拨/删除成功后一律走 OnChanged（父组件事先约定静默刷新）：
+    默认参数会关掉「加载中」门 → 本组件被销毁重建 → 提示消失。详见 StockCashPanel 的注释。
+    对应深链：/stock-advisor?open=capital
+*@
+
+@if (Visible)
+{
+    <div id="stock-capital-panel" class="p-2 bg-light rounded mt-2">
+        <div class="small text-muted mb-1">@L["Stock2_CapitalHint"]</div>
+        <div class="d-flex flex-wrap align-items-end gap-2">
+            <div>
+                <label class="form-label small mb-1">@L["Stock2_CapitalType"]</label>
+                <select class="form-select form-select-sm" @bind="_capType">
+                    <option value="deposit">@L["Stock2_CapitalDeposit"]</option>
+                    <option value="withdraw">@L["Stock2_CapitalWithdraw"]</option>
+                </select>
+            </div>
+            <div>
+                <label class="form-label small mb-1">@L["Stock2_CashAccount"]</label>
+                <input class="form-control form-control-sm" list="stockAccounts" style="width:130px" @bind="_capAccount" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">@L["Stock2_CapitalAmount"]</label>
+                <input type="number" step="0.01" min="0.01" class="form-control form-control-sm" style="width:150px" @bind="_capAmount" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">@L["Stock2_Note"]</label>
+                <input class="form-control form-control-sm" style="width:170px" @bind="_capNote" />
+            </div>
+            <button class="btn btn-sm btn-success" disabled="@_capSaving" @onclick="SaveCapitalAsync">@L["Stock2_Save"]</button>
+        </div>
+        <div class="d-flex flex-wrap align-items-end gap-2 mt-2 pt-2 border-top">
+            <span class="small text-muted">账户间调拨（内部转账，不改本金）：</span>
+            <div>
+                <label class="form-label small mb-1">转出</label>
+                <input class="form-control form-control-sm" list="stockAccounts" style="width:120px" @bind="_trFrom" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">转入</label>
+                <input class="form-control form-control-sm" list="stockAccounts" style="width:120px" @bind="_trTo" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">金额</label>
+                <input type="number" step="0.01" min="0.01" class="form-control form-control-sm" style="width:130px" @bind="_trAmount" />
+            </div>
+            <button class="btn btn-sm btn-outline-primary" disabled="@_trSaving" @onclick="TransferAsync">调拨</button>
+        </div>
+        @if (!string.IsNullOrEmpty(_trMessage))
+        {
+            <div class="small text-muted mt-1">@_trMessage</div>
+        }
+        @if (_flows.Items.Count > 0)
+        {
+            <div id="capitalList" class="mt-2 small">
+                @foreach (var f in _flows.Items)
+                {
+                    <div class="d-flex align-items-center gap-2">
+                        <span>
+                            @f.FlowDate.ToString("yyyy-MM-dd")
+                            @(f.Type switch
+                            {
+                                "deposit" => L["Stock2_CapitalDeposit"].Value,
+                                "withdraw" => L["Stock2_CapitalWithdraw"].Value,
+                                "transfer_in" => "调入",
+                                "transfer_out" => "调出",
+                                _ => f.Type
+                            })
+                            @f.Amount.ToString("N0") 元
+                            @(string.IsNullOrEmpty(f.Account) ? "" : $"· {f.Account}")
+                            @(string.IsNullOrEmpty(f.Note) ? "" : $"· {f.Note}")
+                        </span>
+                        <button class="btn btn-sm btn-link p-0 text-danger" title="@L["Stock2_Delete"]"
+                                @onclick="() => DeleteCapitalAsync(f.Id)">×</button>
+                    </div>
+                }
+                <div class="d-flex flex-wrap align-items-center gap-2 mt-1 text-muted">
+                    <span id="capitalSummary">共 @_flows.Total 条 · 第 @_flows.Page/@(_flows.TotalPages == 0 ? 1 : _flows.TotalPages) 页</span>
+                    <span id="capitalNet">净入金 @_flows.NetAmount.ToString("N0") 元</span>
+                    @if (!string.IsNullOrEmpty(_flows.Hint))
+                    {
+                        <span class="text-warning">@_flows.Hint</span>
+                    }
+                    @if (_flows.HasPrev || _flows.HasNext)
+                    {
+                        <button id="capitalPagePrev" class="btn btn-sm btn-outline-secondary py-0" disabled="@(!_flows.HasPrev)"
+                                @onclick="() => ChangePageAsync(-1)">上一页</button>
+                        <button id="capitalPageNext" class="btn btn-sm btn-outline-secondary py-0" disabled="@(!_flows.HasNext)"
+                                @onclick="() => ChangePageAsync(1)">下一页</button>
+                    }
+                </div>
+            </div>
+        }
+        @if (!string.IsNullOrEmpty(_capMessage))
+        {
+            <div class="small text-muted mt-1">@_capMessage</div>
+        }
+    </div>
+}
+
+@code {
+    /// <summary>面板是否展开（开关仍归父组件，深链 ?open=capital 也是翻它）</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>出入金记成功 / 调拨成功 / 删掉一条之后，父组件要静默重拉持仓（本金、现金都变了）</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private const int PageSize = 10;
+
+    private bool _wasVisible;
+    private StockCapitalFlowPageDto _flows = new();
+    private int _page = 1;
+
+    private string _capType = "deposit";
+    private string _capAccount = "";
+    private decimal? _capAmount;
+    private string _capNote = "";
+    private bool _capSaving;
+    private string? _capMessage;
+
+    private string _trFrom = "";
+    private string _trTo = "";
+    private decimal? _trAmount;
+    private bool _trSaving;
+    private string? _trMessage;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Visible && !_wasVisible)
+        {
+            // 重新展开：清上一次的一次性提示（与原 ToggleCapitalPanel 等价），并把流水拉成最新
+            _capMessage = null;
+            await LoadFlowsAsync();
+        }
+        _wasVisible = Visible;
+    }
+
+    /// <summary>只拉这一张流水表，不惊动父组件的持仓/账户/快照</summary>
+    private async Task LoadFlowsAsync()
+    {
+        try
+        {
+            _flows = await ApiService.GetStockCapitalFlowsAsync(
+                new StockCapitalFlowQuery { Page = _page, PageSize = PageSize });
+        }
+        catch (Exception ex)
+        {
+            _capMessage = ex.Message;
+        }
+    }
+
+    /// <summary>翻页：越界直接忽略（原实现同此）</summary>
+    private async Task ChangePageAsync(int delta)
+    {
+        var next = _page + delta;
+        if (next < 1) return;
+        _page = next;
+        await LoadFlowsAsync();
+    }
+
+    private async Task SaveCapitalAsync()
+    {
+        _capMessage = null;
+        if (_capAmount is null or <= 0)
+        {
+            _capMessage = L["Stock2_CapitalInvalid"];
+            return;
+        }
+        _capSaving = true;
+        try
+        {
+            var result = await ApiService.RecordStockCapitalFlowAsync(new StockCapitalFlowRequest
+            {
+                Account = _capAccount.Trim(),
+                Type = _capType,
+                Amount = _capAmount.Value,
+                Note = _capNote
+            });
+            _capMessage = result.Message;
+            if (result.Success)
+            {
+                _capAmount = null;
+                _capNote = "";
+                _page = 1; // 新记录按时间倒序排在最前，回到第 1 页才看得到
+                await LoadFlowsAsync();
+                await OnChanged.InvokeAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _capMessage = ex.Message;
+        }
+        finally
+        {
+            _capSaving = false;
+        }
+    }
+
+    private async Task TransferAsync()
+    {
+        _trMessage = null;
+        if (_trAmount is null or <= 0)
+        {
+            _trMessage = "金额必须大于 0";
+            return;
+        }
+        if (_trFrom.Trim() == _trTo.Trim())
+        {
+            _trMessage = "转出与转入不能是同一个账户";
+            return;
+        }
+
+        _trSaving = true;
+        try
+        {
+            var result = await ApiService.TransferStockCapitalAsync(new StockCapitalTransferRequest
+            {
+                FromAccount = _trFrom.Trim(),
+                ToAccount = _trTo.Trim(),
+                Amount = _trAmount.Value
+            });
+            _trMessage = result.Message;
+            if (result.Success)
+            {
+                _trAmount = null;
+                _page = 1;                 // 调拨会新增两条流水，回到第 1 页
+                await LoadFlowsAsync();    // 组合与出入金列表一起刷新
+                await OnChanged.InvokeAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _trMessage = ex.Message;
+        }
+        finally
+        {
+            _trSaving = false;
+        }
+    }
+
+    private async Task DeleteCapitalAsync(int id)
+    {
+        _capMessage = null;
+        try
+        {
+            var result = await ApiService.DeleteStockCapitalFlowAsync(id);
+            _capMessage = result.Message;
+            if (result.Success)
+            {
+                _page = 1;
+                await LoadFlowsAsync();
+                await OnChanged.InvokeAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _capMessage = ex.Message;
+        }
+    }
+}

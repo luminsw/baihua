@@ -598,6 +598,91 @@ public class StockAdvisorDeepLinkTests
             "StockAdvisor-deeplink-import.html",
             "http://localhost/stock-advisor?open=import");
 
+    /// <summary>
+    /// 现金面板（A1 第十个）的锚点：账户输入 + 可用现金输入 + 保存 + 已记现金的删除叉。
+    /// 这块搬成组件后最脆的是「保存成功提示」——提示现在活在组件里，父组件一开 loading 门
+    /// 就会连组件一起销毁重建（费率面板踩过的旧账），所以回调必须静默刷新。
+    /// 快照只能证明初值渲染对，提示与清除要在真实页面点（规矩 3）。
+    /// </summary>
+    [Fact]
+    public async Task 深链展开现金面板时输入与保存按钮都在()
+    {
+        var html = Normalize(await RenderAsync("http://localhost/stock-advisor?open=cash"));
+        Assert.Equal(1, CountOf(html, PanelClass));
+        Assert.Contains("id=\"stock-cash-panel\"", html);
+        Assert.Contains("可用现金（元）", html);
+        Assert.DoesNotContain("id=\"stock-capital-panel\"", html);
+
+        var closed = Normalize(await RenderAsync("http://localhost/stock-advisor"));
+        Assert.DoesNotContain("id=\"stock-cash-panel\"", closed);
+    }
+
+    /// <summary>现金面板快照：两档已记现金（有账户名 / 空账户名走「默认」文案），钉住 N0 千分位与删除叉。</summary>
+    [Fact]
+    public Task 现金面板渲染快照不变()
+        => AssertSnapshotAsync(
+            "StockAdvisor-deeplink-cash.html",
+            "http://localhost/stock-advisor?open=cash",
+            api => api.Setup(a => a.GetStockPortfolioAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(SeededWithCash()));
+
+    /// <summary>
+    /// 出入金面板（A1 第十一个）的锚点：两类表单（记一笔 / 账户间调拨）+ 下方流水表。
+    /// 拆这里之前先定的一件事是「分页状态归谁」——`_capFlows` 在页面上只被这一块引用过，
+    /// 没有「别的面板也要看第几页」的约束，所以页码、每页条数、翻页请求全留在组件内，不必往上提。
+    /// </summary>
+    [Fact]
+    public async Task 深链展开出入金面板时调拨与表单都在()
+    {
+        var html = Normalize(await RenderAsync("http://localhost/stock-advisor?open=capital"));
+        Assert.Equal(1, CountOf(html, PanelClass));
+        Assert.Contains("id=\"stock-capital-panel\"", html);
+        Assert.Contains("账户间调拨（内部转账，不改本金）", html);
+        // 账户 / 转出 / 转入 三个输入框挂同一个 datalist（datalist 本身在页面里，跨组件照样生效）
+        Assert.Equal(3, CountOf(html, "list=\"stockAccounts\""));
+        Assert.DoesNotContain("id=\"stock-cash-panel\"", html);
+    }
+
+    /// <summary>
+    /// 出入金面板快照：四条流水（含调拨的调入/调出、空备注）+ 命中 24 条（分页露出上/下一页，「上一页」在首页禁用）。
+    /// 净入金只算 deposit − withdraw，调拨不计入——这条口径钉在快照里。
+    /// </summary>
+    [Fact]
+    public Task 出入金面板渲染快照不变()
+        => AssertSnapshotAsync(
+            "StockAdvisor-deeplink-capital.html",
+            "http://localhost/stock-advisor?open=capital",
+            api => api.Setup(a => a.GetStockCapitalFlowsAsync(
+                    It.IsAny<StockCapitalFlowQuery?>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(SeededCapitalFlows()));
+
+    /// <summary>现金种子：一笔带账户名、一笔空账户名（后者应显示「默认」而非空白）。</summary>
+    private static StockPortfolioResponse SeededWithCash() => new()
+    {
+        Cashes = new List<StockCashDto>
+        {
+            new() { Account = "华泰", Cash = 12345.67m },
+            new() { Account = "", Cash = 2000m },
+        }
+    };
+
+    /// <summary>出入金种子：入 5 万 / 出 3 千 / 一进一出各 8 千（调拨不计净入金），Total 24 让分页按钮露出来。</summary>
+    private static StockCapitalFlowPageDto SeededCapitalFlows() => new()
+    {
+        Items = new List<StockCapitalFlowDto>
+        {
+            new() { Id = 12, Account = "华泰", Type = "deposit", Amount = 50000m, FlowDate = new DateTime(2026, 12, 8), Note = "年终奖" },
+            new() { Id = 11, Account = "招行", Type = "transfer_in", Amount = 8000m, FlowDate = new DateTime(2026, 12, 5), Note = "" },
+            new() { Id = 10, Account = "华泰", Type = "transfer_out", Amount = 8000m, FlowDate = new DateTime(2026, 12, 5), Note = "" },
+            new() { Id = 9, Account = "华泰", Type = "withdraw", Amount = 3000m, FlowDate = new DateTime(2026, 11, 20), Note = "" },
+        },
+        Total = 24,
+        Page = 1,
+        PageSize = 10,
+        DepositAmount = 50000m,
+        WithdrawAmount = 3000m
+    };
+
     private async Task AssertSnapshotAsync(string fileName, string uri,
         Action<Mock<webui::Baihua.Web.Services.IApiService>>? configure = null)
     {

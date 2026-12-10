@@ -1,0 +1,120 @@
+@inject IApiService ApiService
+@inject IStringLocalizer<SharedResources> L
+
+@*
+    现金面板 —— 原来是 StockAdvisorPage 里的 @if (_showCash) 内联块。
+    属「自取数」这一类（同 StockFeePanel / StockTradeImportPanel）：账户与金额两个绑定值、
+    保存忙态、一次性提示都在组件内，父组件只给 Visible、当前账户现金列表、以及 OnChanged。
+
+    ⚠ 这里有个已经踩过的坑（费率面板那次）：保存成功后必须让父组件走静默刷新
+    （LoadPortfolioAsync(showLoading:false)）。若用默认参数，「加载中」门会关掉所有面板，
+    本组件被销毁重建，刚写好的「已记录…」提示当场蒸发——用户会以为点了没反应。
+    内联块时代看不出这个毛病，因为提示字段在父组件上、父组件不会被销毁；一搬进组件就会犯。
+    对应深链：/stock-advisor?open=cash
+*@
+
+@if (Visible)
+{
+    <div id="stock-cash-panel" class="p-2 bg-light rounded mt-2">
+        <div class="small text-muted mb-1">@L["Stock2_CashHint"]</div>
+        <div class="d-flex flex-wrap align-items-end gap-2">
+            <div>
+                <label class="form-label small mb-1">@L["Stock2_CashAccount"]</label>
+                <input class="form-control form-control-sm" list="stockAccounts" style="width:130px" @bind="_cashAccount" />
+            </div>
+            <div>
+                <label class="form-label small mb-1">@L["Stock2_CashAmount"]</label>
+                <input type="number" step="0.01" min="0" class="form-control form-control-sm" style="width:150px" @bind="_cashAmount" />
+            </div>
+            <button class="btn btn-sm btn-success" disabled="@_savingCash" @onclick="SaveCashAsync">@L["Stock2_Save"]</button>
+        </div>
+        @if (Cashes.Count > 0)
+        {
+            <div class="mt-2 small">
+                @foreach (var c in Cashes)
+                {
+                    <div class="d-flex align-items-center gap-2">
+                        <span>@(string.IsNullOrEmpty(c.Account) ? L["Stock2_CashDefault"].Value : c.Account)：@c.Cash.ToString("N0") 元</span>
+                        <button class="btn btn-sm btn-link p-0 text-danger" title="@L["Stock2_Delete"]" @onclick="() => ClearCashAsync(c.Account)">×</button>
+                    </div>
+                }
+            </div>
+        }
+        @if (!string.IsNullOrEmpty(_message))
+        {
+            <div class="small text-muted mt-1">@_message</div>
+        }
+    </div>
+}
+
+@code {
+    /// <summary>面板是否展开（开关仍归父组件，深链 ?open=cash 也是翻它）</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>当前各账户已记的现金（父组件的持仓快照里带的，本组件不自己拉）</summary>
+    [Parameter] public List<StockCashDto> Cashes { get; set; } = new();
+
+    /// <summary>现金变了：父组件要静默重拉持仓，权重/集中度按新总资产重算</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private bool _wasVisible;
+    private string _cashAccount = "";
+    private decimal? _cashAmount;
+    private bool _savingCash;
+    private string? _message;
+
+    protected override void OnParametersSet()
+    {
+        // 每次重新展开清掉上一次的一次性提示（与原 ToggleCashPanel 的 _cashMessage = null 等价）
+        if (Visible && !_wasVisible) _message = null;
+        _wasVisible = Visible;
+    }
+
+    private async Task SaveCashAsync()
+    {
+        _message = null;
+        if (_cashAmount is null or < 0)
+        {
+            _message = L["Stock2_CashInvalid"];
+            return;
+        }
+        _savingCash = true;
+        try
+        {
+            var result = await ApiService.SetStockCashAsync(new StockCashRequest
+            {
+                Account = _cashAccount.Trim(),
+                Cash = _cashAmount.Value
+            });
+            _message = result.Message;
+            if (result.Success)
+            {
+                _cashAmount = null;
+                await OnChanged.InvokeAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _message = ex.Message;
+        }
+        finally
+        {
+            _savingCash = false;
+        }
+    }
+
+    private async Task ClearCashAsync(string account)
+    {
+        _message = null;
+        try
+        {
+            var result = await ApiService.SetStockCashAsync(new StockCashRequest { Account = account, Cash = 0m });
+            _message = result.Message;
+            if (result.Success) await OnChanged.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            _message = ex.Message;
+        }
+    }
+}
