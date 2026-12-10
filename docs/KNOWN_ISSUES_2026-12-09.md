@@ -685,6 +685,18 @@ ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip 
 > **验收（第二轮）**：`StockAdvisorRenderTests` 3 个用例全绿；全量 **1842 个**测试通过（原 1839 + 3）；颜色守卫 78 个 `.razor` 仍零违规；快照连跑两次结果一致（时间戳已归一化，不会因为跨分钟跑就飘）。
 >
 > **拆分本身仍未做，但闸门齐了**：现在拆任何一块，只要 markup 有非预期变化就会立刻红。剩下的工作是把 3252 行按卡片切出去（持仓表 → `StockPortfolioTable`、敞口表 → `StockExposureTable`、分析条件 → `StockStrategyForm` …），每切一块跑一次测试 + 快照重生成确认 diff 只含「挪走」的内容。
+>
+> 6. **第一块已切出：`StockPortfolioTable`（2026-12-10）**。把「复制持仓按钮 + 持仓表 + 跨账户敞口表」（原 189–280 行、92 行 markup）搬到 `Components/Stock/StockPortfolioTable.razor`（136 行，含 `@code`），页面只留一行调用：
+>    ```
+>    <StockPortfolioTable Holdings="_portfolio.Holdings" Exposures="_portfolio.CodeExposures"
+>                         OnEdit="StartEdit" OnSell="StartSell" OnDividend="StartDividend"
+>                         OnBonus="StartBonus" OnDelete="RequestDelete" />
+>    ```
+>    边界划法：**子组件不碰账本状态**——不注入 `IApiService`、不发请求、不改页面字段，五个动作全部通过 `EventCallback<StockHoldingDto>` 回传给页面。`HoldingCsvHeaders` / `HoldingCsvRows` 两个导出成员跟着搬走（页面侧已删），`StockUiText.ActionLabel(L, ...)` 从子组件自己注入的 `IStringLocalizer` 取。
+>
+>    **验收（关键）**：切完**没有重新生成快照**，`种子组合渲染快照不变` 直接通过——说明归一化后的 HTML 逐字节一致，这次拆分对渲染结果零影响。这是快照锁第一次真正发挥作用。全量 **1842 通过**；`sa2-probe.js` 明暗实测与拆分前一致（15.43 / 11.58、5.68 / 8.29、0 / 0）。
+>
+>    **进度**：`StockAdvisorPage.razor` 3252 → **3140 行**，`Pages/StockAdvisor.razor` 14 行。剩下的卡片（分析条件表单、建议列表、流水、诊断/对账/复盘等弹层）仍在大文件里，下一步按同样套路逐个切。
 
 
 ---

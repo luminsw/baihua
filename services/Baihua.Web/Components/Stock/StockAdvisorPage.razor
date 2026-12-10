@@ -186,98 +186,9 @@
         }
         else
         {
-            <div class="d-flex justify-content-end mb-1">
-                <StockCopyButton FileName="持仓表" Text="复制持仓" Headers="@HoldingCsvHeaders" Rows="@HoldingCsvRows" />
-            </div>
-            <div class="table-responsive">
-            <table class="table table-sm table-hover align-middle mb-2">
-                <thead>
-                    <tr>
-                        <th>@L["Stock2_ColName"]</th>
-                        <th class="text-end">@L["Stock2_ColShares"]</th>
-                        <th class="text-end">@L["Stock2_ColCost"]</th>
-                        <th class="text-end">@L["Stock2_ColPrice"]</th>
-                        <th class="text-end">@L["Stock2_ColPnl"]</th>
-                        <th class="text-end">@L["Stock2_ColWeight"]</th>
-                        <th>@L["Stock2_ColAction"]</th>
-                        <th style="width:110px"></th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach (var h in _portfolio.Holdings)
-                    {
-                        <tr>
-                            <td><b>@h.Name</b> <code class="small">@h.Code</code>
-                                <small class="text-muted d-block">@(string.IsNullOrEmpty(h.Account) ? "—" : h.Account)</small>
-                            </td>
-                            <td class="text-end">@h.Shares</td>
-                            <td class="text-end">@h.CostPrice.ToString("F2")</td>
-                            <td class="text-end">@(h.HasQuote ? h.Price.ToString("F2") : "—")</td>
-                            <td class="text-end @(h.Pnl >= 0 ? "text-danger" : "text-success")">
-                                @(h.HasQuote ? $"{h.Pnl:N0}（{h.PnlPct:F2}%）" : "—")
-                            </td>
-                            <td class="text-end">@h.Weight.ToString("P1")
-                                @if (h.AccountCount > 1)
-                                {
-                                    <small class="text-muted d-block">@string.Format(L["Stock2_CrossWeight"], h.CrossAccountWeight.ToString("P1"))</small>
-                                }
-                            </td>
-                            <td>
-                                <span class="badge @(h.Action == "hold" ? "bg-secondary" : h.Action == "reduce" ? "bg-warning text-dark" : "bg-danger")">
-                                    @(h.Action == "reduce" ? L["Stock2_ActionReduce"].Value
-                                        : h.Action == "review" ? L["Stock2_ActionReview"].Value
-                                        : L["Stock2_ActionHold"].Value)
-                                </span>
-                                @foreach (var a in h.Alerts)
-                                {
-                                    <div class="small text-muted">@a</div>
-                                }
-                            </td>
-                            <td class="text-end text-nowrap">
-                                <button class="btn btn-sm btn-outline-primary py-0 px-1" title="@L["Stock2_Edit"]"
-                                        @onclick="() => StartEdit(h)">✎</button>
-                                <button class="btn btn-sm btn-outline-warning py-0 px-1" title="@L["Stock2_Sell"]"
-                                        @onclick="() => StartSell(h)">@L["Stock2_SellShort"]</button>
-                                <button class="btn btn-sm btn-outline-success py-0 px-1" title="@L["Stock2_Dividend"]"
-                                        @onclick="() => StartDividend(h)">@L["Stock2_DividendShort"]</button>
-                                <button class="btn btn-sm btn-outline-info py-0 px-1" title="@L["Stock2_Bonus"]"
-                                        @onclick="() => StartBonus(h)">@L["Stock2_BonusShort"]</button>
-                                <button class="btn btn-sm btn-outline-danger py-0 px-1" title="@L["Stock2_Delete"]"
-                                        @onclick="() => RequestDelete(h)">×</button>
-                            </td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
-            </div>
-
-            @if (_portfolio.CodeExposures.Count(e => e.AccountCount > 1 || e.Overweight) > 0)
-            {
-                <div class="mb-2">
-                    <div class="small text-muted mb-1">@L["Stock2_ExposureHeader"]</div>
-                    <table class="table table-sm mb-0">
-                        <thead>
-                            <tr class="small">
-                                <th>@L["Stock2_ColName"]</th>
-                                <th class="text-end">@L["Stock2_ExposureWeight"]</th>
-                                <th>@L["Stock2_ExposureAccounts"]</th>
-                                <th class="text-end">@L["Stock2_ExposureSuggest"]</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @foreach (var e in _portfolio.CodeExposures.Where(x => x.AccountCount > 1 || x.Overweight))
-                            {
-                                <tr class="small">
-                                    <td>@e.Name <code>@e.Code</code></td>
-                                    <td class="text-end @(e.Overweight ? "text-warning fw-bold" : "")">@e.Weight.ToString("P1")</td>
-                                    <td>@string.Join(" / ", e.Accounts)</td>
-                                    <td class="text-end">@(e.Overweight ? $"卖 {e.SuggestSellValue:N0}" : "—")</td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
-            }
+            <StockPortfolioTable Holdings="_portfolio.Holdings" Exposures="_portfolio.CodeExposures"
+                                 OnEdit="StartEdit" OnSell="StartSell" OnDividend="StartDividend"
+                                 OnBonus="StartBonus" OnDelete="RequestDelete" />
 
             @if (_sellHolding != null)
             {
@@ -2144,29 +2055,6 @@ else
     private string NavPrincipalPolyline() => BuildNavPolyline(p => p.Principal);
 
     private string ActionLabel(string action) => StockUiText.ActionLabel(L, action);
-
-    /// <summary>持仓表导出：列顺序与界面一致，方便对照；没有行情时留空而不是填 0</summary>
-    private IReadOnlyList<string> HoldingCsvHeaders =>
-    [
-        "名称", "代码", "账户", "股数", "成本价", "现价", "浮动盈亏", "盈亏%", "仓位权重", "动作"
-    ];
-
-    private IReadOnlyList<IReadOnlyList<string>> HoldingCsvRows
-        => (_portfolio?.Holdings ?? new List<StockHoldingDto>())
-            .Select(h => (IReadOnlyList<string>)new[]
-            {
-                h.Name,
-                h.Code,
-                h.Account ?? "",
-                h.Shares.ToString("0.####"),
-                h.CostPrice.ToString("F3"),
-                h.HasQuote ? h.Price.ToString("F2") : "",
-                h.HasQuote ? h.Pnl.ToString("F2") : "",
-                h.HasQuote ? h.PnlPct.ToString("F2") : "",
-                h.Weight.ToString("P2"),
-                StockUiText.ActionLabel(L, h.Action)
-            })
-            .ToList();
 
     private async Task TogglePerfPanel()
     {
