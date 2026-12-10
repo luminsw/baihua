@@ -1,0 +1,64 @@
+@*
+  区间收益表 —— 原来是 StockAdvisorPage 里的 @if (_showPerf) 内联块。
+  纯展示组件：不注入 IApiService、不发请求、不改页面字段（规矩 5），
+  数据与错误都由父组件传进来；展开/收起与取数由页面负责。
+  对应深链：/stock-advisor?open=perf
+*@
+@if (Visible)
+{
+    <div class="p-2 bg-light rounded mt-2">
+        <div class="small text-muted mb-1">@L["Stock2_PerfHint"]</div>
+        @if (!string.IsNullOrEmpty(Error))
+        {
+            <div class="small text-warning">@Error</div>
+        }
+        @if (Perf.Periods.Count == 0)
+        {
+            <div class="small text-muted">@L["Stock2_PerfEmpty"]</div>
+        }
+        else
+        {
+            <table class="table table-sm mb-0">
+                <thead>
+                    <tr class="small">
+                        <th>@L["Stock2_PerfPeriod"]</th>
+                        <th class="text-end">@L["Stock2_TotalAssets"]</th>
+                        <th class="text-end">@L["Stock2_PerfNetFlow"]</th>
+                        <th class="text-end">@L["Stock2_PerfProfit"]</th>
+                        <th class="text-end">@L["Stock2_PerfReturn"]</th>
+                        <th class="text-end">@L["Stock2_PerfTwr"]</th>
+                        <th class="text-end">@L["Stock2_PerfDrawdown"]</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var p in Perf.Periods)
+                    {
+                        <tr class="small">
+                            <td>@(p.Days == 0 ? L["Stock2_PerfAll"].Value : $"{p.Days} 日")</td>
+                            <td class="text-end">@p.StartEquity.ToString("N0") → @p.EndEquity.ToString("N0")</td>
+                            <td class="text-end">@p.NetFlow.ToString("N0")</td>
+                            <td class="text-end @(p.Profit >= 0 ? "text-danger" : "text-success")">@p.Profit.ToString("N0")</td>
+                            <td class="text-end @(p.ReturnPct >= 0 ? "text-danger" : "text-success")">@p.ReturnPct.ToString("F2")%</td>
+                            <td class="text-end fw-semibold @(p.TwrPct >= 0 ? "text-danger" : "text-success")">@p.TwrPct.ToString("F2")%</td>
+                            <td class="text-end">@p.MaxDrawdownPct.ToString("F2")%</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <div class="small text-muted mt-1">@L["Stock2_PerfNote"]</div>
+        }
+    </div>
+}
+
+@code {
+    /// <summary>是否展开（父组件 _showPerf）。</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>区间收益数据（父组件调 GetStockPerformanceAsync 后塞进来）。</summary>
+    [Parameter] public StockPerformanceDto Perf { get; set; } = new();
+
+    /// <summary>取数失败的提示；正常时 null。</summary>
+    [Parameter] public string? Error { get; set; }
+
+    [Inject] private IStringLocalizer<SharedResources> L { get; set; } = default!;
+}
