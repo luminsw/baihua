@@ -309,6 +309,29 @@ CTA 文字 `#ffffff` 压 `#1d7f9e` = **4.58**（明暗同）；「浅色大块�
 来源是通用层的 `.loading-state, .empty-state, .placeholder { background: #232a3b }`（0,2,0）。色差极小、对比度无问题，
 但同样是「通用层压掉令牌」，属于 2.1 要整段处理的范围，记在这里。
 
+**第十六批（同日）**：ComputePool 7→0，新增 `--bh-success-ink`，最后一块遗留规则也清了
+
+`ComputePool.razor`（路由 `/compute`，不是 `/compute-pool`）7 处全是「状态色字面量」：`.node-status.ok` 的 `#2e7d32`、
+`.down` 的 `#c62828`、`.tier-badge` 的 `brand-500` 字、`.fastest-badge` 的 `#e65100`、`.recommend-badge` 的 `#2e7d32`，
+以及 `.tps-bar` 渐变尾色 `#4db8d9`。全部换语义令牌；两条 `[data-bs-theme="dark"] .xxx-badge` 覆盖因为令牌自己会翻转，直接删掉。
+
+**新令牌 `--bh-success-ink`**（亮 `#1f6b43` / 暗 `#7fd6a3`）。原因是量出来的：`.node-status.ok` 原本用 `--bh-success`，
+亮色 `#2f8f5b` 压合成后的卡片底 `#ecf3f6` 只有 **3.60**；换成 `--bh-success-solid`（`#2a7d50`）也只有 4.44，而且它明暗同色，
+暗色下压 `#17212d` 反而掉到 3.17。所以补一个**专用于「浅底绿字」**的 ink 令牌：改完 **5.77 / 9.33**。
+
+**顺便把最后一条遗留规则删了**：`app.css` 里那段「遗留通用规则（原 HardwareBenchmark / ModelBenchmark 页面已删除）」
+原本留了 `.section` 三条 + `.tier-badge` 一条。`.section` 在第十四批随 FamilyHome/FamilyLanding 令牌化已经删掉，
+`.tier-badge` 这轮因为 ComputePool 自己定义了徽章样式、Settings 也早令牌化，一并删除——
+所以那段注释块整体消失。同时删掉 `/* HardwareBenchmark 补充 */` 下 6 行 `.machine-card.tier-*`（`.machine-card` 全仓 NONE，纯死代码）。
+
+**度量方法修正（重要）**：这轮最初量出 `.tier-badge` 只有 2.06 / 1.70、`.node-status.ok` 只有 1.0 之类的假数字，
+原因是把 `rgba(46,139,175,0.15)` 的半透明底当成了不透明底、且没有沿 DOM 逐层合成。
+正确做法是**从 body 往下逐层 alpha 合成**到目标元素为止。合成后真值：`.tier-badge` **7.18 / 4.96**、
+`.node-status.down` **6.43 / 4.55**。前几批踩过的同类坑（半透明底、渐变）这次换了写法彻底解决了。
+
+实测（1400×1000，`/compute`）：暗色「浅色大块」= 0；`.tier-badge` 7.18 / 4.96；`.node-status.ok` 9.33 / 5.77；
+`.down` 6.43 / 4.55。基线 **120 → 113**（22 文件）。
+
 ---
 
 ---

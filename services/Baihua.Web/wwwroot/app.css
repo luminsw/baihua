@@ -1778,11 +1778,6 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     }
     .digest-text { color: #91a0b0; }
 
-    /* ---- 遗留通用规则（原 HardwareBenchmark / ModelBenchmark 页面已删除，勿再按页新增） ---- */
-    /* 仍被未令牌化的 FamilyHome / FamilyLanding 卡片依赖 */
-    /* 仍被未令牌化的 ComputePool 依赖 */
-    .tier-badge { background: #2d3548; color: #91a0b0; }
-
     /* ---- Dashboard (通用 metric/stat) ---- */
     .metric-value, .stat-number { color: #d4d8dd; }
     .metric-label, .stat-label { color: #91a0b0; }
@@ -1911,12 +1906,6 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     .btn-outline-danger { color: #e08080; border-color: rgba(220,53,69,0.3); }
     .btn-outline-danger:hover { background-color: #7a2028; color: #e0a0a0; border-color: #c94c4c; }
 
-    /* ---- HardwareBenchmark 补充 ---- */
-    .machine-card.tier-cpu-only .tier-badge { background: rgba(160,174,182,0.15); color: #a0aeb6; }
-    .machine-card.tier-low-end .tier-badge { background: rgba(212,165,116,0.15); color: #d4a574; }
-    .machine-card.tier-mid-range .tier-badge { background: rgba(90,184,196,0.15); color: #5ab8c4; }
-    .machine-card.tier-high-end .tier-badge { background: rgba(107,158,117,0.15); color: #6b9e75; }
-    .machine-card.tier-top-tier .tier-badge { background: rgba(90,122,181,0.15); color: #91a8d0; }
 
     /* ---- Messages/AI对话 ---- */
     .message.user .message-content { background: var(--bh-brand-500); color: #fff; }
@@ -2185,6 +2174,8 @@ body.baihua-qr-fullscreen-open {
     /* solid 是「白字压在上面的按钮底色」：#2f8f5b 对白字只有 4.04，低于 WCAG AA 4.5；
        调深到 #2a7d50 是 5.05（色相不变），hover 再深一档到 #236a44。 */
     --bh-success-solid: #2a7d50;
+    /* ink 是「浅底上的绿字」：#2f8f5b 压 #ecf3f6 只有 3.60、压白 4.04，调深到 #1f6b43 是 5.75（白底 6.31） */
+    --bh-success-ink: #1f6b43;
     --bh-success-bg: #eaf6ef;
     --bh-warning: #b3761b;
     --bh-warning-bg: #fdf4e3;
@@ -2304,6 +2295,8 @@ body.baihua-qr-fullscreen-open {
 
     --bh-success: #6fc08e;
     --bh-success-solid: #2a7d50;
+    /* 暗色下「浅底绿字」要用更亮的绿：#6fc08e 压 #17212d 是 7.44，#7fd6a3 是 9.3 */
+    --bh-success-ink: #7fd6a3;
     --bh-success-bg: rgba(47, 143, 91, 0.16);
     --bh-warning: #e0aa55;
     --bh-warning-bg: rgba(179, 118, 27, 0.18);
