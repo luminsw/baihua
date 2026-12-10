@@ -1,7 +1,6 @@
 # WebUI 颜色字面量基线（由 scripts/check-webui-colors.ps1 -WriteBaseline 生成）
 # 格式：<相对路径>=<当前违规行数>；只允许减少，不允许增加。
-# 生成时间：2026-12-10 11:10  文件数：29  合计：190
-services/Baihua.Web/Components/InitializationTasks.razor=18
+# 生成时间：2026-12-10 11:12  文件数：28  合计：172
 services/Baihua.Web/Components/Pages/ApiCallPerformanceTab.razor=3
 services/Baihua.Web/Components/Pages/ComponentPerformanceTab.razor=3
 services/Baihua.Web/Components/Pages/E2EPerformanceTab.razor=3
