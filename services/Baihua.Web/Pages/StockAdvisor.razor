@@ -2338,20 +2338,15 @@ else
         _backupOk = false;
         try
         {
-            var ledger = await ApiService.ExportStockLedgerAsync(GetExportSinceUtc());
-            var isIncremental = string.Equals(ledger.Mode, ExportModes.Incremental, StringComparison.OrdinalIgnoreCase);
-            var json = JsonSerializer.Serialize(ledger, new JsonSerializerOptions
-            {
-                WriteIndented = true,
-                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-            });
+            var download = await ApiService.DownloadStockLedgerAsync(GetExportSinceUtc());
+            var isIncremental = download.IsIncremental;
             var scopeTag = isIncremental ? "-incremental" : "";
             var name = $"baihua-stock-ledger-{DateTime.Now:yyyyMMdd-HHmmss}{scopeTag}.json";
-            // 走已有的 downloadFile(fileName, dataUrl) 助手，不新增 JS
-            await JSRuntime.InvokeVoidAsync("downloadFile", name,
-                "data:application/json;charset=utf-8," + Uri.EscapeDataString(json));
+            // blob 下载：不再 JsonSerializer + Uri.EscapeDataString + data: URL 三连复制内存
+            await JSRuntime.InvokeVoidAsync("downloadBlob", name,
+                Convert.ToBase64String(download.Bytes), "application/json");
             _backupOk = true;
-            _backupMessage = $"已导出 {ledger.Counts.Values.Sum()} 条数据（{(isIncremental ? "增量档" : "整本")}）→ {name}（{json.Length:N0} 字节）";
+            _backupMessage = $"已导出（{(isIncremental ? "增量档" : "整本")}）→ {name}（{download.Bytes.Length:N0} 字节）";
             if (isIncremental)
                 _backupMessage += "；恢复时请选「合并补缺」，不要用「整本替换」";
         }

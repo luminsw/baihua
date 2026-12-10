@@ -606,9 +606,9 @@
         font-size: 0.86rem;
     }
     .alert-error {
-        background: #e0ecf4;
-        border: 1px solid #c8dde8;
-        color: #4a2a30;
+        background: var(--bh-danger-bg);
+        border: 1px solid var(--bh-danger);
+        color: var(--bh-danger);
         padding: 0.75rem 1rem;
         border-radius: 4px;
         margin-bottom: 1rem;
@@ -767,7 +767,7 @@
         border-radius: 3px;
     }
     .name-save-msg.success { color: #3d6b45; background: #e0f0e5; }
-    .name-save-msg.error { color: #4a2a30; background: #e0ecf4; }
+    .name-save-msg.error { color: var(--bh-danger); background: var(--bh-danger-bg); }
 
     /* 窄屏：二维码与信息改为上下堆叠，标签不换行但可横向滚动 */
     @@media (max-width: 720px) {

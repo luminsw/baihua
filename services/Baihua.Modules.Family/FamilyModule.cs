@@ -44,7 +44,8 @@ public sealed class FamilyModule : IBaihuaModule
         // 日 K 缓存：单例，全站共用（持仓/复盘/回放/交易计划/选股都经同一个抓取出口）
         services.AddSingleton<StockKlineCache>();
         // 源冷却（主动退避）：单例，跨请求记住「东财刚失败过」，避免每次都先撞一次必挂的源
-        services.AddSingleton<StockSourceCooldown>();
+        // 冷却时长可配（Stock:CooldownBaseSeconds / Stock:CooldownMaxSeconds），缺失或非法时用默认 60s / 10min
+        services.AddSingleton(sp => StockSourceCooldown.FromConfiguration(sp.GetService<IConfiguration>()));
         services.AddSingleton<StockMetricsService>();
         // 计时器按请求解析（ActionFilter 每次从 DI 取），用 Scoped 与 MVC 生命周期一致
         services.AddScoped<Controllers.Stock.StockTimingFilter>();

@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Globalization;
+using Microsoft.Extensions.Configuration;
 
 namespace Baihua.Modules.Family.Services.Stock;
 
@@ -43,6 +45,37 @@ public sealed class StockSourceCooldown
 
     /// <summary>连续失败的退避上限。超过 10 分钟就没有意义了——那说明该配告警，而不是继续躲</summary>
     public static readonly TimeSpan DefaultMaxCooldown = TimeSpan.FromMinutes(10);
+
+    /// <summary>配置键：首次失败冷却秒数（<c>Stock:CooldownBaseSeconds</c>）</summary>
+    public const string BaseSecondsKey = "Stock:CooldownBaseSeconds";
+
+    /// <summary>配置键：退避上限秒数（<c>Stock:CooldownMaxSeconds</c>）</summary>
+    public const string MaxSecondsKey = "Stock:CooldownMaxSeconds";
+
+    /// <summary>配置值的绝对上限（一年）。填错一个天文数字不该把源永久冻住</summary>
+    private const double MaxConfigSeconds = 365 * 24 * 3600;
+
+    /// <summary>
+    /// 从配置构造。<c>Stock:CooldownBaseSeconds</c> / <c>Stock:CooldownMaxSeconds</c> 缺失、非数字、
+    /// 非正数或 NaN/Infinity 时各自回退到默认值（60s / 10min）；两者顺序颠倒时构造器会把 max 抬到 base。
+    /// </summary>
+    public static StockSourceCooldown FromConfiguration(IConfiguration? configuration)
+    {
+        var baseSeconds = ReadSeconds(configuration, BaseSecondsKey, DefaultBaseCooldown.TotalSeconds);
+        var maxSeconds = ReadSeconds(configuration, MaxSecondsKey, DefaultMaxCooldown.TotalSeconds);
+        return new StockSourceCooldown(
+            baseCooldown: TimeSpan.FromSeconds(baseSeconds),
+            maxCooldown: TimeSpan.FromSeconds(maxSeconds));
+    }
+
+    private static double ReadSeconds(IConfiguration? configuration, string key, double fallback)
+    {
+        var raw = configuration?[key];
+        if (string.IsNullOrWhiteSpace(raw)) return fallback;
+        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)) return fallback;
+        if (double.IsNaN(value) || double.IsInfinity(value) || value <= 0) return fallback;
+        return Math.Min(value, MaxConfigSeconds);
+    }
 
     private sealed class State
     {

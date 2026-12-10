@@ -83,11 +83,12 @@
         align-items: center;
         justify-content: center;
         padding: 2rem;
-        background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+        background: linear-gradient(135deg, var(--bh-surface-3) 0%, var(--bh-border) 100%);
     }
 
     .error-card {
-        background: white;
+        background: var(--bh-surface);
+        border: 1px solid var(--bh-border);
         border-radius: 16px;
         padding: 3rem;
         max-width: 600px;
@@ -102,13 +103,13 @@
     }
 
     h1 {
-        color: #c94c4c;
+        color: var(--bh-danger);
         font-size: 1.8rem;
         margin-bottom: 1rem;
     }
 
     .error-description {
-        color: #5a6a72;
+        color: var(--bh-ink-500);
         font-size: 1.1rem;
         margin-bottom: 1.5rem;
         line-height: 1.6;
@@ -122,7 +123,7 @@
     }
 
     .error-detail code {
-        color: #c94c4c;
+        color: var(--bh-danger);
         font-size: 0.9rem;
     }
 
@@ -137,7 +138,7 @@
     .help-section h3 {
         font-size: 1.1rem;
         margin-bottom: 1rem;
-        color: #4a5860;
+        color: var(--bh-ink-700);
     }
 
     .help-section ol {
@@ -147,7 +148,7 @@
 
     .help-section li {
         margin-bottom: 0.75rem;
-        color: #4a5860;
+        color: var(--bh-ink-500);
     }
 
     .help-section li:last-child {
@@ -173,7 +174,7 @@
 
     .release-hint {
         font-size: 0.85rem;
-        color: #5a6a72;
+        color: var(--bh-ink-400);
         margin-top: 0.5rem;
         margin-bottom: 0;
     }

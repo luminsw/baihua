@@ -27,7 +27,22 @@
 1. **`.text-muted` 的真实对手不是 1675，而是 Bootstrap 自己的 `!important`**。Bootstrap 5.3 的 `.text-muted` 是 `color: var(--bs-secondary-color) !important`，所以删掉 1539 那条之后它不会落到 1675 的 `#91a0b0`，而是落回 Bootstrap 默认的 `rgba(...,0.75)`（实测暗色 **13.0**，比正文还亮，层级全没了）。正确解法是改令牌：在 `:root` / 暗色块里设置 `--bs-secondary-rgb` 与 `--bs-secondary-color`，`.text-muted`、`.text-secondary`、`.form-text` 一并受控，且不必再和 `!important` 打架。
 2. **页面级新类名会被 `.content h1`（0,1,1）压掉**。`.nf-code { color:... }` 第一版没生效（实测 fg 是 `--bh-ink-900`，红色 404 和 4rem 字号都丢了），改成 `.nf-wrap .nf-code`（0,2,0）才对。以后写页面级规则要么挂父容器，要么别指望单类名赢过 `.content h1`。
 
-**顺带更正 1.5 的页面清单**：`Achievements` / `DailyCard` / `Dashboard` / `KnowledgeGenerate` / `NoteDetail` / `BrowseVault` 六个页面**已经清干净**（grep `#fffbea` / `#e0ecf4` / `#f5eee0` / `background:white` 均为 0）。现在真正还留着颜色字面量的是 `InitializationTasks.razor`（3 处 `background: white`）、`SmartSelect.razor`、`QRToolPanel.razor`、`ServiceUnavailable.razor`。1.5 应按这 4 个文件重估，比原文的「9 个页面 1～1.5 天」小。
+**顺带更正 1.5 的页面清单**：`Achievements` / `DailyCard` / `Dashboard` / `KnowledgeGenerate` / `NoteDetail` / `BrowseVault` 六个页面**已经清干净**（grep `#fffbea` / `#e0ecf4` / `#f5eee0` / `background:white` 均为 0）。
+
+**第二批（同日）**：3.3 / 2.3 / 4.3 + 1.5 的四个残留文件
+
+| 项 | 改法 | 实测 |
+|---|---|---|
+| 3.3 冷却参数 | `StockSourceCooldown.FromConfiguration`：读 `Stock:CooldownBaseSeconds` / `Stock:CooldownMaxSeconds`；缺失、非数字、`<=0`、NaN/Infinity 各自回退默认；上限 365 天；`FamilyModule` 改用工厂注册 | 新增 14 条单测，总测试 1825 → **1839** |
+| 2.3 导出改 blob | 后端 `portfolio/export` 加响应头 `X-Export-Mode`；前端 `DownloadStockLedgerAsync` 只读字节，走 `downloadBlob`（`URL.createObjectURL`） | 真机点导出：文件名/大小与后端一致（1,305 字节），链路里已无 `data:` URL |
+| 4.3 颜色守卫 | `scripts/check-webui-colors.ps1` + 棘轮基线 `scripts/webui-colors-baseline.txt`；CI 新增 `webui-color-guard` job | 首次扫描 **42 个 .razor / 528 处**；新文件或数量增加即失败 |
+| 1.5 残留四文件 | `InitializationTasks`（3 处 `background:white`）、`SmartSelect`（顺带修掉它的「白字压 brand-500」）、`QRToolPanel`（alert 改语义色令牌）、`ServiceUnavailable`（与 404 同口径） | 四个文件均通过守卫 |
+
+**1.5 的真实规模远大于原文估计**：全仓 `.razor` 现存 **528 处**颜色字面量、分布在 **42 个文件**，最重的是
+`DailyHealthCheck.razor`（26 处）、`InitializationTasks.razor`（18 处）、`Health.razor` / `QRToolPanel.razor`（各 9 处）。
+所以这批没有硬清，而是先把「新增」锁死（4.3 的棘轮基线），存量按页面逐个吃：**每次改到某个页面就顺手清掉它，再 `-WriteBaseline` 收紧**。
+
+---
 
 ---
 
@@ -197,7 +212,7 @@ ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip 
 
 ---
 
-### 2.3 前端导出仍是「后端流式 → 前端重新序列化 → data URL」
+### 2.3 前端导出仍是「后端流式 → 前端重新序列化 → data URL」【已修 2026-12-10】
 
 **事实链**：
 
@@ -245,7 +260,7 @@ ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip 
 
 ---
 
-### 3.3 冷却参数未做成配置键
+### 3.3 冷却参数未做成配置键【已修 2026-12-10】
 
 **现状**：`StockSourceCooldown` 的 `DefaultBaseCooldown = 60s`、`DefaultMaxCooldown = 10min` 是**常量**。东财对本机 IP 的 TLS 握手是关闭的（第二十五轮已确认），所以这台机器上「主源永远在冷却」——如果哪天换网络环境主源恢复，60s 的首次冷却未必合适。
 
@@ -307,7 +322,7 @@ flows    = await db.StockCapitalFlows.OrderBy(f => f.Id).ToListAsync(ct);
 
 ---
 
-### 4.3 没有 WebUI 的自动化回归
+### 4.3 没有 WebUI 的自动化回归【已修 2026-12-10】
 
 **事实**：本轮的暗色 / 对比度 / 排版问题全部是**手工审计**抓出来的，审计脚本用完即删。仓库里没有 `tests/webui-e2e`（已确认不存在），也没有 `package.json`。
 

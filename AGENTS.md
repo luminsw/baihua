@@ -259,6 +259,12 @@ dotnet build services/BaiHua.slnx -c Release
 直接 `dotnet build` 只会构建到 `bin/Debug|Release`，前端资源改完也不会进运行中的二进制里，
 表现为「改了 CSS/Razor 但页面毫无变化」。另外带指纹的 CSS 会被浏览器缓存，验证前强制刷新。
 
+**WebUI 颜色约定**：`.razor` 里不许写颜色字面量（`#fff` / `background: white` 等）——它们绕过所有全局覆盖，
+暗色模式下会变成白纸黑字或深灰压深灰。要什么色就用 `var(--bh-*)`（`surface` / `surface-2` / `surface-3` /
+`ink-300..900` / `border` / `border-strong` / `brand-*` / `cta` / `on-cta` / `danger(-bg)` / `chip-text`）。
+提交前跑 `pwsh scripts/check-webui-colors.ps1`（CI 里有同名校验，存量走棘轮基线
+`scripts/webui-colors-baseline.txt`，只许减少）：清理掉一批后执行 `-WriteBaseline` 收紧基线。
+
 ## 端口
 
 | 服务 | 端口 | 说明 |

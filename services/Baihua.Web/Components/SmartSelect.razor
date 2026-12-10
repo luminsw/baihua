@@ -138,8 +138,8 @@
         align-items: center;
         justify-content: space-between;
         padding: 0.5rem 0.75rem;
-        background: white;
-        border: 1px solid #c8d4dc;
+        background: var(--bh-surface);
+        border: 1px solid var(--bh-border-strong);
         border-radius: 6px;
         cursor: pointer;
         transition: all 0.15s ease;
@@ -147,7 +147,7 @@
     }
 
     .smart-select-trigger:hover {
-        border-color: #a0aeb6;
+        border-color: var(--bh-ink-300);
     }
 
     .smart-select.open .smart-select-trigger {
@@ -173,7 +173,7 @@
 
     .smart-select-arrow {
         font-size: 0.7rem;
-        color: #5a6a72;
+        color: var(--bh-ink-500);
         margin-left: 0.5rem;
         transition: transform 0.2s ease;
         flex-shrink: 0;
@@ -188,7 +188,7 @@
         top: calc(100% + 4px);
         left: 0;
         right: 0;
-        background: white;
+        background: var(--bh-surface);
         border: 1px solid var(--bh-border-strong);
         border-radius: 8px;
         box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
@@ -211,6 +211,7 @@
         outline: none;
         font-size: 0.9rem;
         background: transparent;
+        color: var(--bh-ink-700);
     }
 
     .smart-select-search:focus {
@@ -228,22 +229,23 @@
         cursor: pointer;
         transition: background 0.1s ease;
         font-size: 0.9rem;
-        color: #4a5860;
+        color: var(--bh-chip-text);
     }
 
     .smart-select-option:hover {
-        background: #e0ecf4;
+        background: var(--bh-surface-3);
     }
 
+    /* 选中态用 --bh-cta：白字压 --bh-brand-500 明暗都不达 4.5（亮 3.53 / 暗 2.85） */
     .smart-select-option.selected {
-        background: var(--bh-brand-500);
-        color: white;
+        background: var(--bh-cta);
+        color: var(--bh-on-cta);
     }
 
     .smart-select-empty {
         padding: 1rem;
         text-align: center;
-        color: #a0aeb6;
+        color: var(--bh-ink-400);
         font-size: 0.85rem;
     }
 </style>

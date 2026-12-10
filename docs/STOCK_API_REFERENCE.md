@@ -32,6 +32,12 @@
 | `Stock:BackupKeep` | `14` | `Math.Clamp(1,365)` | 保留最近多少份备份 |
 | `Stock:BackupDirectory` | `%BAIHUA_HOME%\backups` | 路径 | **建议指到另一块盘 / NAS**：默认与 SQLite 库同盘，`GET /portfolio/backups` 会回显 `layout.sameVolume` |
 | `Stock:SlowRequestMs` | `2000` | double，毫秒 | 慢请求日志阈值；测试注入 1ms 可验证告警路径 |
+| `Stock:CooldownBaseSeconds` | `60` | 秒，>0 才生效，上限 365 天 | 某个源首次 failure 后的冷却时长（主动退避）。换网络环境后主源恢复时，可调小避免长期被冷落 |
+| `Stock:CooldownMaxSeconds` | `600` | 秒，>0 才生效，上限 365 天 | 连续失败的退避上限；小于 base 时按 base 处理 |
+
+冷却相关的两个键缺失、非数字、<=0 或 NaN 时**各自**回退默认值（60s / 10min），非法值不会变成 0 秒或负数——
+0 会让冷却形同虚设，负数会让 `Until` 落在过去、退避彻底失效且不报错。单测见
+`tests/Baihua.Family.Tests/Services/StockSourceCooldownConfigTests.cs`。
 
 `%BAIHUA_HOME%` 默认 `%USERPROFILE%\.baihua`，可用 `BAIHUA_DATA_HOME` 覆盖。
 

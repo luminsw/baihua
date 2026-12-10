@@ -243,7 +243,16 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<StockReconciliationDto>(linked.Token) ?? new StockReconciliationDto();
     }
 
-    public async Task<StockLedgerExportDto> ExportStockLedgerAsync(DateTime? sinceUtc = null, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// 导出账本，直接把原始字节交给调用方（不在这里反序列化）。
+    ///
+    /// 为什么要绕开 DTO：后端 <c>WriteExportAsync</c> 是流式的，但前端若先
+    /// <c>ReadFromJsonAsync&lt;StockLedgerExportDto&gt;</c>、再 <c>Serialize</c> 成字符串、
+    /// 再 <c>Uri.EscapeDataString</c> 塞进 <c>data:</c> URL，内存会「整份对象 + 整份字符串 + 转义串」
+    /// 三连翻倍，且 <c>data:</c> URL 有长度上限（大账本下浏览器会静默截断或直接失败）。
+    /// 这里只把流读成字节，下载走 <c>URL.createObjectURL(blob)</c>，前端内存与文件大小同量级。
+    /// </summary>
+    public async Task<StockLedgerDownload> DownloadStockLedgerAsync(DateTime? sinceUtc = null, CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
@@ -260,7 +269,12 @@ public partial class ApiService
         }
         var response = await GetWithMetricsAsync(path, linked.Token);
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<StockLedgerExportDto>(linked.Token) ?? new StockLedgerExportDto();
+        var bytes = await response.Content.ReadAsByteArrayAsync(linked.Token);
+        // 档位由响应头带过来（后端流式写出，体里读档位要先反序列化整份 JSON）
+        var mode = response.Headers.TryGetValues("X-Export-Mode", out var values)
+            ? values.FirstOrDefault()
+            : null;
+        return new StockLedgerDownload(bytes, mode);
     }
 
     public async Task<StockLedgerRestoreResult> RestoreStockLedgerAsync(StockLedgerRestoreRequest request, CancellationToken cancellationToken = default)
@@ -403,4 +417,17 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<StockImportResult>(linked.Token)
                ?? new StockImportResult { Success = false, Message = "服务端无响应" };
     }
+}
+
+/// <summary>
+/// 导出下载的载荷：原始 JSON 字节 + 档位（<see cref="ExportModes"/>，取自响应头，可能为 null）。
+/// 前端拿到字节后走 blob 下载，不再拼字符串、不再用 data URL。
+/// </summary>
+/// <param name="Bytes">完整 JSON 文件内容</param>
+/// <param name="Mode">"full" / "incremental"；老后端没有该响应头时为 null</param>
+public sealed record StockLedgerDownload(byte[] Bytes, string? Mode)
+{
+    /// <summary>增量档只能合并恢复（整本替换会丢历史），提示文案要用</summary>
+    public bool IsIncremental =>
+        string.Equals(Mode, ExportModes.Incremental, StringComparison.OrdinalIgnoreCase);
 }

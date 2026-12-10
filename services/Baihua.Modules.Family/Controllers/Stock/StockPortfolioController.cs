@@ -395,6 +395,9 @@ public class StockPortfolioController : ControllerBase
         try
         {
             Response.ContentType = "application/json; charset=utf-8";
+            // 让前端不用反序列化整份 JSON 就能知道档位（文件名和提示文案要用）。
+            // 响应体是流式写出的，头部必须在第一次写入之前定下来，所以按 since 是否为空判断。
+            Response.Headers["X-Export-Mode"] = since.HasValue ? ExportModes.Incremental : ExportModes.Full;
             await _portfolio.WriteExportAsync(Response.Body, StockLedgerExportStyle.Api, since, ct);
         }
         catch (Exception ex) when (!Response.HasStarted)

@@ -12,6 +12,19 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
+  # ── WebUI 颜色守卫：挡住新写的硬编码颜色（暗色模式会失效） ──
+  # 存量用基线「棘轮」管理（scripts/webui-colors-baseline.txt）：只许减少，不许增加。
+  # 清理完某个文件后用 `pwsh scripts/check-webui-colors.ps1 -WriteBaseline` 收紧基线。
+  webui-color-guard:
+    name: WebUI Color Guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check hardcoded colors in .razor
+        shell: pwsh
+        run: ./scripts/check-webui-colors.ps1
+
   # ── 服务端单元测试（Linux 跑最快） ──
   sdk-tests:
     name: Service Unit Tests
