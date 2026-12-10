@@ -22,6 +22,28 @@ public class StockPortfolioService
     /// <summary>止损线：跌破成本的 85% 触发复核</summary>
     private const decimal StopLossRatio = 0.85m;
 
+    /// <summary>
+    /// 移动止损：从「系统记录到的最高价」回落这一比例就复核。
+    /// 与 S1 的分工：S1 管「一直没赚过」的亏损，这条管「赚过又跌回去」——后者是最容易
+    /// 被「反正还没亏」骗过去的场景，也是散户最常见的回撤形态。
+    /// </summary>
+    private const decimal TrailingStopRatio = 0.10m;
+
+    /// <summary>
+    /// 移动止损的触发前提：高点时浮盈至少 10%。
+    /// 没赚过的回撤归 S1 管，两条一起报就是同一个下跌被数了两遍。
+    /// </summary>
+    private const decimal TrailingMinPeakGain = 0.10m;
+
+    /// <summary>
+    /// 分批止盈线：浮盈过 30% 给「减 1/3」的机械建议。
+    /// 只提示不降级结论——长期底仓不该因为 +30% 就被系统判成「该减仓」。
+    /// </summary>
+    private const decimal TakeProfitRatio = 0.30m;
+
+    /// <summary>时间止损：持有满两年仍浮亏，说明当初的买入理由值得重新验证（不是「亏够了」）</summary>
+    private const int TimeStopDays = 730;
+
     /// <summary>单票权重上限（超过即按规则减仓）</summary>
     private const decimal MaxSingleWeight = 0.40m;
 
@@ -106,13 +128,21 @@ public class StockPortfolioService
         List<StockAccountCash> cashes;
         List<StockCapitalFlow> flows;
         List<StockHoldingPlan> plans;
+        List<StockSnapshotHolding> snapshotPrices;
         using (var db = await _dbFactory.CreateDbContextAsync(ct))
         {
             holdings = await db.StockHoldings.OrderBy(h => h.Id).ToListAsync(ct);
             cashes = await db.StockAccountCashes.OrderBy(c => c.Id).ToListAsync(ct);
             flows = await db.StockCapitalFlows.OrderBy(f => f.Id).ToListAsync(ct);
             plans = await db.StockHoldingPlans.AsNoTracking().ToListAsync(ct);
+            // 移动止损要「建仓以来系统记录到的最高价」：一张表里每天一条，几十只持仓也就几万行，
+            // 比按只拉 K 线便宜得多（后者一次组合查询就是十几次外部请求）
+            var since = holdings.Count > 0 ? holdings.Min(h => h.OpenDate).Date : DateTime.Today;
+            snapshotPrices = await db.StockSnapshotHoldings.AsNoTracking()
+                .Where(s => s.SnapshotDate >= since)
+                .ToListAsync(ct);
         }
+        var peakByKey = ComputePeakPrices(holdings, snapshotPrices);
 
         var response = new StockPortfolioResponse { GeneratedAt = DateTime.Now };
         response.Cashes = cashes
@@ -226,7 +256,8 @@ public class StockPortfolioService
                 r.PnlPct = r.CostValue > 0 && r.HasQuote ? (r.Price - r.CostPrice) / r.CostPrice * 100m : 0m;
                 r.Weight = weightBase > 0 ? r.MarketValue / weightBase : 0m;
                 ApplyRules(r, group.Count, cashRecorded, fees.MinTicketValue,
-                    StockFeeMath.Effective(fees, r.Code).MinCommission);
+                    StockFeeMath.Effective(fees, r.Code).MinCommission,
+                    peakByKey.GetValueOrDefault((r.Code, r.Account ?? "")));
                 ApplyReduceTarget(r, weightBase);
             }
 
@@ -2451,20 +2482,56 @@ public class StockPortfolioService
     }
 
     /// <summary>
-    /// 单行规则（S1 止损复核 / S5 集中度 / 最低佣金提示）。
-    /// 只有 S1/S5 会改变结论；最低佣金只是成本提示，不升级为「复核」。
+    /// 单行规则（S1 止损复核 / S2 移动止损 / S3 分批止盈 / S4 时间止损 / S5 集中度 / 最低佣金提示）。
+    /// 只有 S1/S2/S5 会升级结论（review/reduce）；S3/S4 与最低佣金只是提示，不动结论——
+    /// 「赚够了要不要卖」「拿太久是不是该换」都是用户自己的决定，系统只负责把事实摆出来。
     /// holdingCount 为组合内持仓条数：未录现金时集中度只在 ≥3 只时判（1–2 只时高占比是设计结果）；
     /// 录了现金（cashRecorded）则权重已按总资产算，任何持仓数都按 40% 判。
     /// public static 便于纯函数单测；minTicketValue 默认 1 万、minCommission 默认 5 元，
     /// 费率可配时由调用方传设置值，避免「费率改了但提示仍写 5 元」。
+    /// peakPrice = 建仓以来系统记录到的最高价（0 = 没有快照，移动止损无从算起，直接不判）。
     /// </summary>
     public static void ApplyRules(StockHoldingDto r, int holdingCount, bool cashRecorded,
-        decimal minTicketValue = 10000m, decimal minCommission = 5m)
+        decimal minTicketValue = 10000m, decimal minCommission = 5m, decimal peakPrice = 0m)
     {
         if (r.HasQuote && r.CostPrice > 0 && r.Price < r.CostPrice * StopLossRatio)
         {
             r.Alerts.Add($"跌破成本 −15%（止损线 {r.CostPrice * StopLossRatio:F2}），触发强制复核");
             r.Action = "review";
+        }
+
+        // S2 移动止损：高点必须「赚过」，否则同一个下跌会被 S1 和这条各报一次
+        if (r.HasQuote && r.CostPrice > 0 && peakPrice > r.CostPrice * (1m + TrailingMinPeakGain))
+        {
+            // 止损线取「成本 85%」与「最高价 −10%」的较大者：涨得多时跟得紧，涨得少时仍守成本线
+            var line = Math.Max(r.CostPrice * StopLossRatio, peakPrice * (1m - TrailingStopRatio));
+            if (r.Price <= line)
+            {
+                r.Alerts.Add(
+                    $"自最高 {peakPrice:F2} 回撤 {(1m - r.Price / peakPrice) * 100m:F1}%（高点曾有 {(peakPrice / r.CostPrice - 1m) * 100m:F1} 浮盈，移动止损线 {line:F2}），触发复核");
+                r.Action = "review";
+            }
+        }
+
+        // S3 分批止盈：只提示。仓位不足 3 手时减 1/3 不到一手，说实话比硬算个数字有用
+        if (r.HasQuote && r.CostPrice > 0 && r.Price >= r.CostPrice * (1m + TakeProfitRatio))
+        {
+            var cutShares = Math.Floor(r.Shares / 3m / 100m) * 100m;
+            var gainPct = (r.Price / r.CostPrice - 1m) * 100m;
+            r.Alerts.Add(cutShares > 0
+                ? $"浮盈 {gainPct:F1}% 已过 +30%：机械做法是减 1/3（{cutShares:N0} 股）锁定一部分，有计划目标价则按计划"
+                : $"浮盈 {gainPct:F1}% 已过 +30%：不足 3 手，减 1/3 不到一手，要么整笔了结要么继续拿");
+        }
+
+        // S4 时间止损：只覆盖「小亏但拿太久」这一段，-15% 以下已经在 S1 报过了，别重复
+        if (r.HasQuote && r.CostPrice > 0 && r.OpenDate != default)
+        {
+            var heldDays = (DateTime.Today - r.OpenDate.Date).Days;
+            if (heldDays >= TimeStopDays && r.Price < r.CostPrice && r.Price >= r.CostPrice * StopLossRatio)
+            {
+                r.Alerts.Add($"已持有 {heldDays} 天（≥{TimeStopDays}）仍浮亏 {(r.Price / r.CostPrice - 1m) * 100m:F1}%：复核当初的买入理由是否还成立");
+                if (r.Action == "hold") r.Action = "review";
+            }
         }
 
         if ((cashRecorded || holdingCount >= MinHoldingsForConcentration) && r.Weight > MaxSingleWeight)
@@ -2475,6 +2542,38 @@ public class StockPortfolioService
 
         if (minTicketValue > 0 && r.MarketValue > 0 && r.MarketValue < minTicketValue)
             r.Alerts.Add($"持仓市值低于 {minTicketValue:N0} 元，最低佣金 {minCommission:F2} 元摊薄约 {(minCommission / r.MarketValue * 100m):F2}%");
+    }
+
+    /// <summary>
+    /// 建仓以来「系统记录到的最高价」——移动止损的输入。
+    ///
+    /// 只用本地日快照，不拉 K 线：一次组合查询要为每只持仓发一次外部请求（0.3~2s），
+    /// 页面会从「秒开」变成「十几秒」，而且外部接口一抖动整页就没有结论。
+    /// 代价是「导入账本之前的波峰」拿不到，所以提示文案写的是「系统记录到的最高价」而不是「历史最高」。
+    /// </summary>
+    public static Dictionary<(string Code, string Account), decimal> ComputePeakPrices(
+        IEnumerable<StockHolding> holdings, IEnumerable<StockSnapshotHolding> snapshots)
+    {
+        var result = new Dictionary<(string, string), decimal>();
+        var rows = snapshots as IList<StockSnapshotHolding> ?? snapshots.ToList();
+        foreach (var h in holdings)
+        {
+            var code = h.Code ?? "";
+            var account = h.Account ?? "";
+            var open = h.OpenDate.Date;
+            var peak = 0m;
+            foreach (var s in rows)
+            {
+                if (s.Price <= peak) continue;
+                if (!string.Equals(s.Code, code, StringComparison.Ordinal)) continue;
+                if (!string.Equals(s.Account ?? "", account, StringComparison.Ordinal)) continue;
+                // 建仓之前的快照不算：那可能是上一轮持仓留下的价格
+                if (s.SnapshotDate.Date < open) continue;
+                peak = s.Price;
+            }
+            if (peak > 0m) result[(code, account)] = peak;
+        }
+        return result;
     }
 
     /// <summary>

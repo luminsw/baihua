@@ -186,6 +186,8 @@
             {
                 <div class="small text-warning mt-1">⚠ @w</div>
             }
+            @* 规则清单：结论列里的每条提示都是这几条算出来的，写在这里比让用户猜「凭什么这么判」有用 *@
+            <div class="small text-muted mt-1">@L["Stock2_RuleLegend"]</div>
         }
 
         @if (!_portfolioLoading && _portfolio != null)

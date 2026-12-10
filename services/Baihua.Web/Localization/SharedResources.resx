@@ -7367,4 +7367,7 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_PlanDueBadge" xml:space="preserve">
     <value>到期</value>
   </data>
+  <data name="Stock2_RuleLegend" xml:space="preserve">
+    <value>规则（本地算，不看 AI）：跌破成本 15% → 复核 · 从系统记录到的最高价回撤 10%（高点需曾赚 10% 以上）→ 复核 · 浮盈过 30% → 提示减 1/3（不改结论） · 持有满 2 年仍小亏 → 复核 · 单票超 40% → 减仓</value>
+  </data>
 </root>
