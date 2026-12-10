@@ -598,6 +598,28 @@ ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip 
 
 ### 2.1 `app.css` 有两套并存的明暗变量体系，且互相覆盖
 
+> **当前进度（2026-12-10，已落地）**：两套体系已并成一套，`app.css` 里的颜色只剩 `--bh-*` 一个来源。
+>
+> 1. **旧暗色覆盖层整体重写**：原来 1436–2025 那段独立维护的「暗色配色表」（约 590 行，`#232a3b` / `#2d3548` / `#c0c8d0` 这套字面量）重写成 234 行令牌版，颜色全部引用 `--bh-*`；同时删掉源码里已经不存在的死规则（`.page-link` / `.page-item` / `.tier-range` / `.tops-value` / `.comparison-table` / `.downloaded-table-*` / `.running-table-*` / `.family-card` / `.markdown-body` / `.ai-not-ready` / `.message-bubble` / `.table-striped` 共 12 条整条，另有若干逗号列表里的死项）。`git diff`：**-395 / +234 行**。
+>
+> 2. **删掉两组 blanket 压暗**：`[class*="tier-"] / [class*="-badge"] / .tag / .chip / .badge { filter: brightness(0.85) }` 与 `.amd / .speed-* / .btn-forgot ... { filter: brightness(0.7) }`。这两条把所有徽标统一压暗，而 `getComputedStyle` **取不到 filter 的视觉效果**——之前所有暗色对比度实测值都偏乐观了 15%～30%，删掉后实测量才等于眼睛看到的量。
+>
+> 3. **`--master-*` / `--layout-*` 不再自带第三套色值**：27 个 `--master-*` 变量（80 处引用）与十几个 `--layout-*` 的**变量名全部保留**（页面一行没改），取值一律指回 `--bh-*`；`--layout-main-bg` / `--layout-toprow-bg` / `--layout-toprow-border` / `--layout-sidebar-gradient` 的重复定义从这里删除，只由 v2（`app.css` 约 2100 行）提供。顺带把 `--master-accent-rgb` 的旧值 `46,139,175` 校正成 `46,147,181`（对齐 `--bh-brand-500` 的 `#2e93b5`）。
+>
+> **验收方式**：39 个路由 × 明暗两套 = 78 次抓取，逐元素 `computedStyle` 五元组（bg / color / border / **filter** / opacity）做改动前后 diff。结果：亮色**零变化**，暗色只有预期项变化。
+>
+> **实测修正**（都是改完才发现的真实缺陷）：
+>
+> | 位置 | 改前 | 改后 |
+> |---|---|---|
+> | `/checkin` `.empty-state` 暗色 | `#232a3b`（旧字面量压掉令牌） | `--bh-surface-2` |
+> | `/master-stage` `.empty-state` 亮色 | `--master-text-dim`（`#aaa` → 3.68） | `--master-text-muted`（5.82 → 实测 6.11） |
+> | `/settings` `.provider-url` 亮色 | `--bh-ink-400` 3.68 | `--bh-ink-500` 6.11 |
+> | `/daily-card` `.no-card` 亮色 | `--bh-ink-400` 3.68 | `--bh-ink-500` 6.11 |
+>
+> **仍未做**：`--master-text-dim` 现值是 `--bh-ink-400`（白底 3.68），只作装饰性弱化用途，正文不要用；`StockAdvisor.razor` 见 2.2。
+
+
 **事实**（脚本统计）：`app.css` 里共有 **25 个** `[data-bs-theme="dark"]` 块，其中定义变量的只有两个：
 
 | 块 | 起始行 | 变量数 | 内容 |

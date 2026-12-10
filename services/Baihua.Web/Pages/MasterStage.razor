@@ -198,7 +198,9 @@ else
 }
 
 <style>
-    .empty-state { text-align: center; padding: 3rem; color: var(--master-text-dim); }
+    /* 这里放的是「还没有选择师父，点击拜师」这类正文提示，不是装饰性弱化文字，
+       所以用 text-muted（ink-500，白底 5.82）而不是 text-dim（ink-400，3.68） */
+    .empty-state { text-align: center; padding: 3rem; color: var(--master-text-muted); }
     .empty-state a:not(.btn) { color: var(--master-accent); }
     .loading { text-align: center; padding: 3rem; color: var(--master-text-dim); }
     .stage-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; padding-bottom: 0.75rem; border-bottom: 1px solid var(--master-border); }
