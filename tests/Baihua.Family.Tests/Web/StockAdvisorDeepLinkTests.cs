@@ -544,6 +544,35 @@ public class StockAdvisorDeepLinkTests
             api => api.Setup(a => a.GetStockFeesAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(SeededFees()));
 
+    /// <summary>
+    /// 成交明细导入面板（A1 第八个）的锚点：文本框 + 账户输入（id 被探针引用）+ 「先看差异 / 记成流水」两个按钮。
+    /// 这块原来在 @if (_showTradeImport) 里，静态渲染点不到入口按钮，只有深链能验；
+    /// 另配一条「不传 open 就不渲染」的反向断言，防止把面板写成常显。
+    /// </summary>
+    [Fact]
+    public async Task 深链展开成交明细导入面板时表单控件都在()
+    {
+        // 要归一化再比：@L[...] 的输出被 HtmlEncoder 编成了 &#x..;，而标记里的中文字面量是原样输出的；
+        // 不归一化的话「记成流水」这类本地化按钮文案永远匹配不到（整本替换那种字面量反而能匹配）。
+        var html = Normalize(await RenderAsync("http://localhost/stock-advisor?open=tradeimport"));
+        Assert.Contains("id=\"tradeImportAccount\"", html);
+        Assert.Contains("记成流水", html);
+        Assert.Contains("先看差异", html);
+
+        var closed = Normalize(await RenderAsync("http://localhost/stock-advisor"));
+        Assert.DoesNotContain("id=\"tradeImportAccount\"", closed);
+    }
+
+    /// <summary>
+    /// 成交明细导入面板快照：空表单（文本框 + 账户 + 两按钮 + 提示）。
+    /// 「记入/跳过/拒绝」三枚徽章是点击后才有的内部状态，静态渲染覆盖不到——那部分靠真实页面点（规矩 3）。
+    /// </summary>
+    [Fact]
+    public Task 成交明细导入面板渲染快照不变()
+        => AssertSnapshotAsync(
+            "StockAdvisor-deeplink-tradeimport.html",
+            "http://localhost/stock-advisor?open=tradeimport");
+
     private async Task AssertSnapshotAsync(string fileName, string uri,
         Action<Mock<webui::Baihua.Web.Services.IApiService>>? configure = null)
     {

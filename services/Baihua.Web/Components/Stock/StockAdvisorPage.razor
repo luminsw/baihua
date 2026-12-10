@@ -131,43 +131,7 @@
             </div>
         }
 
-        @if (_showTradeImport)
-        {
-            <div class="p-2 bg-light rounded mb-2">
-                <div class="small text-muted mb-1">@L["Stock2_TradeImportHint"]</div>
-                <textarea class="form-control form-control-sm" rows="7" style="font-family:Consolas,monospace;font-size:12px"
-                          placeholder="@L["Stock2_TradeImportPlaceholder"]"
-                          @bind="_tradeImportText" @bind:event="oninput"></textarea>
-                <div class="d-flex flex-wrap align-items-center gap-3 mt-2">
-                    <div>
-                        <label class="form-label small mb-1" for="tradeImportAccount">@L["Stock2_ImportAccount"]</label>
-                        <input class="form-control form-control-sm" id="tradeImportAccount" style="width:120px" list="stockAccounts" @bind="_tradeImportAccount" />
-                    </div>
-                    <button class="btn btn-sm btn-outline-secondary" disabled="@_tradeImporting" @onclick="PreviewTradeImportAsync">@L["Stock2_ImportPreview"]</button>
-                    <button class="btn btn-sm btn-success" disabled="@_tradeImporting" @onclick="RunTradeImportAsync">@L["Stock2_TradeImportRun"]</button>
-                </div>
-                @if (!string.IsNullOrEmpty(_tradeImportMessage))
-                {
-                    <div class="alert @(_tradeImportOk ? "alert-success" : "alert-warning") py-1 px-2 small mt-2 mb-1">@_tradeImportMessage</div>
-                }
-                @if (_tradeImportResult is not null)
-                {
-                    <div class="small mt-1 mb-1">
-                        <span class="badge bg-success me-1">@string.Format(L["Stock2_TradeImportApplied"], _tradeImportResult.Applied)</span>
-                        <span class="badge bg-secondary me-1">@string.Format(L["Stock2_TradeImportSkipped"], _tradeImportResult.Skipped)</span>
-                        <span class="badge bg-danger">@string.Format(L["Stock2_TradeImportRejected"], _tradeImportResult.Rejected)</span>
-                    </div>
-                    @foreach (var row in _tradeImportResult.Rows.Where(r => r.Status != "applied"))
-                    {
-                        <div class="small text-muted">· 第 @row.LineNo 行 @row.Code @(row.Side == "buy" ? "买入" : "卖出") @row.Shares.ToString("N0") 股 —— @row.Message</div>
-                    }
-                    @foreach (var e in _tradeImportResult.Errors)
-                    {
-                        <div class="small text-muted">· @e</div>
-                    }
-                }
-            </div>
-        }
+        <StockTradeImportPanel Visible="@_showTradeImport" OnImported="OnTradeImportedAsync" />
 
         @if (!string.IsNullOrEmpty(_holdingMessage))
         {
@@ -760,14 +724,8 @@ else
 
     // 粘贴导入
     private bool _showImport;
-    // 成交明细导入
+    // 成交明细导入（只留开关，其余状态在 StockTradeImportPanel 内）
     private bool _showTradeImport;
-    private bool _tradeImporting;
-    private string _tradeImportText = "";
-    private string _tradeImportAccount = "";
-    private string? _tradeImportMessage;
-    private bool _tradeImportOk;
-    private StockTradeImportResult? _tradeImportResult;
     private string _importText = "";
     private string _importAccount = "招行";
     private List<string> _importWarnings = new();
@@ -981,65 +939,12 @@ else
         _importDiff = null;
     }
 
+    private void ToggleTradeImportPanel() => _showTradeImport = !_showTradeImport;
+
+    /// <summary>成交明细落库后账本变了，重拉持仓。静默刷新，别把刚显示「导入成功」的面板一起销毁。</summary>
+    private Task OnTradeImportedAsync() => LoadPortfolioAsync(showLoading: false);
+
     /// <summary>只预览差异（不写库）：覆盖导入前先看清会新增/更新/删除几条</summary>
-    private void ToggleTradeImportPanel()
-    {
-        _showTradeImport = !_showTradeImport;
-        _tradeImportMessage = null;
-        _tradeImportResult = null;
-    }
-
-    private async Task PreviewTradeImportAsync() => await RunTradeImportCoreAsync(true);
-
-    private async Task RunTradeImportAsync() => await RunTradeImportCoreAsync(false);
-
-    private async Task RunTradeImportCoreAsync(bool dryRun)
-    {
-        _tradeImportMessage = null;
-        _tradeImportResult = null;
-        if (string.IsNullOrWhiteSpace(_tradeImportText))
-        {
-            _tradeImportMessage = L["Stock2_ImportEmpty"];
-            _tradeImportOk = false;
-            return;
-        }
-        // 成交明细要落到具体账户：空账户会让流水和持仓归到「默认账户」，跨账户就对不上
-        if (string.IsNullOrWhiteSpace(_tradeImportAccount))
-        {
-            _tradeImportMessage = L["Stock2_ImportNeedAccount"];
-            _tradeImportOk = false;
-            return;
-        }
-
-        _tradeImporting = true;
-        try
-        {
-            var result = await ApiService.ImportStockTradesAsync(new StockTradeImportRequest
-            {
-                Text = _tradeImportText,
-                Account = _tradeImportAccount.Trim(),
-                DryRun = dryRun
-            });
-            _tradeImportResult = result;
-            _tradeImportOk = result.Success;
-            _tradeImportMessage = result.Message;
-            if (result.Success && !dryRun && result.Applied > 0)
-            {
-                _tradeImportText = "";
-                await LoadPortfolioAsync();
-            }
-        }
-        catch (Exception ex)
-        {
-            _tradeImportOk = false;
-            _tradeImportMessage = ex.Message;
-        }
-        finally
-        {
-            _tradeImporting = false;
-        }
-    }
-
     private async Task PreviewImportAsync()
     {
         _importMessage = null;

@@ -1,0 +1,127 @@
+@using Baihua.Contracts.Stock
+@inject IApiService ApiService
+@inject IStringLocalizer<SharedResources> L
+
+@*
+    成交明细导入面板 —— 原来是 StockAdvisorPage 里的 @if (_showTradeImport) 内联块。
+    自取数型（同 StockBackupPanel / StockFeePanel）：文本、账户、忙、结果、提示 5 个状态
+    和两次请求都留在这里，父组件只给 Visible 和「导入落库了，请重拉持仓」的 OnImported。
+    账户输入框的 list="stockAccounts" 指向页面里的 datalist，document 级 id 引用，跨组件照样生效。
+    对应深链：/stock-advisor?open=tradeimport
+*@
+
+@if (Visible)
+{
+    <div class="p-2 bg-light rounded mb-2">
+        <div class="small text-muted mb-1">@L["Stock2_TradeImportHint"]</div>
+        <textarea class="form-control form-control-sm" rows="7" style="font-family:Consolas,monospace;font-size:12px"
+                  placeholder="@L["Stock2_TradeImportPlaceholder"]"
+                  @bind="_text" @bind:event="oninput"></textarea>
+        <div class="d-flex flex-wrap align-items-center gap-3 mt-2">
+            <div>
+                <label class="form-label small mb-1" for="tradeImportAccount">@L["Stock2_ImportAccount"]</label>
+                <input class="form-control form-control-sm" id="tradeImportAccount" style="width:120px" list="stockAccounts" @bind="_account" />
+            </div>
+            <button class="btn btn-sm btn-outline-secondary" disabled="@_busy" @onclick="PreviewAsync">@L["Stock2_ImportPreview"]</button>
+            <button class="btn btn-sm btn-success" disabled="@_busy" @onclick="RunAsync">@L["Stock2_TradeImportRun"]</button>
+        </div>
+        @if (!string.IsNullOrEmpty(_message))
+        {
+            <div class="alert @(_ok ? "alert-success" : "alert-warning") py-1 px-2 small mt-2 mb-1">@_message</div>
+        }
+        @if (_result is not null)
+        {
+            <div class="small mt-1 mb-1">
+                <span class="badge bg-success me-1">@string.Format(L["Stock2_TradeImportApplied"], _result.Applied)</span>
+                <span class="badge bg-secondary me-1">@string.Format(L["Stock2_TradeImportSkipped"], _result.Skipped)</span>
+                <span class="badge bg-danger">@string.Format(L["Stock2_TradeImportRejected"], _result.Rejected)</span>
+            </div>
+            @foreach (var row in _result.Rows.Where(r => r.Status != "applied"))
+            {
+                <div class="small text-muted">· 第 @row.LineNo 行 @row.Code @(row.Side == "buy" ? "买入" : "卖出") @row.Shares.ToString("N0") 股 —— @row.Message</div>
+            }
+            @foreach (var e in _result.Errors)
+            {
+                <div class="small text-muted">· @e</div>
+            }
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>真的落库了（非预览）：父组件据此重拉持仓。预览不触发。</summary>
+    [Parameter] public EventCallback OnImported { get; set; }
+
+    private bool _busy;
+    private string _text = "";
+    private string _account = "";
+    private string? _message;
+    private bool _ok;
+    private StockTradeImportResult? _result;
+    private bool _wasVisible;
+
+    protected override void OnParametersSet()
+    {
+        // 收起时清一次性提示（跟原来 ToggleTradeImportPanel 一致）：正文留着，再点开不用重贴，
+        // 但上一次的「导入了 3 条」不该在下次打开时继续挂着。
+        if (!Visible && _wasVisible)
+        {
+            _message = null;
+            _result = null;
+        }
+        _wasVisible = Visible;
+    }
+
+    private async Task PreviewAsync() => await RunCoreAsync(true);
+
+    private async Task RunAsync() => await RunCoreAsync(false);
+
+    private async Task RunCoreAsync(bool dryRun)
+    {
+        _message = null;
+        _result = null;
+        if (string.IsNullOrWhiteSpace(_text))
+        {
+            _message = L["Stock2_ImportEmpty"];
+            _ok = false;
+            return;
+        }
+        // 成交明细要落到具体账户：空账户会让流水和持仓归到「默认账户」，跨账户就对不上
+        if (string.IsNullOrWhiteSpace(_account))
+        {
+            _message = L["Stock2_ImportNeedAccount"];
+            _ok = false;
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var result = await ApiService.ImportStockTradesAsync(new StockTradeImportRequest
+            {
+                Text = _text,
+                Account = _account.Trim(),
+                DryRun = dryRun
+            });
+            _result = result;
+            _ok = result.Success;
+            _message = result.Message;
+            if (result.Success && !dryRun && result.Applied > 0)
+            {
+                _text = "";
+                await OnImported.InvokeAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _ok = false;
+            _message = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
