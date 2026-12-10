@@ -84,6 +84,34 @@
                         @L["Stock2_Save"]
                     </button>
                 </div>
+
+                @* 计划单独一行：录一只股票这件事本身不该变成填表，所以这块默认全空、可以一直不填。
+                   col-12 包一层再开 row —— 外层那个 div 本身就是 .row，直接嵌 .row 会把 gutter 算乱 *@
+                <div class="col-12">
+                    <div class="row g-2 mt-1 pt-2 border-top">
+                        <div class="col-12 small fw-bold text-muted">@L["Stock2_PlanSection"]</div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_PlanHoldUntilLabel"]</label>
+                            <input type="date" class="form-control form-control-sm" @bind="_hPlanHoldUntil" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1">@L["Stock2_PlanTargetLabel"]</label>
+                            <input type="number" step="0.01" min="0" class="form-control form-control-sm"
+                                   @bind="_hPlanTarget" />
+                        </div>
+                        <div class="col-12 col-md-5">
+                            <label class="form-label small mb-1">@L["Stock2_PlanExitLabel"]</label>
+                            <input class="form-control form-control-sm" maxlength="200"
+                                   placeholder="@L["Stock2_PlanExitPlaceholder"]" @bind="_hPlanExitNote" />
+                        </div>
+                        <div class="col-6 col-md-3 d-flex align-items-end">
+                            <button class="btn btn-sm btn-outline-secondary w-100" @onclick="ClearPlanFields">
+                                @L["Stock2_PlanClear"]
+                            </button>
+                        </div>
+                        <div class="col-12 small text-muted">@L["Stock2_PlanHint"]</div>
+                    </div>
+                </div>
             </div>
             <div class="small text-muted mb-2">@L["Stock2_FormHint"]</div>
         }
@@ -374,6 +402,11 @@ else
     private decimal? _hCost;
     private DateTime _hDate = DateTime.Today;
     private string _hAccount = "招行";
+    // 计划三项：全空 = 不设计划（服务端会删掉已有计划行）。
+    // 表单每次保存都带 UpdatePlan=true，因为编辑时这三项已经预填成库里的值，写回是幂等的。
+    private DateTime? _hPlanHoldUntil;
+    private decimal? _hPlanTarget;
+    private string _hPlanExitNote = "";
     private bool _savingHolding;
     private string? _holdingMessage;
     /// <summary>提示条配色用：校验/接口失败是警告，保存成功要显成一条正常反馈</summary>
@@ -529,6 +562,7 @@ else
         _hCost = null;
         _hDate = DateTime.Today;
         _hAccount = "招行";
+        ClearPlanFields();
         _holdingMessage = null;
     }
 
@@ -537,6 +571,14 @@ else
         _panels.HoldingForm = false;
         _editingId = null;
         _holdingMessage = null;
+    }
+
+    /// <summary>清空计划三项。日期框虽然能手动删空，但三个框挨个删才知道「这样就是取消计划」，给一个按钮更省事。</summary>
+    private void ClearPlanFields()
+    {
+        _hPlanHoldUntil = null;
+        _hPlanTarget = null;
+        _hPlanExitNote = "";
     }
 
     private void StartEdit(StockHoldingDto h)
@@ -548,6 +590,12 @@ else
         _hCost = h.CostPrice;
         _hDate = h.OpenDate;
         _hAccount = h.Account;
+        _hPlanHoldUntil = h.PlanHoldUntil;
+        // decimal 存成 TEXT，读回来会带尾随零（45 → 45.0），归一后输入框里才是「45」
+        _hPlanTarget = h.PlanTargetPrice is > 0m
+            ? decimal.Parse(h.PlanTargetPrice.Value.ToString("G29"))
+            : null;
+        _hPlanExitNote = h.PlanExitNote ?? "";
         _holdingMessage = null;
         _sellHolding = null;
         _divHolding = null;
@@ -734,7 +782,13 @@ else
             Shares = _hShares.Value,
             CostPrice = _hCost.Value,
             OpenDate = _hDate,
-            Account = _hAccount
+            Account = _hAccount,
+            // 只有表单会置这个开关：粘贴导入、成交导入那几条路径不该顺手把用户写的计划清掉
+            UpdatePlan = true,
+            PlanHoldUntil = _hPlanHoldUntil?.Date,
+            // 0 或负数当没填：目标价填 0 的意思不是「到 0 元止盈」，是「还不想设」
+            PlanTargetPrice = _hPlanTarget is > 0m ? _hPlanTarget : null,
+            PlanExitNote = string.IsNullOrWhiteSpace(_hPlanExitNote) ? null : _hPlanExitNote.Trim()
         };
         _savingHolding = true;
         try

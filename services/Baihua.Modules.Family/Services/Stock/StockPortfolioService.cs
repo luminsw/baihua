@@ -105,11 +105,13 @@ public class StockPortfolioService
         List<StockHolding> holdings;
         List<StockAccountCash> cashes;
         List<StockCapitalFlow> flows;
+        List<StockHoldingPlan> plans;
         using (var db = await _dbFactory.CreateDbContextAsync(ct))
         {
             holdings = await db.StockHoldings.OrderBy(h => h.Id).ToListAsync(ct);
             cashes = await db.StockAccountCashes.OrderBy(c => c.Id).ToListAsync(ct);
             flows = await db.StockCapitalFlows.OrderBy(f => f.Id).ToListAsync(ct);
+            plans = await db.StockHoldingPlans.AsNoTracking().ToListAsync(ct);
         }
 
         var response = new StockPortfolioResponse { GeneratedAt = DateTime.Now };
@@ -251,6 +253,40 @@ public class StockPortfolioService
 
         // 行序仍按录入顺序（Id），账户汇总单独给出
         response.Holdings.AddRange(rows);
+
+        // 计划持有期：只做「到期提醒」，不改买卖结论——「到期」的意思是该复核，不是该卖。
+        // 如果连这个都要自动判卖，等于把「当初的计划」变成了机器替你做的决定。
+        if (plans.Count > 0)
+        {
+            var planMap = plans.ToDictionary(p => (p.Code, p.Account ?? ""), p => p);
+            var today = DateTime.Today;
+            var dueCount = 0;
+            foreach (var r in rows)
+            {
+                if (!planMap.TryGetValue((r.Code, r.Account ?? ""), out var plan)) continue;
+
+                r.PlanHoldUntil = plan.HoldUntil;
+                r.PlanTargetPrice = plan.TargetPrice;
+                r.PlanExitNote = string.IsNullOrWhiteSpace(plan.ExitNote) ? null : plan.ExitNote;
+
+                if (plan.HoldUntil.HasValue && plan.HoldUntil.Value.Date <= today)
+                {
+                    r.PlanDue = true;
+                    dueCount++;
+                    r.Alerts.Add($"计划持有期已到（{plan.HoldUntil.Value:yyyy-MM-dd}）：按当初的计划复核一遍，继续拿要写出理由");
+                    // 止损（review）本来就更高优先级，这里只把 hold 提升到 review
+                    if (r.Action == "hold") r.Action = "review";
+                }
+
+                if (plan.TargetPrice is > 0m && r.HasQuote && r.Price >= plan.TargetPrice.Value)
+                {
+                    r.Alerts.Add($"已到目标价 {plan.TargetPrice.Value:F2}（现价 {r.Price:F2}）：按计划处理，别把「止盈」变成「再看看」");
+                }
+            }
+
+            if (dueCount > 0)
+                response.Warnings.Add($"{dueCount} 只标的到了计划持有期：持仓表里名称下面能看到当初写的计划，逐只复核要不要继续拿");
+        }
 
         // 按代码跨账户合并：账户内不超配、合计超配才是最容易被漏掉的仓位风险
         var exposureBase = response.TotalAssets > 0 ? response.TotalAssets : totalMv;
@@ -3380,6 +3416,9 @@ public class StockPortfolioService
 
         var holdingRows = await db.StockHoldings.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var tradeRows = await db.StockTrades.AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        // 计划与持仓同属「当前状态」：不加 since 过滤，增量档也整段带上，否则恢复出来的增量档会显示成「没设计划」
+        var planMap = (await db.StockHoldingPlans.AsNoTracking().ToListAsync(ct))
+            .ToDictionary(p => (p.Code, p.Account ?? ""), p => p);
         var warnings = BuildExportWarnings(holdingRows, tradeRows, incremental, cutoff);
         var exportedAt = DateTime.Now;
         var counts = new Dictionary<string, int>();
@@ -3451,11 +3490,18 @@ public class StockPortfolioService
         writer.WriteString(N("Mode"), incremental ? ExportModes.Incremental : ExportModes.Full);
         await WriteValueAsync("Since", incremental ? cutoff : (DateTime?)null);
 
-        counts["holdings"] = await WriteListAsync("Holdings", holdingRows, h => new StockHoldingExportRow
+        counts["holdings"] = await WriteListAsync("Holdings", holdingRows, h =>
         {
-            Code = h.Code, Name = h.Name, Shares = h.Shares, CostPrice = h.CostPrice,
-            OpenDate = h.OpenDate, Account = h.Account, Note = h.Note,
-            CreatedAt = h.CreatedAt, UpdatedAt = h.UpdatedAt
+            planMap.TryGetValue((h.Code, h.Account ?? ""), out var plan);
+            return new StockHoldingExportRow
+            {
+                Code = h.Code, Name = h.Name, Shares = h.Shares, CostPrice = h.CostPrice,
+                OpenDate = h.OpenDate, Account = h.Account ?? "", Note = h.Note ?? "",
+                PlanHoldUntil = plan?.HoldUntil,
+                PlanTargetPrice = plan?.TargetPrice,
+                PlanExitNote = string.IsNullOrWhiteSpace(plan?.ExitNote) ? null : plan!.ExitNote,
+                CreatedAt = h.CreatedAt, UpdatedAt = h.UpdatedAt
+            };
         });
 
         IEnumerable<StockTrade> exportTrades = incremental
@@ -3642,6 +3688,9 @@ public class StockPortfolioService
         var oldSnapshots = await db.StockDailySnapshots.AsNoTracking().ToListAsync(ct);
         var oldSnapshotHoldings = await db.StockSnapshotHoldings.AsNoTracking().ToListAsync(ct);
         var oldSignals = await db.StockRuleSignals.AsNoTracking().ToListAsync(ct);
+        // 计划不单独统计条数（它摊平在持仓行里），但 replace 时必须一起清掉：
+        // 留着就会出现「持仓换成了备份里的，计划还是上一本的」这种对不上的状态
+        var oldPlans = await db.StockHoldingPlans.ToListAsync(ct);
 
         result.Replaced = new Dictionary<string, int>
         {
@@ -3794,6 +3843,7 @@ public class StockPortfolioService
             db.StockDailySnapshots.RemoveRange(oldSnapshots);
             db.StockSnapshotHoldings.RemoveRange(oldSnapshotHoldings);
             db.StockRuleSignals.RemoveRange(oldSignals);
+            db.StockHoldingPlans.RemoveRange(oldPlans);
             await db.SaveChangesAsync(ct);
         }
 
@@ -3836,6 +3886,25 @@ public class StockPortfolioService
             Account = (s.Account ?? "").Trim(), Weight = s.Weight, Price = s.Price,
             Action = string.IsNullOrWhiteSpace(s.Action) ? "hold" : s.Action, Alert = s.Alert ?? "", CreatedAt = s.CreatedAt
         }));
+
+        // 计划摊平在持仓行里，三步：三个字段全空的行不造计划（老备份没有这三个字段，
+        // 恢复出来就是「没设计划」，与「有计划但全空」是同一个意思）；
+        // 只按真正落库的持仓算——merge 时被跳过、被 overwrite 的行不进 holdings，
+        // 它们的计划也一并不动，跟「库里优先」这条规则保持一致；
+        // 再按 (代码,账户) 去重，免得备份里的重复行撞唯一索引。
+        var planRows = holdings
+            .Where(h => h.PlanHoldUntil.HasValue || h.PlanTargetPrice.HasValue || !string.IsNullOrWhiteSpace(h.PlanExitNote))
+            .GroupBy(h => ((h.Code ?? "").Trim(), (h.Account ?? "").Trim()))
+            .Select(g => g.Last())
+            .Select(h => new StockHoldingPlan
+            {
+                Code = (h.Code ?? "").Trim(), Account = (h.Account ?? "").Trim(),
+                HoldUntil = h.PlanHoldUntil?.Date, TargetPrice = h.PlanTargetPrice,
+                ExitNote = (h.PlanExitNote ?? "").Trim(),
+                CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow
+            })
+            .ToList();
+        if (planRows.Count > 0) db.StockHoldingPlans.AddRange(planRows);
 
         // 政策单只有一行、不进条数统计：备份里有就写回；老备份没有这一段则保持库里现状
         if (ledger.Allocation != null)
@@ -4018,6 +4087,7 @@ public class StockPortfolioService
         // 已记账的账户里，买入自动扣现金（金额 = 持仓成本金额，含买入费用）；
         // 没记过现金的账户不动，避免凭空产生负现金。导入/修改持仓不扣，保持「导入是快照」的语义。
         await AdjustCashAsync(db, account, -amount, ct);
+        await ApplyPlanAsync(db, req, code, account, null, ct);
 
         await db.SaveChangesAsync(ct);
         return new StockMutationResult { Success = true, Id = existing.Id, Message = $"已录入 {code} {req.Shares} 股 @ {req.CostPrice:F2}" };
@@ -4127,8 +4197,57 @@ public class StockPortfolioService
             });
         }
 
+        await ApplyPlanAsync(db, req, holding.Code, account, oldAccount, ct);
+
         await db.SaveChangesAsync(ct);
         return new StockMutationResult { Success = true, Id = holding.Id, Message = "已更新" };
+    }
+
+    /// <summary>
+    /// 写入持仓计划（仅当请求带 UpdatePlan）。
+    /// 三项全空 = 删除计划行；账户发生迁移时把老账户的计划一起搬过去，
+    /// 否则「换个券商」就会看不见当初写的退出条件。
+    /// </summary>
+    private static async Task ApplyPlanAsync(
+        FamilyDbContext db, StockHoldingRequest req, string code, string account, string? oldAccount, CancellationToken ct)
+    {
+        if (!string.IsNullOrEmpty(oldAccount) && !string.Equals(oldAccount, account, StringComparison.Ordinal))
+        {
+            var stale = await db.StockHoldingPlans
+                .FirstOrDefaultAsync(p => p.Code == code && p.Account == oldAccount, ct);
+            if (stale != null)
+            {
+                var clash = await db.StockHoldingPlans.AnyAsync(p => p.Code == code && p.Account == account, ct);
+                if (clash) db.StockHoldingPlans.Remove(stale);
+                else stale.Account = account;
+            }
+        }
+
+        if (!req.UpdatePlan) return;
+
+        var hasAny = req.PlanHoldUntil.HasValue
+                     || req.PlanTargetPrice.HasValue
+                     || !string.IsNullOrWhiteSpace(req.PlanExitNote);
+
+        var existing = await db.StockHoldingPlans
+            .FirstOrDefaultAsync(p => p.Code == code && p.Account == account, ct);
+
+        if (!hasAny)
+        {
+            if (existing != null) db.StockHoldingPlans.Remove(existing);
+            return;
+        }
+
+        if (existing == null)
+        {
+            existing = new StockHoldingPlan { Code = code, Account = account, CreatedAt = DateTime.UtcNow };
+            db.StockHoldingPlans.Add(existing);
+        }
+
+        existing.HoldUntil = req.PlanHoldUntil?.Date;
+        existing.TargetPrice = req.PlanTargetPrice;
+        existing.ExitNote = (req.PlanExitNote ?? "").Trim();
+        existing.UpdatedAt = DateTime.UtcNow;
     }
 
     /// <summary>卖出登记：按 (代码, 账户) 定位持仓，扣减数量、写流水、算已实现盈亏；清零后删除持仓行。</summary>
@@ -4237,6 +4356,12 @@ public class StockPortfolioService
             Note = "台账修正：删除持仓记录（非成交）",
             CreatedAt = DateTime.UtcNow
         });
+
+        // 计划跟着持仓走：留着会在同代码再买入时显示上一轮的「计划持到 2026-06」，
+        // 那比没有计划更容易误导
+        var plan = await db.StockHoldingPlans
+            .FirstOrDefaultAsync(p => p.Code == holding.Code && p.Account == holding.Account, ct);
+        if (plan != null) db.StockHoldingPlans.Remove(plan);
 
         db.StockHoldings.Remove(holding);
         await db.SaveChangesAsync(ct);

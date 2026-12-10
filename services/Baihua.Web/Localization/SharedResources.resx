@@ -7334,4 +7334,37 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_SideAdjust" xml:space="preserve">
     <value>送转调整</value>
   </data>
+  <data name="Stock2_PlanSection" xml:space="preserve">
+    <value>计划（可选）</value>
+  </data>
+  <data name="Stock2_PlanHoldUntilLabel" xml:space="preserve">
+    <value>计划持到</value>
+  </data>
+  <data name="Stock2_PlanTargetLabel" xml:space="preserve">
+    <value>目标价</value>
+  </data>
+  <data name="Stock2_PlanExitLabel" xml:space="preserve">
+    <value>退出条件</value>
+  </data>
+  <data name="Stock2_PlanExitPlaceholder" xml:space="preserve">
+    <value>例：跌破 60 日线 / 季报毛利率继续下滑 / 涨到 45 分批</value>
+  </data>
+  <data name="Stock2_PlanClear" xml:space="preserve">
+    <value>清除计划</value>
+  </data>
+  <data name="Stock2_PlanHint" xml:space="preserve">
+    <value>计划写下来是为了到期时有个对照：到期只是提醒复核，不是卖出信号；三项都空就等于不设计划。</value>
+  </data>
+  <data name="Stock2_PlanBadge" xml:space="preserve">
+    <value>计划</value>
+  </data>
+  <data name="Stock2_PlanHoldUntilShort" xml:space="preserve">
+    <value>持到</value>
+  </data>
+  <data name="Stock2_PlanTargetShort" xml:space="preserve">
+    <value>目标</value>
+  </data>
+  <data name="Stock2_PlanDueBadge" xml:space="preserve">
+    <value>到期</value>
+  </data>
 </root>

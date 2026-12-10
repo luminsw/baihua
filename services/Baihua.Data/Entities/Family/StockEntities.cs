@@ -310,3 +310,35 @@ public class StockAllocationPolicy
 
     public DateTime UpdatedAt { get; set; }
 }
+
+/// <summary>
+/// 持仓的投资计划（可空）：打算持到什么时候、到什么价、什么条件放弃。
+///
+/// 独立成表而不是给 StockHoldings 加列——本库初始化只补「缺失的表」，不给已有表加列。
+/// 与持仓按 (代码, 账户) 一一对应；删持仓时一并删掉，避免同代码再买入时看到上一轮的计划。
+/// </summary>
+public class StockHoldingPlan
+{
+    [Key]
+    [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
+    public int Id { get; set; }
+
+    /// <summary>证券代码</summary>
+    public string Code { get; set; } = "";
+
+    /// <summary>账户标识（空串 = 未指定账户）</summary>
+    public string Account { get; set; } = "";
+
+    /// <summary>计划持到什么时候（null = 没设期限）；到期只是「提醒复核」，不是卖出信号</summary>
+    public DateTime? HoldUntil { get; set; }
+
+    /// <summary>目标价（null = 没设）：到了就是「该按计划处理」，不是自动止盈</summary>
+    public decimal? TargetPrice { get; set; }
+
+    /// <summary>退出条件（自由文本）：写下来是为了半年后还能想起当初为什么买</summary>
+    public string ExitNote { get; set; } = "";
+
+    public DateTime CreatedAt { get; set; }
+
+    public DateTime UpdatedAt { get; set; }
+}

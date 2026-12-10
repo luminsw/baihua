@@ -52,6 +52,7 @@ public class FamilyDbContext : DbContext
     public DbSet<StockAiRecommendation> StockAiRecommendations => Set<StockAiRecommendation>();
     public DbSet<StockSnapshotHolding> StockSnapshotHoldings => Set<StockSnapshotHolding>();
     public DbSet<StockAllocationPolicy> StockAllocationPolicies => Set<StockAllocationPolicy>();
+    public DbSet<StockHoldingPlan> StockHoldingPlans => Set<StockHoldingPlan>();
 
     // 家庭病历本：成员档案 + 病历记录 + AI 诊断
     public DbSet<MedicalMember> MedicalMembers => Set<MedicalMember>();
@@ -572,6 +573,19 @@ public class FamilyDbContext : DbContext
             entity.Property(e => e.Name).HasMaxLength(50).IsRequired().HasDefaultValue("");
             entity.Property(e => e.Account).HasMaxLength(50).HasDefaultValue("");
             entity.Property(e => e.Note).HasMaxLength(500).HasDefaultValue("");
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        // 持仓投资计划：(代码, 账户) 唯一，与持仓一一对应
+        modelBuilder.Entity<StockHoldingPlan>(entity =>
+        {
+            entity.ToTable("StockHoldingPlans");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.Code, e.Account }).IsUnique();
+            entity.Property(e => e.Code).HasMaxLength(10).IsRequired();
+            entity.Property(e => e.Account).HasMaxLength(50).HasDefaultValue("");
+            entity.Property(e => e.ExitNote).HasMaxLength(500).HasDefaultValue("");
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });

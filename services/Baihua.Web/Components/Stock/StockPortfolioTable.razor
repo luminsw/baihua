@@ -30,6 +30,19 @@
                         <tr>
                             <td><b>@h.Name</b> <code class="small">@h.Code</code>
                                 <small class="text-muted d-block">@(string.IsNullOrEmpty(h.Account) ? "—" : h.Account)</small>
+                                @* 计划贴在名称下面而不是单开一列：多数持仓没有计划，加一列空列等于把表挤窄。
+                                   到期徽标放最前面——长退出条件会把行占满，徽标跟在末尾就被挤到下一行去了 *@
+                                @if (HasPlan(h))
+                                {
+                                    <small class="d-block @(h.PlanDue ? "text-warning fw-bold" : "text-muted")"
+                                           title="@h.PlanExitNote">
+                                        @if (h.PlanDue)
+                                        {
+                                            <span class="badge bg-warning text-dark me-1">@L["Stock2_PlanDueBadge"]</span>
+                                        }
+                                        @L["Stock2_PlanBadge"] @PlanText(h)
+                                    </small>
+                                }
                             </td>
                             <td class="text-end">@h.Shares</td>
                             <td class="text-end">@h.CostPrice.ToString("F2")</td>
@@ -111,10 +124,32 @@
     [Parameter] public EventCallback<StockHoldingDto> OnBonus { get; set; }
     [Parameter] public EventCallback<StockHoldingDto> OnDelete { get; set; }
 
+    /// <summary>有任意一项计划才算「设计划」——三项全空就是没有，别渲染一行空的「计划」</summary>
+    private static bool HasPlan(StockHoldingDto h)
+        => h.PlanHoldUntil.HasValue || h.PlanTargetPrice.HasValue || !string.IsNullOrWhiteSpace(h.PlanExitNote);
+
+    /// <summary>
+    /// 计划摘要：持到 / 目标价 / 退出条件。退出条件截断到 16 字（全文在 title 里），
+    /// 不然一条长笔记会把整张表的列宽撑歪。
+    /// </summary>
+    private string PlanText(StockHoldingDto h)
+    {
+        var parts = new List<string>();
+        if (h.PlanHoldUntil.HasValue)
+            parts.Add($"{L["Stock2_PlanHoldUntilShort"]} {h.PlanHoldUntil.Value:yyyy-MM-dd}");
+        if (h.PlanTargetPrice is > 0m)
+            parts.Add($"{L["Stock2_PlanTargetShort"]} {h.PlanTargetPrice.Value:F2}");
+        var note = (h.PlanExitNote ?? "").Trim();
+        if (note.Length > 0)
+            parts.Add(note.Length > 16 ? note[..16] + "…" : note);
+        return string.Join(" · ", parts);
+    }
+
     /// <summary>持仓表导出：列顺序与界面一致，方便对照；没有行情时留空而不是填 0</summary>
     private IReadOnlyList<string> HoldingCsvHeaders =>
     [
-        "名称", "代码", "账户", "股数", "成本价", "现价", "浮动盈亏", "盈亏%", "仓位权重", "动作"
+        "名称", "代码", "账户", "股数", "成本价", "现价", "浮动盈亏", "盈亏%", "仓位权重", "动作",
+        "计划持到", "目标价", "退出条件"
     ];
 
     private IReadOnlyList<IReadOnlyList<string>> HoldingCsvRows
@@ -130,7 +165,10 @@
                 h.HasQuote ? h.Pnl.ToString("F2") : "",
                 h.HasQuote ? h.PnlPct.ToString("F2") : "",
                 h.Weight.ToString("P2"),
-                StockUiText.ActionLabel(L, h.Action)
+                StockUiText.ActionLabel(L, h.Action),
+                h.PlanHoldUntil?.ToString("yyyy-MM-dd") ?? "",
+                h.PlanTargetPrice?.ToString("F2") ?? "",
+                h.PlanExitNote ?? ""
             })
             .ToList();
 }

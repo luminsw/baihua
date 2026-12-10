@@ -73,6 +73,22 @@ public class StockHoldingRequest
     public string? Account { get; set; }
 
     public string? Note { get; set; }
+
+    /// <summary>
+    /// 是否处理下面的计划字段。只有表单会把它置 true：导入、粘贴、交易流水导入这些路径
+    /// 不该顺手把用户写过的计划清掉。
+    /// </summary>
+    public bool UpdatePlan { get; set; }
+
+    /// <summary>计划持到什么时候（null = 清除期限）</summary>
+    public DateTime? PlanHoldUntil { get; set; }
+
+    /// <summary>目标价（null = 清除）</summary>
+    public decimal? PlanTargetPrice { get; set; }
+
+    /// <summary>退出条件（自由文本；空串 = 清除）</summary>
+    public string? PlanExitNote { get; set; }
+
 }
 
 /// <summary>卖出登记（减仓/清仓；用于算已实现盈亏与交易流水）</summary>
@@ -147,6 +163,18 @@ public class StockHoldingDto
 
     /// <summary>是否取到实时行情</summary>
     public bool HasQuote { get; set; }
+
+    /// <summary>计划持到什么时候（null = 没设）</summary>
+    public DateTime? PlanHoldUntil { get; set; }
+
+    /// <summary>目标价（null = 没设）</summary>
+    public decimal? PlanTargetPrice { get; set; }
+
+    /// <summary>退出条件（null = 没写）</summary>
+    public string? PlanExitNote { get; set; }
+
+    /// <summary>计划持有期已到（或已过）：只是提醒复核，不是卖出信号</summary>
+    public bool PlanDue { get; set; }
 
     public DateTime OpenDate { get; set; }
     public string Account { get; set; } = "";
@@ -1278,6 +1306,20 @@ public class StockHoldingExportRow
     public DateTime OpenDate { get; set; }
     public string Account { get; set; } = "";
     public string Note { get; set; } = "";
+
+    /// <summary>
+    /// 计划持有到什么时候。计划在库里是独立一张表（(代码,账户) 唯一），但导出时**摊平进持仓行**：
+    /// 一张持仓最多一条计划，摊平后备份读起来是「这只股票当初怎么打算的」，而不是两张表对号。
+    /// 三项全空 = 没设计划，恢复时不会凭空造出一行。
+    /// </summary>
+    public DateTime? PlanHoldUntil { get; set; }
+
+    /// <summary>目标价（null = 没设）</summary>
+    public decimal? PlanTargetPrice { get; set; }
+
+    /// <summary>退出条件（null/空串 = 没写）</summary>
+    public string? PlanExitNote { get; set; }
+
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
 }
