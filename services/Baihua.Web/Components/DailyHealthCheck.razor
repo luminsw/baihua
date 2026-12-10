@@ -61,13 +61,15 @@
     }
 
     .health-check-popup {
-        background: linear-gradient(160deg, #f0f8f2 0%, #ffffff 55%);
-        border: 1px solid #b8dcc0;
+        /* 原先写死浅绿渐变 + 白底：暗色下整块是刺眼的白纸。改成语义令牌，
+           绿色只保留在「成功/选中」这类真正有含义的地方 */
+        background: linear-gradient(160deg, var(--bh-success-bg) 0%, var(--bh-surface) 55%);
+        border: 1px solid var(--bh-success);
         border-radius: 16px;
         padding: 1.75rem;
         max-width: 400px;
         width: 90%;
-        box-shadow: 0 12px 40px rgba(34, 197, 94, 0.18);
+        box-shadow: var(--bh-shadow-md);
         animation: slideUp 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
     }
 
@@ -85,13 +87,13 @@
     .health-check-header h3 {
         margin: 0;
         font-size: 1.25rem;
-        color: #3d6b45;
+        color: var(--bh-ink-900);
     }
 
     .health-subtitle {
         margin: 0.25rem 0 0;
         font-size: 0.9rem;
-        color: #4a7c59;
+        color: var(--bh-ink-500);
     }
 
     .health-symptoms {
@@ -104,24 +106,25 @@
 
     .symptom-chip {
         padding: 0.4rem 0.9rem;
-        border: 1px solid #d0e8d5;
+        border: 1px solid var(--bh-border);
         border-radius: 20px;
-        background: #f0f8f2;
-        color: #3d6b45;
+        background: var(--bh-surface-2);
+        color: var(--bh-ink-700);
         font-size: 0.85rem;
         cursor: pointer;
         transition: all 0.2s;
     }
 
     .symptom-chip:hover {
-        background: #e0f0e5;
-        border-color: #b8dcc0;
+        background: var(--bh-success-bg);
+        border-color: var(--bh-success);
     }
 
+    /* 选中态用 success-solid：白字压它的对比度是 5.05（明暗同值，都过 AA） */
     .symptom-chip.selected {
-        background: #6b9e75;
-        color: #fff;
-        border-color: #6b9e75;
+        background: var(--bh-success-solid);
+        color: var(--bh-on-cta);
+        border-color: var(--bh-success-solid);
     }
 
     .health-custom {
@@ -131,16 +134,17 @@
     .health-custom input {
         width: 100%;
         padding: 0.6rem 0.9rem;
-        border: 1px solid #d0e8d5;
+        border: 1px solid var(--bh-border);
         border-radius: 8px;
         font-size: 0.9rem;
-        background: #fff;
+        background: var(--bh-surface);
+        color: var(--bh-ink-700);
     }
 
     .health-custom input:focus {
         outline: none;
-        border-color: #6b9e75;
-        box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.12);
+        border-color: var(--bh-success);
+        box-shadow: 0 0 0 3px var(--bh-success-bg);
     }
 
     .health-actions {
@@ -154,8 +158,8 @@
         padding: 0.7rem;
         border: none;
         border-radius: 10px;
-        background: linear-gradient(135deg, #6b9e75, #16a34a);
-        color: #fff;
+        background: var(--bh-success-solid);
+        color: var(--bh-on-cta);
         font-size: 1rem;
         font-weight: 600;
         cursor: pointer;
@@ -164,12 +168,12 @@
 
     .btn-health-learn:hover:not(:disabled) {
         transform: translateY(-2px);
-        box-shadow: 0 6px 16px rgba(34, 197, 94, 0.35);
+        box-shadow: var(--bh-shadow-md);
     }
 
     .btn-health-learn:disabled {
-        background: #f0e0e8;
-        color: #a0aeb6;
+        background: var(--bh-surface-3);
+        color: var(--bh-ink-300);
         cursor: not-allowed;
     }
 
@@ -182,24 +186,24 @@
     .btn-health-forever {
         flex: 1;
         padding: 0.5rem;
-        border: 1px solid #f0e0e8;
+        border: 1px solid var(--bh-border);
         border-radius: 8px;
-        background: #fff;
-        color: #666;
+        background: var(--bh-surface);
+        color: var(--bh-ink-500);
         font-size: 0.8rem;
         cursor: pointer;
         transition: all 0.2s;
     }
 
     .btn-health-dismiss:hover {
-        background: var(--bh-border);
-        border-color: #c8d4dc;
+        background: var(--bh-surface-3);
+        border-color: var(--bh-border-strong);
     }
 
     .btn-health-forever:hover {
-        background: #fdf0f0;
-        border-color: #c8dde8;
-        color: #c94c4c;
+        background: var(--bh-surface-3);
+        border-color: var(--bh-danger);
+        color: var(--bh-danger);
     }
 
     @@keyframes fadeIn {

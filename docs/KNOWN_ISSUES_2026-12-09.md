@@ -38,6 +38,20 @@
 | 4.3 颜色守卫 | `scripts/check-webui-colors.ps1` + 棘轮基线 `scripts/webui-colors-baseline.txt`；CI 新增 `webui-color-guard` job | 首次扫描 **42 个 .razor / 528 处**；新文件或数量增加即失败 |
 | 1.5 残留四文件 | `InitializationTasks`（3 处 `background:white`）、`SmartSelect`（顺带修掉它的「白字压 brand-500」）、`QRToolPanel`（alert 改语义色令牌）、`ServiceUnavailable`（与 404 同口径） | 四个文件均通过守卫 |
 
+**第三批（同日）**：1.5 里最重的 `DailyHealthCheck.razor`，26 处字面量清零
+
+| 项 | 改法 | 实测 |
+|---|---|---|
+| 1.5 `DailyHealthCheck` | 浅绿渐变 + `#fff` 卡片改 `--bh-success-bg` / `--bh-surface`；chip 走 `--bh-surface-2` / `--bh-success-solid`；禁用态、次要按钮改 `--bh-surface-3` / `--bh-ink-300` | 26 → **0**，基线 528 → **502**（41 文件） |
+
+对比度（明 / 暗，WCAG 相对亮度手算）：标题 16.30 / 13.74、副标题 6.11 / 7.47、未选中 chip 11.35 / 10.71、
+选中 chip 与主按钮 5.06 / 5.06、次要按钮 6.11 / 7.47——最低 5.06，全部过 AA。暗色下弹窗现在是「深底 + 淡绿渐变 + 绿描边」，
+不再是白纸一块。
+
+**又一处新发现：这个组件当前没人挂载**。全仓 grep `DailyHealthCheck` / `health-check` 在 `.razor` 里只有它自己，
+说明「每日健康检查弹窗」既没进布局也没进页面，属于死代码；所以验证只能把它抽成独立 HTML 页面（引 `app.css` +
+原样式块）在明暗两套主题下量。要真正启用它得决定挂在哪个页面、频率与关闭语义，属产品决策，本轮**不动**。
+
 **1.5 的真实规模远大于原文估计**：全仓 `.razor` 现存 **528 处**颜色字面量、分布在 **42 个文件**，最重的是
 `DailyHealthCheck.razor`（26 处）、`InitializationTasks.razor`（18 处）、`Health.razor` / `QRToolPanel.razor`（各 9 处）。
 所以这批没有硬清，而是先把「新增」锁死（4.3 的棘轮基线），存量按页面逐个吃：**每次改到某个页面就顺手清掉它，再 `-WriteBaseline` 收紧**。
