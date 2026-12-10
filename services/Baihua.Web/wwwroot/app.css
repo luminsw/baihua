@@ -1583,8 +1583,9 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     strong, b, .fw-bold {
         color: #e0e4ea;
     }
-    a:not(.btn):not(.nav-link):not(.quick-link) {
-        color: #5aacd0;
+    /* 排除组件自己的按钮/卡片链接：它们的 color 由页面令牌决定（.cta-btn 压 --bh-cta 底必须白字） */
+    a:not(.btn):not(.nav-link):not(.quick-link):not(.cta-btn):not(.guide-button):not(.section-link) {
+        color: var(--bh-brand-600);
     }
 
     /* ---- 代码块 ---- */
@@ -2022,35 +2023,7 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     .onboarding-wizard .ob-step { background: #2d3548; color: #91a0b0; }
     .onboarding-wizard .ob-step.active { background: var(--bh-brand-500); color: #fff; }
 
-    /* ---- Checkin 学习打卡 ---- */
-    .checkin-page .streak-banner { background: linear-gradient(135deg, rgba(46,139,175,0.25), rgba(46,125,50,0.2)); }
-    .checkin-page .streak-section { background: #232a3b; border-color: #3d4558; }
-    .checkin-page .streak-num { color: #ffb74d; }
-    .checkin-page .streak-label { color: #c0c8d0; }
-    .checkin-page .streak-motivation { color: #91a0b0; }
-    .checkin-page .today-section h2 { color: #d4d8dd; }
-    .checkin-page .today-section h3 { color: #d4d8dd; }
-    .checkin-page .cal-cell { background: #232a3b; border-color: #2d3548; }
-    .checkin-page .cal-date { color: #c0c8d0; }
-    .checkin-page .cal-cell.today { border-color: var(--bh-brand-500); }
-    .checkin-page .cal-mark { background: var(--bh-brand-500); }
-    .checkin-page .cal-makeup-hint { color: #91a0b0; }
-    .checkin-page .record-item { background: #232a3b; border-color: #2d3548; }
-    .checkin-page .record-item:hover { background: #2d3548; }
-    .checkin-page .rec-content { color: #d4d8dd; }
-    .checkin-page .rec-time, .checkin-page .rec-source { color: #91a0b0; }
-    .checkin-page .rec-source { background: rgba(46,125,50,0.2); color: #81c784; }
-    .checkin-page .record-detail { background: #1e2433; border-radius: 6px; }
-    .checkin-page .detail-row { color: #c0c8d0; }
-    .checkin-page .empty-state { background: #1e2433; border-color: #3d4558; }
-    .checkin-page .empty-text { color: #91a0b0; }
-    .checkin-page .learner-group { background: #232a3b; border-color: #3d4558; }
-    .checkin-page .learner-group h3 { color: #d4d8dd; }
-    .checkin-page .group-count { color: #91a0b0; }
-    .checkin-page .makeup-dialog { background: #232a3b; border-color: #3d4558; }
-    .checkin-page .makeup-dialog h3 { color: #e0e8ee; }
-    .checkin-page .makeup-quota { color: #91a0b0; }
-    .checkin-page .checkin-error { background: rgba(244,67,54,0.12); color: #ff8a80; border-color: rgba(244,67,54,0.3); }
+    /* ---- Checkin 学习打卡：页面样式已于 2026-12-10 令牌化，暗色覆盖已删除 ---- */
 
     /* ---- DailyCard 每日卡片：页面样式已于 2026-12-10 令牌化，暗色覆盖已删除 ---- */
 
@@ -2062,9 +2035,7 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
 
     /* ---- Quiz 家庭测验：已于 2026-12-10 全面令牌化，逐条暗色覆盖已删除 ---- */
 
-    /* ---- 全局 cta-btn CTA 按钮（Dashboard/Checkin/GrowthTimeline/DashboardFirstScreen） ---- */
-    /* 注：用 !important 确保覆盖 Dashboard.razor / Checkin.razor scoped 样式的亮色默认值 */
-    .cta-btn { background: var(--bh-cta) !important; color: var(--bh-on-cta) !important; }
+    /* ---- 全局 cta-btn：Dashboard / Checkin 页面样式已直接用 --bh-cta 令牌，!important 覆盖已删除 ---- */
 
     /* ---- Dashboard 空提示 + GrowthTimeline 空态 ---- */
     .empty-hint { color: #91a0b0; }

@@ -231,7 +231,7 @@
         color: var(--bh-ink-300);
     }
 
-    .cal-cell.checked { background: var(--bh-warning-bg); border-color: #f0dcb4; }
+    .cal-cell.checked { background: var(--bh-warning-bg); border-color: color-mix(in srgb, var(--bh-warning) 45%, transparent); }
     .cal-cell.checked .cal-date { color: var(--bh-warning); }
 
     .cal-cell.today {
@@ -289,8 +289,8 @@
         bottom: 2rem;
         left: 50%;
         transform: translateX(-50%);
-        background: var(--bh-ink-900);
-        color: #fff;
+        background: var(--bh-code-bg);
+        color: var(--bh-code-fg);
         padding: 0.55rem 1.1rem;
         border-radius: 10px;
         font-size: 0.86rem;
@@ -397,8 +397,8 @@
         display: inline-flex;
         align-items: center;
         padding: 0.5rem 1.15rem;
-        background: var(--bh-brand-600);
-        color: #fff;
+        background: var(--bh-cta);
+        color: var(--bh-on-cta);
         border-radius: 10px;
         text-decoration: none;
         font-size: 0.88rem;
@@ -407,7 +407,7 @@
         transition: background 0.15s ease, transform 0.15s ease;
     }
 
-    .cta-btn:hover { background: var(--bh-brand-700); color: #fff; transform: translateY(-1px); }
+    .cta-btn:hover { filter: brightness(1.08); color: var(--bh-on-cta); transform: translateY(-1px); }
 
     /* ---------- 骨架屏 / 错误 ---------- */
     .loading-skeleton { display: flex; flex-direction: column; gap: 0.75rem; }
@@ -428,15 +428,15 @@
         text-align: center;
         padding: 2.5rem 1rem;
         background: var(--bh-danger-bg);
-        border: 1px solid #f2cfcd;
+        border: 1px solid color-mix(in srgb, var(--bh-danger) 40%, transparent);
         border-radius: var(--bh-radius-lg);
     }
 
     .error-text { color: var(--bh-danger); font-size: 0.9rem; margin-bottom: 0.9rem; }
 
     .retry-btn {
-        background: var(--bh-danger);
-        color: #fff;
+        background: var(--bh-danger-solid);
+        color: var(--bh-on-danger);
         border: none;
         border-radius: 9px;
         padding: 0.45rem 1.2rem;

@@ -278,6 +278,37 @@ brand-500 在暗色下是浅青色，白字实测 **2.36**；圆点底色改 `--
 「浅色大块」计数：暗色 `/family` = 0，暗色 `/` = 1 —— 那一个是**二维码图片本身的白底**，属正常。
 基线 **141 → 126**（26 → 24 文件）。
 
+**第十五批（同日）**：Checkin 6→0，并修掉「链接色压住按钮色」这个坑（`app.css` −32 行）
+
+`Checkin.razor` 的样式其实早就令牌化了，6 处字面量都在边角上，但每一处都踩到同一个雷：**用 `--bh-brand-*` 当底色**。
+`.cta-btn` 底 `--bh-brand-600` + `#fff` 字，暗色 brand-600 是 `#5cb4d0`，白字只有 **2.4**；`.retry-btn` 用
+`--bh-danger`（暗色浅粉 `#e58a86`）当底配白字，同样糊。改法统一：`--bh-cta` / `--bh-on-cta`、`--bh-danger-solid` / `--bh-on-danger`。
+`.makeup-toast` 更隐蔽——底是 `var(--bh-ink-900)`，暗色下 ink-900 翻成 `#eef4f7`（近白），配 `#fff` 字＝**看不见**，
+改用 `--bh-code-bg` / `--bh-code-fg`（明暗都是深底浅字）。另外 `.cal-cell.checked` 的 `#f0dcb4` 与 `.checkin-error` 的
+`#f2cfcd` 两条浅色边框改用 `color-mix(in srgb, var(--bh-warning|danger) 4x%, transparent)`。
+
+**新发现的坑（值得记）**：改完令牌后实测 `.cta-btn` 文字色仍是 `rgb(90,172,208)`，而 `--bh-on-cta` 明明是 `#ffffff`。
+原因在 `app.css` 的暗色通用层：
+
+```css
+a:not(.btn):not(.nav-link):not(.quick-link) { color: #5aacd0; }
+```
+
+这条选择器优先级 **0,4,0**（还套在 `[data-bs-theme="dark"]` 里），而页面里 `.cta-btn { color: var(--bh-on-cta) }` 只有 **0,1,0**。
+CTA 按钮是 `<a>` 而不是 `<button>`，于是被当成普通链接染成青色——之前用 `.cta-btn { … !important }` 硬盖，就是为了绕过它。
+本批把 `.cta-btn` / `.guide-button` / `.section-link` 加进 `:not()` 名单，同时删掉那条 `!important` 临时覆盖。
+`.cta-btn` 现在明暗都实测 **4.58**，`hover` 从「换成更亮的 brand-700」改成 `brightness(1.08)`（原来暗色下 hover 反而更糊）。
+
+`app.css` 侧删两处：`/* Checkin 学习打卡 */` 整段 29 行、`/* 全局 cta-btn */` 的 `!important` 覆盖 3 行。
+`Dashboard.razor` 的第二处 `.cta-btn` 定义也从 `--bh-brand-600` 改成 `--bh-cta`。
+
+实测（1400×1000）：暗色 `/checkin` `.streak-section` `#1d2633`、`.cal-cell` `#222c3a`、`.streak-num` `rgb(224,170,85)`；
+CTA 文字 `#ffffff` 压 `#1d7f9e` = **4.58**（明暗同）；「浅色大块」暗色 0。基线 **126 → 120**（23 文件）。
+
+**遗留（量出来但本批没动）**：暗色 `/checkin` 的 `.empty-state` 底仍是 `#232a3b`，而页面令牌写的是 `--bh-surface-2`（`#222c3a`）。
+来源是通用层的 `.loading-state, .empty-state, .placeholder { background: #232a3b }`（0,2,0）。色差极小、对比度无问题，
+但同样是「通用层压掉令牌」，属于 2.1 要整段处理的范围，记在这里。
+
 ---
 
 ---
