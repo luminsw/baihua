@@ -198,6 +198,33 @@ brand-500 在暗色下是浅青色，白字实测 **2.36**；圆点底色改 `--
 `DailyHealthCheck.razor`（26 处）、`InitializationTasks.razor`（18 处）、`Health.razor` / `QRToolPanel.razor`（各 9 处）。
 所以这批没有硬清，而是先把「新增」锁死（4.3 的棘轮基线），存量按页面逐个吃：**每次改到某个页面就顺手清掉它，再 `-WriteBaseline` 收紧**。
 
+**第十二批（同日）**：清掉 4 个已令牌化页面的历史暗色覆盖（`app.css` −139 行）
+
+按第十一批的结论继续往下推：凡是页面已经令牌化（基线 0 处）的，`app.css` 里针对它的暗色覆盖就是**纯负债**——
+不但没用，还会以 0,2,0 的优先级压掉页面里的令牌。这批删掉 8 段、共 139 行：
+
+- DailyCard 两段（旧短选择器 `.card-*` / `.answer-buttons`，以及 `.daily-card-page` 整段 28 行）
+- Achievements 两段（旧短选择器 + `.achievements-page` 整段 17 行）
+- Leaderboard 两段（旧短选择器 + `.leaderboard-page` 整段 27 行）
+- Dashboard 两段（旧短选择器 16 行 + `.dashboard-page` 整段 23 行）
+
+每段原址留一行注释说明「已令牌化、覆盖已删除」，避免以后有人照旧版补回去。
+
+**顺带挖出第二类泄漏**：`app.css` 里那段 **HardwareBenchmark 的暗色覆盖是死代码**（对应页面早已不存在，全仓搜不到
+`.machine-detail` / `.data-source-note`），但里面有三条**通用选择器** `.section` / `.section h2` / `.section-desc`。
+`[data-bs-theme="dark"] .section` 的优先级是 0,2,0，正好压住 `Dashboard.razor` 里 `.section { background: var(--bh-surface) }` 的
+0,1,0 —— 删完暗色块后实测看板卡片底仍是 `#232a3b`（旧硬编码），而不是 `--bh-surface` 的 `#1d2633`。
+处理方式：把 `Dashboard.razor` 里的 `.section` / `.section h2` 四条规则统一加上 `.dashboard-page` 前缀（0,2,0），
+既保住自己的主题令牌，也不去动 `FamilyHome` / `FamilyLanding` —— 那两页还没令牌化（分别是 10 处 / 5 处），
+目前正是靠这条泄漏的 `.section` 拿到暗色底，删它会把它们的卡片变回白色。等那两页令牌化时一起收掉，本批已在文中记下。
+
+实测（1400×1000，Playwright + msedge）：暗色下 `/dashboard` `.section` = `rgb(29,38,51)` = `#1d2633`（令牌生效）、
+`/achievements` `.achievement-card` = `rgb(34,44,58)` = `#222c3a`、四页 `bigWhiteBlocks = 0`（无浅色残留块）；
+亮色下 `/dashboard` `.section` = `#ffffff`、`/achievements` 卡片 `#f7fafb`，四页与改动前一致。
+截图：`Temp\` 下 `dash2-` / `ach2-` / `card2-` / `lb2-` 的 `-dark.png` / `-light.png`。
+守卫通过（77 个 `.razor` 无新增字面量），基线维持 **141 处 / 26 文件**（本批只动 `app.css` 与 `Dashboard.razor` 的选择器作用域，
+不产生新字面量）。
+
 ---
 
 ---

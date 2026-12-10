@@ -1777,21 +1777,7 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     .embedding-config-section, .local-model-settings { border-color: #2d3548 !important; }
     .embedding-config-section p, .local-model-settings p { color: #91a0b0; }
 
-    /* ---- DailyCard 页面 ---- */
-    .card-back, .card-front, .card-inner, .card-content, .card-deck, .card-face {
-        background: #232a3b;
-    }
-    .card-hint { color: #91a0b0; }
-    .achievement-overlay, .achievement-popup {
-        background: #232a3b;
-    }
-    .answer-buttons button {
-        border-color: #3d4558;
-        color: #c0c8d0;
-    }
-    .answer-buttons button:hover:not(.active) {
-        background: #363d52;
-    }
+    /* ---- DailyCard（旧短选择器）：同上，已删除 ---- */
 
     /* ---- LocalModels 页面 ---- */
     .deploy-card, .deploy-section, .deploy-header, .deploy-step,
@@ -1856,22 +1842,7 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     .metric-value, .stat-number { color: #d4d8dd; }
     .metric-label, .stat-label { color: #91a0b0; }
 
-    /* ---- Dashboard 家长看板 ---- */
-    .dashboard-page { background: transparent; }
-    .dashboard-page .section h2 { color: #d4d8dd; }
-    .dashboard-page .member-card { background: #232a3b; }
-    .dashboard-page .m-value { color: #d4d8dd; }
-    .dashboard-page .m-label { color: #91a0b0; }
-    .dashboard-page .trend-chart { background: #1e2433; }
-    .dashboard-page .trend-label { color: #91a0b0; }
-    .dashboard-page .trend-value { color: #c0c8d0; }
-    .dist-item { background: #232a3b; border-color: #2d3548; }
-    .dist-label, .dist-value { color: #c0c8d0; }
-    .dist-bar { filter: brightness(0.85); }
-    .recent-ach { background: #232a3b; border-color: #2d3548; }
-    .ra-learner { color: #91a0b0; }
-    .ra-time { color: #708090; }
-    .dashboard-page .loading { color: #91a0b0; }
+    /* ---- Dashboard 家长看板（旧短选择器）：同上，已删除 ---- */
 
     /* ---- FamilyHome ---- */
     .family-hero, .feature-card, .feature-item {
@@ -1880,19 +1851,9 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     .family-hero h1, .family-hero h2 { color: #d4d8dd; }
     .family-hero p { color: #91a0b0; }
 
-    /* ---- Achievements ---- */
-    .achievement-card, .achievement-grid {
-        background: #232a3b;
-        border-color: #2d3548;
-    }
-    .achievement-desc, .achievement-date { color: #91a0b0; }
+    /* ---- Achievements（旧短选择器）：同上，已删除 ---- */
 
-    /* ---- Leaderboard ---- */
-    .leaderboard-page, .leaderboard-table, .rank-medal {
-        background: #232a3b;
-        border-color: #2d3548;
-    }
-    .rank-num { color: #d4d8dd; }
+    /* ---- Leaderboard（旧短选择器）：同上，已删除 ---- */
 
     /* ---- BrowseVault ---- */
     .playlist-item {
@@ -2219,102 +2180,13 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     .checkin-page .makeup-quota { color: #91a0b0; }
     .checkin-page .checkin-error { background: rgba(244,67,54,0.12); color: #ff8a80; border-color: rgba(244,67,54,0.3); }
 
-    /* ---- DailyCard 每日卡片 ---- */
-    .daily-card-page .progress-section { background: #232a3b; border-color: #3d4558; }
-    .daily-card-page .progress-text { color: #d4d8dd; }
-    .daily-card-page .progress-fill { background: var(--bh-brand-500); }
-    .daily-card-page .card-container .card-content { background: #232a3b; border-color: #3d4558; }
-    .daily-card-page .card-face { background: #232a3b; border-color: #3d4558; }
-    .daily-card-page .card-back { background: #1e2433; border-color: #3d4558; }
-    .daily-card-page .card-content h3, .daily-card-page .card-content h4 { color: #e0e8ee; }
-    .daily-card-page .card-content p { color: #c0c8d0; }
-    .daily-card-page .card-deck { color: #91a0b0; }
-    .daily-card-page .card-tags .tag { background: #2d3548; color: #5ab0d4; }
-    .daily-card-page .no-card { background: #1e2433; border-color: #3d4558; }
-    .daily-card-page .no-card-icon, .daily-card-page .no-card p { color: #91a0b0; }
-    .daily-card-page .vault-selector { background: #232a3b; border-color: #3d4558; color: #d4d8dd; }
-    .daily-card-page .card-hint, .daily-card-page .flip-hint { color: #91a0b0; }
-    .daily-card-page .streak-badge { background: rgba(46,139,175,0.2); color: #5ab0d4; }
-    .daily-card-page .streak-count { color: #ffb74d; }
-    .daily-card-page .custom-card-form { background: #1e2433; border-color: #3d4558; }
-    .daily-card-page .custom-card-form label { color: #c0c8d0; }
-    .daily-card-page .custom-card-form input, .daily-card-page .custom-card-form textarea { background: #232a3b; border-color: #3d4558; color: #d4d8dd; }
-    .daily-card-page .btn-hard, .daily-card-page .btn-forgot, .daily-card-page .btn-remember { color: #fff; }
-    .daily-card-page .btn-remember { background: #2e7d32; }
-    .daily-card-page .btn-hard { background: #d84315; }
-    .daily-card-page .btn-forgot { background: #5d4037; }
-    .daily-card-page .tier-bronze { background: var(--bh-tier-bronze-bg); color: var(--bh-tier-bronze-fg); }
-    .daily-card-page .tier-silver { background: var(--bh-tier-silver-bg); color: var(--bh-tier-silver-fg); }
-    .daily-card-page .tier-gold { background: var(--bh-tier-gold-bg); color: var(--bh-tier-gold-fg); }
-    .daily-card-page .tier-platinum { background: var(--bh-tier-platinum-bg); color: var(--bh-tier-platinum-fg); }
+    /* ---- DailyCard 每日卡片：页面样式已于 2026-12-10 令牌化，暗色覆盖已删除 ---- */
 
-    /* ---- Achievements 成就 ---- */
-    .achievements-page .toolbar { background: #232a3b; border-color: #3d4558; }
-    .achievements-page .achievement-card { background: #232a3b; border-color: #3d4558; }
-    .achievements-page .achievement-title { color: #e0e8ee; }
-    .achievements-page .achievement-desc { color: #91a0b0; }
-    .achievements-page .achievement-tier { color: #5ab0d4; }
-    .achievements-page .achievement-progress-bar { background: #2d3548; }
-    .achievements-page .achievement-progress-fill { background: var(--bh-brand-500); }
-    .achievements-page .stat-card { background: #232a3b; border-color: #3d4558; }
-    .achievements-page .reward-section { background: #232a3b; border-color: #3d4558; }
-    .achievements-page .add-learner-form { background: #1e2433; border-color: #3d4558; }
-    .achievements-page .achievement-card.tier-gold { background: var(--bh-tier-gold-bg); border-color: var(--bh-tier-gold); }
-    .achievements-page .achievement-card.tier-diamond { background: var(--bh-tier-diamond-bg); border-color: var(--bh-tier-diamond); }
-    .achievements-page .learner-chip { background: #232a3b; border-color: #3d4558; color: #d4d8dd; }
-    .achievements-page .achievement-date { color: #91a0b0; }
-    .achievements-page .reward-empty, .achievements-page .reward-icon { color: #91a0b0; }
+    /* ---- Achievements 成就：页面样式已于 2026-12-10 令牌化，暗色覆盖已删除 ---- */
 
-    /* ---- Leaderboard 排行榜 ---- */
-    .leaderboard-page .toolbar, .leaderboard-page .view-switch { background: #232a3b; border-color: #3d4558; }
-    .leaderboard-page .leaderboard-table { background: #232a3b; border-color: #3d4558; }
-    .leaderboard-page .leaderboard-row { background: #232a3b; border-color: #2d3548; }
-    .leaderboard-page .leaderboard-row.top-1, .leaderboard-page .leaderboard-row.top-2, .leaderboard-page .leaderboard-row.top-3 { background: rgba(46,139,175,0.08); }
-    .leaderboard-page .leaderboard-row.top-1 { border-color: #e0c860; }
-    .leaderboard-page .leaderboard-row.top-2 { border-color: #a0a8b0; }
-    .leaderboard-page .leaderboard-row.top-3 { border-color: #cd7f32; }
-    .leaderboard-page .role-tabs { background: #1e2433; border-color: #3d4558; }
-    .leaderboard-page .leaderboard-row .name, .leaderboard-page .leaderboard-row .stat-value { color: #d4d8dd; }
-    .leaderboard-page .leaderboard-row .stat-label { color: #91a0b0; }
-    .leaderboard-page .rank-num { color: #91a0b0; }
-    .leaderboard-page .self-compare { background: #232a3b; border-color: #3d4558; }
-    .leaderboard-page .compare-card { background: #232a3b; border-color: #3d4558; }
-    .leaderboard-page .cmp-label { color: #91a0b0; }
-    .leaderboard-page .cmp-value { color: #e0e8ee; }
-    .leaderboard-page .cmp-delta { color: #91a0b0; }
-    .leaderboard-page .solo-guide { background: #1e2433; border-color: #3d4558; }
-    .leaderboard-page .solo-guide p { color: #91a0b0; }
-    .leaderboard-page .stats .stat { background: #232a3b; border-color: #3d4558; }
-    .leaderboard-page .stat-label { color: #91a0b0; }
-    .leaderboard-page .stat-value { color: #e0e8ee; }
-    .leaderboard-page .tab { background: #2d3548; color: #91a0b0; }
-    .leaderboard-page .tab.active { background: var(--bh-cta); color: var(--bh-on-cta); }
-    .leaderboard-page .view-tab { background: #2d3548; color: #91a0b0; }
-    .leaderboard-page .view-tab.active { background: var(--bh-cta); color: var(--bh-on-cta); }
+    /* ---- Leaderboard 排行榜：页面样式已于 2026-12-10 令牌化，暗色覆盖已删除 ---- */
 
-    /* ---- Dashboard 家长看板 ---- */
-    .dashboard-page .dashboard-first-screen { background: #1e2433; border-color: #3d4558; }
-    .dashboard-page .family-summary-card { background: #232a3b; border-color: #3d4558; }
-    .dashboard-page .dashboard-card { background: #232a3b; border-color: #3d4558; }
-    .dashboard-page .dashboard-card h3 { color: #d4d8dd; }
-    .dashboard-page .section { background: #232a3b; border-color: #3d4558; }
-    .dashboard-page .dashboard-stat-value { color: #e0e8ee; }
-    .dashboard-page .dashboard-stat-label { color: #91a0b0; }
-    .dashboard-page .trend-arrow-up { color: #4caf50; }
-    .dashboard-page .trend-arrow-down { color: #f44336; }
-    .dashboard-page .activity-item { background: #232a3b; border-color: #2d3548; }
-    .dashboard-page .activity-text { color: #d4d8dd; }
-    .dashboard-page .activity-time { color: #91a0b0; }
-    .dashboard-page .timeline-item { background: #1e2433; border-color: #2d3548; }
-    .dashboard-page .timeline-title { color: #d4d8dd; }
-    .dashboard-page .timeline-desc { color: #91a0b0; }
-    .dashboard-page .section h2 { color: #d4d8dd; }
-    .dashboard-page .empty-state { background: #1e2433; border-color: #3d4558; }
-    .dashboard-page .empty-text { color: #91a0b0; }
-    .dashboard-page .dashboard-error { background: rgba(244,67,54,0.12); color: #ff8a80; border-color: rgba(244,67,54,0.3); }
-    .dashboard-page .member-chip { background: #232a3b; border-color: #3d4558; color: #d4d8dd; }
-    .dashboard-page .selector-label { color: #91a0b0; }
-    .dashboard-page .skeleton-card, .dashboard-page .skeleton-header, .dashboard-page .skeleton-line { background: #2d3548; }
+    /* ---- Dashboard 家长看板：页面样式已于 2026-12-10 令牌化，暗色覆盖已删除 ---- */
 
     /* ---- Quiz 家庭测验：已于 2026-12-10 全面令牌化，逐条暗色覆盖已删除 ---- */
 
