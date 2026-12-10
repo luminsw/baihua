@@ -683,6 +683,53 @@ public class StockAdvisorDeepLinkTests
         WithdrawAmount = 3000m
     };
 
+    /// <summary>
+    /// 净值面板（A1 第十二个）的锚点：记快照按钮 + 补录两个按钮 + 快照表。
+    /// 拆这块时把「快照序列」和「折线算法」一起搬进组件——判据仍是 grep 页面里有没有别处引用，
+    /// 两者都只在块内被读，所以一个参数都没往上提（同 StockCapitalPanel 的分页状态）。
+    /// </summary>
+    [Fact]
+    public async Task 深链展开净值面板时快照与补录控件都在()
+    {
+        var html = Normalize(await RenderAsync("http://localhost/stock-advisor?open=nav"));
+        Assert.Equal(1, CountOf(html, PanelClass));
+        Assert.Contains("id=\"stock-nav-panel\"", html);
+        Assert.Contains("补录历史：", html);
+        Assert.Contains("确认补录", html);
+        Assert.DoesNotContain("id=\"stock-cash-panel\"", html);
+
+        var closed = Normalize(await RenderAsync("http://localhost/stock-advisor"));
+        Assert.DoesNotContain("id=\"stock-nav-panel\"", closed);
+    }
+
+    /// <summary>
+    /// 净值面板快照：三个快照点 → 3 点折线（两条 polyline）+ 表里三行（收益率按 总资产−本金 算，
+    /// 亏损行走 text-success、盈利行走 text-danger，即 A 股「红涨绿跌」口径）。空序列那种一支都覆盖不到。
+    /// </summary>
+    [Fact]
+    public Task 净值面板渲染快照不变()
+        => AssertSnapshotAsync(
+            "StockAdvisor-deeplink-nav.html",
+            "http://localhost/stock-advisor?open=nav",
+            api => api.Setup(a => a.GetStockSnapshotsAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(SeededSnapshots()));
+
+    /// <summary>快照种子：先亏后赚再小赚，让两条折线都要倾斜、且颜色分支各走一遍。</summary>
+    private static StockSnapshotSeriesDto SeededSnapshots() => new()
+    {
+        Points = new List<StockSnapshotDto>
+        {
+            new() { Date = new DateTime(2026, 12, 8), MarketValue = 96000m, Cash = 4000m,
+                    Equity = 100000m, Principal = 105000m, RealProfit = -5000m, RealReturnPct = -4.76m },
+            new() { Date = new DateTime(2026, 12, 9), MarketValue = 108000m, Cash = 4000m,
+                    Equity = 112000m, Principal = 105000m, RealProfit = 7000m, RealReturnPct = 6.67m },
+            new() { Date = new DateTime(2026, 12, 10), MarketValue = 111500m, Cash = 3200m,
+                    Equity = 114700m, Principal = 105000m, RealProfit = 9700m, RealReturnPct = 9.24m },
+        },
+        FirstDate = new DateTime(2026, 12, 8),
+        LastDate = new DateTime(2026, 12, 10)
+    };
+
     private async Task AssertSnapshotAsync(string fileName, string uri,
         Action<Mock<webui::Baihua.Web.Services.IApiService>>? configure = null)
     {

@@ -94,7 +94,7 @@
 
         @if (!string.IsNullOrEmpty(_holdingMessage))
         {
-            <div class="alert alert-warning py-1 px-2 small mb-2">@_holdingMessage</div>
+            <div class="alert @(_holdingOk ? "alert-success" : "alert-warning") py-1 px-2 small mb-2">@_holdingMessage</div>
         }
 
         @if (_portfolioLoading)
@@ -283,109 +283,7 @@
 
             <StockCashPanel Visible="@_showCash" Cashes="@_portfolio.Cashes" OnChanged="OnCashChangedAsync" />
 
-            @if (_showNav)
-            {
-                <div class="p-2 bg-light rounded mt-2">
-                    <div class="small text-muted mb-1">@L["Stock2_NavHint"]</div>
-                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-                        <button class="btn btn-sm btn-outline-secondary" disabled="@_navSaving" @onclick="TakeSnapshotAsync">@L["Stock2_NavTake"]</button>
-                        @if (!string.IsNullOrEmpty(_navMessage))
-                        {
-                            <span class="small text-muted">@_navMessage</span>
-                        }
-                    </div>
-                    <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-                        <span class="small text-muted">补录历史：</span>
-                        <input type="date" class="form-control form-control-sm" style="width:150px"
-                               max="@DateTime.Today.AddDays(-1).ToString("yyyy-MM-dd")"
-                               @bind="_backfillDate" disabled="@_backfillBusy" />
-                        <button class="btn btn-sm btn-outline-secondary" disabled="@_backfillBusy" @onclick="PreviewBackfillAsync">预览</button>
-                        <button class="btn btn-sm btn-outline-primary" disabled="@(_backfillBusy || _backfillResult == null)" @onclick="ConfirmBackfillAsync">确认补录</button>
-                        @if (_backfillBusy)
-                        {
-                            <span class="small text-muted">正在按该日收盘价重算…</span>
-                        }
-                    </div>
-                    @if (!string.IsNullOrEmpty(_backfillMessage))
-                    {
-                        <div class="small @(_backfillOk ? "text-success" : "text-danger") mb-2">@_backfillMessage</div>
-                    }
-                    @if (_backfillResult is { Rows.Count: > 0 })
-                    {
-                        <table class="table table-sm small mb-2">
-                            <thead>
-                                <tr>
-                                    <th>账户</th><th class="text-end">持仓</th><th class="text-end">市值</th>
-                                    <th class="text-end">现金</th><th class="text-end">总资产</th><th class="text-end">本金</th>
-                                    <th class="text-end">真实收益</th><th>当天</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach (var r in _backfillResult.Rows)
-                                {
-                                    <tr>
-                                        <td>@(string.IsNullOrEmpty(r.Account) ? "未指定" : r.Account)</td>
-                                        <td class="text-end">@r.HoldingsCount</td>
-                                        <td class="text-end">@r.MarketValue.ToString("N2")</td>
-                                        <td class="text-end">@(_backfillResult.Rows.Any(x => x.CashRecorded) || r.Cash != 0 ? r.Cash.ToString("N2") : "—")</td>
-                                        <td class="text-end">@r.Equity.ToString("N2")</td>
-                                        <td class="text-end">@r.Principal.ToString("N2")</td>
-                                        <td class="text-end">@r.RealProfit.ToString("N2")</td>
-                                        <td>@(r.Exists ? "覆盖" : "新增")</td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                        @foreach (var w in _backfillResult.Warnings)
-                        {
-                            <div class="small text-warning-emphasis">@w</div>
-                        }
-                    }
-                    @if (_snapshots.Points.Count == 0)
-                    {
-                        <div class="small text-muted">@L["Stock2_NavEmpty"]</div>
-                    }
-                    else
-                    {
-                        @if (_snapshots.Points.Count > 1)
-                        {
-                            <svg width="360" height="64" viewBox="0 0 360 64" class="mb-1">
-                                <polyline fill="none" style="stroke: var(--bh-brand-500); stroke-width: 1.5"
-                                          points="@NavPolyline()" />
-                                <polyline fill="none" stroke-dasharray="3,3" style="stroke: var(--bh-ink-300); stroke-width: 1"
-                                          points="@NavPrincipalPolyline()" />
-                            </svg>
-                            <div class="small text-muted mb-1">
-                                @_snapshots.FirstDate?.ToString("yyyy-MM-dd") → @_snapshots.LastDate?.ToString("yyyy-MM-dd")
-                                · 蓝线 总资产，灰虚线 本金
-                            </div>
-                        }
-                        <table class="table table-sm mb-0">
-                            <thead>
-                                <tr class="small">
-                                    <th>@L["Stock2_NavDate"]</th>
-                                    <th class="text-end">@L["Stock2_TotalAssets"]</th>
-                                    <th class="text-end">@L["Stock2_Principal"]</th>
-                                    <th class="text-end">@L["Stock2_RealProfit"]</th>
-                                    <th class="text-end">@L["Stock2_NavReturn"]</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach (var p in _snapshots.Points.OrderByDescending(x => x.Date).Take(8))
-                                {
-                                    <tr class="small">
-                                        <td>@p.Date.ToString("MM-dd")</td>
-                                        <td class="text-end">@p.Equity.ToString("N0")</td>
-                                        <td class="text-end">@p.Principal.ToString("N0")</td>
-                                        <td class="text-end @(p.RealProfit >= 0 ? "text-danger" : "text-success")">@p.RealProfit.ToString("N0")</td>
-                                        <td class="text-end">@p.RealReturnPct.ToString("F2")%</td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
-                    }
-                </div>
-            }
+            <StockNavPanel Visible="@_showNav" OnChanged="OnNavChangedAsync" />
 
             <StockPerfPanel Visible="@_showPerf" Perf="@_perf" Error="@_panelError" />
 
@@ -537,6 +435,8 @@ else
     private string _hAccount = "招行";
     private bool _savingHolding;
     private string? _holdingMessage;
+    /// <summary>提示条配色用：校验/接口失败是警告，保存成功要显成一条正常反馈</summary>
+    private bool _holdingOk = true;
     private int? _editingId;
 
     // 卖出登记 / 删除确认
@@ -573,17 +473,8 @@ else
     private string? _bonusMessage;
     // 出入金 + 账户间调拨（只留开关，其余状态在 StockCapitalPanel 内；分页状态也在里面）
     private bool _showCapital;
-    // 净值曲线（日终快照）
+    // 净值曲线 + 历史快照补录（只留开关；序列、补录预览、忙态都在 StockNavPanel 内）
     private bool _showNav;
-    private bool _navSaving;
-    private string? _navMessage;
-    private StockSnapshotSeriesDto _snapshots = new();
-    // 历史快照补录：只补今天之前（今天的用「立即记录」）
-    private DateTime _backfillDate = DateTime.Today.AddDays(-1);
-    private bool _backfillBusy;
-    private string? _backfillMessage;
-    private bool _backfillOk = true;
-    private StockSnapshotBackfillResult? _backfillResult;
     // 区间收益 / 规则复盘 / 费率
     private bool _showPerf;
     private StockPerformanceDto _perf = new();
@@ -659,7 +550,7 @@ else
                     case "tradeimport": ToggleTradeImportPanel(); break;
                     case "cash": ToggleCashPanel(); break;
                     case "capital": ToggleCapitalPanel(); break;
-                    case "nav": await ToggleNavPanel(); break;
+                    case "nav": ToggleNavPanel(); break;
                     case "perf": await TogglePerfPanel(); break;
                     case "review": ToggleReviewPanel(); break;
                     case "aireview": ToggleAiReviewPanel(); break;
@@ -784,89 +675,11 @@ else
     /// <summary>出入金/调拨变了：同上，本金与现金都受影响</summary>
     private Task OnCapitalChangedAsync() => LoadPortfolioAsync(showLoading: false);
 
-    private async Task ToggleNavPanel()
-    {
-        _showNav = !_showNav;
-        _navMessage = null;
-        if (_showNav) await LoadSnapshotsAsync();
-    }
+    /// <summary>净值面板的开关：快照由 StockNavPanel 自己在展开时拉，这里不再代劳</summary>
+    private void ToggleNavPanel() => _showNav = !_showNav;
 
-    private async Task LoadSnapshotsAsync()
-    {
-        try
-        {
-            _snapshots = await ApiService.GetStockSnapshotsAsync();
-        }
-        catch (Exception ex)
-        {
-            _navMessage = ex.Message;
-        }
-    }
-
-    private async Task TakeSnapshotAsync()
-    {
-        _navMessage = null;
-        _navSaving = true;
-        try
-        {
-            var result = await ApiService.TakeStockSnapshotAsync();
-            _navMessage = result.Message;
-            await LoadSnapshotsAsync();
-        }
-        catch (Exception ex)
-        {
-            _navMessage = ex.Message;
-        }
-        finally
-        {
-            _navSaving = false;
-        }
-    }
-
-    /// <summary>
-    /// 补录历史快照：先预览（dryRun）看清单，确认后才写库。
-    /// 只补今天之前——今天的用「立即记录」，盘中实时价才有意义。
-    /// </summary>
-    private async Task PreviewBackfillAsync() => await RunBackfillAsync(dryRun: true);
-
-    private async Task ConfirmBackfillAsync() => await RunBackfillAsync(dryRun: false);
-
-    private async Task RunBackfillAsync(bool dryRun)
-    {
-        _backfillMessage = null;
-        var date = _backfillDate.Date;
-        _backfillBusy = true;
-        try
-        {
-            var result = await ApiService.BackfillStockSnapshotAsync(new StockSnapshotBackfillRequest
-            {
-                Date = date.Date, DryRun = dryRun
-            });
-            _backfillOk = result.Success;
-            _backfillMessage = result.Message;
-            _backfillResult = result.Success ? result : null;
-            if (result.Success && !dryRun)
-            {
-                await LoadSnapshotsAsync();
-                await LoadPortfolioAsync();
-            }
-        }
-        catch (Exception ex)
-        {
-            _backfillOk = false;
-            _backfillMessage = ex.Message;
-            _backfillResult = null;
-        }
-        finally
-        {
-            _backfillBusy = false;
-        }
-    }
-
-    /// <summary>把快照序列画成 360×64 的折线（总资产与本金共用同一纵轴，两条线才可比）</summary>
-    private string NavPolyline() => BuildNavPolyline(p => p.Equity);
-
-    private string NavPrincipalPolyline() => BuildNavPolyline(p => p.Principal);
+    /// <summary>补录改写了历史快照：持仓的本金/总资产口径跟着变，静默重拉（别把面板连提示一起销毁）</summary>
+    private Task OnNavChangedAsync() => LoadPortfolioAsync(showLoading: false);
 
     private string ActionLabel(string action) => StockUiText.ActionLabel(L, action);
 
@@ -998,26 +811,6 @@ else
     /// <summary>费率保存/重置后持仓行的「最低佣金摊薄」提示要跟着变：重拉持仓即可。</summary>
     private Task OnFeesSavedAsync() => LoadPortfolioAsync(showLoading: false);
 
-    private string BuildNavPolyline(Func<StockSnapshotDto, decimal> selector)
-    {
-        var pts = _snapshots.Points;
-        if (pts.Count < 2) return "";
-        var values = pts.Select(selector).ToList();
-        var min = values.Min();
-        var max = values.Max();
-        // 序列完全水平时给一个假区间，避免除零把线画到图纸外
-        if (max - min < 1m) max = min + 1m;
-        const double width = 356, height = 52, left = 2, top = 6;
-        var coords = new List<string>(pts.Count);
-        for (var i = 0; i < values.Count; i++)
-        {
-            var x = left + width * i / (values.Count - 1);
-            var y = top + height - height * (double)((values[i] - min) / (max - min));
-            coords.Add($"{x:F1},{y:F1}");
-        }
-        return string.Join(" ", coords);
-    }
-
     /// <summary>账户间调拨：一次写两条配对流水，组合本金不变、两边账户收益率都不失真</summary>
     private void StartDividend(StockHoldingDto h)
     {
@@ -1128,11 +921,13 @@ else
         var code = (_hCode ?? "").Trim();
         if (!_editingId.HasValue && (code.Length != 6 || !code.All(char.IsDigit)))
         {
+            _holdingOk = false;
             _holdingMessage = L["Stock2_InvalidCode"];
             return;
         }
         if (_hShares is null or <= 0 || _hCost is null or <= 0)
         {
+            _holdingOk = false;
             _holdingMessage = L["Stock2_SharesRequired"];
             return;
         }
@@ -1143,7 +938,8 @@ else
             var lotError = StockTradingUnit.Validate(_hShares.Value, code);
             if (lotError != null)
             {
-                _holdingMessage = lotError;
+                _holdingOk = false;
+            _holdingMessage = lotError;
                 return;
             }
         }
@@ -1162,15 +958,24 @@ else
             var result = _editingId.HasValue
                 ? await ApiService.UpdateStockHoldingAsync(_editingId.Value, request)
                 : await ApiService.AddStockHoldingAsync(request);
-            _holdingMessage = result.Message;
+            _holdingOk = result.Success;
             if (result.Success)
             {
+                // 顺序有讲究：先关表单（CloseHoldingForm 会清提示），再把服务端那句「已保存」放回去。
+                // 之前是先赋值再关表单，结果成功提示被关表单顺手清掉——保存成功时页面上什么都不显示。
                 CloseHoldingForm();
-                await LoadPortfolioAsync();
+                _holdingMessage = result.Message;
+                // 静默刷新：走「加载中」会把提示条所在的整块重绘成空白，用户同样看不到反馈
+                await LoadPortfolioAsync(showLoading: false);
+            }
+            else
+            {
+                _holdingMessage = result.Message;
             }
         }
         catch (Exception ex)
         {
+            _holdingOk = false;
             _holdingMessage = ex.Message;
         }
         finally
