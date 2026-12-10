@@ -61,7 +61,7 @@ public class StockAdvisorDeepLinkTests
         api.Setup(a => a.GetStockPerformanceAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StockPerformanceDto());
         api.Setup(a => a.GetStockRuleTuningAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new StockRuleTuningDto());
+            .ReturnsAsync(SeededTuning());
         api.Setup(a => a.GetStockDiagnosticsAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StockDiagnosticsDto());
         api.Setup(a => a.GetStockReconciliationAsync(It.IsAny<CancellationToken>()))
@@ -85,6 +85,70 @@ public class StockAdvisorDeepLinkTests
 
     /// <summary>门控面板的统一根 class；用出现次数断言「展开了几个」，不依赖资源文件文案。</summary>
     private const string PanelClass = "p-2 bg-light rounded mt-2";
+
+    /// <summary>一条阈值的种子：覆盖「5 日/20 日样本不足显示 —」「超额为空显示 —」「high 档缺失」三种分支。</summary>
+    private static StockThresholdCandidateDto SeedCandidate(
+        decimal threshold, int flagged, int measured, int measured5,
+        decimal avg5, decimal avg20, decimal downRate20, decimal? edge20,
+        StockThresholdCandidateDto? highOnly = null) => new()
+    {
+        Threshold = threshold,
+        FlaggedCount = flagged,
+        Measured = measured,
+        Measured5 = measured5,
+        AvgForward5Pct = avg5,
+        AvgForward20Pct = avg20,
+        DownRate20 = downRate20,
+        Edge20Pct = edge20,
+        HighOnly = highOnly
+    };
+
+    /// <summary>
+    /// 调参面板的种子数据：两条规则（百分比口径 + minholdings 计数值口径），
+    /// 候选里既有当前生效值（要高亮 table-warning），也有 Measured==0（要显示「—」而不是 0.00%）。
+    /// </summary>
+    private static StockRuleTuningDto SeededTuning() => new()
+    {
+        Days = 60,
+        SignalCount = 120,
+        Source = "holdings",
+        SampleCount = 120,
+        SnapshotDateCount = 12,
+        CodeCount = 8,
+        QualityCounts = new Dictionary<string, int> { ["high"] = 40, ["medium"] = 50, ["low"] = 30 },
+        Notes = new List<string> { "样本偏少，仅作方向参考", "high 档只覆盖快照日有明细的持仓" },
+        Groups = new List<StockRuleTuningGroupDto>
+        {
+            new()
+            {
+                Rule = "concentration",
+                Label = "集中度上限",
+                CurrentValue = 0.4m,
+                Baseline = SeedCandidate(-1m, 120, 100, 120, 0.42m, 1.35m, 0.45m, null,
+                    SeedCandidate(-1m, 40, 35, 40, 0m, 2.10m, 0m, null)),
+                Candidates = new List<StockThresholdCandidateDto>
+                {
+                    // 当前生效值：应带 table-warning + 「当前」徽标
+                    SeedCandidate(0.4m, 90, 78, 90, -0.35m, -1.10m, 0.58m, -1.75m,
+                        SeedCandidate(0.4m, 30, 26, 30, 0m, -0.40m, 0m, 1.20m)),
+                    // 20 日样本为 0：三列都应显示「—」，不能显示 0.00%
+                    SeedCandidate(0.3m, 60, 0, 55, -1.20m, 0m, 0m, null),
+                }
+            },
+            new()
+            {
+                Rule = "minholdings",
+                Label = "最小持仓数",
+                CurrentValue = 3m,
+                Baseline = SeedCandidate(-1m, 80, 70, 80, 0.11m, 0.90m, 0.41m, null),
+                Candidates = new List<StockThresholdCandidateDto>
+                {
+                    SeedCandidate(3m, 80, 70, 80, 0.11m, 0.90m, 0.41m, 0.05m),
+                    SeedCandidate(5m, 55, 48, 55, 0.20m, 1.40m, 0.36m, 0.55m),
+                }
+            }
+        }
+    };
 
     private static int CountOf(string html, string needle)
     {
@@ -167,14 +231,20 @@ public class StockAdvisorDeepLinkTests
     }
 
     /// <summary>
-    /// 快照锁：深链展开 perf 面板后的整页 markup 钉住。
-    /// 这是 B1「深链让面板可测」的实物证据——以后改这个面板的 markup 会被这道闸拦下。
+    /// 快照锁：深链展开某个面板后的整页 markup 钉住。
+    /// 这是 B1「深链让面板可测」的实物证据——以后改这个面板的 markup 会被这道闸拦下；
+    /// 同时它也是「把内联块搬成组件」的验收手段：搬家不该改变渲染，快照应原样通过（别重生成）。
     /// </summary>
-    [Fact]
-    public async Task 深链展开perf面板渲染快照不变()
+    [Theory]
+    [InlineData("perf", "StockAdvisor-deeplink-perf.html")]
+    [InlineData("tuning", "StockAdvisor-deeplink-tuning.html")]
+    public Task 深链展开面板渲染快照不变(string panel, string snapshotFile)
+        => AssertSnapshotAsync(snapshotFile, $"http://localhost/stock-advisor?open={panel}");
+
+    private async Task AssertSnapshotAsync(string fileName, string uri)
     {
-        var html = Normalize(await RenderAsync("http://localhost/stock-advisor?open=perf"));
-        var path = SnapshotPath("StockAdvisor-deeplink-perf.html");
+        var html = Normalize(await RenderAsync(uri));
+        var path = SnapshotPath(fileName);
 
         if (Environment.GetEnvironmentVariable("BAIHUA_REFRESH_SNAPSHOTS") == "1")
         {

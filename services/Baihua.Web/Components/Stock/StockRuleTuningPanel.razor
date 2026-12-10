@@ -1,0 +1,195 @@
+@*
+  阈值调参表 —— 原来是 StockAdvisorPage 里的 @if (_showTuning) 内联块。
+  纯展示组件：不注入 IApiService、不发请求、不改页面字段（规矩 5），
+  数据 / 加载态 / 错误都由父组件传入；取数仍在页面的 ToggleTuningPanel。
+  对应深链：/stock-advisor?open=tuning
+*@
+@if (Visible)
+{
+    <div class="p-2 bg-light rounded mt-2">
+        <div class="small text-muted mb-1">@L["Stock2_TuneHint"]</div>
+        @if (!string.IsNullOrEmpty(Error))
+        {
+            <div class="small text-warning">@Error</div>
+        }
+        @if (!Loading && Tuning.Groups.Count > 0)
+        {
+            <div class="small mb-1">
+                @(Tuning.Source == "holdings" ? L["Stock2_TuneSourceHoldings"] : L["Stock2_TuneSourceSignals"])
+                <span class="text-muted">· @L["Stock2_TuneSampleCount"] @Tuning.SampleCount</span>
+                @if (Tuning.QualityCounts.Count > 0)
+                {
+                    <span class="text-muted">
+                        · @L["Stock2_TuneQuality"]
+                        high @Tuning.QualityCounts.GetValueOrDefault("high")
+                        / medium @Tuning.QualityCounts.GetValueOrDefault("medium")
+                        / low @Tuning.QualityCounts.GetValueOrDefault("low")
+                    </span>
+                }
+            </div>
+        }
+        @if (Loading)
+        {
+            <div class="small text-muted">@L["Stock2_ReviewLoading"]</div>
+        }
+        else if (Tuning.Groups.Count == 0)
+        {
+            <div class="small text-muted">@L["Stock2_TuneEmpty"]</div>
+        }
+        else
+        {
+            @foreach (var g in Tuning.Groups)
+            {
+                <div class="fw-semibold small mt-1">@g.Label <span class="text-muted">· @L["Stock2_TuneCurrentValue"] @StockUiText.Threshold(g.CurrentValue, g.Rule)</span></div>
+                <div class="table-responsive">
+                <table class="table table-sm mb-1">
+                    <thead>
+                        <tr class="small">
+                            <th>@L["Stock2_TuneThreshold"]</th>
+                            <th class="text-end">@L["Stock2_TuneFlagged"]</th>
+                            <th class="text-end">@L["Stock2_ReviewF5"]</th>
+                            <th class="text-end">@L["Stock2_ReviewF20"]</th>
+                            <th class="text-end">@L["Stock2_TuneDownRate"]</th>
+                            <th class="text-end">@L["Stock2_TuneEdge"]</th>
+                            <th class="text-end" title="只用 high 档样本（快照分母 + 股数被快照明细校验过）重算">@L["Stock2_TuneHighOnly"] · @L["Stock2_TuneFlagged"]</th>
+                            <th class="text-end">@L["Stock2_TuneHighOnly"] · @L["Stock2_ReviewF20"]</th>
+                            <th class="text-end">@L["Stock2_TuneHighOnly"] · @L["Stock2_TuneEdge"]</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr class="small text-muted">
+                            <td>@L["Stock2_TuneBaseline"]</td>
+                            <td class="text-end">@g.Baseline.FlaggedCount</td>
+                            @if (g.Baseline.Measured5 == 0)
+                            {
+                                <td class="text-end" title="没有能算出 5 日涨跌的样本">—</td>
+                            }
+                            else
+                            {
+                                <td class="text-end">@g.Baseline.AvgForward5Pct.ToString("F2")%</td>
+                            }
+                            @if (g.Baseline.Measured == 0)
+                            {
+                                <td class="text-end" title="没有走满 20 个交易日的样本，无法计算">—</td>
+                                <td class="text-end">—</td>
+                            }
+                            else
+                            {
+                                <td class="text-end">@g.Baseline.AvgForward20Pct.ToString("F2")%</td>
+                                <td class="text-end">@(g.Baseline.DownRate20 * 100m).ToString("F0")%</td>
+                            }
+                            <td class="text-end">—</td>
+                            @if (g.Baseline.HighOnly is { } hb)
+                            {
+                                <td class="text-end">@hb.FlaggedCount</td>
+                                @if (hb.Measured == 0)
+                                {
+                                    <td class="text-end" title="high 档没有走满 20 个交易日的样本">—</td>
+                                }
+                                else
+                                {
+                                    <td class="text-end">@hb.AvgForward20Pct.ToString("F2")%</td>
+                                }
+                                <td class="text-end">—</td>
+                            }
+                            else
+                            {
+                                <td class="text-end">—</td>
+                                <td class="text-end">—</td>
+                                <td class="text-end">—</td>
+                            }
+                        </tr>
+                        @foreach (var c in g.Candidates)
+                        {
+                            <tr class="small @(c.Threshold == g.CurrentValue ? "table-warning" : "")">
+                                <td>
+                                    @StockUiText.Threshold(c.Threshold, g.Rule)
+                                    @if (c.Threshold == g.CurrentValue)
+                                    {
+                                        <span class="badge bg-secondary ms-1">@L["Stock2_TuneCurrent"]</span>
+                                    }
+                                </td>
+                                <td class="text-end">@c.FlaggedCount</td>
+                                @if (c.Measured5 == 0)
+                                {
+                                    <td class="text-end" title="没有能算出 5 日涨跌的样本">—</td>
+                                }
+                                else
+                                {
+                                    <td class="text-end">@c.AvgForward5Pct.ToString("F2")%</td>
+                                }
+                                @if (c.Measured == 0)
+                                {
+                                    <td class="text-end" title="没有走满 20 个交易日的样本，无法计算">—</td>
+                                    <td class="text-end">—</td>
+                                }
+                                else
+                                {
+                                    <td class="text-end">@c.AvgForward20Pct.ToString("F2")%</td>
+                                    <td class="text-end">@(c.DownRate20 * 100m).ToString("F0")%</td>
+                                }
+                                @if (c.Edge20Pct is { } edge)
+                                {
+                                    <td class="text-end @(edge <= 0 ? "text-success" : "text-danger")">@edge.ToString("F2")%</td>
+                                }
+                                else
+                                {
+                                    <td class="text-end">—</td>
+                                }
+                                @if (c.HighOnly is { } h)
+                                {
+                                    <td class="text-end">@h.FlaggedCount</td>
+                                    @if (h.Measured == 0)
+                                    {
+                                        <td class="text-end" title="high 档没有走满 20 个交易日的样本">—</td>
+                                    }
+                                    else
+                                    {
+                                        <td class="text-end">@h.AvgForward20Pct.ToString("F2")%</td>
+                                    }
+                                    @if (h.Edge20Pct is { } hedge)
+                                    {
+                                        <td class="text-end @(hedge <= 0 ? "text-success" : "text-danger")">@hedge.ToString("F2")%</td>
+                                    }
+                                    else
+                                    {
+                                        <td class="text-end" title="high 档基准或候选没有完整 20 日样本">—</td>
+                                    }
+                                }
+                                else
+                                {
+                                    <td class="text-end">—</td>
+                                    <td class="text-end">—</td>
+                                    <td class="text-end">—</td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                </div>
+            }
+            <div class="small text-muted">
+                @foreach (var n in Tuning.Notes)
+                {
+                    <div>@n</div>
+                }
+            </div>
+        }
+    </div>
+}
+
+@code {
+    /// <summary>是否展开（父组件 _showTuning）。</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>调参数据（父组件调 GetStockRuleTuningAsync 后塞进来）。</summary>
+    [Parameter] public StockRuleTuningDto Tuning { get; set; } = new();
+
+    /// <summary>父组件正在取数。</summary>
+    [Parameter] public bool Loading { get; set; }
+
+    /// <summary>取数失败的提示；正常时 null。</summary>
+    [Parameter] public string? Error { get; set; }
+
+    [Inject] private IStringLocalizer<SharedResources> L { get; set; } = default!;
+}

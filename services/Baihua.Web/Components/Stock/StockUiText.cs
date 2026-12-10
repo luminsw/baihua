@@ -32,6 +32,17 @@ public static class StockUiText
     public static string HitRate(decimal? rate)
         => rate.HasValue ? (rate.Value * 100m).ToString("F0") + "%" : "—";
 
+    /// <summary>
+    /// 阈值参数的显示口径：百分比规则（score/jump 等）把 0.4 写成「40%」，
+    /// 最小持仓数（minholdings）是计数值，写成「3 只」而不是「300%」。
+    /// 口径放在这里而不是各面板自己写，是因为同一个值在「当前值」和「候选值」两列
+    /// 必须长得一样，否则用户没法横向对比。
+    /// </summary>
+    public static string Threshold(decimal value, string? rule)
+        => string.Equals(rule, "minholdings", StringComparison.OrdinalIgnoreCase)
+            ? value.ToString("F0") + " 只"
+            : (value * 100m).ToString("F0") + "%";
+
     /// <summary>推荐条件文本：策略 · 行业 · 周期，全空时写「综合/全部」</summary>
     public static string ConditionText(string? strategy, string? industry, string? horizon)
     {
