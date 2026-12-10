@@ -50,10 +50,10 @@
                             <td class="text-end @(h.Pnl >= 0 ? "text-danger" : "text-success")">
                                 @(h.HasQuote ? $"{h.Pnl:N0}（{h.PnlPct:F2}%）" : "—")
                             </td>
-                            <td class="text-end">@h.Weight.ToString("P1")
+                            <td class="text-end">@((h.Weight * 100m).ToString("F1") + "%")
                                 @if (h.AccountCount > 1)
                                 {
-                                    <small class="text-muted d-block">@string.Format(L["Stock2_CrossWeight"], h.CrossAccountWeight.ToString("P1"))</small>
+                                    <small class="text-muted d-block">@string.Format(L["Stock2_CrossWeight"], (h.CrossAccountWeight * 100m).ToString("F1") + "%")</small>
                                 }
                             </td>
                             <td>
@@ -103,7 +103,7 @@
                             {
                                 <tr class="small">
                                     <td>@e.Name <code>@e.Code</code></td>
-                                    <td class="text-end @(e.Overweight ? "text-warning fw-bold" : "")">@e.Weight.ToString("P1")</td>
+                                    <td class="text-end @(e.Overweight ? "text-warning fw-bold" : "")">@((e.Weight * 100m).ToString("F1") + "%")</td>
                                     <td>@string.Join(" / ", e.Accounts)</td>
                                     <td class="text-end">@(e.Overweight ? $"卖 {e.SuggestSellValue:N0}" : "—")</td>
                                 </tr>
@@ -164,7 +164,7 @@
                 h.HasQuote ? h.Price.ToString("F2") : "",
                 h.HasQuote ? h.Pnl.ToString("F2") : "",
                 h.HasQuote ? h.PnlPct.ToString("F2") : "",
-                h.Weight.ToString("P2"),
+                (h.Weight * 100m).ToString("F2") + "%",
                 StockUiText.ActionLabel(L, h.Action),
                 h.PlanHoldUntil?.ToString("yyyy-MM-dd") ?? "",
                 h.PlanTargetPrice?.ToString("F2") ?? "",

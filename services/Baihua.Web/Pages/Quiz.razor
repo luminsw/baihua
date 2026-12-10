@@ -81,14 +81,14 @@
                     <div class="sp-avatar">@session.PlayerA.AvatarEmoji</div>
                     <div class="sp-name">@session.PlayerA.Name</div>
                     <div class="sp-score">@string.Format(L["Quiz_PointsFormat"], result.ScoreA)</div>
-                    <div class="sp-accuracy">@string.Format(L["Quiz_AccuracyFormat"], result.AccuracyA.ToString("P0"))</div>
+                    <div class="sp-accuracy">@string.Format(L["Quiz_AccuracyFormat"], (result.AccuracyA * 100.0).ToString("F0") + "%")</div>
                 </div>
                 <div class="settle-vs">VS</div>
                 <div class="settle-player">
                     <div class="sp-avatar">@session.PlayerB.AvatarEmoji</div>
                     <div class="sp-name">@session.PlayerB.Name</div>
                     <div class="sp-score">@string.Format(L["Quiz_PointsFormat"], result.ScoreB)</div>
-                    <div class="sp-accuracy">@string.Format(L["Quiz_AccuracyFormat"], result.AccuracyB.ToString("P0"))</div>
+                    <div class="sp-accuracy">@string.Format(L["Quiz_AccuracyFormat"], (result.AccuracyB * 100.0).ToString("F0") + "%")</div>
                 </div>
             </div>
             <button class="btn btn-primary" @onclick="ResetQuiz">@L["Quiz_PlayAgain"]</button>

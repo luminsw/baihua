@@ -195,7 +195,7 @@
             <div class="d-flex flex-wrap gap-3 small mt-2 border-top pt-2">
                 <span>@L["Stock2_TotalAssets"] <b>@_portfolio.TotalAssets.ToString("N0")</b></span>
                 <span>@L["Stock2_Cash"] @_portfolio.TotalCash.ToString("N0")</span>
-                <span>@L["Stock2_Position"] @_portfolio.PositionRatio.ToString("P1")</span>
+                <span>@L["Stock2_Position"] @((_portfolio.PositionRatio * 100m).ToString("F1") + "%")</span>
                 <span>@L["Stock2_Principal"] @_portfolio.TotalPrincipal.ToString("N0")</span>
                 <span>
                     @L["Stock2_RealProfit"]
