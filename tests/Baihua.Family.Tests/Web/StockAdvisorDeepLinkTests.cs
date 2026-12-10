@@ -573,6 +573,31 @@ public class StockAdvisorDeepLinkTests
             "StockAdvisor-deeplink-tradeimport.html",
             "http://localhost/stock-advisor?open=tradeimport");
 
+    /// <summary>
+    /// 粘贴导入面板（A1 第九个）的锚点：文本框 + 账户输入 + 「覆盖所选账户」勾选框 + 两个按钮。
+    /// 这块比第八个多两处纠缠（覆盖导入要先弹确认框、导入干净后自己收起面板），
+    /// 确认框跟着搬进了组件，收起的 bool 仍归页面 → 走 OnClose 回传。
+    /// </summary>
+    [Fact]
+    public async Task 深链展开粘贴导入面板时表单控件都在()
+    {
+        var html = Normalize(await RenderAsync("http://localhost/stock-advisor?open=import"));
+        Assert.Contains("id=\"importAccount\"", html);
+        Assert.Contains("id=\"importReplace\"", html);
+        Assert.Contains("解析并导入", html);
+        Assert.Contains("按导入结果覆盖所选账户的持仓", html);
+
+        var closed = Normalize(await RenderAsync("http://localhost/stock-advisor"));
+        Assert.DoesNotContain("id=\"importReplace\"", closed);
+    }
+
+    /// <summary>粘贴导入面板快照：空表单（提示 + 文本框 + 账户 + 勾选框 + 两按钮）。</summary>
+    [Fact]
+    public Task 粘贴导入面板渲染快照不变()
+        => AssertSnapshotAsync(
+            "StockAdvisor-deeplink-import.html",
+            "http://localhost/stock-advisor?open=import");
+
     private async Task AssertSnapshotAsync(string fileName, string uri,
         Action<Mock<webui::Baihua.Web.Services.IApiService>>? configure = null)
     {

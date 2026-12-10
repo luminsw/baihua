@@ -1,0 +1,204 @@
+@using Baihua.Contracts.Stock
+@inject IApiService ApiService
+@inject IStringLocalizer<SharedResources> L
+
+@*
+    粘贴导入面板（券商「资金股票」整块粘进来）—— 原来是 StockAdvisorPage 里的 @if (_showImport) 内联块。
+    自取数型（同 StockBackupPanel / StockTradeImportPanel / StockFeePanel）：
+    文本 / 账户 / 是否覆盖 / 忙 / 结果 / 差异 / 错误 / 警告 / 待确认 9 个状态和请求都留在这里。
+    比成交明细导入多两处纠缠，都已就地解决：
+      1) 「覆盖导入」要先弹确认框 —— 那个 ConfirmDialog 跟着搬进来，放在同一段 markup 里（Visible=false 时它不渲染任何节点）；
+      2) 导入干净收尾要收起面板 —— 面板自己的 bool 在父组件，所以走 OnClose 回传，绝不直接改父字段（规矩 5）。
+    对应深链：/stock-advisor?open=import
+*@
+
+@if (Visible)
+{
+    <div class="p-2 bg-light rounded mb-2">
+        <div class="small text-muted mb-1">@L["Stock2_ImportHint"]</div>
+        <textarea class="form-control form-control-sm" rows="7" style="font-family:Consolas,monospace;font-size:12px"
+                  placeholder="@L["Stock2_ImportPlaceholder"]"
+                  @bind="_text" @bind:event="oninput"></textarea>
+        <div class="d-flex flex-wrap align-items-center gap-3 mt-2">
+            <div>
+                <label class="form-label small mb-1" for="importAccount">@L["Stock2_ImportAccount"]</label>
+                <input class="form-control form-control-sm" id="importAccount" style="width:120px" list="stockAccounts" @bind="_account" />
+            </div>
+            <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="importReplace" @bind="_replace" />
+                <label class="form-check-label small" for="importReplace">@L["Stock2_ImportReplace"]</label>
+            </div>
+            <button class="btn btn-sm btn-outline-secondary" disabled="@_busy" @onclick="PreviewAsync">@L["Stock2_ImportPreview"]</button>
+            <button class="btn btn-sm btn-success" disabled="@_busy" @onclick="RunAsync">@L["Stock2_ImportRun"]</button>
+        </div>
+        @if (!string.IsNullOrEmpty(_message))
+        {
+            <div class="alert @(_ok ? "alert-success" : "alert-warning") py-1 px-2 small mt-2 mb-1">@_message</div>
+        }
+        @if (_diff is not null)
+        {
+            <div class="small mt-1">
+                <span class="badge bg-success me-1">@string.Format(L["Stock2_ImportDiffAdd"], _diff.Added)</span>
+                <span class="badge bg-warning text-dark me-1">@string.Format(L["Stock2_ImportDiffUpdate"], _diff.Updated)</span>
+                <span class="badge bg-danger me-1">@string.Format(L["Stock2_ImportDiffRemove"], _diff.Removed)</span>
+                <span class="badge bg-secondary">@string.Format(L["Stock2_ImportDiffSame"], _diff.Unchanged)</span>
+            </div>
+        }
+        @foreach (var e in _errors)
+        {
+            <div class="small text-muted">· @e</div>
+        }
+        @foreach (var w in _warnings)
+        {
+            <div class="small text-warning">⚠ @w</div>
+        }
+    </div>
+
+    <ConfirmDialog Title="@L["Stock2_ImportConfirmTitle"]"
+                   Message="@string.Format(L["Stock2_ImportConfirm"], _account)"
+                   Visible="@_confirming"
+                   OnConfirm="ConfirmImportAsync"
+                   OnCancel="CancelImport" />
+}
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+
+    /// <summary>真的写库了：父组件据此重拉持仓。预览不触发。</summary>
+    [Parameter] public EventCallback OnImported { get; set; }
+
+    /// <summary>导入干净收尾（无错误无警告）时请求父组件收起面板——面板开关归父组件所有。</summary>
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private string _text = "";
+    private string _account = "招行";
+    private bool _replace;
+    private bool _busy;
+    private bool _confirming;
+    private StockImportResult? _diff;
+    private string? _message;
+    private bool _ok;
+    private List<string> _errors = new();
+    private List<string> _warnings = new();
+
+    private void ClearTransient()
+    {
+        _message = null;
+        _errors.Clear();
+        _warnings.Clear();
+        _diff = null;
+    }
+
+    /// <summary>只预览差异（不写库）：覆盖导入前先看清会新增/更新/删除几条</summary>
+    private async Task PreviewAsync()
+    {
+        ClearTransient();
+        if (string.IsNullOrWhiteSpace(_text))
+        {
+            _ok = false;
+            _message = L["Stock2_ImportEmpty"];
+            return;
+        }
+        if (_replace && string.IsNullOrWhiteSpace(_account))
+        {
+            _ok = false;
+            _message = L["Stock2_ImportNeedAccount"];
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var result = await ApiService.ImportStockHoldingsAsync(new StockImportRequest
+            {
+                Text = _text,
+                Replace = _replace,
+                Account = _account.Trim(),
+                DryRun = true
+            });
+            _ok = result.Success;
+            _message = result.Message;
+            _errors = result.Errors;
+            _warnings = result.Warnings;
+            _diff = result.Success ? result : null;
+        }
+        catch (Exception ex)
+        {
+            _ok = false;
+            _message = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RunAsync()
+    {
+        ClearTransient();
+        if (string.IsNullOrWhiteSpace(_text))
+        {
+            _ok = false;
+            _message = L["Stock2_ImportEmpty"];
+            return;
+        }
+        if (_replace && string.IsNullOrWhiteSpace(_account))
+        {
+            _ok = false;
+            _message = L["Stock2_ImportNeedAccount"];
+            return;
+        }
+        // 覆盖导入会先删掉该账户全部持仓：必须先过一道确认框
+        if (_replace)
+        {
+            _confirming = true;
+            return;
+        }
+        await DoImportAsync();
+    }
+
+    private void CancelImport() => _confirming = false;
+
+    private async Task ConfirmImportAsync()
+    {
+        _confirming = false;
+        await DoImportAsync();
+    }
+
+    private async Task DoImportAsync()
+    {
+        _busy = true;
+        _diff = null;
+        try
+        {
+            var result = await ApiService.ImportStockHoldingsAsync(new StockImportRequest
+            {
+                Text = _text,
+                Replace = _replace,
+                Account = _account.Trim()
+            });
+            _ok = result.Success;
+            _message = result.Message;
+            _errors = result.Errors;
+            _warnings = result.Warnings;
+            if (result.Success)
+            {
+                await OnImported.InvokeAsync();
+                if (result.Errors.Count == 0 && result.Warnings.Count == 0)
+                {
+                    _text = "";
+                    await OnClose.InvokeAsync();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _ok = false;
+            _message = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
