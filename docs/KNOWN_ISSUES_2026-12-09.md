@@ -403,6 +403,71 @@ CTA 文字 `#ffffff` 压 `#1d7f9e` = **4.58**（明暗同）；「浅色大块�
 
 ## 零、怎么复现本文的结论
 
+
+**第二十二批（同日）**：FamilyBudget / PromptTemplates 各 6→0（两个确认框共用同一套样式）
+
+两页的删除确认框是复制粘贴的同一份 CSS，6 处字面量完全相同：`background: white` → `--bh-surface`、
+`#c94c4c` → `--bh-danger`、`.btn-secondary` 的 `#5a6a72`+白字 → `--bh-neutral-solid` + 白字、
+`.btn-danger` 的 `#c94c4c`+白字 → `--bh-danger-solid` + `--bh-on-danger`。
+
+**踩坑记录（判断是否符合真实渲染）**：确认框在有记录时才能点出来，`FamilyBudget` 当前 0 笔记录，所以是**注入同名 DOM** 测的。
+第一版注入写成 `<button class="btn-secondary">`，少了 Bootstrap 的 `.btn` 类，量到的其实是「页面规则命中」的假值；
+改回真实结构 `<button class="btn btn-secondary">` 后才是真实结果。结论：**注入测量必须照抄标记里的完整 class**，否则测的是样式表而不是页面。
+
+**新认识**：`.btn-secondary` 用 `--bh-neutral-solid` 底时，文字用 `--bh-on-dark`（rgba 白 0.9）只有 **4.09**；
+换成 `--bh-on-cta`（纯白）后是 **5.62 / 7.50**。`--bh-on-dark` 是给「卡片上的浅色字」用的，实心按钮一律用 `--bh-on-cta`。
+
+实测：`h3` 5.10 / 6.03、`.btn-secondary` 5.62 / 7.50、`.btn-danger` 5.10 / 6.48。基线 **58 → 46**（15 文件）。
+
+**第二十三批（同日）**：Login 3→0（新增固定视觉令牌）、LogErrors 6→0
+
+登录页是**固定视觉**（深青墙 + 白卡），本来就不该跟着主题翻转。做法是新增 3 个只定义在 `:root` 的令牌：
+`--bh-login-wall`（整条 160deg 渐变）、`--bh-login-card`、`--bh-login-logo-bg`，注释里写清「固定视觉，不跟随明暗」。
+这样守卫照样能过，语义也比「加白名单」清楚。
+
+`LogErrors.razor` 与第二十二批同构（同一套确认框），6 处按同样口径清零。实测（`/log-errors`）：`h3` 5.10 / 6.03、按钮 5.62 / 5.10 / 7.50 / 6.48。
+基线 **46 → 37**（13 文件）。
+
+**第二十四批（同日）**：Studio / StockAdvisor 各 5→0
+
+`Studio.razor` 是 `.studio-step-mark` 的三态圆点与 `.studio-tab.active`、缩略图删除按钮：
+`var(--bs-success)`+`#fff` → `--bh-success-solid`+`--bh-on-cta`；`var(--bs-primary)` → `--bh-cta`；`var(--bs-danger)` → `--bh-danger-solid`+`--bh-on-danger`。
+实测 `.studio-tab.active` bg `rgb(29,127,158)` + 白字，明暗一致。
+
+`StockAdvisor.razor` 的 5 处里 2 处是 `<polyline stroke="#0d6efd">` / `stroke="#adb5bd"`（NAV 走势线）。
+**SVG 表现属性内不能用 `var()`**，所以改成 `style="stroke: var(--bh-brand-500); stroke-width: 1.5"`；另外 3 处在注释里（守卫把注释里的 hex 也算违规），改写成不带 hex 的文字。
+
+基线 **37 → 27**（11 文件）。
+
+**第二十五批（同日）**：MasterStage 5→0、MedicalRecords 3→0，新增 `--bh-warning-ink`
+
+`MasterStage.razor` 4 处 `color: #fff` 压在 `--master-stage-dot-{completed,current}` 上、1 处 `.btn-outline-danger:hover` 的 `#dc3545`。
+全部换 `--bh-on-cta` / `--bh-danger`。**同时修了一个暗色隐患**：`--master-stage-dot-current` 原本挂 `--bh-brand-500`（暗色 `#49a4c2`），
+白字压上去只有约 2.4，改成 `--bh-cta`（明暗同色 `#1d7f9e`）才是 4.63。
+
+`MedicalRecords.razor`：`#ffc107` → `--bh-warning`、两条标签边框 `#f0dfbc` / `#cfe9da` → `color-mix`。
+**新令牌 `--bh-warning-ink`**（亮 `#8a5a12` / 暗 `#e0aa55`）：`.medical-tag-warn` 用 `--bh-warning` 压 `--bh-warning-bg` 只有 **3.48**，
+换 ink 后 **5.41**；顺带把 `.medical-tag-success` 也提到 `--bh-success-ink`。
+
+基线 **27 → 19**（9 文件）。
+
+**第二十六批（同日）：1.5 归零**——8 个文件一次清完，基线 **19 → 0**
+
+| 文件 | 处数 | 改法 |
+|---|---|---|
+| `ApiCallPerformanceTab` / `ComponentPerformanceTab` / `E2EPerformanceTab` | 各 3 | `--bs-table-bg/-color`、`.table-light th`、`.sticky-top`、`.bg-body-tertiary` 四条 `[data-bs-theme="dark"]` 覆盖全部改用 `--bh-surface{,-2,-3}` / `--bh-ink-700` |
+| `ServiceUnavailable` | 2 | `.command-block` 原本 `background: --bh-ink-700` + 字 `#c8d4dc`（暗色下 ink-700 是浅色，浅底浅字）→ `--bh-code-bg` / `--bh-code-fg` |
+| `ImageRecognition` | 2 | `#ccc` → `--bh-ink-300`（占位图标）、`#666` → `--bh-ink-500` |
+| `Learn` | 2 | 选项边框 `#b9e0ca` / `#f0cbc9` → `color-mix(success/danger)` |
+| `LearnGenerate` | 1 | `rgba(255,193,7,.12)` + `#ffc107` → `color-mix(warning 12%)` + `--bh-warning` |
+| `NoteDetail` | 2 | 内联 `color:#888` → `--bh-ink-500`；内联警示条 `#f5eee0`/`#d4a574` → `--bh-warning-bg` + `color-mix(warning 45%)` |
+| `PairingRequestModal` | 1 | 渐变尾色 `#257a9e` → `--bh-brand-700` |
+
+抽查 `/service-unavailable`、`/learn`、`/image-recognition` 明暗各一遍，无浅色块残留、`bh` 命令块深底浅字正常。
+
+**1.5 至此全部完成**：`scripts/webui-colors-baseline.txt` 现在是 `0 个文件，合计 0 处`。
+**下一步要做的是 2.1**（`app.css` 通用层那 ~300 行按页面散写的历史规则），它才是「两套变量体系」的最后一块。
+
 | 手段 | 说明 |
 |---|---|
 | 暗色审计 | Playwright（`channel: 'msedge'`，用系统 Edge 免下载 chromium）遍历 15 个页面，`data-bs-theme="dark"` 后逐元素取 `getComputedStyle`，找「自身背景亮度 > 0.55 的浅色块」与「文字对比度 < 4.5（WCAG AA）」。本文的浅色块与对比度数字全部来自这一轮审计 |
@@ -502,10 +567,8 @@ ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip 
 
 ### 1.5 页面内 `<style>` 里的硬编码浅色背景，9 个页面没有暗色覆盖
 
-> **当前进度（2026-12-10）**：按「每次改到某页就顺手清掉它」的方式推进，基线已从 528 处 / 42 文件降到 **58 处 / 17 文件**（共 21 批，逐批明细见下）。
-> 已清零（30 个文件）：`DailyHealthCheck` / `MainLayout` / `NavMenu` / `FamilyNavMenu` / `Dashboard` / `DailyCard` / `Achievements` / `Settings` / `MasterChat` / `BrowseVault` / `Leaderboard` / `LogSettings` / `Onboarding` / `InitializationTasks` / `Quiz` / `Tasks` / `Checkin` / `FamilyHome` / `FamilyLanding` / `ComputePool` / `KnowledgeGenerate` / `LocalModels` / `Health` / `QRToolPanel` / `ServerMessages` 等。
-> 仍剩 17 个文件：`FamilyBudget`(6) / `PromptTemplates`(6) / `LogErrors`(6) / `StockAdvisor`(5) / `MasterStage`(5) / `Studio`(5) / `Login`(3) / `MedicalRecords`(3) / `ApiCallPerformanceTab`(3) / `ComponentPerformanceTab`(3) / `E2EPerformanceTab`(3) / `ImageRecognition`(2) / `Learn`(2) / `NoteDetail`(2) / `ServiceUnavailable`(2) / `PairingRequestModal`(1) / `LearnGenerate`(1)。
-> 下面的原始描述保留作对照，不复述。
+> **当前进度（2026-12-10，已全部完成）**：基线从 528 处 / 42 文件一路降到 **0 处 / 0 文件**（共 26 批，逐批明细见下）。`scripts/check-webui-colors.ps1 -Warn` 现在是真正的零存量守卫：任何 .razor 里再出现颜色字面量都会直接失败。
+> 剩下的工作不再属于 1.5，而是 **2.1**（`app.css` 通用层里按页面散写的历史规则）。
 
 **现象**：审计**没有**报出浅色块（因为这些页面在空数据/未展开状态下不渲染那些区块），但代码层面问题很明确：
 
