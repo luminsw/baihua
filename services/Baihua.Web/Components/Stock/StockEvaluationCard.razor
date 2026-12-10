@@ -1,0 +1,62 @@
+@inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
+
+@*
+    持仓评估卡：输入代码 → 让 AI 判断「该不该卖」。（见 KNOWN_ISSUES 2.2）
+
+    输入框的码值双向绑回页面（Code / CodeChanged），"能不能点"由页面给的 Evaluating 控制，
+    分析动作回传给页面执行 —— 组件自己不发请求，也不知道结果从哪来。
+*@
+
+<div class="card mb-4">
+    <div class="card-header">@L["Stock_EvaluationHeader"]</div>
+    <div class="card-body">
+        <div class="d-flex gap-2 align-items-center">
+            <input class="form-control" style="max-width:200px" placeholder="@L["Stock_CodePlaceholder"]"
+                   value="@Code" @oninput="OnCodeInput" />
+            <button class="btn btn-primary" disabled="@Evaluating" @onclick="() => OnEvaluate.InvokeAsync(false)">
+                @(Evaluating ? L["Stock_Analyzing"] : L["Stock_Analyze"])
+            </button>
+            <button class="btn btn-outline-secondary" disabled="@Evaluating" @onclick="() => OnEvaluate.InvokeAsync(true)">
+                @L["Stock_ForceRefresh"]
+            </button>
+        </div>
+
+        @if (Error != null)
+        {
+            <div class="alert alert-warning mt-3 mb-0">⚠️ @Error</div>
+        }
+        @if (Evaluation != null)
+        {
+            var sell = Evaluation.Action == "sell";
+            <div class="alert @(sell ? "alert-danger" : "alert-success") mt-3 mb-0">
+                <div class="d-flex align-items-center gap-3">
+                    <span style="font-size:1.6rem">@(sell ? "🔴" : "🟢")</span>
+                    <div>
+                        <b>@string.Format(L["Stock_EvalAdvice"], Evaluation.Name, Evaluation.Code, sell ? L["Stock_Sell"] : L["Stock_Hold"])</b>
+                        <span class="badge @(sell ? "bg-danger" : "bg-success") ms-2">@string.Format(L["Stock_Confidence"], Evaluation.Confidence)</span>
+                        <div class="small mt-1">@Evaluation.Reason</div>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>要评估的证券代码</summary>
+    [Parameter] public string Code { get; set; } = "";
+
+    [Parameter] public EventCallback<string> CodeChanged { get; set; }
+
+    [Parameter] public bool Evaluating { get; set; }
+
+    [Parameter] public StockEvaluationResponse? Evaluation { get; set; }
+
+    [Parameter] public string? Error { get; set; }
+
+    /// <summary>true = 强制刷新（跳过缓存）</summary>
+    [Parameter] public EventCallback<bool> OnEvaluate { get; set; }
+
+    private Task OnCodeInput(ChangeEventArgs e)
+        => CodeChanged.InvokeAsync(e.Value?.ToString() ?? "");
+}

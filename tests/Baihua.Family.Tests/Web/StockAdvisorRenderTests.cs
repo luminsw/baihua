@@ -344,14 +344,19 @@ public class StockAdvisorRenderTests
         => s[from..Math.Min(s.Length, from + 320)].ReplaceLineEndings(" ");
 
     /// <summary>
-    /// 去掉行尾空白与空行（HtmlRenderer 的缩进随 razor 排版漂，不该算差异），
-    /// 并把渲染时取「现在」的时间戳抹平（推荐结果卡片上打了生成时刻，跨分钟跑就会红）。
+    /// 归一化，只抹掉「与渲染结果无关」的三类噪声：
+    /// 1) 行尾空白与空行（HtmlRenderer 的缩进随 razor 排版漂）
+    /// 2) **标签之间的空白**（换行，或 2 个以上空格）——组件化时 markup 层级浅一层，
+    ///    这里会多出/少掉几个缩进空格，但浏览器渲染完全一样。单个空格不动：
+    ///    `</b> <span>` 这种行内分隔是会影响排版的，不能被抹平
+    /// 3) 渲染时刻的时间戳（推荐卡上打了生成时钟点，跨分钟跑就会红）
     /// </summary>
     private static string Normalize(string html)
     {
         var flat = string.Join("\n", html.ReplaceLineEndings("\n").Split('\n')
             .Select(l => l.TrimEnd())
             .Where(l => l.Length > 0));
+        flat = Regex.Replace(flat, @">(?:\s*\n\s*|\s{2,})<", "><");
         flat = Regex.Replace(flat, @"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}", "<ts>");
         flat = Regex.Replace(flat, @"\b\d{1,2}:\d{2}:\d{2}\b", "<time>");
         return Regex.Replace(flat, @"\b\d{4}-\d{2}-\d{2}\b", "<date>");
