@@ -2498,6 +2498,11 @@ body.baihua-qr-fullscreen-open {
     --bh-danger-deep: #a03030;
     --bh-danger-bg: #fbeceb;
 
+    /* 代码块深底：这两条明暗都必须是深底浅字，不能跟 ink/surface 翻转
+       （LogSettings 原来用 var(--bh-ink-900) 当底色，暗色下翻成浅底浅字，实测 1.05）。 */
+    --bh-code-bg: #10222d;
+    --bh-code-fg: #dbe9f0;
+
     /* 中性实心按钮（「取消」「重置」这类不带语义的次要动作）。
        不能直接用 --bh-ink-500 当底色：暗色下 ink-500 是浅色，白字会糊。 */
     --bh-neutral-solid: #5a6a72;
@@ -2605,6 +2610,8 @@ body.baihua-qr-fullscreen-open {
     --bh-warning-bg: rgba(179, 118, 27, 0.18);
     --bh-danger: #e58a86;
     --bh-danger-bg: rgba(192, 67, 63, 0.18);
+    --bh-code-bg: #0f1620;
+    --bh-code-fg: #cfe0e8;
 
     /* 中性实心按钮：暗色下比亮色略提一档，仍压得住白字（实测 7.5） */
     --bh-neutral-solid: #46566a;

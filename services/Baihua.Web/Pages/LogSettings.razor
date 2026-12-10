@@ -191,7 +191,7 @@ docker compose -f docker-compose.observability.yml up -d</code></pre>
 
 <style>
     .form-description {
-        color: #555;
+        color: var(--bh-ink-500);
         margin-bottom: 1.5rem;
         font-size: 0.9rem;
     }
@@ -216,7 +216,7 @@ docker compose -f docker-compose.observability.yml up -d</code></pre>
         display: block;
         margin-bottom: 0.3rem;
         font-size: 0.85rem;
-        color: #444;
+        color: var(--bh-ink-700);
         font-weight: 500;
     }
 
@@ -225,8 +225,8 @@ docker compose -f docker-compose.observability.yml up -d</code></pre>
         padding: 0.5rem 0.75rem;
         border: 1px solid var(--bh-border-strong);
         border-radius: 6px;
-        background: #fff;
-        color: #333;
+        background: var(--bh-surface);
+        color: var(--bh-ink-700);
         font-size: 0.9rem;
     }
 
@@ -240,7 +240,7 @@ docker compose -f docker-compose.observability.yml up -d</code></pre>
         display: block;
         margin-top: 0.25rem;
         font-size: 0.78rem;
-        color: #888;
+        color: var(--bh-ink-400);
     }
 
     .form-actions {
@@ -270,7 +270,7 @@ docker compose -f docker-compose.observability.yml up -d</code></pre>
 
     .btn-secondary {
         background: var(--bh-border);
-        color: #4a5860;
+        color: var(--bh-ink-700);
     }
 
     .btn-secondary:hover {
@@ -287,19 +287,19 @@ docker compose -f docker-compose.observability.yml up -d</code></pre>
     }
 
     .save-message.success {
-        color: #6b9e75;
+        color: var(--bh-success);
     }
 
     .save-message.error {
-        color: #c94c4c;
+        color: var(--bh-danger);
     }
 
     .alert-error {
-        background: rgba(244, 67, 54, 0.15);
+        background: var(--bh-danger-bg);
         border: 1px solid rgba(244, 67, 54, 0.3);
         border-radius: 6px;
         padding: 0.75rem 1rem;
-        color: #c94c4c;
+        color: var(--bh-danger);
     }
 
     .deploy-hint {
@@ -311,13 +311,13 @@ docker compose -f docker-compose.observability.yml up -d</code></pre>
 
     .deploy-hint summary {
         cursor: pointer;
-        color: #666;
+        color: var(--bh-ink-500);
         font-size: 0.85rem;
     }
 
     .hint-content {
         margin-top: 0.75rem;
-        color: #555;
+        color: var(--bh-ink-500);
         font-size: 0.85rem;
     }
 
@@ -329,7 +329,7 @@ docker compose -f docker-compose.observability.yml up -d</code></pre>
     }
 
     .hint-content code {
-        color: #333;
+        color: var(--bh-ink-700);
         font-size: 0.82rem;
     }
 
@@ -342,88 +342,20 @@ docker compose -f docker-compose.observability.yml up -d</code></pre>
     .port-table th, .port-table td {
         padding: 0.35rem 0.5rem;
         text-align: left;
-        border-bottom: 1px solid #eee;
+        border-bottom: 1px solid var(--bh-border);
     }
 
     .port-table th {
-        color: #888;
+        color: var(--bh-ink-400);
         font-weight: 500;
     }
 
     .loading-spinner {
         text-align: center;
         padding: 2rem;
-        color: #888;
+        color: var(--bh-ink-400);
     }
 
-    /* === 暗色模式 === */
-    [data-bs-theme="dark"] .form-description {
-        color: rgba(255,255,255,0.65);
-    }
-    [data-bs-theme="dark"] .sink-config-section {
-        background: rgba(255,255,255,0.05);
-    }
-    [data-bs-theme="dark"] .sink-config-section h4 {
-        color: rgba(255,255,255,0.85);
-    }
-    [data-bs-theme="dark"] .form-group label {
-        color: rgba(255,255,255,0.7);
-    }
-    [data-bs-theme="dark"] .form-control {
-        background: rgba(255,255,255,0.08);
-        border-color: rgba(255,255,255,0.15);
-        color: #ffffff;
-    }
-    [data-bs-theme="dark"] .form-control:focus {
-        border-color: var(--bh-brand-600);
-        box-shadow: 0 0 0 2px rgba(74, 158, 255, 0.25);
-    }
-    [data-bs-theme="dark"] .form-text {
-        color: rgba(255,255,255,0.4);
-    }
-    [data-bs-theme="dark"] .btn-secondary {
-        background: rgba(255,255,255,0.1);
-        color: rgba(255,255,255,0.75);
-    }
-    [data-bs-theme="dark"] .btn-secondary:hover {
-        background: rgba(255,255,255,0.15);
-    }
-    [data-bs-theme="dark"] .save-message.success {
-        color: #7bb88a;
-    }
-    [data-bs-theme="dark"] .save-message.error {
-        color: #e06666;
-    }
-    [data-bs-theme="dark"] .alert-error {
-        background: rgba(244, 67, 54, 0.2);
-        border-color: rgba(244, 67, 54, 0.4);
-        color: #e06666;
-    }
-    [data-bs-theme="dark"] .deploy-hint {
-        background: rgba(255,255,255,0.04);
-        border-color: rgba(255,255,255,0.1);
-    }
-    [data-bs-theme="dark"] .deploy-hint summary {
-        color: rgba(255,255,255,0.5);
-    }
-    [data-bs-theme="dark"] .hint-content {
-        color: rgba(255,255,255,0.55);
-    }
-    [data-bs-theme="dark"] .hint-content pre {
-        background: rgba(255,255,255,0.06);
-    }
-    [data-bs-theme="dark"] .hint-content code {
-        color: rgba(255,255,255,0.8);
-    }
-    [data-bs-theme="dark"] .port-table th, [data-bs-theme="dark"] .port-table td {
-        border-bottom-color: rgba(255,255,255,0.08);
-    }
-    [data-bs-theme="dark"] .port-table th {
-        color: rgba(255,255,255,0.45);
-    }
-    [data-bs-theme="dark"] .loading-spinner {
-        color: rgba(255,255,255,0.4);
-    }
 </style>
 
 <style>
@@ -500,8 +432,8 @@ docker compose -f docker-compose.observability.yml up -d</code></pre>
     .log-settings-page .hint-content { margin-top: 0.7rem; font-size: 0.82rem; color: var(--bh-ink-500); }
 
     .log-settings-page pre {
-        background: var(--bh-ink-900);
-        color: #dbe9f0;
+        background: var(--bh-code-bg);
+        color: var(--bh-code-fg);
         border-radius: 10px;
         padding: 0.75rem 0.9rem;
         font-size: 0.78rem;
