@@ -239,7 +239,7 @@
         left: 0;
         right: 0;
         bottom: 0;
-        background: linear-gradient(135deg, var(--bh-brand-500) 0%, #257a9e 100%);
+        background: linear-gradient(135deg, var(--bh-cta) 0%, var(--bh-cta-hover) 100%);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -249,7 +249,7 @@
     }
 
     .onboarding-container {
-        background: white;
+        background: var(--bh-surface);
         border-radius: 20px;
         box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
         width: 100%;
@@ -303,13 +303,13 @@
     }
 
     .step.active .step-number {
-        background: var(--bh-brand-500);
-        color: white;
+        background: var(--bh-cta);
+        color: var(--bh-on-cta);
     }
 
     .step.completed .step-number {
-        background: var(--bh-brand-600);
-        color: white;
+        background: var(--bh-cta);
+        color: var(--bh-on-cta);
     }
 
     .step-label {
@@ -411,7 +411,7 @@
         line-height: 1.5;
     }
 
-    /* 暗色模式适配：app.css 的全局暗色规则会把 .feature-card 背景压成深色(#232a3b)，
+    /* 暗色模式适配：app.css 里有一条全局暗色规则会把 .feature-card 背景压成一个深灰蓝，
        而本页标题/描述仍是深色文字，导致标题与背景色过于接近。
        这里在暗色模式下恢复浅色卡片，保证标题与描述保持可读。 */
     [data-bs-theme="dark"] .feature-card {
@@ -428,21 +428,21 @@
 
     /* 信息框 */
     .info-box {
-        background: linear-gradient(135deg, #e0ecf4 0%, #c8dde8 100%);
+        background: linear-gradient(135deg, var(--bh-surface-3) 0%, var(--bh-border) 100%);
         border-radius: 12px;
         padding: 1rem 1.25rem;
         border-left: 4px solid var(--bh-brand-500);
     }
 
     .info-box strong {
-        color: #257a9e;
+        color: var(--bh-brand-700);
         display: block;
         margin-bottom: 0.35rem;
     }
 
     .info-box p {
         margin: 0;
-        color: #424242;
+        color: var(--bh-ink-700);
         font-size: 0.9rem;
         line-height: 1.5;
     }
@@ -456,13 +456,13 @@
         display: block;
         margin-bottom: 0.35rem;
         font-weight: 500;
-        color: #333;
+        color: var(--bh-ink-700);
     }
 
     .form-control {
         width: 100%;
         padding: 0.6rem 0.75rem;
-        border: 1px solid #c8d4dc;
+        border: 1px solid var(--bh-border-strong);
         border-radius: 8px;
         font-size: 0.95rem;
         transition: border-color 0.2s;
@@ -544,8 +544,8 @@
     }
 
     .summary-item.success {
-        background: #e0f0e5;
-        color: #3d6b45;
+        background: var(--bh-success-bg);
+        color: var(--bh-success);
     }
 
     .summary-icon {
@@ -581,7 +581,7 @@
 
     .btn-primary {
         background: var(--bh-cta);
-        color: white;
+        color: var(--bh-on-cta);
     }
 
     .btn-primary:hover:not(:disabled) {
@@ -591,7 +591,7 @@
 
     .btn-secondary {
         background: var(--bh-border);
-        color: #4a5860;
+        color: var(--bh-ink-700);
     }
 
     .btn-secondary:hover:not(:disabled) {
@@ -604,14 +604,14 @@
     }
 
     .btn-outline {
-        background: white;
+        background: var(--bh-surface);
         color: var(--bh-brand-500);
         border: 1px solid var(--bh-brand-500);
     }
 
     .btn-outline:hover {
         background: var(--bh-brand-500);
-        color: white;
+        color: var(--bh-on-cta);
     }
 
     /* 提示 */
@@ -622,9 +622,9 @@
     }
 
     .alert-error {
-        background: #e0ecf4;
-        border: 1px solid #c8dde8;
-        color: #4a2a30;
+        background: var(--bh-danger-bg);
+        border: 1px solid color-mix(in srgb, var(--bh-danger) 30%, transparent);
+        color: var(--bh-danger-deep);
     }
 
     /* 保存中遮罩 */
