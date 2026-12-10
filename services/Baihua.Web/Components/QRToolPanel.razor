@@ -594,7 +594,7 @@
     .qr-code-wrapper {
         display: inline-block;
         padding: 1rem;
-        background: #fff;
+        background: var(--bh-qr-bg);
         border-radius: 12px;
         box-shadow: var(--bh-shadow-sm);
         min-height: 200px;
@@ -622,7 +622,7 @@
     }
     .collapse-indicator {
         font-size: 0.75rem;
-        color: #888;
+        color: var(--bh-ink-500);
         transition: transform 0.2s;
     }
     .card-header[role="button"] {
@@ -688,7 +688,7 @@
     }
     .info-label {
         flex-shrink: 0;
-        color: #888;
+        color: var(--bh-ink-500);
         min-width: 4.5em;
     }
     .info-value {
@@ -722,7 +722,7 @@
     .name-edit-input {
         flex: 1;
         padding: 0.2rem 0.4rem;
-        border: 1px solid #c8d4dc;
+        border: 1px solid var(--bh-border-strong);
         border-radius: 3px;
         font-size: 0.85rem;
         font-weight: 500;
@@ -730,8 +730,8 @@
     }
     .name-edit-input:focus {
         outline: none;
-        border-color: #80bdff;
-        box-shadow: 0 0 0 0.15rem rgba(0,123,255,.2);
+        border-color: var(--bh-brand-500);
+        box-shadow: 0 0 0 0.15rem color-mix(in srgb, var(--bh-brand-500) 25%, transparent);
     }
     .name-edit-btn {
         border: none;
@@ -742,13 +742,13 @@
         line-height: 1.3;
     }
     .name-save {
-        background: #6b9e75;
-        color: white;
+        background: var(--bh-success-solid);
+        color: var(--bh-on-cta);
     }
     .name-save:disabled { opacity: 0.6; cursor: not-allowed; }
     .name-cancel {
         background: var(--bh-border);
-        color: #5a6a72;
+        color: var(--bh-ink-700);
     }
     .name-edit-trigger {
         background: none;
@@ -766,7 +766,7 @@
         margin-top: 0.15rem;
         border-radius: 3px;
     }
-    .name-save-msg.success { color: #3d6b45; background: #e0f0e5; }
+    .name-save-msg.success { color: var(--bh-success-ink); background: color-mix(in srgb, var(--bh-success) 14%, transparent); }
     .name-save-msg.error { color: var(--bh-danger); background: var(--bh-danger-bg); }
 
     /* 窄屏：二维码与信息改为上下堆叠，标签不换行但可横向滚动 */
@@ -804,7 +804,7 @@
     .info-row + .info-row { border-top: 1px solid var(--bh-border); }
 
     .info-label {
-        color: var(--bh-ink-400);
+        color: var(--bh-ink-500);
         font-size: 0.78rem;
         letter-spacing: 0.02em;
         min-width: 4.8em;
