@@ -36,7 +36,7 @@ else if (note == null && !string.IsNullOrEmpty(noteId))
                     <span class="spinner" style="display:inline-block; width:16px; height:16px; border-width:2px; vertical-align:middle;"></span>
                     @L["NoteDetail_AiGenerating"]
                 </button>
-                <p style="color: #888; font-size: 0.85rem; margin-top: 0.5rem; width: 100%;">
+                <p style="color: var(--bh-ink-500); font-size: 0.85rem; margin-top: 0.5rem; width: 100%;">
                     @L["NoteDetail_AiGeneratingHint"]
                 </p>
             }
@@ -100,7 +100,7 @@ else if (note != null)
             
             @if (note == null || string.IsNullOrEmpty(note.Content))
             {
-                <div class="alert alert-warning" style="background: #f5eee0; border: 1px solid #d4a574; padding: 1rem; border-radius: 4px; margin: 1rem 0;">
+                <div class="alert alert-warning" style="background: var(--bh-warning-bg); border: 1px solid color-mix(in srgb, var(--bh-warning) 45%, transparent); padding: 1rem; border-radius: 4px; margin: 1rem 0;">
                     <strong>⚠️ @L["NoteDetail_Note"]</strong> @L["NoteDetail_EmptyContent"]
                     <br/>
                     <small>@L["NoteDetail_Path"] @noteId</small>
