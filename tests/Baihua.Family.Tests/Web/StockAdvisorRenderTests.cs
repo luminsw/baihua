@@ -63,8 +63,43 @@ public class StockAdvisorRenderTests
         api.Setup(a => a.GetStockRecommendationsAsync(
                 It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>(),
                 It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new StockRecommendationResponse());
+            .ReturnsAsync(withHoldings ? SeededRecommendations() : new StockRecommendationResponse());
         return api;
+    }
+
+    /// <summary>
+    /// 种子推荐：3 条，分数刻意跨过 80 / 60 两档（>80 绿条、60–79 蓝条、&lt;60 黄条），
+    /// 好让结果卡里三种进度条颜色各出现一次。GeneratedAt 会被快照归一化抹平，写死即可。
+    /// </summary>
+    private static StockRecommendationResponse SeededRecommendations()
+    {
+        return new StockRecommendationResponse
+        {
+            Model = "deepseek-flash",
+            Strategy = "value",
+            Industry = "",
+            Horizon = "long",
+            Direction = "buy",
+            GeneratedAt = new DateTime(2026, 12, 10, 9, 41, 0),
+            Recommendations = new List<StockRecommendation>
+            {
+                new()
+                {
+                    Code = "600036", Name = "招商银行", Score = 92, Action = "买入",
+                    Reason = "ROE 连续八季上行，市净率 0.9 低于五年中位数，股息率 5.1%"
+                },
+                new()
+                {
+                    Code = "000858", Name = "五粮液", Score = 71, Action = "观察",
+                    Reason = "动销环比改善但渠道库存仍高，等价格回到 130 以下"
+                },
+                new()
+                {
+                    Code = "601318", Name = "中国平安", Score = 55, Action = "回避",
+                    Reason = "新业务价值增速转负，负债端成本抬升"
+                }
+            }
+        };
     }
 
     /// <summary>
@@ -235,8 +270,8 @@ public class StockAdvisorRenderTests
 
         // 4 条持仓 → 每条一个「×」删除按钮
         Assert.Equal(4, CountOf(html, "btn-outline-danger py-0 px-1"));
-        // 招行 + 华泰各一份持仓，再加敞口表里合并后的那一行 = 3 处
-        Assert.Equal(3, CountOf(html, "600036"));
+        // 招行 + 华泰各一份持仓、敞口表合并后那一行、加上推荐结果里的一条 = 4 处
+        Assert.Equal(4, CountOf(html, "600036"));
         // 每行持仓下面都有账户小字（4），跨账户那两条另有一行合计权重（2）
         Assert.Equal(6, CountOf(html, "text-muted d-block"));
 
@@ -255,6 +290,14 @@ public class StockAdvisorRenderTests
 
         // 组合级提示走「⚠」那一行
         Assert.Contains("⚠", html);
+
+        // 推荐结果卡：3 条推荐分数跨过 80 / 60 两档，进度条三色各一
+        Assert.Contains("table table-hover align-middle", html);
+        Assert.Contains("progress-bar bg-success", html);
+        Assert.Contains("progress-bar bg-primary", html);
+        Assert.Contains("progress-bar bg-warning", html);
+        // 「算交易计划」按钮：结果非空时才可点
+        Assert.Contains("btn btn-sm btn-outline-primary", html);
     }
 
     /// <summary>
