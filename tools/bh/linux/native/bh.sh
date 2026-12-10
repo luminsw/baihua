@@ -160,6 +160,19 @@ port_listening() {
     ss -ltn "sport = :$1" 2>/dev/null | grep -q LISTEN
 }
 
+# 打印监听该端口的进程：形如 bh-server(1234)；拿不到进程信息时输出空串。
+# 用途：doctor 里区分「自己的服务在跑」与「外来进程占着端口」——只看端口监听与否，
+# 会把 dotnet run / nginx / 别的服务误当成自己的实例（Windows 那边同理，
+# 见 tools/bh/win/native/bh.ps1 的 Get-PortOwnerInfo）。查别家进程需要 root，
+# 非 root 时 ss 会省掉 users:() 段，这里就返回空串，由调用方提示用 sudo。
+port_owner() {
+    local port="$1" line
+    line="$(ss -ltnp "sport = :$port" 2>/dev/null | sed -n '2p')"
+    [ -n "$line" ] || return 0
+    printf '%s' "$line" \
+        | sed -n 's/.*users:((\"\([^"]*\)\",pid=\([0-9]\{1,\}\).*/\1(\2)/p'
+}
+
 human_bytes() {
     local bytes="${1:-0}"
     if [ "$bytes" -ge 1073741824 ] 2>/dev/null; then
@@ -379,11 +392,21 @@ service_action() {
     tag "$action"
     if ! as_root systemctl "$action" "${units[@]}"; then
         if [ "$action" = "stop" ]; then
-            # stop 要幂等：单元没装/本来就停着时 systemctl 返回非 0，不应让脚本失败
-            warn "stop 未完全成功（通常是单元未安装或已停止）：${units[*]}"
-        else
-            die "$action 失败：${units[*]}（查日志：bh logs server 100 / journalctl -u ${units[0]} -n 100）"
+            # stop 要幂等：单元没装/本来就停着时 systemctl 返回非 0，不该让脚本失败。
+            # 但不能只看返回码就往下报「完成」——真失败（卡在 deactivating、权限不足、
+            # 依赖单元拉不起来）时单元仍在跑，谎报 done 会让人以为服务已停，
+            # 在 bh backup / bh restore 之前尤其危险。所以再核实一次真实状态。
+            local u still=""
+            for u in "${units[@]}"; do
+                systemctl is-active --quiet "$u" 2>/dev/null && still="$still $u"
+            done
+            if [ -n "$still" ]; then
+                die "stop 失败：${still# } 仍在运行（查日志：journalctl -u ${units[0]} -n 100）"
+            fi
+            info "stop 幂等：单元未安装或已停止（${units[*]}）"
+            return 0
         fi
+        die "$action 失败：${units[*]}（查日志：bh logs server 100 / journalctl -u ${units[0]} -n 100）"
     fi
     info "$action 完成：${units[*]}"
 }
@@ -519,10 +542,18 @@ doctor() {
         if [ -x "$bin" ]; then info "ok   $svc 已发布（$bin）"; else warn "warn $svc 未发布（bh build $svc）"; fi
     done
 
-    local port
-    for port in 8788 5177; do
+    local svc_port svc_name port owner
+    for svc_port in "server:8788" "webui:5177"; do
+        svc_name="${svc_port%%:*}"
+        port="${svc_port##*:}"
         if port_listening "$port"; then
-            info "ok   端口 $port 监听中"
+            owner="$(port_owner "$port")"
+            info "ok   端口 $port 监听中（${owner:-占用者未知}）"
+            # 端口活着不代表自己的服务活着：dotnet run / 外来进程同样会占端口，
+            # 只报「监听中」会让人误以为服务正常。
+            if ! service_active "$svc_name"; then
+                warn "warn 端口 $port 有进程监听，但 $svc_name 单元未运行（${owner:-可能是 dotnet run 或外来进程}；用 sudo ss -ltnp 'sport = :$port' 确认）"
+            fi
         else
             info "info 端口 $port 未监听"
         fi

@@ -3660,45 +3660,6 @@
   <data name="App_Title" xml:space="preserve">
     <value>百花</value>
   </data>
-  <data name="DailyHealth_Title" xml:space="preserve">
-    <value>每日健康自查</value>
-  </data>
-  <data name="DailyHealth_Subtitle" xml:space="preserve">
-    <value>今天身体有哪里不舒服吗？</value>
-  </data>
-  <data name="DailyHealth_SymptomPlaceholder" xml:space="preserve">
-    <value>其他症状，请描述...</value>
-  </data>
-  <data name="DailyHealth_LearnMore" xml:space="preserve">
-    <value>📖 多学一点</value>
-  </data>
-  <data name="DailyHealth_DismissToday" xml:space="preserve">
-    <value>今天没不舒服</value>
-  </data>
-  <data name="DailyHealth_DismissForever" xml:space="preserve">
-    <value>🚫 永久关闭</value>
-  </data>
-  <data name="DailyHealth_DismissForeverTitle" xml:space="preserve">
-    <value>不再弹出</value>
-  </data>
-  <data name="DailyHealth_Symptom_Headache" xml:space="preserve">
-    <value>头痛</value>
-  </data>
-  <data name="DailyHealth_Symptom_Cough" xml:space="preserve">
-    <value>咳嗽</value>
-  </data>
-  <data name="DailyHealth_Symptom_Stomachache" xml:space="preserve">
-    <value>胃痛</value>
-  </data>
-  <data name="DailyHealth_Symptom_Insomnia" xml:space="preserve">
-    <value>失眠</value>
-  </data>
-  <data name="DailyHealth_Symptom_Fatigue" xml:space="preserve">
-    <value>疲劳</value>
-  </data>
-  <data name="DailyHealth_Symptom_FireHeat" xml:space="preserve">
-    <value>上火</value>
-  </data>
   <data name="Nav_KnowledgeBase" xml:space="preserve">
     <value>知识库</value>
   </data>

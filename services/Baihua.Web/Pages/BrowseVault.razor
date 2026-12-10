@@ -1449,16 +1449,10 @@
         margin-top: auto;
     }
 
-    .browse-page .vault-select-check {
-        position: absolute;
-        top: 0.5rem;
-        left: 0.55rem;
-        margin: 0;
-        opacity: 0.35;
-        transition: opacity 0.15s ease;
-    }
-
-    .browse-page .vault-folder-card:hover .vault-select-check { opacity: 1; }
+    /* .vault-select-check 的位置/显隐统一由上方组件样式块定义
+       （默认 opacity:0，hover / focus-within / 已选中 / checked 才出现）。
+       这里曾重复定义过一份 opacity:0.35 + left 覆盖，导致「声明隐藏却半透明可见」，
+       并在卡片左上角多出一个勾选框——已删除，不要再就地补一份。 */
 
     .browse-page .vault-card-selected {
         border-color: var(--bh-brand-500) !important;

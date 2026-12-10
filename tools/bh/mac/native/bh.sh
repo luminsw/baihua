@@ -135,6 +135,25 @@ port_listening() {
     lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
 }
 
+# 打印监听该端口的进程：形如 bh-server(1234)；拿不到时输出空串。
+# 用途同 Linux 版：doctor 里区分「自己的服务在跑」与「外来进程占着端口」，
+# 只看端口监听与否会把 dotnet run / 别的服务误当成自己的实例。
+# lsof -F pc 的字段输出是 p<pid> / c<命令名> 交替，取第一组即可。
+port_owner() {
+    local port="$1" pid="" name="" line
+    while IFS= read -r line; do
+        case "$line" in
+            p*) [ -z "$pid" ] && pid="${line#p}" ;;
+            c*) [ -z "$name" ] && name="${line#c}" ;;
+        esac
+        [ -n "$pid" ] && [ -n "$name" ] && break
+    done <<EOF
+$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -F pc 2>/dev/null | head -n 4)
+EOF
+    [ -n "$name" ] || return 0
+    printf '%s(%s)' "$name" "${pid:-?}"
+}
+
 file_bytes() {
     [ -f "$1" ] || { printf '0\n'; return; }
     stat -f '%z' "$1" 2>/dev/null || printf '0\n'
@@ -707,9 +726,20 @@ doctor() {
         if [ -x "$bin" ]; then doc_add ok "$svc 产物" "已发布（${bin}）"; else doc_add warn "$svc 产物" "未发布（bh build ${svc}）"; fi
     done
 
-    local port
-    for port in 8788 5177; do
-        if port_listening "$port"; then doc_add ok "端口 $port" "监听中"; else doc_add info "端口 $port" "未监听"; fi
+    local svc_port svc_name port owner
+    for svc_port in "server:8788" "webui:5177"; do
+        svc_name="${svc_port%%:*}"
+        port="${svc_port##*:}"
+        if port_listening "$port"; then
+            owner="$(port_owner "$port")"
+            doc_add ok "端口 $port" "监听中（${owner:-占用者未知}）"
+            # 端口活着不代表自己的服务活着：dotnet run / 外来进程同样会占端口。
+            if ! service_active "$svc_name"; then
+                doc_add warn "$svc_name 进程" "端口 $port 被 ${owner:-未知进程} 占用，但 launchd 未在运行（可能是 dotnet run 或外来进程）"
+            fi
+        else
+            doc_add info "端口 $port" "未监听"
+        fi
     done
 
     if [ -f "$DB_PATH" ]; then
