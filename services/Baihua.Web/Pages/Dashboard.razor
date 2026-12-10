@@ -63,72 +63,72 @@
     .dashboard-page { max-width: 900px; margin: 0 auto; padding: 1rem; }
     .dashboard-page h1 { margin-bottom: 1.5rem; }
 
-    .section { margin-bottom: 2rem; background: #fff; border: 1px solid var(--bh-border); border-radius: 10px; padding: 1rem 1.25rem; }
-    .section h2 { font-size: 1.05rem; margin-bottom: 0.75rem; color: #333; }
+    .section { margin-bottom: 2rem; background: var(--bh-surface); border: 1px solid var(--bh-border); border-radius: 10px; padding: 1rem 1.25rem; }
+    .section h2 { font-size: 1.05rem; margin-bottom: 0.75rem; color: var(--bh-ink-700); }
 
     /* 骨架屏 */
     .skeleton-container { display: flex; flex-direction: column; gap: 0.75rem; }
-    .skeleton { background: linear-gradient(90deg, #f0f3f5 25%, #e2e8ec 37%, #f0f3f5 63%); background-size: 400% 100%; animation: skeleton-shimmer 1.4s ease infinite; border-radius: 6px; }
+    .skeleton { background: linear-gradient(90deg, var(--bh-surface-3) 25%, var(--bh-border) 37%, var(--bh-surface-3) 63%); background-size: 400% 100%; animation: skeleton-shimmer 1.4s ease infinite; border-radius: 6px; }
     .skeleton-header { height: 2rem; width: 40%; }
     .skeleton-line { height: 1rem; width: 100%; }
     .skeleton-card { height: 6rem; width: 100%; }
     @@keyframes skeleton-shimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
 
     /* 错误重试 */
-    .dashboard-error { text-align: center; padding: 3rem 1rem; background: #fff7f7; border: 1px solid #f5c6c6; border-radius: 10px; }
-    .error-text { color: #c0392b; margin-bottom: 1rem; }
-    .retry-btn { background: #c0392b; color: #fff; border: none; border-radius: 6px; padding: 0.5rem 1.5rem; cursor: pointer; font-size: 1rem; }
+    .dashboard-error { text-align: center; padding: 3rem 1rem; background: var(--bh-danger-bg); border: 1px solid var(--bh-danger); border-radius: 10px; }
+    .error-text { color: var(--bh-danger); margin-bottom: 1rem; }
+    .retry-btn { background: var(--bh-danger); color: var(--bh-on-cta); border: none; border-radius: 6px; padding: 0.5rem 1.5rem; cursor: pointer; font-size: 1rem; }
 
     /* 空态 CTA */
-    .empty-state { text-align: center; padding: 3rem 1rem; background: #f8fafc; border-radius: 10px; }
+    .empty-state { text-align: center; padding: 3rem 1rem; background: var(--bh-surface-2); border-radius: 10px; }
     .empty-icon { font-size: 2.5rem; margin-bottom: 0.75rem; }
-    .empty-text { color: #666; margin-bottom: 1rem; }
-    .cta-btn { display: inline-block; background: #20c997; color: #fff; border-radius: 8px; padding: 0.6rem 1.5rem; text-decoration: none; font-weight: 600; }
+    .empty-text { color: var(--bh-ink-500); margin-bottom: 1rem; }
+    .cta-btn { display: inline-block; background: var(--bh-cta); color: var(--bh-on-cta); border-radius: 8px; padding: 0.6rem 1.5rem; text-decoration: none; font-weight: 600; }
 
     /* 成员选择器 */
     .member-selector { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.5rem; }
-    .selector-label { color: #888; font-size: 0.9rem; }
-    .member-chip { border: 1px solid #dde5ea; background: #fff; border-radius: 20px; padding: 0.35rem 0.9rem; cursor: pointer; font-size: 0.9rem; }
-    .member-chip.active { background: #20c997; color: #fff; border-color: #20c997; }
+    .selector-label { color: var(--bh-ink-500); font-size: 0.9rem; }
+    .member-chip { border: 1px solid var(--bh-border); background: var(--bh-surface); border-radius: 20px; padding: 0.35rem 0.9rem; cursor: pointer; font-size: 0.9rem; }
+    .member-chip.active { background: var(--bh-cta); color: var(--bh-on-cta); border-color: var(--bh-cta); }
 
     /* 今日三件事 */
-    .today-item { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0; border-bottom: 1px dashed #eef2f5; }
+    .today-item { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0; border-bottom: 1px dashed var(--bh-border); }
     .ti-avatar { font-size: 1.4rem; }
     .ti-body { flex: 1; }
-    .ti-learner { font-weight: 600; color: #333; }
-    .ti-desc { color: #666; font-size: 0.9rem; }
+    .ti-learner { font-weight: 600; color: var(--bh-ink-700); }
+    .ti-desc { color: var(--bh-ink-500); font-size: 0.9rem; }
     .today-summary { display: flex; align-items: center; gap: 0.75rem; padding-top: 0.75rem; }
-    .ts-count { font-weight: 700; color: #333; }
+    .ts-count { font-weight: 700; color: var(--bh-ink-700); }
     .trend-arrow { font-weight: 700; }
-    .trend-up { color: #27ae60; }
-    .trend-down { color: #e74c3c; }
-    .trend-flat { color: #95a5a6; }
-    .ts-vs { color: #aaa; font-size: 0.85rem; }
+    .trend-up { color: var(--bh-success); }
+    .trend-down { color: var(--bh-danger); }
+    .trend-flat { color: var(--bh-ink-400); }
+    .ts-vs { color: var(--bh-ink-400); font-size: 0.85rem; }
 
     /* 连续打卡 + 火焰 */
     .streak-section { text-align: center; }
     .streak-value { display: flex; align-items: center; justify-content: center; gap: 0.4rem; }
     .flame { font-size: 1.6rem; }
-    .streak-num { font-size: 2.4rem; font-weight: 800; color: #e67e22; }
-    .streak-unit { color: #888; }
-    .streak-sub { color: #aaa; font-size: 0.85rem; margin-top: 0.3rem; }
+    .streak-num { font-size: 2.4rem; font-weight: 800; color: var(--bh-warning); }
+    .streak-unit { color: var(--bh-ink-500); }
+    .streak-sub { color: var(--bh-ink-400); font-size: 0.85rem; margin-top: 0.3rem; }
 
     /* 最新成就 */
-    .ach-item { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0; border-bottom: 1px dashed #eef2f5; }
+    .ach-item { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0; border-bottom: 1px dashed var(--bh-border); }
     .ach-icon { font-size: 1.4rem; }
     .ach-body { flex: 1; }
-    .ach-title { font-weight: 600; color: #333; }
-    .ach-time { color: #aaa; font-size: 0.8rem; }
+    .ach-title { font-weight: 600; color: var(--bh-ink-700); }
+    .ach-time { color: var(--bh-ink-400); font-size: 0.8rem; }
 
     /* 成长时间线 */
     .timeline-list { display: flex; flex-direction: column; gap: 0.5rem; }
-    .timeline-item { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 0.6rem; background: #f8fafc; border-radius: 6px; }
-    .tl-date { color: #888; font-size: 0.85rem; min-width: 3.2rem; }
-    .tl-learner { font-weight: 600; color: #333; min-width: 5rem; }
-    .tl-desc { color: #555; font-size: 0.9rem; flex: 1; }
-    .timeline-paging { color: #aaa; font-size: 0.8rem; text-align: center; padding-top: 0.75rem; }
+    .timeline-item { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 0.6rem; background: var(--bh-surface-2); border-radius: 6px; }
+    .tl-date { color: var(--bh-ink-500); font-size: 0.85rem; min-width: 3.2rem; }
+    .tl-learner { font-weight: 600; color: var(--bh-ink-700); min-width: 5rem; }
+    .tl-desc { color: var(--bh-ink-500); font-size: 0.9rem; flex: 1; }
+    .timeline-paging { color: var(--bh-ink-400); font-size: 0.8rem; text-align: center; padding-top: 0.75rem; }
 
-    .empty-hint { color: #888; text-align: center; padding: 1rem 0; }
+    .empty-hint { color: var(--bh-ink-500); text-align: center; padding: 1rem 0; }
     .empty-hint .cta-btn { margin-top: 0.5rem; }
 
     /* FAM-32 响应式：平板适中 */
@@ -220,7 +220,7 @@
     .member-chip.active {
         background: var(--bh-brand-600);
         border-color: var(--bh-brand-600);
-        color: #fff;
+        color: var(--bh-on-cta);
         font-weight: 600;
     }
 
@@ -293,7 +293,7 @@
         align-items: center;
         padding: 0.4rem 0.95rem;
         background: var(--bh-brand-600);
-        color: #fff;
+        color: var(--bh-on-cta);
         border-radius: 9px;
         text-decoration: none;
         font-size: 0.84rem;
@@ -301,7 +301,7 @@
         box-shadow: var(--bh-shadow-xs);
     }
 
-    .cta-btn:hover { background: var(--bh-brand-700); color: #fff; }
+    .cta-btn:hover { background: var(--bh-brand-700); color: var(--bh-on-cta); }
 
     /* 时间线 */
     .timeline-list { gap: 0.45rem; }
@@ -336,7 +336,7 @@
         text-align: center;
         padding: 2.5rem 1rem;
         background: var(--bh-danger-bg);
-        border: 1px solid #f2cfcd;
+        border: 1px solid var(--bh-danger);
         border-radius: var(--bh-radius-lg);
     }
 
@@ -344,7 +344,7 @@
 
     .retry-btn {
         background: var(--bh-danger);
-        color: #fff;
+        color: var(--bh-on-cta);
         border: none;
         border-radius: 9px;
         padding: 0.45rem 1.2rem;
