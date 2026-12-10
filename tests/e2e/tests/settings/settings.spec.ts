@@ -1,8 +1,10 @@
 import { test, expect } from '@playwright/test';
-import { navigateTo, waitForBlazor } from '../helpers';
+import { navigateTo, waitForBlazor, authorize, ensureTestData } from '../helpers';
 
 test.describe('AI配置功能', () => {
   test.beforeEach(async ({ page }) => {
+    await authorize(page);
+    await ensureTestData(page);
     await navigateTo(page, '/settings');
   });
 

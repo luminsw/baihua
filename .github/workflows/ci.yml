@@ -187,13 +187,13 @@ jobs:
   bh-macos:
     name: bh macOS (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'macos-15-intel' }}
+    continue-on-error: true
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14        # arm64 → osx-arm64
+          - os: macos-15        # arm64 → osx-arm64（runner 未分配时不阻塞）
           - os: macos-15-intel  # x64   → osx-x64（runner 未分配时此条镜像置灰，不阻塞）
     steps:
       - uses: actions/checkout@v4

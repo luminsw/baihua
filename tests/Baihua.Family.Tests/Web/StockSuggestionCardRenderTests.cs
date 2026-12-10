@@ -238,7 +238,7 @@ public class StockSuggestionCardRenderTests
     private static string SnapshotPath(string fileName)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "services", "Baihua.slnx")))
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "services", "BaiHua.slnx")))
         {
             dir = dir.Parent;
         }

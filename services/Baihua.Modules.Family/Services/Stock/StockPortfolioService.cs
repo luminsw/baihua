@@ -293,7 +293,7 @@ public class StockPortfolioService
             });
 
             if (group.Count > 0 && cashRecorded && accountEquity > 0 && accountMv / accountEquity > 0.9m)
-                response.Warnings.Add($"账户「{(key.Length > 0 ? key : "未指定")}」仓位 {accountMv / accountEquity:P0}，现金仅 {accountCash:N0} 元，几乎没有回撤缓冲");
+                response.Warnings.Add($"账户「{(key.Length > 0 ? key : "未指定")}」仓位 {accountMv / accountEquity * 100:0}%，现金仅 {accountCash:N0} 元，几乎没有回撤缓冲");
         }
 
         // 行序仍按录入顺序（Id），账户汇总单独给出
@@ -374,7 +374,7 @@ public class StockPortfolioService
                 var sellNeeded = Math.Max(0m, codeMv - targetMv);
                 foreach (var r in codeGroup)
                 {
-                    r.Alerts.Add($"跨账户合计 {weight:P1}（{string.Join(" / ", accounts)}），超过单票 {limits.MaxSingleWeight:P0} 上限，按合计口径应减仓约 {sellNeeded:N0} 元");
+                    r.Alerts.Add($"跨账户合计 {weight * 100:0.0}%（{string.Join(" / ", accounts)}），超过单票 {limits.MaxSingleWeight * 100:0}% 上限，按合计口径应减仓约 {sellNeeded:N0} 元");
                     // 止损（review）优先级更高，不被集中度覆盖
                     if (r.Action != "review") r.Action = "reduce";
                 }
@@ -389,7 +389,7 @@ public class StockPortfolioService
                     exposure.SuggestSellValue = achievable;
                     exposure.TargetMarketValue = Math.Max(0m, codeMv - achievable);
                 }
-                response.Warnings.Add($"{codeGroup.Key} 跨 {accountCount} 个账户合计权重 {weight:P1}，超过 {limits.MaxSingleWeight:P0}；合计市值 {codeMv:N0} 元，减回 1/3 需卖出约 {exposure.SuggestSellValue:N0} 元");
+                response.Warnings.Add($"{codeGroup.Key} 跨 {accountCount} 个账户合计权重 {weight * 100:0.0}%，超过 {limits.MaxSingleWeight * 100:0}%；合计市值 {codeMv:N0} 元，减回 1/3 需卖出约 {exposure.SuggestSellValue:N0} 元");
             }
         }
 
@@ -1587,7 +1587,7 @@ public class StockPortfolioService
             result.Notes.Add(
                 $"移动止损的峰值口径 = 本地日快照记录到的最高价（从调参窗口往前多找 {TuningPeakLookbackDays} 天累计）；" +
                 "导入账本之前的波峰拿不到，所以早期样本的回撤会偏小、点名条数偏少。" +
-                $"只在「高点浮盈 ≥ {TrailingMinPeakGain:P0}」时才判，与止损线不重叠（此时峰值线恒高于成本线）");
+                $"只在「高点浮盈 ≥ {TrailingMinPeakGain * 100:0}%」时才判，与止损线不重叠（此时峰值线恒高于成本线）");
         }
 
         // ---- 规则 4：分批止盈线（浮盈 ≥ 阈值）----
@@ -2619,7 +2619,7 @@ public class StockPortfolioService
         r.SuggestSellShares = Math.Max(0m, r.Shares - targetShares);
         r.SuggestSellValue = r.SuggestSellShares * price;
         if (r.SuggestSellShares > 0)
-            r.Alerts.Add($"建议卖出 {r.SuggestSellShares:N0} 股（约 {r.SuggestSellValue:N0} 元），减到 {targetShares:N0} 股（权重 {targetShares * price / weightBase:P1}）");
+            r.Alerts.Add($"建议卖出 {r.SuggestSellShares:N0} 股（约 {r.SuggestSellValue:N0} 元），减到 {targetShares:N0} 股（权重 {targetShares * price / weightBase * 100:0.0}%）");
     }
 
     /// <summary>
@@ -2685,7 +2685,7 @@ public class StockPortfolioService
 
         if ((cashRecorded || holdingCount >= t.MinHoldingsForConcentration) && r.Weight > t.MaxSingleWeight)
         {
-            r.Alerts.Add($"单票权重 {r.Weight:P1} 超过 {t.MaxSingleWeight:P0} 上限，按规则应减回 1/3");
+            r.Alerts.Add($"单票权重 {r.Weight * 100:0.0}% 超过 {t.MaxSingleWeight * 100:0}% 上限，按规则应减回 1/3");
             r.Action = "reduce";
         }
 
@@ -2778,7 +2778,7 @@ public class StockPortfolioService
         var notes = new List<string>();
         var overlapAt = 1m - t.StopLossRatio / (1m + TrailingMinPeakGain);
         if (t.TrailingStopRatio >= overlapAt)
-            notes.Add($"移动止损回撤 {t.TrailingStopRatio:P0} 已宽到会与止损线重合（刚过 +{TrailingMinPeakGain:P0} 浮盈的持仓就是这种）：同一个下跌可能被 S1、S2 各报一次，S2 只对涨幅更大的持仓才有独立作用");
+            notes.Add($"移动止损回撤 {t.TrailingStopRatio * 100:0}% 已宽到会与止损线重合（刚过 +{TrailingMinPeakGain * 100:0}% 浮盈的持仓就是这种）：同一个下跌可能被 S1、S2 各报一次，S2 只对涨幅更大的持仓才有独立作用");
         return notes;
     }
 
