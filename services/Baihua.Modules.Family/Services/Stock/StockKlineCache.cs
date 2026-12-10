@@ -20,11 +20,11 @@ public sealed class StockKlineCache
     /// <summary>盘中短 TTL：当日那根 K 线还在变（高低点会改写 ATR）</summary>
     public static readonly TimeSpan IntradayTtl = TimeSpan.FromMinutes(5);
 
-    /// <summary>收盘判定时刻。A 股 15:00 收盘，留 5 分钟等数据源把当日那根定稿</summary>
-    public static readonly TimeSpan CloseTime = new(15, 5, 0);
+    /// <summary>收盘判定时刻（规则本体在 <see cref="StockSessionClock"/>，估值缓存共用同一套）</summary>
+    public static readonly TimeSpan CloseTime = StockSessionClock.CloseTime;
 
-    /// <summary>开盘判定时刻：集合竞价开始，此后当日 K 线开始变动</summary>
-    public static readonly TimeSpan OpenTime = new(9, 15, 0);
+    /// <summary>开盘判定时刻（同上）</summary>
+    public static readonly TimeSpan OpenTime = StockSessionClock.OpenTime;
 
     /// <summary>条目上限。候选池 81 只 + 持仓若干，正常远用不到，纯粹防意外灌爆内存</summary>
     private const int DefaultCapacity = 512;
@@ -92,41 +92,9 @@ public sealed class StockKlineCache
     public int Count => _map.Count;
 
     /// <summary>
-    /// 新鲜度判定。
-    /// - 短 TTL 内一律算新鲜（盘中反复点面板不必重拉）；
-    /// - 超过短 TTL 后，只有「抓取时刻已收盘、且此后没再开盘」才继续有效。
+    /// 新鲜度判定：盘中短 TTL，收盘后有效到下次开盘。规则本体在 <see cref="StockSessionClock"/>，
+    /// 这里只把日 K 的盘中等候时间（5 分钟）交进去。
     /// </summary>
     public static bool IsFresh(DateTime fetchedAt, DateTime now)
-    {
-        // 时钟回拨（或跨时区误用）：保守当失效，宁可多拉一次
-        if (fetchedAt > now.AddMinutes(1)) return false;
-        if (now - fetchedAt < IntradayTtl) return true;
-
-        // 盘中/盘前抓的：当日 K 线还在变，短 TTL 一过就不能再用
-        if (fetchedAt.TimeOfDay < CloseTime) return false;
-
-        return !HasOpenedSince(fetchedAt, now);
-    }
-
-    /// <summary>区间 (fetchedAt, now] 内是否出现过开盘时刻——出现即说明又开了一个交易日</summary>
-    private static bool HasOpenedSince(DateTime fetchedAt, DateTime now)
-    {
-        var end = now.Date;
-        var day = fetchedAt.Date;
-
-        // 最多看 61 天：缓存条目不会留这么久，超出直接认定「早开过盘」
-        for (var i = 0; i <= 60 && day <= end; i++, day = day.AddDays(1))
-        {
-            // 只看工作日。法定节假日照样算「开过盘」，代价是节后多拉一次；
-            // 认错方向安全——多拉一次只是慢，少拉一次就是拿旧数据算新价位。
-            if (!IsTradingDay(day)) continue;
-            var open = day + OpenTime;
-            if (open > fetchedAt && open <= now) return true;
-        }
-        return day <= end;
-    }
-
-    /// <summary>工作日判定（不含法定节假日调整，节假日只会让缓存更早失效，不会更晚）</summary>
-    private static bool IsTradingDay(DateTime day)
-        => day.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday);
+        => StockSessionClock.IsFresh(fetchedAt, now, IntradayTtl);
 }

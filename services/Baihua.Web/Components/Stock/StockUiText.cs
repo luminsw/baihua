@@ -83,6 +83,52 @@ public static class StockUiText
     };
 
     /// <summary>
+    /// 估值分位的分档口径（≤20 便宜 / ≤40 偏低 / ≤60 中性 / ≤80 偏高 / &gt;80 贵）。
+    ///
+    /// 阈值只写在这一处：同一只票在持仓表和估值面板必须同档，各写一套迟早出现
+    /// 一边「便宜」一边「中性」。null（亏损、样本不足）单独成一档——它不是「中性」，
+    /// 是「算不出来」，显示时必须区分，否则「不知道」会被读成「不贵不便宜」。
+    /// </summary>
+    public static string? ValuationBand(decimal? pct) => pct switch
+    {
+        null => null,
+        <= 20m => "cheap",
+        <= 40m => "low",
+        <= 60m => "fair",
+        <= 80m => "high",
+        _ => "expensive"
+    };
+
+    /// <summary>分档中文名。null 返回「—」而不是「中性」：见 <see cref="ValuationBand"/></summary>
+    public static string ValuationBandLabel(IStringLocalizer<SharedResources> l, decimal? pct)
+        => ValuationBand(pct) switch
+        {
+            "cheap" => l["Stock2_ValuationCheap"].Value,
+            "low" => l["Stock2_ValuationLow"].Value,
+            "fair" => l["Stock2_ValuationFair"].Value,
+            "high" => l["Stock2_ValuationHigh"].Value,
+            "expensive" => l["Stock2_ValuationExpensive"].Value,
+            _ => "—"
+        };
+
+    /// <summary>
+    /// 分档徽标配色。绿=便宜、红=贵，和「涨红跌绿」不冲突——那是价格方向，
+    /// 这里是估值高低，两个维度同一颜色会让人以为涨跌和贵贱是同一件事。
+    /// </summary>
+    public static string ValuationBandClass(decimal? pct) => ValuationBand(pct) switch
+    {
+        "cheap" => "bg-success",
+        "low" => "bg-success-subtle text-success-emphasis",
+        "fair" => "bg-secondary",
+        "high" => "bg-warning text-dark",
+        "expensive" => "bg-danger",
+        _ => "bg-light text-muted"
+    };
+
+    /// <summary>分位数字的显示口径：保留 1 位小数；null 写「—」（不写 0%，理由同上）</summary>
+    public static string Pct1(decimal? value) => value.HasValue ? value.Value.ToString("F1") + "%" : "—";
+
+    /// <summary>
     /// 单格转义：含制表符/换行/引号时按 CSV 规则包双引号。
     /// 复制出去的是制表符分隔文本——粘进 Excel / Numbers 会直接分列，
     /// 而逗号分隔在中文环境下经常要经过「导入向导」才能分列。

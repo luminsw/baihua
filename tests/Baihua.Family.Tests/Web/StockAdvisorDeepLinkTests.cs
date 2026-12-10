@@ -239,6 +239,8 @@ public class StockAdvisorDeepLinkTests
             .ReturnsAsync(SeededRecon());
         api.Setup(a => a.GetStockPnlAttributionAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(SeededPnl());
+        api.Setup(a => a.GetStockValuationsAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StockValuationResponse());
         api.Setup(a => a.GetStockBackupsAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StockBackupListDto());
         api.Setup(a => a.GetStockTradeReplayAsync(It.IsAny<int>(), It.IsAny<decimal>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -479,6 +481,21 @@ public class StockAdvisorDeepLinkTests
     [InlineData("replay", "StockAdvisor-deeplink-replay.html")]
     public Task 深链展开面板渲染快照不变(string panel, string snapshotFile)
         => AssertSnapshotAsync(snapshotFile, $"http://localhost/stock-advisor?open={panel}");
+
+    /// <summary>
+    /// 估值分位面板（后补的第 18 个面板）：空持仓时只展开面板、显示空态，不去打外部接口。
+    /// 有数据时的渲染由 StockValuationPanelRenderTests 直接给种子盖（深链拿不到持仓种子时更省事）。
+    /// </summary>
+    [Fact]
+    public async Task 深链展开估值面板时空态可见()
+    {
+        var html = Normalize(await RenderAsync("http://localhost/stock-advisor?open=valuation"));
+        Assert.Equal(1, CountOf(html, PanelClass));
+        Assert.Contains("id=\"stock-valuation-panel\"", html);
+        Assert.Contains("还没有持仓", html);
+        // 说明文案在空态下也要在：它解释「分位」是什么，不能只在有数据时才出现
+        Assert.Contains("相对它自己过去几年", html);
+    }
 
     /// <summary>
     /// 备份面板（A1 第六个切出的组件）的锚点：拆之前是页面里的 @if (_showBackup) 内联块，

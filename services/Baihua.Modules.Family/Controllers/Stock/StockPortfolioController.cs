@@ -16,17 +16,20 @@ public class StockPortfolioController : ControllerBase
     private readonly StockPortfolioService _portfolio;
     private readonly StockFeeSettingsService _fees;
     private readonly StockLedgerBackupService _backup;
+    private readonly StockValuationService _valuation;
     private readonly ILogger<StockPortfolioController> _logger;
 
     public StockPortfolioController(
         StockPortfolioService portfolio,
         StockFeeSettingsService fees,
         StockLedgerBackupService backup,
+        StockValuationService valuation,
         ILogger<StockPortfolioController> logger)
     {
         _portfolio = portfolio;
         _fees = fees;
         _backup = backup;
+        _valuation = valuation;
         _logger = logger;
     }
 
@@ -42,6 +45,26 @@ public class StockPortfolioController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "读取持仓失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// 估值分位：一批代码（逗号分隔）的 PE/PB/PS 当期值与 5 年 / 3 年分位。
+    /// 单只失败在各自条目里给 Error，不影响整批；空 codes 返回空列表（不报错）。
+    /// </summary>
+    [HttpGet("valuation")]
+    [ProducesResponseType(typeof(StockValuationResponse), 200)]
+    public async Task<IActionResult> GetValuation([FromQuery] string? codes, CancellationToken ct)
+    {
+        try
+        {
+            var list = (codes ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return Ok(await _valuation.GetAsync(list, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "读取估值分位失败");
             return StatusCode(500, new { error = ex.Message });
         }
     }

@@ -95,6 +95,9 @@ namespace Baihua.Web.Services
         Task<StockDiagnosticsDto> GetStockDiagnosticsAsync(CancellationToken cancellationToken = default);
         Task<StockReconciliationDto> GetStockReconciliationAsync(CancellationToken cancellationToken = default);
         Task<StockPnlAttributionDto> GetStockPnlAttributionAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>估值分位：一批代码的 PE/PB/PS 当期值与 5 年 / 3 年分位（「贵不贵」面板）</summary>
+        Task<StockValuationResponse> GetStockValuationsAsync(IEnumerable<string> codes, CancellationToken cancellationToken = default);
         /// <summary>导出账本（原始字节，前端走 blob 下载）；传 sinceUtc 得到增量档（只能 merge 恢复）</summary>
         Task<StockLedgerDownload> DownloadStockLedgerAsync(DateTime? sinceUtc = null, CancellationToken cancellationToken = default);
         Task<StockLedgerRestoreResult> RestoreStockLedgerAsync(StockLedgerRestoreRequest request, CancellationToken cancellationToken = default);

@@ -1,7 +1,7 @@
 namespace Baihua.Web.Components.Stock;
 
 /// <summary>
-/// 股票页的 17 个面板（16 个门控面板 + 录入/编辑表单）。
+/// 股票页的 18 个面板（17 个门控面板 + 录入/编辑表单）。
 /// 枚举的存在只为了一件事：把「面板」变成一个**可以整体传递、可以遍历、可以写测试的值**——
 /// 之前它们只是页面上的 17 个私有 bool 字符串拼 key，深链解析靠一段 17 臂 switch，
 /// 想断言「每个 key 都对应一个面板、每个面板都有 key」就只能靠渲染整页。
@@ -25,11 +25,13 @@ public enum StockPanel
     Pnl,
     Backup,
     Replay,
-    Fees
+    Fees,
+    /// <summary>估值分位（PE/PB/PS 5 年分位，自取数；不在原来那 17 个里）</summary>
+    Valuation
 }
 
 /// <summary>
-/// 面板开关集合：就是原来散在页面上的 17 个 <c>private bool _showXxx</c>。
+/// 面板开关集合：就是原来散在页面上的 17 个 <c>private bool _showXxx</c>（加上后补的估值分位共 18 个）。
 /// 收进一个对象的好处不是省几个字段，而是它们从此有了「同一个东西」的身份：
 /// <see cref="Toggle"/> 按枚举翻、<see cref="StockPanelKeys"/> 按 key 找，测试也能一次覆盖全部 17 个。
 /// 注意这里**只管开关**，面板里的数据、忙态、表单字段仍归页面或组件各自所有。
@@ -54,6 +56,9 @@ public sealed class StockPanelSwitches
     public bool Replay { get; set; }
     public bool Fees { get; set; }
 
+    /// <summary>估值分位面板（后补：原来 17 个 bool 里没有它）</summary>
+    public bool Valuation { get; set; }
+
     /// <summary>
     /// 翻一下某个面板的开关，返回**翻完之后**是否展开（true = 现在开着）。
     /// 页面拿到这个返回值决定要不要补一次数据请求——收起来时不需要。
@@ -77,6 +82,7 @@ public sealed class StockPanelSwitches
         StockPanel.Backup => Backup = !Backup,
         StockPanel.Replay => Replay = !Replay,
         StockPanel.Fees => Fees = !Fees,
+        StockPanel.Valuation => Valuation = !Valuation,
         // 新增枚举成员却忘了加一行时，宁可编译期报错也不要静默翻错开关
         _ => throw new ArgumentOutOfRangeException(nameof(panel), panel, "未知面板")
     };
@@ -111,7 +117,8 @@ public static class StockPanelKeys
         (StockPanel.Pnl, "pnl"),
         (StockPanel.Backup, "backup"),
         (StockPanel.Replay, "replay"),
-        (StockPanel.Fees, "fees")
+        (StockPanel.Fees, "fees"),
+        (StockPanel.Valuation, "valuation")
     };
 
     /// <summary>深链 key → 面板。大小写不敏感、自动去空白；未知或空返回 null。</summary>

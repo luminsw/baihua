@@ -192,6 +192,7 @@
                     <span class="bh-entry-group-label text-muted">@L["Stock2_GroupReview"]</span>
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Review)">@L["Stock2_ReviewEdit"]</button>
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.AiReview)">AI 建议复盘</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Valuation)">@L["Stock2_ValuationEntry"]</button>
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Replay)">@L["Stock2_ReplayEntry"]</button>
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Tuning)">@L["Stock2_TuneEdit"]</button>
                 </span>
@@ -235,6 +236,9 @@
             <StockReplayPanel Visible="@_panels.Replay" Replay="@_replay" Loading="@_replayLoading" Error="@_panelError" />
 
             <StockFeePanel Visible="@_panels.Fees" OnSaved="OnFeesSavedAsync" />
+
+            @* 估值分位：自取数，但要知道算哪些代码，所以持仓由页面传进去（只读） *@
+            <StockValuationPanel Visible="@_panels.Valuation" Holdings="_portfolio.Holdings" />
         }
 
         @if (!string.IsNullOrEmpty(_portfolioError))
@@ -939,9 +943,11 @@ else
 
 <style>
     /* ---------- 股票建议：筛选卡与结果表 ----------
-       所有选择器都挂在页面根节点 .sa-page 下：这段 <style> 全站生效（不是 scoped），
+       所有选择器都挂在页面根节点 .sa-page 下：这段样式块全站生效（不是 scoped），
        原来直接写 .card / .card .table / details / .loading-spinner，会以更高优先级
-       盖掉 app.css 里的全局同名规则。收敛到本页之后，全局规则改一处就能到这页。 */
+       盖掉 app.css 里的全局同名规则。收敛到本页之后，全局规则改一处就能到这页。
+       注意：注释里别写「小于号 + style」那种字面标签，Razor 不认 CSS 注释，
+       会把注释里的标签也当成真标签，于是非要多补一个闭合标签才能编译。 */
     /* 窄屏下让分组名独占一行：否则一组的按钮换行后，落单的那个会孤零零挂在行首，看不出属于哪组 */
     @* 注意：style 块里的 @media 必须写成 @@media，否则 Razor 会把它当 C# 表达式解析 *@
     @@media (max-width: 767.98px) {
@@ -1036,8 +1042,10 @@ else
     .sa-page .card .table td { color: var(--bh-ink-700); vertical-align: middle; }
     .sa-page .card .table code { color: var(--bh-brand-700); background: var(--bh-brand-50); padding: 1px 5px; border-radius: 5px; }
 
-    .sa-page .card .progress { background: var(--bh-surface-3); border-radius: 999px; }
-    .sa-page .card .progress-bar { border-radius: 999px; }
+    .sa-page .card .progress { background: var(--bh-surface-3); border-radius: 999px; height: 8px; }
+    /* 主题全局把 .progress-bar 写成 flex:1（撑满轨道），内联 width 会被它盖掉：
+       推荐表的得分条因此一直是满格，分位条也一样。这里改回「按内联宽度、撑满轨道高度」 */
+    .sa-page .card .progress-bar { flex: 0 0 auto; height: 100%; border-radius: 999px; }
 
     .sa-page .card .badge { font-weight: 600; padding: 0.32em 0.6em; border-radius: 7px; }
     .sa-page .card .card-header .badge { background: var(--bh-brand-50) !important; color: var(--bh-brand-700) !important; }
@@ -1053,5 +1061,4 @@ else
     .sa-page .text-muted.small.mt-4 { color: var(--bh-ink-500) !important; }
     .sa-page details > summary { color: var(--bh-ink-500); cursor: pointer; }
     .sa-page details pre { background: var(--bh-surface-2) !important; border-color: var(--bh-border) !important; }
-</style>
 </style>

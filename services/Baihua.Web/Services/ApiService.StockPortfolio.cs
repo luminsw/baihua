@@ -213,6 +213,22 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<StockDiagnosticsDto>(linked.Token) ?? new StockDiagnosticsDto();
     }
 
+    /// <summary>
+    /// 估值分位：一只票要拉 1400 行日度估值，服务端按 4 路并发，40 只最坏十几秒。
+    /// 给 60 秒上限而不是无限等——面板宁可显示「取数超时，重试」，也别让整页跟着转圈。
+    /// </summary>
+    public async Task<StockValuationResponse> GetStockValuationsAsync(IEnumerable<string> codes, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var list = string.Join(',', codes
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => Uri.EscapeDataString(c.Trim())));
+        var response = await GetWithMetricsAsync($"/api/stock/valuation?codes={list}", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockValuationResponse>(linked.Token) ?? new StockValuationResponse();
+    }
+
     public async Task<StockTradeImportResult> ImportStockTradesAsync(StockTradeImportRequest request, CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(60));

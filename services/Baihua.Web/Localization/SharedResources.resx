@@ -6983,6 +6983,51 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_FeeEdit" xml:space="preserve">
     <value>费率 →</value>
   </data>
+  <data name="Stock2_ValuationEntry" xml:space="preserve">
+    <value>估值分位 →</value>
+  </data>
+  <data name="Stock2_ValuationHint" xml:space="preserve">
+    <value>贵不贵看的是「相对它自己过去几年」：下表是 PE / PB / PS 的当前值，以及它在过去 5 年交易日里的位置（分位越低越便宜）。</value>
+  </data>
+  <data name="Stock2_ValuationLoading" xml:space="preserve">
+    <value>正在取估值序列（每只约 5 年日度数据，首次约 2–5 秒）…</value>
+  </data>
+  <data name="Stock2_ValuationEmpty" xml:space="preserve">
+    <value>还没有持仓，先录入持仓再来看估值分位。</value>
+  </data>
+  <data name="Stock2_ValuationPePct" xml:space="preserve">
+    <value>PE 5 年分位</value>
+  </data>
+  <data name="Stock2_ValuationPbPct" xml:space="preserve">
+    <value>PB 5 年分位</value>
+  </data>
+  <data name="Stock2_ValuationBand" xml:space="preserve">
+    <value>贵不贵</value>
+  </data>
+  <data name="Stock2_ValuationDataDate" xml:space="preserve">
+    <value>数据日</value>
+  </data>
+  <data name="Stock2_ValuationFetchedAt" xml:space="preserve">
+    <value>取数于</value>
+  </data>
+  <data name="Stock2_ValuationFooter" xml:space="preserve">
+    <value>分位 = 当前值在窗口内多少个交易日中「不高于」它；只统计正值（亏损股 PE 不参与排序），有效样本不足 60 个交易日或当前值 ≤ 0 时显示「—」。</value>
+  </data>
+  <data name="Stock2_ValuationCheap" xml:space="preserve">
+    <value>便宜</value>
+  </data>
+  <data name="Stock2_ValuationLow" xml:space="preserve">
+    <value>偏低</value>
+  </data>
+  <data name="Stock2_ValuationFair" xml:space="preserve">
+    <value>中性</value>
+  </data>
+  <data name="Stock2_ValuationHigh" xml:space="preserve">
+    <value>偏高</value>
+  </data>
+  <data name="Stock2_ValuationExpensive" xml:space="preserve">
+    <value>贵</value>
+  </data>
   <data name="Stock2_FeeHint" xml:space="preserve">
     <value>费率只影响「买入/卖出时估算的费用」与最低佣金摊薄提示，不改已落库的持仓成本。</value>
   </data>
