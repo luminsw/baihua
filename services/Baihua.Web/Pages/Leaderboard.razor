@@ -185,19 +185,19 @@
         background: transparent;
         cursor: pointer;
         font-size: 0.95rem;
-        color: #666;
+        color: var(--bh-ink-500);
         transition: all 0.2s;
     }
     .view-tab.active {
-        background: white;
-        color: #333;
+        background: var(--bh-surface);
+        color: var(--bh-ink-700);
         font-weight: 600;
         box-shadow: 0 1px 3px rgba(0,0,0,0.1);
     }
 
     /* 和自己比 */
     .self-compare {
-        background: #fff;
+        background: var(--bh-surface);
         border: 1px solid var(--bh-border);
         border-radius: 12px;
         padding: 1.5rem;
@@ -210,22 +210,22 @@
         gap: 1.5rem;
     }
     .compare-card {
-        background: #f8fafc;
+        background: var(--bh-surface-2);
         border-radius: 10px;
         padding: 1rem 1.5rem;
         min-width: 110px;
     }
-    .cmp-label { font-size: 0.85rem; color: #888; }
-    .cmp-value { font-size: 2.2rem; font-weight: 800; color: #333; }
-    .cmp-unit { font-size: 0.8rem; color: #aaa; }
+    .cmp-label { font-size: 0.85rem; color: var(--bh-ink-400); }
+    .cmp-value { font-size: 2.2rem; font-weight: 800; color: var(--bh-ink-700); }
+    .cmp-unit { font-size: 0.8rem; color: var(--bh-ink-400); }
     .compare-arrow { text-align: center; min-width: 90px; }
-    .arrow-up { font-size: 2rem; color: #27ae60; font-weight: 800; }
-    .arrow-down { font-size: 2rem; color: #e74c3c; font-weight: 800; }
-    .arrow-flat { font-size: 2rem; color: #95a5a6; font-weight: 800; }
-    .arrow-none { font-size: 2rem; color: #bbb; font-weight: 800; }
-    .cmp-delta { font-size: 0.95rem; color: #555; font-weight: 600; }
-    .cmp-percent { color: #888; font-weight: 400; }
-    .compare-tip { margin-top: 1rem; color: #aaa; font-size: 0.85rem; }
+    .arrow-up { font-size: 2rem; color: var(--bh-success); font-weight: 800; }
+    .arrow-down { font-size: 2rem; color: var(--bh-danger); font-weight: 800; }
+    .arrow-flat { font-size: 2rem; color: var(--bh-ink-400); font-weight: 800; }
+    .arrow-none { font-size: 2rem; color: var(--bh-ink-300); font-weight: 800; }
+    .cmp-delta { font-size: 0.95rem; color: var(--bh-ink-500); font-weight: 600; }
+    .cmp-percent { color: var(--bh-ink-400); font-weight: 400; }
+    .compare-tip { margin-top: 1rem; color: var(--bh-ink-400); font-size: 0.85rem; }
 
     .toolbar { margin-bottom: 1rem; }
 
@@ -239,7 +239,7 @@
         border-radius: 8px;
         width: fit-content;
     }
-    .setting-toggle { margin: 0.5rem 0; font-size: 0.9rem; color: #666; }
+    .setting-toggle { margin: 0.5rem 0; font-size: 0.9rem; color: var(--bh-ink-500); }
     .toggle-label { display: flex; align-items: center; gap: 0.4rem; cursor: pointer; }
 
     .tab-group {
@@ -258,13 +258,13 @@
         background: transparent;
         cursor: pointer;
         font-size: 0.9rem;
-        color: #666;
+        color: var(--bh-ink-500);
         transition: all 0.2s;
     }
 
     .tab.active {
-        background: white;
-        color: #333;
+        background: var(--bh-surface);
+        color: var(--bh-ink-700);
         font-weight: 600;
         box-shadow: 0 1px 3px rgba(0,0,0,0.1);
     }
@@ -280,7 +280,7 @@
         align-items: center;
         gap: 0.75rem;
         padding: 0.75rem 1rem;
-        background: white;
+        background: var(--bh-surface);
         border: 1px solid var(--bh-border);
         border-radius: 10px;
         transition: transform 0.15s;
@@ -288,13 +288,13 @@
 
     .leaderboard-row:hover { transform: translateX(4px); }
 
-    .leaderboard-row.top-1 { border-color: #e0c860; background: #fffbea; }
-    .leaderboard-row.top-2 { border-color: #c0c0c0; background: var(--bh-surface-2); }
-    .leaderboard-row.top-3 { border-color: #cd7f32; background: #fff8f0; }
+    .leaderboard-row.top-1 { border-color: var(--bh-tier-gold); background: var(--bh-tier-gold-bg); }
+    .leaderboard-row.top-2 { border-color: var(--bh-tier-silver); background: var(--bh-surface-2); }
+    .leaderboard-row.top-3 { border-color: var(--bh-tier-bronze); background: var(--bh-tier-bronze-bg); }
 
     .rank { width: 36px; text-align: center; }
     .rank-medal { font-size: 1.3rem; }
-    .rank-num { font-size: 0.9rem; color: #888; font-weight: 600; }
+    .rank-num { font-size: 0.9rem; color: var(--bh-ink-400); font-weight: 600; }
 
     .avatar {
         width: 36px;
@@ -317,7 +317,7 @@
 
     .stat { text-align: center; }
     .stat-value { font-weight: 600; font-size: 0.95rem; display: block; }
-    .stat-label { font-size: 0.7rem; color: #888; }
+    .stat-label { font-size: 0.7rem; color: var(--bh-ink-400); }
 
     .score {
         display: flex;
@@ -343,14 +343,14 @@
     .score-value {
         font-size: 0.85rem;
         font-weight: 600;
-        color: #555;
+        color: var(--bh-ink-500);
         min-width: 2.5rem;
         text-align: right;
     }
 
-    .loading { text-align: center; padding: 3rem; color: #888; }
-    .empty { text-align: center; padding: 2.5rem 1rem 0.5rem; color: #666; }
-    .solo-guide { text-align: center; padding: 0.5rem 1rem 2.5rem; color: #1d9c73; font-weight: 600; }
+    .loading { text-align: center; padding: 3rem; color: var(--bh-ink-400); }
+    .empty { text-align: center; padding: 2.5rem 1rem 0.5rem; color: var(--bh-ink-500); }
+    .solo-guide { text-align: center; padding: 0.5rem 1rem 2.5rem; color: var(--bh-success); font-weight: 600; }
 
     /* FAM-32 响应式：手机 ≤768px（Tab 横向不换行、文字缩小） */
     @@media (max-width: 768px) {
@@ -563,9 +563,9 @@
 
     .leaderboard-row:hover { transform: none; border-color: var(--bh-border-strong); box-shadow: var(--bh-shadow-sm); }
 
-    .leaderboard-row.top-1 { border-color: #eddba6; background: #fffdf5; }
-    .leaderboard-row.top-2 { border-color: #dde3e8; background: var(--bh-surface-2); }
-    .leaderboard-row.top-3 { border-color: #e6d0bb; background: #fffaf6; }
+    .leaderboard-row.top-1 { border-color: var(--bh-tier-gold); background: var(--bh-tier-gold-bg); }
+    .leaderboard-row.top-2 { border-color: var(--bh-tier-silver); background: var(--bh-surface-2); }
+    .leaderboard-row.top-3 { border-color: var(--bh-tier-bronze); background: var(--bh-tier-bronze-bg); }
 
     .rank-num { color: var(--bh-ink-400); }
     .score-bar-wrap { background: var(--bh-surface-3); border-radius: 4px; }
