@@ -1,0 +1,145 @@
+@inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
+
+@*
+    分析条件卡：策略 / 行业 / 持有周期三个下拉 + 自定义提示词 + 历史提示词 + 开始分析。（见 KNOWN_ISSUES 2.2）
+
+    这个组件是「值 + 回调」形态：五个筛选值通过 @bind-Xxx 双向绑定回页面字段，
+    三个动作（重置提示词 / 选中历史 / 切换买-卖方向）回传给页面执行。
+    自己不发请求、不读 localStorage —— 提示词历史由页面加载好传进来。
+*@
+
+<div class="card mb-4">
+    <div class="card-header">@L["Stock_AnalysisHeader"]</div>
+    <div class="card-body">
+        <div class="row g-3 align-items-start">
+            <div class="col-12">
+                <label class="form-label small text-muted">@L["Stock_StrategyLabel"]</label>
+                <select class="form-select" value="@Strategy" @onchange="OnStrategyChanged">
+                    <option value="">@L["Stock_Strategy_All"]</option>
+                    <option value="value">@L["Stock_Strategy_Value"]</option>
+                    <option value="growth">@L["Stock_Strategy_Growth"]</option>
+                    <option value="technical">@L["Stock_Strategy_Technical"]</option>
+                    <option value="dividend">@L["Stock_Strategy_Dividend"]</option>
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label small text-muted">@L["Stock_IndustryLabel"]</label>
+                <select class="form-select" value="@Industry" @onchange="OnIndustryChanged">
+                    <option value="">@L["Stock_IndustryAll"]</option>
+                    @foreach (var ind in Industries)
+                    {
+                        <option value="@ind">@ind</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label small text-muted">@L["Stock_HorizonLabel"]</label>
+                <select class="form-select" value="@Horizon" @onchange="OnHorizonChanged">
+                    <option value="">@L["Stock_Horizon_All"]</option>
+                    <option value="short">@L["Stock_Horizon_Short"]</option>
+                    <option value="long">@L["Stock_Horizon_Long"]</option>
+                </select>
+            </div>
+        </div>
+        <div class="row g-3 mt-1">
+            <div class="col-12">
+                <label class="form-label small text-muted">@L["Stock_PromptLabel"]</label>
+                <div class="d-flex gap-2">
+                    <input class="form-control" placeholder="@L["Stock_PromptPlaceholder"]"
+                           value="@Prompt" @oninput="OnPromptInput" />
+                    <button class="btn btn-outline-secondary text-nowrap" title="@L["Stock_ResetPromptTitle"]" @onclick="() => OnResetPrompt.InvokeAsync()">@L["Stock_ResetPrompt"]</button>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label small text-muted">@L["Stock_HistoryLabel"]</label>
+                <select class="form-select" data-enhanced-mode="dropdown" value="@SelectedHistory" @onchange="OnHistoryChanged">
+                    <option value="">@L["Stock_HistoryPlaceholder"]</option>
+                    @foreach (var p in PromptHistory)
+                    {
+                        <option value="@p">@(p.Length > 28 ? p[..28] + "…" : p)</option>
+                    }
+                </select>
+            </div>
+        </div>
+        <div class="mt-3 d-flex align-items-center">
+            <div class="btn-group me-3" role="group">
+                <button class="btn btn-sm @(Tab == "buy" ? "btn-primary" : "btn-outline-primary")" @onclick='() => OnSwitchTab.InvokeAsync("buy")'>@L["Stock_TabBuy"]</button>
+                <button class="btn btn-sm @(Tab == "sell" ? "btn-danger" : "btn-outline-danger")" @onclick='() => OnSwitchTab.InvokeAsync("sell")'>@L["Stock_TabSell"]</button>
+            </div>
+            <button class="btn btn-primary" disabled="@Loading" @onclick="() => OnAnalyze.InvokeAsync()">
+                @(Loading ? L["Stock_Analyzing"] : L["Stock_StartAnalysis"])
+            </button>
+            <button class="btn btn-outline-secondary ms-2" disabled="@Loading" @onclick="() => OnForceRefresh.InvokeAsync()">
+                @L["Stock_ForceRefreshSkipCache"]
+            </button>
+            <span class="small text-muted ms-2">
+                @L["Stock_CacheHint"]
+            </span>
+        </div>
+    </div>
+</div>
+
+@code {
+    /// <summary>策略：""(全部) / value / growth / technical / dividend</summary>
+    [Parameter] public string Strategy { get; set; } = "";
+
+    [Parameter] public EventCallback<string> StrategyChanged { get; set; }
+
+    [Parameter] public string Industry { get; set; } = "";
+
+    [Parameter] public EventCallback<string> IndustryChanged { get; set; }
+
+    /// <summary>持有周期：""(全部) / short / long</summary>
+    [Parameter] public string Horizon { get; set; } = "";
+
+    [Parameter] public EventCallback<string> HorizonChanged { get; set; }
+
+    [Parameter] public string Prompt { get; set; } = "";
+
+    [Parameter] public EventCallback<string> PromptChanged { get; set; }
+
+    [Parameter] public string SelectedHistory { get; set; } = "";
+
+    [Parameter] public EventCallback<string> SelectedHistoryChanged { get; set; }
+
+    /// <summary>行业下拉的可选项（由页面从接口取回）</summary>
+    [Parameter] public List<string> Industries { get; set; } = new();
+
+    /// <summary>历史提示词（由页面从 localStorage 读回）</summary>
+    [Parameter] public List<string> PromptHistory { get; set; } = new();
+
+    /// <summary>buy / sell</summary>
+    [Parameter] public string Tab { get; set; } = "buy";
+
+    /// <summary>分析中：按钮置灰、文案换成「分析中…」</summary>
+    [Parameter] public bool Loading { get; set; }
+
+    [Parameter] public EventCallback OnResetPrompt { get; set; }
+    [Parameter] public EventCallback OnHistorySelected { get; set; }
+    [Parameter] public EventCallback<string> OnSwitchTab { get; set; }
+    [Parameter] public EventCallback OnAnalyze { get; set; }
+    [Parameter] public EventCallback OnForceRefresh { get; set; }
+
+    private Task OnStrategyChanged(ChangeEventArgs e)
+        => StrategyChanged.InvokeAsync(e.Value?.ToString() ?? "");
+
+    private Task OnIndustryChanged(ChangeEventArgs e)
+        => IndustryChanged.InvokeAsync(e.Value?.ToString() ?? "");
+
+    private Task OnHorizonChanged(ChangeEventArgs e)
+        => HorizonChanged.InvokeAsync(e.Value?.ToString() ?? "");
+
+    /// <summary>原页面是 @bind:event="oninput"：边输边更新，页面据此决定提示词草稿</summary>
+    private Task OnPromptInput(ChangeEventArgs e)
+        => PromptChanged.InvokeAsync(e.Value?.ToString() ?? "");
+
+    /// <summary>
+    /// 原页面是 @bind + @bind:after="OnHistorySelected"：先落值，再让页面把该条历史填进提示词。
+    /// 顺序不能反 —— 页面的 OnHistorySelected 读的就是刚落下的 _selectedHistory。
+    /// </summary>
+    private async Task OnHistoryChanged(ChangeEventArgs e)
+    {
+        await SelectedHistoryChanged.InvokeAsync(e.Value?.ToString() ?? "");
+        await OnHistorySelected.InvokeAsync();
+    }
+}

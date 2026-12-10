@@ -708,6 +708,29 @@ ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip 
 >    - **验收**：修正后**未重生成快照**，用例直接通过 → 渲染逐字节一致。全量 **1842 通过**；颜色守卫 80 个 `.razor` 零违规；`sa2-probe.js` 明暗仍是 15.43 / 11.58、5.68 / 8.29、页面外 0 / 0。
 >
 >    **进度**：`StockAdvisorPage.razor` 3252 → **2990 行**；已切出 `StockPortfolioTable`(136) + `StockSuggestionCard`(181)。交易计划表本身没被快照覆盖（要点击才渲染，静态渲染点不了按钮），这一块靠锚点之外的代码审阅 + 线上手点是缺口，记在这里。
+>
+> 8. **第三块：`StockAnalysisCard`（分析条件卡，2026-12-10）**。这块和前两块性质不同：**它是表单，有 5 个双向绑定值**，静态渲染证明不了「绑定还活着」——快照只能证明初值渲染对，证明不了选了下拉之后页面字段真的变了。所以这轮加了一道**真点击验证**（Playwright 驱动本机 webui）：
+>    - 组件 145 行；参数用 `@bind-Strategy` / `@bind-Industry` / `@bind-Horizon` / `@bind-Prompt` / `@bind-SelectedHistory` 五个双向绑定 + 5 个动作回调，仍不注入 `IApiService`。
+>    - 原来 `@bind:event="oninput"` 的提示词输入框改成 `value="@Prompt" @oninput=...`；原来 `@bind` + `@bind:after="OnHistorySelected"` 的历史提示词下拉改成 `@onchange` 里**先落值再回调**（顺序不能反，页面的 `OnHistorySelected` 读的就是刚落下的那个值）。
+>    - 快照又抓到一个「漏 `@`」：`Tab="_tab"` → 买入按钮高亮丢失（`btn-primary` 变 `btn-outline-primary`）。这是本轮第三次同一个错，说明「字符串参数要写 `@`」在拆分里是高频陷阱，已写进本节。
+>    - **交互实测**（`C:\Users\lumin\AppData\Local\Temp\sa3-bind.js`）：
+
+| 操作 | 期望 | 实测 |
+| --- | --- | --- |
+| 策略下拉选「成长股」 | 结果卡条件徽标跟着变 | `综合 ｜ 全部行业 ｜ 中长期` → `成长股 ｜ 全部行业 ｜ 中长期` ✅ |
+| 周期下拉选「短期」 | 同上 | → `成长股 ｜ 全部行业 ｜ 短期` ✅ |
+| 点「建议卖出」 | 买入按钮降级为 outline、页面进入分析中 | `btn-primary` → `btn-outline-primary`，`.loading-spinner` 出现 ✅ |
+| 提示词输入后点「默认」 | 恢复默认文案 | 输入「测试写入的内」后点默认，值 == 默认值 ✅ |
+
+>    注：下拉被 `app.js` 增强过（原生 `select` 被隐藏），脚本用直接派发 `change` 事件驱动，验证的仍是 Blazor 绑定链路。
+>
+>    **进度**：`StockAdvisorPage.razor` 2990 → **2925 行**；已切出 `StockPortfolioTable`(136) + `StockSuggestionCard`(181) + `StockAnalysisCard`(145)。全量 **1842 通过**，守卫 81 个 `.razor` 零违规。
+>
+> **经验（后续继续拆要用）**：
+> 1. **先扩种子再切**：快照没覆盖到的代码切了也等于没验证。
+> 2. **字符串参数必须写 `@`**：`Condition="X()"` / `PlanError="_x"` / `Tab="_tab"` 三处都栽在这，编译都不报错。
+> 3. **表单类组件光有快照不够**：初值渲染对 ≠ 绑定可用，得用真点击验一次。
+> 4. **弹层类（诊断/对账/复盘/回测/备份）默认不渲染**，快照覆盖不到，切它们之前要么先给它们造一个「测试态默认展开」的入口，要么接受只有代码审阅这一层保障。
 
 
 ---
