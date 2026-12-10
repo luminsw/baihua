@@ -225,6 +225,34 @@ brand-500 在暗色下是浅青色，白字实测 **2.36**；圆点底色改 `--
 守卫通过（77 个 `.razor` 无新增字面量），基线维持 **141 处 / 26 文件**（本批只动 `app.css` 与 `Dashboard.razor` 的选择器作用域，
 不产生新字面量）。
 
+**第十三批（同日）**：再清 5 页 + 清掉两个「已删除页面」留下的死块（`app.css` −100 行）
+
+同一逻辑延伸到 `Settings`（57→0）、`BrowseVault`（25→0）、`LogSettings`（20→0）、`Tasks`（14→0）四页，以及
+`KnowledgeGenerate` 之外的两段死代码。删的 8 处：
+
+- `Settings` 块：`.ai-providers-list` / `.ai-edit-form` / `.config-note` / `.api-key-status` / `.ai-provider-card` /
+  `.provider-*` / `.model-item` 全部删掉（这些类只在 Settings 出现，或页面已令牌化）。**保留** `.model-name`（LocalModels 未令牌化）、
+  `.form-group label, .form-text`（全站通用）。
+- `BrowseVault` 整段 39 行（`.playlist-item` / `.vault-note-card` / `.listen-*`，只在 BrowseVault 出现）。
+- `LogSettings`：删 `.deploy-hint` / `.hint-content` / `.port-table` / `.save-message`，**保留** `.loading-spinner`（6 个页面共用）。
+- `Tasks`：删 `.task-notes-list*`，保留同段下方 `.btn-secondary` / `.btn-danger` / `.btn-outline-danger`（全局按钮调色板）。
+- `Achievements / Leaderboard` 旧短选择器块（`.learner-chip` / `.leaderboard-tab` / `.rank-gold|silver|bronze`，后三者在全仓**已无使用**）。
+
+**死代码块**：`HardwareBenchmark`（29 行）和 `ModelBenchmark`（9 行）两段对应的页面**早已不存在**，
+`.machine-detail` / `.data-source-note` / `.recommendation-item` / `.platform-badge` / `.benchmark-tabs` / `.level-excellent`
+全仓搜索均为 NONE。删掉后只留下 6 行带注释的「遗留通用规则」：`.section` / `.section h2` / `.section-desc`
+（`FamilyHome` / `FamilyLanding` 仍未令牌化，靠它拿暗色底）和 `.tier-badge`（`ComputePool` 未令牌化）。原文件里原本写着
+「section/spec/table 卡片」，但下面全是已删页面的类，语义早已错位。
+
+**又一处泄漏**：那段 `/* ==== 最终批量覆盖 ==== */` 的表格名单里混着 `.leaderboard-table` 和 `.port-table`，
+它们对应的页面都已令牌化，被这条 0,2,0 的规则压住 —— 实测 `/log-settings` 的 `.port-table` 删完覆盖后仍是 `#232a3b`。
+把这两个选择器从名单里移出后令牌生效。`.comparison-table` / `.downloaded-table-*` / `.history-table` 保留（对应页面未令牌化）。
+
+实测（1400×1000）：暗色下 `/browse` `/settings` `/log-settings` `/tasks` `/family` 五页「浅色大块」均 **0**；
+`/settings` 提供方卡 `rgb(29,38,51)` = `#1d2633`（原 `#232a3b`）；`/family` 卡片仍 `#232a3b`（未令牌化页按预期保留）。
+亮色五页与改动前一致（`/settings` `#ffffff`、`/browse` 卡片白底、`/family` 卡片白底）。
+截图：`Temp\` 下 `browse3-` / `set3-` / `logset3-` / `tasks3-` / `fam3-` 的 `-dark.png` / `-light.png`。
+
 ---
 
 ---

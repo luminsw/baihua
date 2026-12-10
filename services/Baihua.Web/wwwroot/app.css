@@ -1762,20 +1762,8 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     }
 
     /* ---- Settings 页面 ---- */
-    .ai-providers-list, .ai-edit-form, .config-note,
-    .api-key-status, .quota-status, .quota-info {
-        background: #232a3b;
-        border-color: #2d3548;
-    }
-    .ai-provider-card { background: #232a3b; border-color: #2d3548; }
-    .provider-name { color: #d4d8dd; }
-    .provider-id { color: #91a0b0; background: #2d3548; }
-    .provider-url { color: #708090; }
-    .model-item { background: #1e2433; border-color: #3d4558; }
     .model-name { color: #c0c8d0; }
     .form-group label, .form-text { color: #91a0b0; }
-    .embedding-config-section, .local-model-settings { border-color: #2d3548 !important; }
-    .embedding-config-section p, .local-model-settings p { color: #91a0b0; }
 
     /* ---- DailyCard（旧短选择器）：同上，已删除 ---- */
 
@@ -1789,54 +1777,13 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     }
     .digest-text { color: #91a0b0; }
 
-    /* ---- HardwareBenchmark 页面 ---- */
-    .data-source-note, .machine-detail, .comparison-note { color: #91a0b0; }
-    .level-excellent { background: rgba(46,139,175,0.15); color: #91c8d0; }
-    .level-good { background: rgba(107,158,117,0.15); color: #91c090; }
-    .level-ok { background: rgba(200,160,60,0.1); color: #d0a040; }
-    .level-bad { background: rgba(200,80,60,0.1); color: #d08060; }
-    /* section/spec/table 卡片 */
+    /* ---- 遗留通用规则（原 HardwareBenchmark / ModelBenchmark 页面已删除，勿再按页新增） ---- */
+    /* 仍被未令牌化的 FamilyHome / FamilyLanding 卡片依赖 */
     .section { background: #232a3b; }
     .section h2 { color: #d4d8dd; }
     .section-desc { color: #91a0b0; }
-    .machine-card { background: #232a3b; border-color: #3d4558; }
-    .machine-card .card-header { border-color: #3d4558; }
-    .spec-item { background: #232a3b; border-color: #2d3548; }
-    .spec-grid { background: #1e2433; }
-    .comparison-table thead th { background: #232a3b; color: #91a0b0; border-color: #3d4558; }
-    .comparison-table tbody td { border-color: #3d4558; }
-    .comparison-table tbody tr:hover { background: #2a3040; }
-    .current-row { background: rgba(46,139,175,0.1); }
-    .comparison-table tbody tr.current-row { background: rgba(46,139,175,0.1); }
-    .recommendation-item, .recommendation-list { background: #232a3b; border-color: #2d3548; }
-    .rec-icon, .rec-title { color: #d4d8dd; }
-    .data-source-note { background: #232a3b; }
-    .data-source-note h5 { color: #d4d8dd; }
-    .data-source-note code { background: #1e2433; }
+    /* 仍被未令牌化的 ComputePool 依赖 */
     .tier-badge { background: #2d3548; color: #91a0b0; }
-    .platform-badge.nvidia { background: rgba(107,158,117,0.2); color: #91c090; }
-    .platform-badge.intel { background: rgba(91,120,165,0.2); color: #91a8c0; }
-    .platform-badge.amd { background: rgba(200,80,60,0.2); color: #d08060; }
-    .platform-badge.apple { background: rgba(160,160,160,0.2); color: #a0a0b0; }
-
-    /* ---- ModelBenchmark 页面 ---- */
-    .benchmark-tabs, .result-summary, .summary-card,
-    .prompt-list, .prompt-item, .prompt-text {
-        background: #232a3b;
-        border-color: #2d3548;
-    }
-    .prompt-text { color: #c0c8d0; }
-    .kw-match { color: #91c090; }
-    .kw-miss { color: #d08060; }
-
-    /* ---- Achievements / Leaderboard ---- */
-    .learner-chip { background: #2d3548; border-color: #3d4558; }
-    .learner-chip.active { border-color: var(--bh-brand-500); }
-    .leaderboard-tab { color: #708090; }
-    .leaderboard-tab.active { color: #d4d8dd; }
-    .rank-gold { background: rgba(224,200,96,0.1); }
-    .rank-silver { background: rgba(192,192,192,0.08); }
-    .rank-bronze { background: rgba(205,127,50,0.08); }
 
     /* ---- Dashboard (通用 metric/stat) ---- */
     .metric-value, .stat-number { color: #d4d8dd; }
@@ -1855,45 +1802,6 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
 
     /* ---- Leaderboard（旧短选择器）：同上，已删除 ---- */
 
-    /* ---- BrowseVault ---- */
-    .playlist-item {
-        background: #232a3b;
-        color: #d4d8dd;
-        border-color: #2d3548;
-    }
-    .playlist-item:hover {
-        background: #2d3548;
-    }
-    .playlist-active {
-        background: var(--bh-brand-500);
-        color: #ffffff;
-    }
-    .vault-note-card {
-        background: #232a3b;
-        border-color: #2d3548;
-    }
-    .listen-current-card {
-        border-color: #2d3548;
-    }
-    .listen-current-content {
-        color: #91a0b0;
-    }
-    .listen-playlist-container {
-        border-color: #2d3548;
-    }
-    .listen-playlist-header {
-        color: #91a0b0;
-        border-bottom-color: #2d3548;
-        background: #1e2a3a;
-    }
-    .listen-category-header {
-        background: #2a3040;
-        color: #91a0b0;
-        border-bottom-color: #2d3548;
-    }
-    .listen-played-check {
-        color: #5a6575;
-    }
 
     /* ---- KnowledgeGenerate ---- */
     .generate-section, .model-option, .model-options {
@@ -1907,8 +1815,8 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     .new-vault-hint { color: #91a0b0; }
 
     /* ---- LogSettings ---- */
-    .deploy-hint, .hint-content, .port-table,
-    .save-message, .loading-spinner {
+    /* ---- LogSettings：页面已令牌化，覆盖已删除（.loading-spinner 多页共用，保留） ---- */
+    .loading-spinner {
         background: #232a3b;
         border-color: #2d3548;
     }
@@ -1937,9 +1845,10 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     /* 表格行列 */
     .downloaded-table-row, .running-table-row, .running-table-header,
     .downloaded-table-header, .history-table,
-    .comparison-table, .leaderboard-table, .port-table {
+    .comparison-table {
         background: #232a3b;
     }
+    /* .leaderboard-table / .port-table 已移出：对应页面（Leaderboard / LogSettings）已令牌化，保留会被本段 0,2,0 压掉 */
     .downloaded-table-row:nth-child(even), .running-table-row:nth-child(even) {
         background: rgba(255,255,255,0.03);
     }
@@ -2002,10 +1911,7 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
         color: #c0c8d0;
     }
 
-    /* ---- Tasks 任务页 ---- */
-    .task-notes-list { background: #1e2433; border-color: #3d4558; }
-    .task-notes-list strong { color: #d4d8dd; }
-    .task-notes-list li, .task-notes-list p { color: #91a0b0; }
+    /* ---- Tasks 任务页：页面已令牌化，.task-notes-list 覆盖已删除（下方按钮色为全局调色板，保留） ---- */
     .btn-secondary { background-color: #3d4558; color: #c0c8d0; border-color: #4a5268; }
     .btn-secondary:hover { background-color: #4a5268; color: #d4d8dd; }
     .btn-danger { background-color: #7a2028; color: #e0a0a0; border-color: #8a3038; }
