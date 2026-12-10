@@ -174,6 +174,26 @@ brand-500 在暗色下是浅青色，白字实测 **2.36**；圆点底色改 `--
 **验证方式说明**：这个面板当前在任何页面都渲染不出来（`/dashboard`、`/family` 都查不到 `.init-tasks-panel`，
 因为初始化任务已经做完了），所以又用了抽样式 + 自建 harness 的办法（`app.css` + 组件 `<style>` 原样搬进去）。
 和第三批的 `DailyHealthCheck` 一样，**这类「数据条件不满足就看不到」的组件只能这样验**。
+**第十一批（同日）**：亲子互考（17）+ 任务管理（14），并首次动到 app.css 的历史暗色块
+
+这两页在体检时暴露了一个**之前几批没直接撞上的问题**：`app.css` 里有一大段（约 1440–2340 行）历史暗色覆盖，
+按页面逐个写 `.quiz-page .quiz-setup { background: #232a3b }` 这种规则。它的选择器是 **0,2,0**，
+页面内 `.quiz-setup { background: var(--bh-surface) }` 只有 **0,1,0**——**页面样式令牌化了也没用，照样被压掉**。
+实测证据：改完字面量清零后，暗色下 `.quiz-setup` 仍是 `#232a3b` 而不是 `--bh-surface` 的 `#1d2633`。
+
+所以这一批顺手删掉了 `app.css` 里整段 `.quiz-page` 的暗色覆盖（22 行）。删前逐个确认过：`.quiz-option` / `.quiz-question` /
+`.quiz-correct` / `.quiz-wrong` 这几个选择器**在页面里根本没有对应元素**（旧版本遗留），其余项页面都已用令牌写好。
+删完暗色下 `.quiz-setup` 变成 `#1d2633`，确认令牌生效了。
+
+新增 `--bh-danger-solid` / `--bh-danger-solid-hover` / `--bh-on-danger`：任务页的「删除」按钮原来写 `#c94c4c` 配白字，
+而 `--bh-danger` 在暗色是浅粉（`#e58a86`），当底会糊。新令牌明暗都是深红底（亮 `#c0433f` / 暗 `#7a2028`），
+暗色配 `#f0c4c2` 的浅粉字（≈7.1），和 app.css 里既有的 `.btn-danger` 暗色值一致。
+
+还修了 Quiz 里一处**两层样式内的重复定义**：`<style>` 后半段的精修层把 `.quiz-empty` / `.player-select label`
+重新写成 `--bh-ink-400`，亮色实测 **3.68**，改 `--bh-ink-500` 后 **6.11 / 7.47**。
+
+实测：Quiz 卡片底 `#ffffff` / `#1d2633`（令牌生效），空态文案 6.11 / 7.47；任务页连接状态 6.11 / 7.02。
+基线 **172 → 141**（26 文件）。
 **1.5 接入时的原始规模**：全仓 `.razor` 当时有 **528 处**颜色字面量、分布在 **42 个文件**，最重的是
 `DailyHealthCheck.razor`（26 处）、`InitializationTasks.razor`（18 处）、`Health.razor` / `QRToolPanel.razor`（各 9 处）。
 所以这批没有硬清，而是先把「新增」锁死（4.3 的棘轮基线），存量按页面逐个吃：**每次改到某个页面就顺手清掉它，再 `-WriteBaseline` 收紧**。
@@ -283,7 +303,7 @@ ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip 
 
 ### 1.5 页面内 `<style>` 里的硬编码浅色背景，9 个页面没有暗色覆盖
 
-> **当前进度（2026-12-10）**：按「每次改到某页就顺手清掉它」的方式推进，基线已从 528 处 / 42 文件降到 **286 处 / 33 文件**。
+> **当前进度（2026-12-10）**：按「每次改到某页就顺手清掉它」的方式推进，基线已从 528 处 / 42 文件降到 **141 处 / 26 文件**。
 > 表里这批页面已清零的是 `Achievements` / `DailyCard` / `Dashboard`；仍有残留的是 `BrowseVault`（25）、`KnowledgeGenerate`（16，上轮只清了 `#e0ecf4` 那几个浅底，别的字面量还在）、`Tasks`（14）、`LogErrors`（6）、`NoteDetail`（2）。
 > 另有 `Leaderboard`（32）、`LogSettings`（20）、`Onboarding`（19）、`InitializationTasks`（18）、`Quiz`（17）、`LocalModels`（13）等更大的户头还没动。
 > 下面的原始描述保留作对照，不复述。
