@@ -5,6 +5,7 @@
 @using Baihua.Web.Components.Stock
 @inject Baihua.Web.Services.IApiService ApiService
 @inject IJSRuntime JSRuntime
+@inject NavigationManager NavManager
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 
 <PageTitle>@L["Stock_PageTitle"]</PageTitle>
@@ -1461,6 +1462,54 @@ else
         try { _industries = await ApiService.GetStockIndustriesAsync(); } catch { }
         await LoadPromptHistoryAsync();
         await LoadRecommendationsAsync();
+        await OpenDeepLinkedPanelsAsync();
+    }
+
+    /// <summary>
+    /// 深链入口：?open=diag,recon 时初始化就展开对应门控面板，便于分享/收藏与静态渲染测试。
+    ///
+    /// 关键：走各面板的 Toggle 方法而不是直接设 _showXxx=true —— nav/perf/tuning/recon/pnl/replay/fees
+    /// 在展开时会顺带加载数据（见各自 Toggle），直接设 bool 会得到「面板展开但空数据」的假象。
+    /// 解析用 Uri.UnescapeDataString + 逗号分隔，非法 key 静默忽略（不影响页面其余部分）。
+    /// </summary>
+    private async Task OpenDeepLinkedPanelsAsync()
+    {
+        var query = NavManager.Uri;
+        var q = query.IndexOf('?');
+        if (q < 0) return;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var part in query[(q + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var kv = part.Split('=', 2);
+            if (kv.Length != 2 || !string.Equals(Uri.UnescapeDataString(kv[0]), "open", StringComparison.OrdinalIgnoreCase))
+                continue;
+            foreach (var rawKey in kv[1].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var key = Uri.UnescapeDataString(rawKey).Trim();
+                if (!seen.Add(key)) continue; // 重复 key 只开一次，避免 Toggle 取反又关掉
+                switch (key.ToLowerInvariant())
+                {
+                    case "holding": ToggleHoldingForm(); break;
+                    case "import": ToggleImportPanel(); break;
+                    case "tradeimport": ToggleTradeImportPanel(); break;
+                    case "cash": ToggleCashPanel(); break;
+                    case "capital": ToggleCapitalPanel(); break;
+                    case "nav": await ToggleNavPanel(); break;
+                    case "perf": await TogglePerfPanel(); break;
+                    case "review": ToggleReviewPanel(); break;
+                    case "aireview": ToggleAiReviewPanel(); break;
+                    case "tuning": await ToggleTuningPanel(); break;
+                    case "diag": ToggleDiagPanel(); break;
+                    case "recon": await ToggleReconPanel(); break;
+                    case "trades": ToggleTradeList(); break;
+                    case "pnl": await TogglePnlPanel(); break;
+                    case "backup": ToggleBackupPanel(); break;
+                    case "replay": await ToggleReplayPanel(); break;
+                    case "fees": await ToggleFeePanel(); break;
+                    // 未知 key 静默忽略：拼音/旧链接不该让整页报错
+                }
+            }
+        }
     }
 
     private void ToggleHoldingForm()
