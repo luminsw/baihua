@@ -605,102 +605,7 @@
 
             <StockPnlPanel Visible="@_showPnl" Pnl="@_pnl" Loading="@_pnlLoading" Error="@_panelError" />
 
-            @if (_showBackup)
-            {
-                <div class="p-2 bg-light rounded mt-2">
-                    <div class="small text-muted mb-1">@L["Stock2_BackupHint"]</div>
-                    <div class="d-flex flex-wrap align-items-center gap-2">
-                        <button id="stock-export-btn" class="btn btn-sm btn-outline-secondary" disabled="@_backupBusy" @onclick="ExportLedgerAsync">@L["Stock2_BackupExport"]</button>
-                        <label class="btn btn-sm btn-outline-secondary mb-0 disabled" style="pointer-events:@(_backupBusy ? "none" : "auto")">
-                            @L["Stock2_BackupImport"]
-                            <InputFile OnChange="OnLedgerFileSelected" accept=".json,application/json" class="d-none" />
-                        </label>
-                        <button class="btn btn-sm btn-danger" disabled="@(!_backupConfirming || _backupBusy)" @onclick="ConfirmRestoreAsync">@L["Stock2_BackupConfirm"]</button>
-                        <button class="btn btn-sm btn-outline-primary" disabled="@_backupBusy" @onclick="BackupNowAsync">@L["Stock2_BackupNow"]</button>
-                    </div>
-                    <div class="small d-flex flex-wrap align-items-center gap-2 mt-1">
-                        <span class="text-muted">导出范围：</span>
-                        <select id="stock-export-scope" class="form-select form-select-sm" style="width:auto" data-enhanced-mode="native" @bind="_exportScope">
-                            <option value="full">整本</option>
-                            <option value="7d">最近 7 天</option>
-                            <option value="30d">最近 30 天</option>
-                            <option value="custom">自定义起点</option>
-                        </select>
-                        @if (_exportScope == "custom")
-                        {
-                            <input id="stock-export-since" type="datetime-local" class="form-control form-control-sm" style="width:auto"
-                                   @bind="_exportSinceLocal" @bind:format="yyyy-MM-ddTHH:mm" />
-                        }
-                        @if (_exportScope != "full")
-                        {
-                            <span class="text-warning-emphasis">
-                                <i class="bi bi-exclamation-triangle me-1"></i>增量档只含该时点之后新增记录，恢复时必须选「合并补缺」，不能用「整本替换」
-                            </span>
-                        }
-                    </div>
-                    <div class="small d-flex flex-wrap align-items-center gap-2 mt-1">
-                        <span class="text-muted">恢复模式：</span>
-                        <button type="button" class="btn btn-xs @(_restoreMode == "replace" ? "btn-primary" : "btn-outline-secondary")" disabled="@_backupBusy" @onclick="SetRestoreReplace">整本替换</button>
-                        <button type="button" class="btn btn-xs @(_restoreMode == "merge" ? "btn-primary" : "btn-outline-secondary")" disabled="@_backupBusy" @onclick="SetRestoreMerge">合并补缺</button>
-                        @if (_restoreMode == "merge")
-                        {
-                            <span class="text-muted">同键不同值：</span>
-                            <button type="button" class="btn btn-xs @(_onConflict == "keep" ? "btn-primary" : "btn-outline-secondary")" disabled="@_backupBusy" @onclick="SetConflictKeep">库里优先</button>
-                            <button type="button" class="btn btn-xs @(_onConflict == "overwrite" ? "btn-warning" : "btn-outline-secondary")" disabled="@_backupBusy" @onclick="SetConflictOverwrite">备份覆盖</button>
-                        }
-                    </div>
-                    @if (_backupList != null)
-                    {
-                        <div class="small text-muted mt-1">
-                            @L["Stock2_BackupDir"] @_backupList.Directory · @L["Stock2_BackupKeep"] @_backupList.Keep
-                            @if (_backupList.Files.Count > 0)
-                            {
-                                <span> · @L["Stock2_BackupLatest"] @_backupList.Files[0].FileName（@_backupList.Files.Count 份）</span>
-                            }
-                            else
-                            {
-                                <span> · @L["Stock2_BackupNone"]</span>
-                            }
-                        </div>
-                        @* 同盘时用警示色：这种情况下备份防得住误删，防不住盘坏，而用户通常默认「有备份就安全」 *@
-                        @if (!string.IsNullOrEmpty(_backupList.Layout.Hint))
-                        {
-                            <div class="small mt-1 @(_backupList.Layout.SameVolume == "same" ? "text-warning-emphasis" : "text-muted")">
-                                <i class="bi bi-hdd-stack me-1"></i>@_backupList.Layout.Hint
-                            </div>
-                        }
-                    }
-                    @if (_backupFileName != null)
-                    {
-                        <div class="small text-muted mt-1">→ @_backupFileName</div>
-                    }
-                    @if (!string.IsNullOrEmpty(_backupMessage))
-                    {
-                        <div id="stock-backup-message" class="small mt-1 @(_backupOk ? "text-success" : "text-danger")">@_backupMessage</div>
-                    }
-                    @if (_previewConflicts.Count > 0)
-                    {
-                        <div class="small mt-2">
-                            <div class="fw-semibold">同键不同值（@(_onConflict == "overwrite" ? "确认后按备份覆盖" : "确认后保留库里")）：</div>
-                            <div class="table-responsive mt-1">
-                                <table class="table table-sm table-bordered mb-0">
-                                    <thead><tr><th>表</th><th>键</th><th>字段</th><th>库里</th><th>备份</th></tr></thead>
-                                    <tbody>
-                                        @foreach (var c in _previewConflicts.Take(50))
-                                        {
-                                            <tr><td>@c.Table</td><td>@c.Key</td><td>@c.Field</td><td>@c.DbValue</td><td>@c.BackupValue</td></tr>
-                                        }
-                                    </tbody>
-                                </table>
-                            </div>
-                            @if (_previewConflicts.Count > 50)
-                            {
-                                <div class="text-muted">仅显示前 50 条，共 @_previewConflicts.Count 条</div>
-                            }
-                        </div>
-                    }
-                </div>
-            }
+            <StockBackupPanel Visible="@_showBackup" OnRestored="OnLedgerRestoredAsync" />
 
             <StockReplayPanel Visible="@_showReplay" Replay="@_replay" Loading="@_replayLoading" Error="@_panelError" />
 
@@ -1007,20 +912,6 @@ else
     private bool _pnlLoading;
     private StockPnlAttributionDto _pnl = new();
     private bool _showBackup;
-    private bool _backupBusy;
-    private bool _backupConfirming;
-    private bool _backupOk;
-    private string? _backupMessage;
-    private string? _backupFileName;
-    private string _restoreMode = "replace";
-    private string _onConflict = "keep";
-    private List<StockLedgerConflictDto> _previewConflicts = new();
-    private StockLedgerExportDto? _pendingLedger;
-    private StockBackupListDto? _backupList;
-    // 导出范围：full / 7d / 30d / custom。增量档只带 since 之后新增的记录，
-    // 文件名带 -incremental，消息里也提醒「必须 merge 恢复」，避免拿去 replace 把历史删光。
-    private string _exportScope = "full";
-    private DateTime _exportSinceLocal = DateTime.Now.AddDays(-7);
     private bool _showReplay;
     private bool _replayLoading;
     private StockTradeReplayDto? _replay;
@@ -1592,13 +1483,13 @@ else
     private void ToggleBackupPanel()
     {
         _showBackup = !_showBackup;
-        _backupMessage = null;
-        _backupOk = false;
-        _backupConfirming = false;
-        _backupFileName = null;
-        _pendingLedger = null;
-        if (!_showBackup) return;
-        _ = LoadBackupListAsync();
+    }
+
+    /// <summary>备份恢复成功后账本已被换过：持仓要重拉，归因结果是旧账算出来的，直接清空。</summary>
+    private async Task OnLedgerRestoredAsync()
+    {
+        await LoadPortfolioAsync();
+        _pnl = new StockPnlAttributionDto();
     }
 
     private async Task ToggleReplayPanel()
@@ -1618,181 +1509,6 @@ else
         finally
         {
             _replayLoading = false;
-        }
-    }
-
-    private async Task LoadBackupListAsync()
-    {
-        try
-        {
-            _backupList = await ApiService.GetStockBackupsAsync();
-        }
-        catch (Exception ex)
-        {
-            _backupMessage = ex.Message;
-        }
-    }
-
-    private async Task BackupNowAsync()
-    {
-        _backupBusy = true;
-        _backupMessage = null;
-        try
-        {
-            var r = await ApiService.CreateStockBackupAsync();
-            _backupOk = r.Success;
-            _backupMessage = r.Message;
-            await LoadBackupListAsync();
-        }
-        catch (Exception ex)
-        {
-            _backupMessage = ex.Message;
-        }
-        finally
-        {
-            _backupBusy = false;
-        }
-    }
-
-    /// <summary>导出范围 → UTC 起点。服务端按 CreatedAt(UTC) 过滤；自定义输入按服务器本地时区换算。</summary>
-    private DateTime? GetExportSinceUtc() => _exportScope switch
-    {
-        "7d" => DateTime.UtcNow.AddDays(-7),
-        "30d" => DateTime.UtcNow.AddDays(-30),
-        "custom" => DateTime.SpecifyKind(_exportSinceLocal, DateTimeKind.Local).ToUniversalTime(),
-        _ => null
-    };
-
-    private async Task ExportLedgerAsync()
-    {
-        _backupBusy = true;
-        _backupMessage = null;
-        _backupOk = false;
-        try
-        {
-            var download = await ApiService.DownloadStockLedgerAsync(GetExportSinceUtc());
-            var isIncremental = download.IsIncremental;
-            var scopeTag = isIncremental ? "-incremental" : "";
-            var name = $"baihua-stock-ledger-{DateTime.Now:yyyyMMdd-HHmmss}{scopeTag}.json";
-            // blob 下载：不再 JsonSerializer + Uri.EscapeDataString + data: URL 三连复制内存
-            await JSRuntime.InvokeVoidAsync("downloadBlob", name,
-                Convert.ToBase64String(download.Bytes), "application/json");
-            _backupOk = true;
-            _backupMessage = $"已导出（{(isIncremental ? "增量档" : "整本")}）→ {name}（{download.Bytes.Length:N0} 字节）";
-            if (isIncremental)
-                _backupMessage += "；恢复时请选「合并补缺」，不要用「整本替换」";
-        }
-        catch (Exception ex)
-        {
-            _backupMessage = ex.Message;
-        }
-        finally
-        {
-            _backupBusy = false;
-        }
-    }
-
-    private void SetRestoreReplace() => _restoreMode = "replace";
-    private void SetRestoreMerge() => _restoreMode = "merge";
-    private void SetConflictKeep() => _onConflict = "keep";
-    private void SetConflictOverwrite() => _onConflict = "overwrite";
-
-    private async Task OnLedgerFileSelected(InputFileChangeEventArgs e)
-    {
-        _backupBusy = true;
-        _backupMessage = null;
-        _backupOk = false;
-        _backupConfirming = false;
-        _pendingLedger = null;
-        _backupFileName = null;
-        _previewConflicts = new();
-        try
-        {
-            var file = e.File;
-            if (file.Size > 20 * 1024 * 1024)
-            {
-                _backupMessage = "备份文件超过 20MB，不像是账本，已拒绝";
-                return;
-            }
-            using var stream = file.OpenReadStream(20 * 1024 * 1024);
-            using var reader = new StreamReader(stream);
-            var text = await reader.ReadToEndAsync();
-            StockLedgerExportDto? ledger;
-            try
-            {
-                ledger = JsonSerializer.Deserialize<StockLedgerExportDto>(text,
-                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-            }
-            catch (Exception ex)
-            {
-                _backupMessage = "不是合法的 JSON 备份：" + ex.Message;
-                return;
-            }
-            if (ledger == null)
-            {
-                _backupMessage = "备份内容为空";
-                return;
-            }
-
-            _backupFileName = file.Name;
-            // 先预检（Confirm=false），把「将写入多少条」摆出来，再让用户点确认
-            var preview = await ApiService.RestoreStockLedgerAsync(new StockLedgerRestoreRequest
-            {
-                Mode = _restoreMode, OnConflict = _onConflict, Confirm = false, Ledger = ledger
-            });
-            _backupOk = preview.Success;
-            _backupMessage = preview.Message;
-            _previewConflicts = preview.Conflicts;
-            if (preview.Success)
-            {
-                _pendingLedger = ledger;
-                _backupConfirming = true;
-            }
-        }
-        catch (Exception ex)
-        {
-            _backupMessage = ex.Message;
-        }
-        finally
-        {
-            _backupBusy = false;
-        }
-    }
-
-    private async Task ConfirmRestoreAsync()
-    {
-        if (_pendingLedger == null) return;
-        _backupBusy = true;
-        _backupMessage = null;
-        try
-        {
-            var result = await ApiService.RestoreStockLedgerAsync(new StockLedgerRestoreRequest
-            {
-                Mode = _restoreMode, OnConflict = _onConflict, Confirm = true, Ledger = _pendingLedger
-            });
-            _backupOk = result.Success;
-            _backupMessage = result.Success
-                ? $"{L["Stock2_BackupDone"]}：{result.Message}"
-                : result.Message;
-            if (result.Success && result.Warnings.Count > 0)
-                _backupMessage += "；" + string.Join("；", result.Warnings);
-
-            _backupConfirming = false;
-            _pendingLedger = null;
-            _previewConflicts = new();
-            if (result.Success)
-            {
-                await LoadPortfolioAsync();
-                _pnl = new StockPnlAttributionDto();
-            }
-        }
-        catch (Exception ex)
-        {
-            _backupMessage = ex.Message;
-        }
-        finally
-        {
-            _backupBusy = false;
         }
     }
 

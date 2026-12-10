@@ -321,6 +321,40 @@ public class StockAdvisorDeepLinkTests
         }
     };
 
+    /// <summary>
+    /// 备份面板的种子：两份备份 + 「同盘」提示。同盘这一支要用警示色（text-warning-emphasis），
+    /// 空列表种子渲染不到它，只能靠换种子覆盖（规矩 13）。目录故意给 Linux 路径，
+    /// 顺带钉住「路径是原样输出、不做分隔符替换」。
+    /// </summary>
+    private static StockBackupListDto SeededBackups() => new()
+    {
+        Directory = "/var/lib/baihua/backups",
+        Keep = 30,
+        Enabled = true,
+        Files = new List<StockBackupFileDto>
+        {
+            new()
+            {
+                FileName = "baihua-20261210-090000.db.gz",
+                Bytes = 1_847_296,
+                CreatedAt = new DateTime(2026, 12, 10, 9, 0, 0)
+            },
+            new()
+            {
+                FileName = "baihua-20261209-090000.db.gz",
+                Bytes = 1_842_112,
+                CreatedAt = new DateTime(2026, 12, 9, 9, 0, 0)
+            }
+        },
+        Layout = new StockStorageLayoutDto
+        {
+            DatabasePath = "/var/lib/baihua/baihua.db",
+            BackupDirectory = "/var/lib/baihua/backups",
+            SameVolume = "same",
+            Hint = "备份和库在同一块盘（/var/lib）：防得住误删，防不住盘坏，建议再往外部盘存一份"
+        }
+    };
+
     private static int CountOf(string html, string needle)
     {
         var n = 0;
@@ -428,6 +462,34 @@ public class StockAdvisorDeepLinkTests
     [InlineData("replay", "StockAdvisor-deeplink-replay.html")]
     public Task 深链展开面板渲染快照不变(string panel, string snapshotFile)
         => AssertSnapshotAsync(snapshotFile, $"http://localhost/stock-advisor?open={panel}");
+
+    /// <summary>
+    /// 备份面板（A1 第六个切出的组件）的锚点：拆之前是页面里的 @if (_showBackup) 内联块，
+    /// 静态渲染点不到「备份恢复」入口，深链才让它可测。这里钉住三件容易切丢的东西：
+    /// 导出按钮（id 被探针与手工都引用）、导出范围下拉、恢复模式两个按钮。
+    /// </summary>
+    [Fact]
+    public async Task 深链展开备份面板时导出与恢复控件都在()
+    {
+        var html = await RenderAsync("http://localhost/stock-advisor?open=backup");
+        Assert.Equal(1, CountOf(html, PanelClass));
+        Assert.Contains("id=\"stock-export-btn\"", html);
+        Assert.Contains("id=\"stock-export-scope\"", html);
+        Assert.Contains("整本替换", html);
+        Assert.Contains("合并补缺", html);
+    }
+
+    /// <summary>
+    /// 备份面板快照：种子带两份备份 + 「同盘」提示。
+    /// 同盘是「有备份就安全」的常见误解所在，颜色降级成 text-warning-emphasis 那一步别被改掉。
+    /// </summary>
+    [Fact]
+    public Task 备份面板渲染快照不变()
+        => AssertSnapshotAsync(
+            "StockAdvisor-deeplink-backup.html",
+            "http://localhost/stock-advisor?open=backup",
+            api => api.Setup(a => a.GetStockBackupsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(SeededBackups()));
 
     /// <summary>
     /// 逐日回放的第二个快照：换成「无 20 日样本 + 短窗折算」的种子。
