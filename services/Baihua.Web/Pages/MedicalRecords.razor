@@ -1048,7 +1048,7 @@
 
     .medical-disclaimer {
         font-size: 0.85rem;
-        border-left: 4px solid #ffc107;
+        border-left: 4px solid var(--bh-warning);
     }
 
     .medical-textarea {
@@ -1129,8 +1129,8 @@
 
     .medical-tag-warn {
         background: var(--bh-warning-bg);
-        color: var(--bh-warning);
-        border-color: #f0dfbc;
+        color: var(--bh-warning-ink);
+        border-color: color-mix(in srgb, var(--bh-warning) 35%, transparent);
     }
 
     .medical-tag-info {
@@ -1141,8 +1141,8 @@
 
     .medical-tag-success {
         background: var(--bh-success-bg);
-        color: var(--bh-success);
-        border-color: #cfe9da;
+        color: var(--bh-success-ink);
+        border-color: color-mix(in srgb, var(--bh-success) 35%, transparent);
     }
 
     .medical-record-card,

@@ -1376,7 +1376,7 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     --master-blessing-text: #333333;
     /* 时间线圆点 */
     --master-stage-dot-completed: #2e7d32;
-    --master-stage-dot-current: var(--bh-brand-500);
+    --master-stage-dot-current: var(--bh-cta);
     --master-stage-dot-pending: var(--bh-border-strong);
 }
 
@@ -1410,7 +1410,7 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     --master-blessing-border: rgba(46,139,175,0.2);
     --master-blessing-text: rgba(255,255,255,0.85);
     --master-stage-dot-completed: #2e7d32;
-    --master-stage-dot-current: var(--bh-brand-500);
+    --master-stage-dot-current: var(--bh-cta);
     --master-stage-dot-pending: rgba(255,255,255,0.1);
     /* === 布局框架暗色 === */
     --layout-main-bg: #1a1f2e;
@@ -2160,6 +2160,8 @@ body.baihua-qr-fullscreen-open {
     --bh-success-ink: #1f6b43;
     --bh-success-bg: #eaf6ef;
     --bh-warning: #b3761b;
+    /* 琥珀色「浅底文字」：warning 压 warning-bg 只有 3.48，需要更深一档 */
+    --bh-warning-ink: #8a5a12;
     --bh-warning-bg: #fdf4e3;
     --bh-danger: #c0433f;
     --bh-danger-deep: #a03030;
@@ -2288,6 +2290,8 @@ body.baihua-qr-fullscreen-open {
     --bh-success-ink: #7fd6a3;
     --bh-success-bg: rgba(47, 143, 91, 0.16);
     --bh-warning: #e0aa55;
+    /* 琥珀色「浅底文字」：warning 压 warning-bg 只有 3.48，需要更深一档 */
+    --bh-warning-ink: #e0aa55;
     --bh-warning-bg: rgba(179, 118, 27, 0.18);
     --bh-danger: #e58a86;
     --bh-danger-bg: rgba(192, 67, 63, 0.18);

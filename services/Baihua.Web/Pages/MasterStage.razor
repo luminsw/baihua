@@ -208,15 +208,15 @@ else
     .timeline::before { content: ''; position: absolute; left: 15px; top: 0; bottom: 0; width: 2px; background: var(--master-border); }
     .timeline-item { position: relative; margin-bottom: 1.5rem; }
     .timeline-marker { position: absolute; left: -2rem; width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 0.8rem; font-weight: 600; }
-    .timeline-item.completed .timeline-marker { background: var(--master-stage-dot-completed); color: #fff; }
-    .timeline-item.current .timeline-marker { background: var(--master-stage-dot-current); color: #fff; }
+    .timeline-item.completed .timeline-marker { background: var(--master-stage-dot-completed); color: var(--bh-on-cta); }
+    .timeline-item.current .timeline-marker { background: var(--master-stage-dot-current); color: var(--bh-on-cta); }
     .timeline-item.pending .timeline-marker { background: var(--master-stage-dot-pending); color: var(--master-text-dim); }
     .timeline-content { padding-left: 0.5rem; }
     .timeline-title { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.3rem; }
     .stage-name { font-weight: 600; font-size: 1rem; }
     .stage-status-badge { padding: 0.1rem 0.5rem; border-radius: 1rem; font-size: 0.7rem; font-weight: 500; }
-    .stage-status-badge.completed { background: var(--master-stage-dot-completed); color: #fff; }
-    .stage-status-badge.current { background: var(--master-stage-dot-current); color: #fff; }
+    .stage-status-badge.completed { background: var(--master-stage-dot-completed); color: var(--bh-on-cta); }
+    .stage-status-badge.current { background: var(--master-stage-dot-current); color: var(--bh-on-cta); }
     .stage-status-badge.pending { background: var(--master-stage-dot-pending); color: var(--master-text-dim); }
     .timeline-desc { font-size: 0.85rem; color: var(--master-text-muted); margin-bottom: 0.5rem; }
     .timeline-progress { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.5rem; }
@@ -242,7 +242,7 @@ else
     .btn-outline { background: transparent; border: 1px solid var(--master-border); color: var(--master-text-secondary); }
     .btn-outline:hover { border-color: var(--master-text-muted); color: var(--master-text); }
     .btn-outline-danger { background: transparent; border: 1px solid rgba(220,53,69,0.3); color: rgba(220,53,69,0.8); }
-    .btn-outline-danger:hover { border-color: #dc3545; color: #dc3545; }
+    .btn-outline-danger:hover { border-color: var(--bh-danger); color: var(--bh-danger); }
 
     .dialog-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: var(--master-modal-overlay); display: flex; align-items: center; justify-content: center; z-index: 1000; }
     .dialog-content { background: var(--master-modal-bg); border-radius: 12px; max-width: 480px; width: 90%; max-height: 80vh; overflow-y: auto; box-shadow: 0 8px 32px rgba(0,0,0,0.4); }
