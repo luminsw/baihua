@@ -256,9 +256,27 @@ ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip 
 - **SSRF 防护**：目的地不能是 `127.0.0.1` / `192.168.x` / `10.x` / `localhost`（400「blocked by SSRF guard」），本机自建接收器走不通，只能用公网 webhook；
 - `destinations` 的 `PUT /{name}` **只能更新**（不存在就 404），创建必须 POST 到集合；列表项没有 id、一律用 name 定位；删除仍被引用时 409，重试即可。
 
-**怎么算做完**：用户提供一个公网 webhook（企业微信 / 飞书 / 钉钉机器人），跑 `bh openobserve preset <https://...>`，然后**用真实触发验证一次**（`GET /api/v2/{org}/alerts/history?alert_id=<id>` 能看到通知记录）。这一条不做，告警就只是「界面上的红点」。
+**怎么算做完**：用户提供一个公网 webhook，跑 `bh openobserve preset <https://...>`，然后**用真实触发验证一次**（`GET /api/v2/{org}/alerts/history?alert_id=<id>` 能看到通知记录）。这一条不做，告警就只是「界面上的红点」。
 
 **工作量**：0.2 天（配置 + 一次真实验证）。
+
+#### 3.1 补充：2026-12-10 把「能不能直连 IM 机器人」这条验穿了
+
+拿 `https://httpbin.org/post` 当接收端（公网、回显请求体），实测结论：
+
+1. **目的地必须绑模板**。本版 schema 明说：`template` 是告警目的地的必填项，不填就退化成 pipeline 目的地、「cannot be used with alerts」。但 API **不会拒绝**无模板的 POST（实测 200），告警引用它保存也 200——属于「静默埋雷」。已给 `openobserve-preset.ps1` 的目的地体补上 `template = 'o2_default_content'`，实测写回后读到的确是 `"template":"o2_default_content"`。
+2. **消息体是固定的结构化 JSON，改不了**。发出去的 body 恒为：
+   `{"version":1,"title":"[firing] xxx","body_markdown":"...","fields":{...},"rows":[...],"links":[...],"context":{"alert_name":"...","alert_agg_value":"...",...}}`。
+   试过建自定义模板（`kind=content` 和 `kind=custom` 都试了、`PUT` 覆盖也一样），产出仍是这个结构——`kind=custom` 的原始 body 被忽略，模板里的 `title`/`body_markdown` 被当成字段解析。
+3. 所以**企业微信 / 钉钉 / 飞书群机器人不能直连**：它们要求 `{"msgtype":"text","text":{"content":"..."}}` 这类固定外壳，收到结构化 JSON 会回 `errcode 40008 / 40002` 拒收。**微信不是必须的，但这条路要么中转、要么换渠道。**
+4. **可选的三条路**（按省事程度）：
+   - 只留界面 + `alerts/history`：现状，零成本；
+   - **加一个公网中转**（Cloudflare Worker / 云函数 / 公网 VPS / n8n）：OpenObserve → 中转 → 企业微信，中转里把 `context` 拼成文本再包外壳。企业微信的 key 存在中转的环境变量里，比塞进 OpenObserve 目的地更安全；
+   - **走 email 目的地**（`type: "email"` + `emails[]` + template）：OpenObserve 原生支持，但需要给容器配 SMTP（`ZO_SMTP_*` 环境变量），且要有个可用发信账号。
+5. **已实测走通的部分**：`bh openobserve preset https://httpbin.org/post` 一次跑完——目的地「百花股票告警」建好并带模板、5 条告警全部挂上（逐条读回 `destinations` 均为 `["百花股票告警"]`）。换成真地址只需重跑同一条命令，按 name 幂等更新。
+6. **顺带发现**：5 条告警的 `notify_on_recovery` 都是 `false`，也就是「恢复」不发消息，只在界面上从 firing 变回 normal。要恢复也提醒，得把该字段置 `true`（或走 `recovery_destinations`）。
+
+**当前状态**：目的地暂指向 httpbin（只为验证链路，别当正式通道）。等用户给真地址，一条命令覆盖。
 
 ---
 

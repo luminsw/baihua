@@ -23,8 +23,11 @@
 .PARAMETER WebhookUrl
     传了就自动建/更新一个名为 -DestinationName 的 HTTP 目的地并挂到全部告警上。
     **必须是公网 URL**：OpenObserve 有 SSRF 防护，127.0.0.1 / 192.168.x / 10.x 会被直接拒绝
-    （400「Destination URL blocked by SSRF guard」），所以本机自建接收器走不通，
-    企业微信 / 飞书 / 钉钉机器人这类公网 webhook 可以。
+    （400「Destination URL blocked by SSRF guard」），所以本机自建接收器走不通。
+    **注意**：本版发出去的消息体是 OpenObserve 自己的结构化 JSON（version/title/body_markdown/
+    context…），模板也改不改得动它，所以企业微信 / 飞书 / 钉钉群机器人**不能直连**（它们要求
+    {"msgtype":"text",...} 外壳，会拒收）。要给 IM 发消息，先架一个公网中转（Worker / 云函数 /
+    n8n），把结构化 JSON 转成目标格式；没有中转时给公网 HTTP 收集端（如 httpbin、自建日志服务）。
 
 .EXAMPLE
     pwsh tools/observability/openobserve-preset.ps1
@@ -347,6 +350,10 @@ if ($WebhookUrl) {
                 method          = 'post'
                 headers         = [ordered]@{}
                 skip_tls_verify = $false
+                # 必须带模板：本版 OpenObserve 的 schema 明说「无 template 的目的地会退化成
+                # pipeline 目的地，不能给告警用」。实测不带也能存、也能 test_send，但真正触发时
+                # 是否静默丢通知无法预判，所以老老实实绑内置内容模板 o2_default_content。
+                template        = 'o2_default_content'
             }
             # PUT 只能更新（不存在就 404「Destination not found」），创建必须 POST 到集合；
             # 两者都以 name 定位（列表项里没有 id）。
