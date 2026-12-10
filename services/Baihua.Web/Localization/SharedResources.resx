@@ -7055,6 +7055,9 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_SellFee" xml:space="preserve">
     <value>费用（元）</value>
   </data>
+  <data name="Stock2_SellDate" xml:space="preserve">
+    <value>成交日期</value>
+  </data>
   <data name="Stock2_SellRun" xml:space="preserve">
     <value>登记卖出</value>
   </data>

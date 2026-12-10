@@ -1,0 +1,125 @@
+@inject IApiService ApiService
+@inject IStringLocalizer<SharedResources> L
+
+@*
+    卖出登记 —— 原来是 StockAdvisorPage 里 @if (_sellHolding != null) 的内联块（持仓表格行内「卖出」按钮翻开）。
+    与别的面板不同，这里翻开的不是「某个功能」而是「哪一行」：行内三个面板（卖出 / 分红 / 送股配股）
+    互斥，删除持仓时还要顺手关掉对应面板——这两件事都跨面板，只有父组件知道，所以指针 _sellHolding
+    留在父组件，本组件只接一个 Holding，表单状态跟着组件实例走。
+    父组件用 @if (_sellHolding != null) 包着它：换一行就是换一个实例，所以初始化写在 OnInitialized 里，
+    不需要像 Visible 那类面板那样做 _wasVisible 边沿检测。
+
+    ⚠ 提示条不放在组件里，而是把结果用 OnFinished 交回父组件（父组件渲染在面板外面）。
+    组件自己「先写提示、再关掉自己」一定会丢提示——规矩 15 就是这么踩出来的；
+    顺带修掉的老 bug：卖出成功后 CloseSellPanel() 把 _sellMessage 一起清空，成功提示从来没显示过。
+*@
+
+@if (Holding != null)
+{
+    <div id="stock-sell-panel" class="p-2 bg-light rounded mb-2">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <b class="small">@string.Format(L["Stock2_SellPanelHeader"], Holding.Name, Holding.Code)
+                <span class="text-muted">· @(string.IsNullOrEmpty(Holding.Account) ? L["Stock2_CashDefault"].Value : Holding.Account)</span>
+            </b>
+            <button class="btn btn-sm btn-link p-0" @onclick="() => OnClose.InvokeAsync()">@L["Stock2_Cancel"]</button>
+        </div>
+        <div class="row g-2 align-items-end">
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">@L["Stock2_SellShares"]</label>
+                <input type="number" step="1" min="1" max="@Holding.Shares" class="form-control form-control-sm" @bind="_shares" />
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">@L["Stock2_SellPrice"]</label>
+                <input type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_price" />
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">@L["Stock2_SellFee"]</label>
+                <input type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_fee" />
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">@L["Stock2_SellDate"]</label>
+                <input type="date" class="form-control form-control-sm" @bind="_date" />
+            </div>
+            <div class="col-6 col-md-2">
+                <button class="btn btn-sm btn-warning w-100" disabled="@_saving" @onclick="SubmitAsync">@L["Stock2_SellRun"]</button>
+            </div>
+        </div>
+        <div class="small text-muted mt-1">@L["Stock2_SellHint"]</div>
+    </div>
+}
+
+@code {
+    /// <summary>当前正在登记卖出的持仓（null 时本组件渲染空，父组件通常也用 @if 包了一层）</summary>
+    [Parameter] public StockHoldingDto? Holding { get; set; }
+
+    /// <summary>用户点了「取消」：开关归父组件，组件不自己清 Holding</summary>
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    /// <summary>
+    /// 提交结果（含校验失败）交回父组件：提示条要留在面板外面，面板关掉之后还得能看见。
+    /// Ok=false 时父组件保持面板展开、把消息显成警告色。
+    /// </summary>
+    [Parameter] public EventCallback<(bool Ok, string? Message)> OnFinished { get; set; }
+
+    private decimal? _shares;
+    private decimal? _price;
+    private decimal? _fee;
+    private DateTime _date = DateTime.Today;
+    private bool _saving;
+
+    protected override void OnInitialized()
+    {
+        if (Holding is null) return;
+        // 默认卖出数量：有建议值且不超过持仓就用建议值，否则整笔
+        _shares = Holding.SuggestSellShares > 0 && Holding.SuggestSellShares <= Holding.Shares
+            ? Holding.SuggestSellShares
+            : Holding.Shares;
+        _price = Holding.HasQuote && Holding.Price > 0 ? Holding.Price : Holding.CostPrice;
+        _fee = null;
+        _date = DateTime.Today;
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (Holding is null) return;
+        // 卖出不要求整手：A 股允许卖零股（送股、配股、导入的余量），只校验不超过持仓
+        if (_shares is null or <= 0)
+        {
+            await OnFinished.InvokeAsync((false, string.Format(L["Stock2_SellSharesRequired"], _shares)));
+            return;
+        }
+        if (_shares.Value > Holding.Shares)
+        {
+            await OnFinished.InvokeAsync((false, string.Format(L["Stock2_SellTooMany"], Holding.Shares)));
+            return;
+        }
+        if (_price is null or <= 0)
+        {
+            await OnFinished.InvokeAsync((false, L["Stock2_SellPriceRequired"].Value));
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            var result = await ApiService.SellStockAsync(new StockSellRequest
+            {
+                Code = Holding.Code,
+                Account = Holding.Account,
+                Shares = _shares.Value,
+                Price = _price.Value,
+                Fee = _fee,
+                TradeDate = _date
+            });
+            await OnFinished.InvokeAsync((result.Success, result.Message));
+        }
+        catch (Exception ex)
+        {
+            await OnFinished.InvokeAsync((false, ex.Message));
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

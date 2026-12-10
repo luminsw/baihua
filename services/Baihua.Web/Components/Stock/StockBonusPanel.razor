@@ -1,0 +1,88 @@
+@inject IApiService ApiService
+@inject IStringLocalizer<SharedResources> L
+
+@*
+    送股 / 配股登记 —— 原来是 StockAdvisorPage 里 @if (_bonusHolding != null) 的内联块（持仓表格行内「送股」按钮翻开）。
+    同 StockSellPanel：指针 _bonusHolding 留在父组件（行内三个面板互斥 + 删除持仓时联动关闭），
+    本组件只接 Holding 与表单状态，提示条通过 OnFinished 交回父组件。
+
+    注意 header 里要显示「当前 N 股 @@ 成本价」：@ 在 Razor 里要写 @@，这段是照原样搬过来的。
+*@
+
+@if (Holding != null)
+{
+    <div id="stock-bonus-panel" class="p-2 bg-light rounded mb-2">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <b class="small">@string.Format(L["Stock2_BonusHeader"], Holding.Name, Holding.Code)
+                <span class="text-muted">· @(string.IsNullOrEmpty(Holding.Account) ? L["Stock2_CashDefault"].Value : Holding.Account) · 当前 @Holding.Shares.ToString("N0") 股 @@ @Holding.CostPrice.ToString("F2")</span>
+            </b>
+            <button class="btn btn-sm btn-link p-0" @onclick="() => OnClose.InvokeAsync()">@L["Stock2_Cancel"]</button>
+        </div>
+        <div class="row g-2 align-items-end">
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">@L["Stock2_BonusShares"]</label>
+                <input type="number" step="1" min="1" class="form-control form-control-sm" @bind="_shares" />
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1">@L["Stock2_BonusPrice"]</label>
+                <input type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_price" />
+            </div>
+            <div class="col-6 col-md-3">
+                <label class="form-label small mb-1">@L["Stock2_Note"]</label>
+                <input class="form-control form-control-sm" @bind="_note" />
+            </div>
+            <div class="col-6 col-md-2">
+                <button class="btn btn-sm btn-success w-100" disabled="@_saving" @onclick="SubmitAsync">@L["Stock2_BonusRun"]</button>
+            </div>
+        </div>
+        <div class="small text-muted mt-1">@L["Stock2_BonusHint"]</div>
+    </div>
+}
+
+@code {
+    [Parameter] public StockHoldingDto? Holding { get; set; }
+
+    /// <summary>用户点了「取消」：开关归父组件</summary>
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    /// <summary>提交结果交回父组件，提示条渲染在面板外面（面板关掉后仍可见）</summary>
+    [Parameter] public EventCallback<(bool Ok, string? Message)> OnFinished { get; set; }
+
+    private decimal? _shares;
+    /// <summary>配股价，0 表示纯送股（成本总额不变，成本价按新股数摊薄）</summary>
+    private decimal? _price = 0m;
+    private string _note = "";
+    private bool _saving;
+
+    private async Task SubmitAsync()
+    {
+        if (Holding is null) return;
+        if (_shares is null or <= 0)
+        {
+            await OnFinished.InvokeAsync((false, L["Stock2_BonusInvalid"].Value));
+            return;
+        }
+
+        _saving = true;
+        try
+        {
+            var result = await ApiService.RecordStockBonusAsync(new StockBonusRequest
+            {
+                Code = Holding.Code,
+                Account = Holding.Account,
+                Shares = _shares.Value,
+                Price = _price ?? 0m,
+                Note = _note
+            });
+            await OnFinished.InvokeAsync((result.Success, result.Message));
+        }
+        catch (Exception ex)
+        {
+            await OnFinished.InvokeAsync((false, ex.Message));
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

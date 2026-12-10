@@ -114,38 +114,12 @@
                                  OnEdit="StartEdit" OnSell="StartSell" OnDividend="StartDividend"
                                  OnBonus="StartBonus" OnDelete="RequestDelete" />
 
+            @* 行内三个面板（卖出 / 分红 / 送股配股）：翻开的其实是「哪一行」，所以指针留在这里
+               ——三面板互斥、删除持仓要联动关闭，都跨面板。换一行就是一个新的组件实例，
+               表单状态跟着实例走；提示条留在页面（面板关掉后仍要能看见），组件用 OnFinished 交回结果。 *@
             @if (_sellHolding != null)
             {
-                <div class="p-2 bg-light rounded mb-2">
-                    <div class="d-flex justify-content-between align-items-center mb-2">
-                        <b class="small">@string.Format(L["Stock2_SellPanelHeader"], _sellHolding.Name, _sellHolding.Code)
-                            <span class="text-muted">· @(string.IsNullOrEmpty(_sellHolding.Account) ? "默认" : _sellHolding.Account)</span>
-                        </b>
-                        <button class="btn btn-sm btn-link p-0" @onclick="CloseSellPanel">@L["Stock2_Cancel"]</button>
-                    </div>
-                    <div class="row g-2 align-items-end">
-                        <div class="col-6 col-md-2">
-                            <label class="form-label small mb-1">@L["Stock2_SellShares"]</label>
-                            <input type="number" step="1" min="1" max="@_sellHolding.Shares" class="form-control form-control-sm" @bind="_sellShares" />
-                        </div>
-                        <div class="col-6 col-md-2">
-                            <label class="form-label small mb-1">@L["Stock2_SellPrice"]</label>
-                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_sellPrice" />
-                        </div>
-                        <div class="col-6 col-md-2">
-                            <label class="form-label small mb-1">@L["Stock2_SellFee"]</label>
-                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_sellFee" />
-                        </div>
-                        <div class="col-6 col-md-2">
-                            <label class="form-label small mb-1">@L["Stock2_FormDate"]</label>
-                            <input type="date" class="form-control form-control-sm" @bind="_sellDate" />
-                        </div>
-                        <div class="col-6 col-md-2">
-                            <button class="btn btn-sm btn-warning w-100" disabled="@_selling" @onclick="SubmitSellAsync">@L["Stock2_SellRun"]</button>
-                        </div>
-                    </div>
-                    <div class="small text-muted mt-1">@L["Stock2_SellHint"]</div>
-                </div>
+                <StockSellPanel Holding="_sellHolding" OnClose="CloseSellPanel" OnFinished="OnSellFinishedAsync" />
             }
             @if (!string.IsNullOrEmpty(_sellMessage))
             {
@@ -154,28 +128,7 @@
 
             @if (_divHolding != null)
             {
-                <div class="p-2 bg-light rounded mb-2">
-                    <div class="d-flex justify-content-between align-items-center mb-2">
-                        <b class="small">@string.Format(L["Stock2_DividendHeader"], _divHolding.Name, _divHolding.Code)
-                            <span class="text-muted">· @(string.IsNullOrEmpty(_divHolding.Account) ? "默认" : _divHolding.Account)</span>
-                        </b>
-                        <button class="btn btn-sm btn-link p-0" @onclick="CloseDividendPanel">@L["Stock2_Cancel"]</button>
-                    </div>
-                    <div class="row g-2 align-items-end">
-                        <div class="col-6 col-md-2">
-                            <label class="form-label small mb-1">@L["Stock2_DividendAmount"]</label>
-                            <input type="number" step="0.01" min="0.01" class="form-control form-control-sm" @bind="_divAmount" />
-                        </div>
-                        <div class="col-6 col-md-3">
-                            <label class="form-label small mb-1">@L["Stock2_Note"]</label>
-                            <input class="form-control form-control-sm" @bind="_divNote" />
-                        </div>
-                        <div class="col-6 col-md-2">
-                            <button class="btn btn-sm btn-success w-100" disabled="@_divSaving" @onclick="SubmitDividendAsync">@L["Stock2_DividendRun"]</button>
-                        </div>
-                    </div>
-                    <div class="small text-muted mt-1">@L["Stock2_DividendHint"]</div>
-                </div>
+                <StockDividendPanel Holding="_divHolding" OnClose="CloseDividendPanel" OnFinished="OnDividendFinishedAsync" />
             }
             @if (!string.IsNullOrEmpty(_divMessage))
             {
@@ -184,32 +137,7 @@
 
             @if (_bonusHolding != null)
             {
-                <div class="p-2 bg-light rounded mb-2">
-                    <div class="d-flex justify-content-between align-items-center mb-2">
-                        <b class="small">@string.Format(L["Stock2_BonusHeader"], _bonusHolding.Name, _bonusHolding.Code)
-                            <span class="text-muted">· @(string.IsNullOrEmpty(_bonusHolding.Account) ? "默认" : _bonusHolding.Account) · 当前 @_bonusHolding.Shares.ToString("N0") 股 @@ @_bonusHolding.CostPrice.ToString("F2")</span>
-                        </b>
-                        <button class="btn btn-sm btn-link p-0" @onclick="CloseBonusPanel">@L["Stock2_Cancel"]</button>
-                    </div>
-                    <div class="row g-2 align-items-end">
-                        <div class="col-6 col-md-2">
-                            <label class="form-label small mb-1">@L["Stock2_BonusShares"]</label>
-                            <input type="number" step="1" min="1" class="form-control form-control-sm" @bind="_bonusShares" />
-                        </div>
-                        <div class="col-6 col-md-2">
-                            <label class="form-label small mb-1">@L["Stock2_BonusPrice"]</label>
-                            <input type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_bonusPrice" />
-                        </div>
-                        <div class="col-6 col-md-3">
-                            <label class="form-label small mb-1">@L["Stock2_Note"]</label>
-                            <input class="form-control form-control-sm" @bind="_bonusNote" />
-                        </div>
-                        <div class="col-6 col-md-2">
-                            <button class="btn btn-sm btn-success w-100" disabled="@_bonusSaving" @onclick="SubmitBonusAsync">@L["Stock2_BonusRun"]</button>
-                        </div>
-                    </div>
-                    <div class="small text-muted mt-1">@L["Stock2_BonusHint"]</div>
-                </div>
+                <StockBonusPanel Holding="_bonusHolding" OnClose="CloseBonusPanel" OnFinished="OnBonusFinishedAsync" />
             }
             @if (!string.IsNullOrEmpty(_bonusMessage))
             {
@@ -439,13 +367,10 @@ else
     private bool _holdingOk = true;
     private int? _editingId;
 
-    // 卖出登记 / 删除确认
+    // 行内三个面板（卖出 / 分红 / 送股配股）：这里只留「翻开的是哪一行」和一次性提示，
+    // 表单字段与提交忙态都在 StockSellPanel / StockDividendPanel / StockBonusPanel 内部。
+    // 指针必须留在页面：三面板互斥、删除持仓要联动关闭，都跨面板。
     private StockHoldingDto? _sellHolding;
-    private decimal? _sellShares;
-    private decimal? _sellPrice;
-    private decimal? _sellFee;
-    private DateTime _sellDate = DateTime.Today;
-    private bool _selling;
     private string? _sellMessage;
     private bool _sellOk;
     private int? _pendingDeleteId;
@@ -458,17 +383,11 @@ else
     private List<string> _accounts = new();
     // 现金（只留开关，其余状态在 StockCashPanel 内）
     private bool _showCash;
+    // 分红 / 送股配股（同上：只留指针与提示，表单在组件内）
     private StockHoldingDto? _divHolding;
-    private decimal? _divAmount;
-    private string _divNote = "";
-    private bool _divSaving;
     private bool _divOk;
     private string? _divMessage;
     private StockHoldingDto? _bonusHolding;
-    private decimal? _bonusShares;
-    private decimal? _bonusPrice = 0m;
-    private string _bonusNote = "";
-    private bool _bonusSaving;
     private bool _bonusOk;
     private string? _bonusMessage;
     // 出入金 + 账户间调拨（只留开关，其余状态在 StockCapitalPanel 内；分页状态也在里面）
@@ -603,16 +522,16 @@ else
         _hAccount = h.Account;
         _holdingMessage = null;
         _sellHolding = null;
+        _divHolding = null;
+        _bonusHolding = null;
     }
 
     private void StartSell(StockHoldingDto h)
     {
+        // 行内三面板互斥：一次只开一个，别在页面上叠三层表单
         _divHolding = null;
+        _bonusHolding = null;
         _sellHolding = h;
-        _sellShares = h.SuggestSellShares > 0 && h.SuggestSellShares <= h.Shares ? h.SuggestSellShares : h.Shares;
-        _sellPrice = h.HasQuote && h.Price > 0 ? h.Price : h.CostPrice;
-        _sellFee = null;
-        _sellDate = DateTime.Today;
         _sellMessage = null;
         _showHoldingForm = false;
     }
@@ -621,6 +540,20 @@ else
     {
         _sellHolding = null;
         _sellMessage = null;
+    }
+
+    /// <summary>
+    /// 卖出组件把结果交回来。成功才收面板 + 静默重拉；失败保留面板让用户改（校验信息在面板下方）。
+    /// ⚠ 先写提示再清 _sellHolding——顺序反了就是规矩 15：提示被自己的收尾代码清掉。
+    /// 老内联块时代这里调的是 CloseSellPanel()，它顺手把 _sellMessage 置空，所以「卖出成功」从来没提示过。
+    /// </summary>
+    private async Task OnSellFinishedAsync((bool Ok, string? Message) r)
+    {
+        _sellOk = r.Ok;
+        _sellMessage = r.Message;
+        if (!r.Ok) return;
+        _sellHolding = null;
+        await LoadPortfolioAsync(showLoading: false);
     }
 
     private void ToggleImportPanel() => _showImport = !_showImport;
@@ -811,108 +744,55 @@ else
     /// <summary>费率保存/重置后持仓行的「最低佣金摊薄」提示要跟着变：重拉持仓即可。</summary>
     private Task OnFeesSavedAsync() => LoadPortfolioAsync(showLoading: false);
 
-    /// <summary>账户间调拨：一次写两条配对流水，组合本金不变、两边账户收益率都不失真</summary>
     private void StartDividend(StockHoldingDto h)
     {
-        _divHolding = h;
-        _divAmount = null;
-        _divNote = "";
-        _divMessage = null;
+        // 三面板互斥（同 StartSell）
         _sellHolding = null;
+        _bonusHolding = null;
+        _divHolding = h;
+        _divMessage = null;
+        _showHoldingForm = false;
     }
 
-    private void CloseDividendPanel() => _divHolding = null;
+    private void CloseDividendPanel()
+    {
+        _divHolding = null;
+        _divMessage = null;
+    }
+
+    /// <summary>分红落库：成功后收面板 + 静默重拉（现金与总资产都变了）。先写提示再清指针，见规矩 15。</summary>
+    private async Task OnDividendFinishedAsync((bool Ok, string? Message) r)
+    {
+        _divOk = r.Ok;
+        _divMessage = r.Message;
+        if (!r.Ok) return;
+        _divHolding = null;
+        await LoadPortfolioAsync(showLoading: false);
+    }
 
     private void StartBonus(StockHoldingDto h)
     {
-        _bonusHolding = h;
-        _bonusShares = null;
-        _bonusPrice = 0m;
-        _bonusNote = "";
-        _bonusMessage = null;
         _sellHolding = null;
         _divHolding = null;
-    }
-
-    private void CloseBonusPanel() => _bonusHolding = null;
-
-    private async Task SubmitBonusAsync()
-    {
+        _bonusHolding = h;
         _bonusMessage = null;
-        if (_bonusHolding is null) return;
-        if (_bonusShares is null or <= 0)
-        {
-            _bonusOk = false;
-            _bonusMessage = L["Stock2_BonusInvalid"];
-            return;
-        }
-        _bonusSaving = true;
-        try
-        {
-            var result = await ApiService.RecordStockBonusAsync(new StockBonusRequest
-            {
-                Code = _bonusHolding.Code,
-                Account = _bonusHolding.Account,
-                Shares = _bonusShares.Value,
-                Price = _bonusPrice ?? 0m,
-                Note = _bonusNote
-            });
-            _bonusOk = result.Success;
-            _bonusMessage = result.Message;
-            if (result.Success)
-            {
-                await LoadPortfolioAsync();
-                _bonusHolding = null;
-            }
-        }
-        catch (Exception ex)
-        {
-            _bonusOk = false;
-            _bonusMessage = ex.Message;
-        }
-        finally
-        {
-            _bonusSaving = false;
-        }
+        _showHoldingForm = false;
     }
 
-    private async Task SubmitDividendAsync()
+    private void CloseBonusPanel()
     {
-        _divMessage = null;
-        if (_divHolding is null) return;
-        if (_divAmount is null or <= 0)
-        {
-            _divOk = false;
-            _divMessage = L["Stock2_DividendInvalid"];
-            return;
-        }
-        _divSaving = true;
-        try
-        {
-            var result = await ApiService.RecordStockDividendAsync(new StockDividendRequest
-            {
-                Code = _divHolding.Code,
-                Account = _divHolding.Account,
-                Amount = _divAmount.Value,
-                Note = _divNote
-            });
-            _divOk = result.Success;
-            _divMessage = result.Message;
-            if (result.Success)
-            {
-                await LoadPortfolioAsync();
-                _divHolding = null;
-            }
-        }
-        catch (Exception ex)
-        {
-            _divOk = false;
-            _divMessage = ex.Message;
-        }
-        finally
-        {
-            _divSaving = false;
-        }
+        _bonusHolding = null;
+        _bonusMessage = null;
+    }
+
+    /// <summary>送股配股落库：成功后收面板 + 静默重拉（股数、成本价、现金都可能变）。</summary>
+    private async Task OnBonusFinishedAsync((bool Ok, string? Message) r)
+    {
+        _bonusOk = r.Ok;
+        _bonusMessage = r.Message;
+        if (!r.Ok) return;
+        _bonusHolding = null;
+        await LoadPortfolioAsync(showLoading: false);
     }
 
     private async Task SaveHoldingAsync()
@@ -1004,67 +884,15 @@ else
             var result = await ApiService.DeleteStockHoldingAsync(id.Value);
             if (!result.Success) _portfolioError = result.Message;
             if (_editingId == id) CloseHoldingForm();
+            // 删掉的正是面板翻开的那一行：三面板都要跟着收，否则留下一个指向已删持仓的表单
             if (_sellHolding?.Id == id) CloseSellPanel();
+            if (_divHolding?.Id == id) CloseDividendPanel();
+            if (_bonusHolding?.Id == id) CloseBonusPanel();
             await LoadPortfolioAsync();
         }
         catch (Exception ex)
         {
             _portfolioError = ex.Message;
-        }
-    }
-
-    private async Task SubmitSellAsync()
-    {
-        if (_sellHolding is null) return;
-        _sellMessage = null;
-        // 卖出不要求整手：A 股允许卖零股（送股、配股、导入的余量），只校验不超过持仓
-        if (_sellShares is null or <= 0)
-        {
-            _sellOk = false;
-            _sellMessage = string.Format(L["Stock2_SellSharesRequired"], _sellShares);
-            return;
-        }
-        if (_sellShares.Value > _sellHolding.Shares)
-        {
-            _sellOk = false;
-            _sellMessage = string.Format(L["Stock2_SellTooMany"], _sellHolding.Shares);
-            return;
-        }
-        if (_sellPrice is null or <= 0)
-        {
-            _sellOk = false;
-            _sellMessage = L["Stock2_SellPriceRequired"];
-            return;
-        }
-
-        _selling = true;
-        try
-        {
-            var result = await ApiService.SellStockAsync(new StockSellRequest
-            {
-                Code = _sellHolding.Code,
-                Account = _sellHolding.Account,
-                Shares = _sellShares.Value,
-                Price = _sellPrice.Value,
-                Fee = _sellFee,
-                TradeDate = _sellDate
-            });
-            _sellOk = result.Success;
-            _sellMessage = result.Message;
-            if (result.Success)
-            {
-                CloseSellPanel();
-                await LoadPortfolioAsync();
-            }
-        }
-        catch (Exception ex)
-        {
-            _sellOk = false;
-            _sellMessage = ex.Message;
-        }
-        finally
-        {
-            _selling = false;
         }
     }
 
