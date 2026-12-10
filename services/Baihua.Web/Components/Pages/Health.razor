@@ -472,47 +472,47 @@
     [data-bs-theme="dark"] {
         /* 请求指标/错误日志的摘要卡片 */
         .p-3.bg-light.rounded.text-center {
-            background: rgba(255,255,255,0.05) !important;
+            background: var(--bh-surface-2) !important;
         }
         .p-3.bg-light.rounded.text-center .text-muted,
         .p-3.bg-light.rounded.text-center .h4,
         .p-3.bg-light.rounded.text-center .h4 span {
-            color: #c0c8d0 !important;
+            color: var(--bh-ink-700) !important;
         }
         /* 表格头部 */
         .table-light {
-            --bs-table-bg: rgba(255,255,255,0.06);
-            --bs-table-color: #c0c8d0;
+            --bs-table-bg: var(--bh-surface-3);
+            --bs-table-color: var(--bh-ink-700);
         }
         .table-light th {
-            color: #c0c8d0;
+            color: var(--bh-ink-700);
         }
         /* 架构图容器 */
         .health-arch-diagram {
-            background: rgba(255,255,255,0.05) !important;
-            border-color: #2d3548 !important;
+            background: var(--bh-surface-2) !important;
+            border-color: var(--bh-border) !important;
         }
         /* 组件状态卡片 */
         .rounded.border.h-100 {
-            border-color: #2d3548 !important;
+            border-color: var(--bh-border) !important;
         }
         /* text-bg-light border text-dark 标签 */
         .text-bg-light.border.text-dark {
-            background: rgba(255,255,255,0.08) !important;
-            color: #c0c8d0 !important;
-            border-color: #3d4558 !important;
+            background: var(--bh-surface-3) !important;
+            color: var(--bh-ink-700) !important;
+            border-color: var(--bh-border-strong) !important;
         }
         /* 进度条 */
         .progress {
-            background: #2d3548;
+            background: var(--bh-border);
         }
         /* sticky-top 表头在暗色模式下对齐 */
         .sticky-top {
-            background: #232a3b !important;
+            background: var(--bh-surface) !important;
         }
         /* 架构区块头部 */
         .card-header.bg-body-secondary {
-            background: rgba(255,255,255,0.04) !important;
+            background: var(--bh-surface-2) !important;
         }
     }
 </style>

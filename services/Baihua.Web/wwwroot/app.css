@@ -2571,7 +2571,7 @@ hr { border-color: var(--bh-border); opacity: 1; }
 
 .table > thead th {
     background: var(--bh-surface-2) !important;
-    color: var(--bh-ink-400) !important;
+    color: var(--bh-ink-500) !important;
     font-size: 0.78rem;
     font-weight: 600;
     letter-spacing: 0.04em;
