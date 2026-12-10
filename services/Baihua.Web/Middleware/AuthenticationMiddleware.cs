@@ -68,14 +68,21 @@ public class AuthenticationMiddleware
             var remainingParams = context.Request.Query
                 .Where(kvp => !string.Equals(kvp.Key, "cli-token", StringComparison.OrdinalIgnoreCase))
                 .ToList();
-            var cleanUrl = context.Request.PathBase + context.Request.Path;
+            // PathBase/Path 是 PathString，直接相加得到的还是 PathString（赋给 Location 头会类型不匹配），
+            // 这里取 .Value 拼成普通字符串。
+            var cleanUrl = (context.Request.PathBase.Value ?? "") + (context.Request.Path.Value ?? "/");
             if (remainingParams.Count > 0)
             {
                 var qs = string.Join("&", remainingParams.Select(kvp =>
                     $"{Uri.EscapeDataString(kvp.Key)}={Uri.EscapeDataString(kvp.Value.ToString())}"));
                 cleanUrl += "?" + qs;
             }
-            context.Response.Redirect(cleanUrl);
+
+            // 不要用 Response.Redirect(cleanUrl)：它会把 `?` 转义成 `%3F`，
+            // 于是 /stock-advisor?open=tuning&cli-token=x 跳到 /stock-advisor%3Fopen%3Dtuning（404）。
+            // 直接写 Location 头，query 分隔符保持原样（参数值已在上面逐个转义）。
+            context.Response.StatusCode = StatusCodes.Status302Found;
+            context.Response.Headers.Location = cleanUrl;
             return;
         }
 
