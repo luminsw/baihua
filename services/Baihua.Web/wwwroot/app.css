@@ -2316,28 +2316,7 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     .dashboard-page .selector-label { color: #91a0b0; }
     .dashboard-page .skeleton-card, .dashboard-page .skeleton-header, .dashboard-page .skeleton-line { background: #2d3548; }
 
-    /* ---- Quiz 家庭测验 ---- */
-    .quiz-page .quiz-setup, .quiz-page .quiz-round, .quiz-page .quiz-settlement { background: #232a3b; border-color: #3d4558; }
-    .quiz-page .question-card { background: #232a3b; border-color: #3d4558; }
-    .quiz-page .q-front, .quiz-page .q-asker { color: #e0e8ee; }
-    .quiz-page .q-front { background: #1e2433; }
-    .quiz-page .quiz-question { color: #e0e8ee; }
-    .quiz-page .quiz-option { background: #2d3548; border-color: #3d4558; color: #c0c8d0; }
-    .quiz-page .quiz-option:hover { background: #363d52; }
-    .quiz-page .quiz-option.selected { border-color: var(--bh-brand-500); background: rgba(46,139,175,0.2); }
-    .quiz-page .answer-feedback { color: #91a0b0; }
-    .quiz-page .answer-feedback.correct { background: rgba(46,125,50,0.2); color: #81c784; }
-    .quiz-page .answer-feedback.wrong { background: rgba(244,67,54,0.15); color: #ff8a80; }
-    .quiz-page .correct, .quiz-page .quiz-correct { color: #4caf50; }
-    .quiz-page .quiz-wrong { color: #f44336; }
-    .quiz-page .scoreboard { background: #1e2433; border-color: #3d4558; }
-    .quiz-page .sp-name { color: #d4d8dd; }
-    .quiz-page .sp-score { color: #e0e8ee; }
-    .quiz-page .round-num { color: #91a0b0; }
-    .quiz-page .quiz-empty { background: #1e2433; border-color: #3d4558; }
-    .quiz-page .quiz-empty p { color: #91a0b0; }
-    .quiz-page .settle-winner { color: #ffb74d; }
-    .quiz-page .correct-answer { color: #91a0b0; }
+    /* ---- Quiz 家庭测验：已于 2026-12-10 全面令牌化，逐条暗色覆盖已删除 ---- */
 
     /* ---- 全局 cta-btn CTA 按钮（Dashboard/Checkin/GrowthTimeline/DashboardFirstScreen） ---- */
     /* 注：用 !important 确保覆盖 Dashboard.razor / Checkin.razor scoped 样式的亮色默认值 */
@@ -2508,6 +2487,11 @@ body.baihua-qr-fullscreen-open {
     --bh-neutral-solid: #5a6a72;
     --bh-neutral-solid-hover: #4b5961;
 
+    /* 破坏性实心按钮（删除/清空）：白字要压深底，暗色下 --bh-danger 是浅粉，不能当底 */
+    --bh-danger-solid: #c0433f;
+    --bh-danger-solid-hover: #a5332f;
+    --bh-on-danger: #ffffff;
+
     /* 侧边栏 / 移动菜单这类「始终深色」的表面：明暗两套主题都不翻转，
        所以单独一组常量，不放进 [data-bs-theme="dark"] 块里。
        这些值原本以字面量散落在 MainLayout / NavMenu 里，收拢后行为完全等价。 */
@@ -2610,6 +2594,9 @@ body.baihua-qr-fullscreen-open {
     --bh-warning-bg: rgba(179, 118, 27, 0.18);
     --bh-danger: #e58a86;
     --bh-danger-bg: rgba(192, 67, 63, 0.18);
+    --bh-danger-solid: #7a2028;
+    --bh-danger-solid-hover: #8a3038;
+    --bh-on-danger: #f0c4c2;
     --bh-code-bg: #0f1620;
     --bh-code-fg: #cfe0e8;
 
