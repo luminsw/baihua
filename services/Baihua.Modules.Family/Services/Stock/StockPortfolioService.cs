@@ -19,36 +19,26 @@ public class StockPortfolioService
     private readonly ILogger<StockPortfolioService> _logger;
     private readonly StockFeeSettingsService? _feeSettings;
 
-    /// <summary>止损线：跌破成本的 85% 触发复核</summary>
-    private const decimal StopLossRatio = 0.85m;
-
     /// <summary>
-    /// 移动止损：从「系统记录到的最高价」回落这一比例就复核。
-    /// 与 S1 的分工：S1 管「一直没赚过」的亏损，这条管「赚过又跌回去」——后者是最容易
-    /// 被「反正还没亏」骗过去的场景，也是散户最常见的回撤形态。
+    /// 阈值覆盖表的固定主键：一套阈值，全家共用。
+    ///
+    /// 五个可调阈值的<b>默认值</b>不在这里，而在 <see cref="StockRuleThresholds.Default"/>——
+    /// 库里只存「用户采纳过的项」，合成也只在那一处做，避免默认值出现两份。
     /// </summary>
-    private const decimal TrailingStopRatio = 0.10m;
+    private const int RuleSettingId = 1;
 
     /// <summary>
     /// 移动止损的触发前提：高点时浮盈至少 10%。
     /// 没赚过的回撤归 S1 管，两条一起报就是同一个下跌被数了两遍。
+    /// 刻意不做成可调项：它与回撤比例绑在同一条价格线上，单独调会让两条规则互相打架。
     /// </summary>
     private const decimal TrailingMinPeakGain = 0.10m;
 
     /// <summary>
-    /// 分批止盈线：浮盈过 30% 给「减 1/3」的机械建议。
-    /// 只提示不降级结论——长期底仓不该因为 +30% 就被系统判成「该减仓」。
+    /// 时间止损：持有满两年仍浮亏，说明当初的买入理由值得重新验证（不是「亏够了」）。
+    /// 也不可调：快照窗口通常远短于两年，调参表给不出这一档「换掉会怎样」的回放证据。
     /// </summary>
-    private const decimal TakeProfitRatio = 0.30m;
-
-    /// <summary>时间止损：持有满两年仍浮亏，说明当初的买入理由值得重新验证（不是「亏够了」）</summary>
     private const int TimeStopDays = 730;
-
-    /// <summary>单票权重上限（超过即按规则减仓）</summary>
-    private const decimal MaxSingleWeight = 0.40m;
-
-    /// <summary>集中度规则的最小持仓数：少于 3 只时「占比高」是结构必然，不判超配</summary>
-    private const int MinHoldingsForConcentration = 3;
 
     /// <summary>
     /// 调参回放用的一个样本（某个快照日、某账户、某代码）。
@@ -147,6 +137,7 @@ public class StockPortfolioService
         List<StockAccountCash> cashes;
         List<StockCapitalFlow> flows;
         List<StockHoldingPlan> plans;
+        StockRuleSetting? ruleRow;
         List<StockSnapshotHolding> snapshotPrices;
         using (var db = await _dbFactory.CreateDbContextAsync(ct))
         {
@@ -154,6 +145,8 @@ public class StockPortfolioService
             cashes = await db.StockAccountCashes.OrderBy(c => c.Id).ToListAsync(ct);
             flows = await db.StockCapitalFlows.OrderBy(f => f.Id).ToListAsync(ct);
             plans = await db.StockHoldingPlans.AsNoTracking().ToListAsync(ct);
+            ruleRow = await db.StockRuleSettings.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.Id == RuleSettingId, ct);
             // 移动止损要「建仓以来系统记录到的最高价」：一张表里每天一条，几十只持仓也就几万行，
             // 比按只拉 K 线便宜得多（后者一次组合查询就是十几次外部请求）
             var since = holdings.Count > 0 ? holdings.Min(h => h.OpenDate).Date : DateTime.Today;
@@ -162,6 +155,8 @@ public class StockPortfolioService
                 .ToListAsync(ct);
         }
         var peakByKey = ComputePeakPrices(holdings, snapshotPrices);
+        // 阈值可调（调参面板里「采用」过的覆盖项）：库里没改过的项回落到 StockRuleThresholds.Default
+        var limits = ToRuleSettings(ruleRow).ToThresholds();
 
         var response = new StockPortfolioResponse { GeneratedAt = DateTime.Now };
         response.Cashes = cashes
@@ -276,7 +271,7 @@ public class StockPortfolioService
                 r.Weight = weightBase > 0 ? r.MarketValue / weightBase : 0m;
                 ApplyRules(r, group.Count, cashRecorded, fees.MinTicketValue,
                     StockFeeMath.Effective(fees, r.Code).MinCommission,
-                    peakByKey.GetValueOrDefault((r.Code, r.Account ?? "")));
+                    peakByKey.GetValueOrDefault((r.Code, r.Account ?? "")), limits);
                 ApplyReduceTarget(r, weightBase);
             }
 
@@ -357,7 +352,7 @@ public class StockPortfolioService
                 r.AccountCount = accountCount;
             }
 
-            var overweight = weight > MaxSingleWeight;
+            var overweight = weight > limits.MaxSingleWeight;
             var targetMv = overweight ? exposureBase / 3m : codeMv; // 减回 1/3 的总市值目标
             var exposure = new StockCodeExposureDto
             {
@@ -374,12 +369,12 @@ public class StockPortfolioService
             response.CodeExposures.Add(exposure);
 
             // 只在「多个账户都持有」时补跨账户提示：单账户的集中度已经由账户内规则报过，重复提示会吵
-            if (accountCount > 1 && overweight && (response.CashRecorded || rows.Count >= MinHoldingsForConcentration))
+            if (accountCount > 1 && overweight && (response.CashRecorded || rows.Count >= limits.MinHoldingsForConcentration))
             {
                 var sellNeeded = Math.Max(0m, codeMv - targetMv);
                 foreach (var r in codeGroup)
                 {
-                    r.Alerts.Add($"跨账户合计 {weight:P1}（{string.Join(" / ", accounts)}），超过单票 40% 上限，按合计口径应减仓约 {sellNeeded:N0} 元");
+                    r.Alerts.Add($"跨账户合计 {weight:P1}（{string.Join(" / ", accounts)}），超过单票 {limits.MaxSingleWeight:P0} 上限，按合计口径应减仓约 {sellNeeded:N0} 元");
                     // 止损（review）优先级更高，不被集中度覆盖
                     if (r.Action != "review") r.Action = "reduce";
                 }
@@ -394,7 +389,7 @@ public class StockPortfolioService
                     exposure.SuggestSellValue = achievable;
                     exposure.TargetMarketValue = Math.Max(0m, codeMv - achievable);
                 }
-                response.Warnings.Add($"{codeGroup.Key} 跨 {accountCount} 个账户合计权重 {weight:P1}，超过 40%；合计市值 {codeMv:N0} 元，减回 1/3 需卖出约 {exposure.SuggestSellValue:N0} 元");
+                response.Warnings.Add($"{codeGroup.Key} 跨 {accountCount} 个账户合计权重 {weight:P1}，超过 {limits.MaxSingleWeight:P0}；合计市值 {codeMv:N0} 元，减回 1/3 需卖出约 {exposure.SuggestSellValue:N0} 元");
             }
         }
 
@@ -1258,6 +1253,7 @@ public class StockPortfolioService
         const int MaxTuningSignals = 1000;
         const int MaxTuningDetails = 3000;
         List<StockRuleSignal> signals;
+        StockRuleSetting? ruleRow;
         List<StockSnapshotHolding> details;
         List<StockSnapshotHolding> peakSnapshots;
         var equities = new Dictionary<(DateTime Date, string Account), decimal>();
@@ -1265,6 +1261,8 @@ public class StockPortfolioService
         var peakCutoff = cutoff.AddDays(-TuningPeakLookbackDays);
         using (var db = await _dbFactory.CreateDbContextAsync(ct))
         {
+            ruleRow = await db.StockRuleSettings.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.Id == RuleSettingId, ct);
             signals = await db.StockRuleSignals
                 .Where(s => s.SignalDate >= cutoff)
                 .OrderBy(s => s.SignalDate)
@@ -1319,6 +1317,8 @@ public class StockPortfolioService
             return result;
         }
 
+        // 生效阈值：调参表的「当前值」必须和持仓页用的是同一套，否则两处数字对不上
+        var limits = ToRuleSettings(ruleRow).ToThresholds();
         // 权重样本：优先用快照日的逐条持仓明细回放（每天每码一个样本），
         // 早期版本只存了聚合快照，才退回「规则信号」那批样本
         // CostRatio = 快照价 / 摊薄成本，只在明细模式下有值，用于止损线调参
@@ -1493,7 +1493,10 @@ public class StockPortfolioService
         var baseline = BuildCandidate(-1m, samples, baselineStat);   // -1 = 全样本基准（不做筛选）
 
         // ---- 规则 1：集中度上限（权重 > 阈值 = 会被点名减仓）----
-        var concentrationThresholds = (thresholds ?? new[] { 0.30m, 0.35m, 0.40m, 0.45m, 0.50m })
+        // 当前值无条件并进候选：用户把上限改成 42% 时表里必须有「42%」这一行，
+        // 否则标题写着「当前 42%」，表里却只能看到 30~50% 这几档，等于看不到当前设置的效果。
+        var concentrationThresholds = ((thresholds ?? (IReadOnlyList<decimal>)new[] { 0.30m, 0.35m, 0.40m, 0.45m, 0.50m })
+                .Append(limits.MaxSingleWeight))
             .Select(t => Math.Clamp(t, 0.05m, 0.95m))
             .Distinct()
             .OrderBy(t => t)
@@ -1502,7 +1505,7 @@ public class StockPortfolioService
         {
             Rule = "concentration",
             Label = "集中度上限",
-            CurrentValue = MaxSingleWeight,
+            CurrentValue = limits.MaxSingleWeight,
             Baseline = baseline,
             Reading = "超额为负（点名后跑输基准）= 仓位过重的票确实容易掉，阈值有用；为正 = 阈值太紧，把强票也判成了超配"
         };
@@ -1514,7 +1517,8 @@ public class StockPortfolioService
         result.Groups.Add(concentration);
 
         // ---- 规则 2：止损线（快照价 ≤ 成本 × 阈值 = 触发复核）----
-        var stopLosses = new[] { 0.70m, 0.75m, 0.80m, 0.85m, 0.90m };
+        var stopLosses = new[] { 0.70m, 0.75m, 0.80m, 0.85m, 0.90m }
+            .Append(limits.StopLossRatio).Distinct().OrderBy(t => t).ToList();
         var withCost = samples.Where(s => s.CostRatio.HasValue).ToList();
         if (withCost.Count > 0)
         {
@@ -1522,7 +1526,7 @@ public class StockPortfolioService
             {
                 Rule = "stoploss",
                 Label = "止损线",
-                CurrentValue = StopLossRatio,
+                CurrentValue = limits.StopLossRatio,
                 Baseline = baseline,
                 Reading = "超额为负（点名后跑输基准）= 这条线确实躲开了下跌；为正 = 线设得太紧，把后来涨回来的票卖在坑里"
             };
@@ -1560,18 +1564,19 @@ public class StockPortfolioService
             {
                 Rule = "trailing",
                 Label = "移动止损回撤",
-                CurrentValue = TrailingStopRatio,
+                CurrentValue = limits.TrailingStopRatio,
                 Baseline = baseline,
                 Reading = "超额为负（点名后跑输基准）= 回撤后确实继续跌，这条线躲对了；为正 = 卖飞，回撤只是上涨中的歇脚"
             };
-            foreach (var t in new[] { 0.05m, 0.08m, 0.10m, 0.15m, 0.20m })
+            foreach (var t in new[] { 0.05m, 0.08m, 0.10m, 0.15m, 0.20m }
+                         .Append(limits.TrailingStopRatio).Distinct().OrderBy(x => x))
             {
                 var flagged = priced.Where(s =>
                 {
                     if (!peakAsOf.TryGetValue((s.Date.Date, s.Account, s.Code), out var peak) || peak <= 0) return false;
                     // 高点没赚过：这个下跌归「止损线」管。两条一起报＝同一个下跌被数两遍
                     if (peak <= s.CostPrice * (1m + TrailingMinPeakGain)) return false;
-                    var line = Math.Max(s.CostPrice * StopLossRatio, peak * (1m - t));
+                    var line = Math.Max(s.CostPrice * limits.StopLossRatio, peak * (1m - t));
                     return s.Price <= line;
                 }).ToList();
                 trailing.Candidates.Add(BuildCandidate(t, flagged, Measure(flagged)));
@@ -1592,11 +1597,12 @@ public class StockPortfolioService
             {
                 Rule = "takeprofit",
                 Label = "分批止盈线",
-                CurrentValue = TakeProfitRatio,
+                CurrentValue = limits.TakeProfitRatio,
                 Baseline = baseline,
                 Reading = "超额为正（点名后还在涨）= 卖早了；为负 = 到这条线后确实转弱，止盈及时。也要看「点名条数 ÷ 样本数」是否高得离谱"
             };
-            foreach (var t in new[] { 0.15m, 0.20m, 0.30m, 0.40m, 0.50m })
+            foreach (var t in new[] { 0.15m, 0.20m, 0.30m, 0.40m, 0.50m }
+                         .Append(limits.TakeProfitRatio).Distinct().OrderBy(x => x))
             {
                 var flagged = priced.Where(s => s.Price >= s.CostPrice * (1m + t)).ToList();
                 takeProfit.Candidates.Add(BuildCandidate(t, flagged, Measure(flagged)));
@@ -1617,7 +1623,7 @@ public class StockPortfolioService
             {
                 Rule = "minholdings",
                 Label = "最小持仓数",
-                CurrentValue = MinHoldingsForConcentration,
+                CurrentValue = limits.MinHoldingsForConcentration,
                 Baseline = baseline,
                 Reading = "这一行只决定「集中度规则从几只起生效」：门槛越高，被判超配的日子越少，不是越严越好"
             };
@@ -1627,7 +1633,7 @@ public class StockPortfolioService
             // 上面那段范围算不出 3，标题写着「当前 3 只」表里却没有这一行——用户看不到当前设置的效果。
             var candidates = Enumerable.Range(1, Math.Min(4, maxDayCount + 1))
                 .Select(m => (decimal)m)
-                .Append(MinHoldingsForConcentration)
+                .Append((decimal)limits.MinHoldingsForConcentration)
                 .Distinct()
                 .OrderBy(m => m)
                 .ToList();
@@ -1637,13 +1643,14 @@ public class StockPortfolioService
                 var eligible = countPerDay.Where(kv => kv.Value >= mInt).Select(kv => kv.Key).ToHashSet();
                 // 同一口径：只有「持仓够多」的日子、且单票权重 > 当前上限 才判超配。
                 // 必须用筛选后的 samples（与 baseline 同源）：用未筛选全集会让 Edge20 变成两个不同样本集的均值之差。
-                var flagged = samples.Where(s => eligible.Contains((s.Date, s.Account)) && s.Weight > MaxSingleWeight).ToList();
+                var flagged = samples.Where(s => eligible.Contains((s.Date, s.Account)) && s.Weight > limits.MaxSingleWeight).ToList();
                 minGroup.Candidates.Add(BuildCandidate(m, flagged, Measure(flagged)));
             }
             result.Groups.Add(minGroup);
-            result.Notes.Add($"最小持仓数只会「少判超配」不会「多判」：持仓 {maxDayCount} 只是历史最大值，门槛设到 {maxDayCount + 1} 就永远不判超配；当前用的 {MinHoldingsForConcentration} 只有在持仓 ≥{MinHoldingsForConcentration} 只的日子才生效");
+            result.Notes.Add($"最小持仓数只会「少判超配」不会「多判」：持仓 {maxDayCount} 只是历史最大值，门槛设到 {maxDayCount + 1} 就永远不判超配；当前用的 {limits.MinHoldingsForConcentration} 只有在持仓 ≥{limits.MinHoldingsForConcentration} 只的日子才生效");
         }
 
+        result.Settings = ToRuleSettings(ruleRow);
         result.Notes.Add(result.Source == "holdings"
             ? $"回放样本 = {result.SampleCount} 条（{result.SnapshotDateCount} 个快照日 × 当日每条持仓）、{result.CodeCount} 个代码，日期 {result.FromDate:yyyy-MM-dd} ~ {result.ToDate:yyyy-MM-dd}；权重按当天该账户「市值 + 现金」重算，止损线按快照价 / 摊薄成本"
             : $"样本 = {result.SampleCount} 条规则信号、{result.CodeCount} 个代码，日期 {result.FromDate:yyyy-MM-dd} ~ {result.ToDate:yyyy-MM-dd}；没有快照明细，只能退回复盘信号（只在拍过快照的日子有样本，且算不出止损线）");
@@ -1674,7 +1681,9 @@ public class StockPortfolioService
         {
             GeneratedAt = DateTime.Now,
             Days = Math.Clamp(days, 30, 730),
-            Threshold = Math.Clamp(threshold, 0.05m, 0.95m),
+            // threshold ≤ 0 = 「按当前生效的集中度上限回放」：用户把上限调成 30% 之后，
+            // 回放还按 40% 判超配会和持仓页的结论对不上，同一套规则出现两个版本
+            Threshold = threshold > 0 ? Math.Clamp(threshold, 0.05m, 0.95m) : 0m,
             WindowAnchor = anchorMode
         };
         var cutoff = DateTime.Today.AddDays(-result.Days);
@@ -1682,10 +1691,14 @@ public class StockPortfolioService
         List<StockHolding> holdings;
         List<StockTrade> trades;
         List<StockSnapshotHolding> details;
+        StockRuleSetting? ruleRow = null;
         var equities = new Dictionary<(DateTime Date, string Account), decimal>();
         var cashes = new Dictionary<(DateTime Date, string Account), decimal>();
         using (var db = await _dbFactory.CreateDbContextAsync(ct))
         {
+            if (result.Threshold <= 0m)
+                ruleRow = await db.StockRuleSettings.AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == RuleSettingId, ct);
             holdings = await db.StockHoldings.AsNoTracking().ToListAsync(ct);
             trades = await db.StockTrades.AsNoTracking()
                 .Where(t => t.TradeDate >= cutoff).OrderBy(t => t.TradeDate).ToListAsync(ct);
@@ -1698,6 +1711,9 @@ public class StockPortfolioService
                 cashes[(s.SnapshotDate.Date, s.Account ?? "")] = s.Cash;
             }
         }
+
+        if (result.Threshold <= 0m)
+            result.Threshold = ToRuleSettings(ruleRow).ToThresholds().MaxSingleWeight;
 
         if (holdings.Count == 0)
         {
@@ -2610,26 +2626,33 @@ public class StockPortfolioService
     /// 单行规则（S1 止损复核 / S2 移动止损 / S3 分批止盈 / S4 时间止损 / S5 集中度 / 最低佣金提示）。
     /// 只有 S1/S2/S5 会升级结论（review/reduce）；S3/S4 与最低佣金只是提示，不动结论——
     /// 「赚够了要不要卖」「拿太久是不是该换」都是用户自己的决定，系统只负责把事实摆出来。
-    /// holdingCount 为组合内持仓条数：未录现金时集中度只在 ≥3 只时判（1–2 只时高占比是设计结果）；
-    /// 录了现金（cashRecorded）则权重已按总资产算，任何持仓数都按 40% 判。
-    /// public static 便于纯函数单测；minTicketValue 默认 1 万、minCommission 默认 5 元，
-    /// 费率可配时由调用方传设置值，避免「费率改了但提示仍写 5 元」。
+    ///
+    /// thresholds 是五个可调阈值（库里改过的 + 代码默认合成）；不传时按默认值，
+    /// 便于纯函数单测不必先建库。holdingCount 为组合内持仓条数：未录现金时集中度只在
+    /// 达到「最小持仓数」时判（1–2 只时高占比是结构必然）；录了现金（cashRecorded）
+    /// 则权重已按总资产算，任何持仓数都按上限判。
+    /// minTicketValue 默认 1 万、minCommission 默认 5 元，费率可配时由调用方传设置值。
     /// peakPrice = 建仓以来系统记录到的最高价（0 = 没有快照，移动止损无从算起，直接不判）。
     /// </summary>
     public static void ApplyRules(StockHoldingDto r, int holdingCount, bool cashRecorded,
-        decimal minTicketValue = 10000m, decimal minCommission = 5m, decimal peakPrice = 0m)
+        decimal minTicketValue = 10000m, decimal minCommission = 5m, decimal peakPrice = 0m,
+        StockRuleThresholds? thresholds = null)
     {
-        if (r.HasQuote && r.CostPrice > 0 && r.Price < r.CostPrice * StopLossRatio)
+        var t = thresholds ?? StockRuleThresholds.Default;
+
+        if (r.HasQuote && r.CostPrice > 0 && r.Price < r.CostPrice * t.StopLossRatio)
         {
-            r.Alerts.Add($"跌破成本 −15%（止损线 {r.CostPrice * StopLossRatio:F2}），触发强制复核");
+            // 百分比从阈值现算：止损线改成 80% 之后，提示里还写「−15%」就是骗人
+            var lossPct = (1m - t.StopLossRatio) * 100m;
+            r.Alerts.Add($"跌破成本 −{lossPct:F0}%（止损线 {r.CostPrice * t.StopLossRatio:F2}），触发强制复核");
             r.Action = "review";
         }
 
         // S2 移动止损：高点必须「赚过」，否则同一个下跌会被 S1 和这条各报一次
         if (r.HasQuote && r.CostPrice > 0 && peakPrice > r.CostPrice * (1m + TrailingMinPeakGain))
         {
-            // 止损线取「成本 85%」与「最高价 −10%」的较大者：涨得多时跟得紧，涨得少时仍守成本线
-            var line = Math.Max(r.CostPrice * StopLossRatio, peakPrice * (1m - TrailingStopRatio));
+            // 止损线取「成本止损线」与「最高价 − 回撤」的较大者：涨得多时跟得紧，涨得少时仍守成本线
+            var line = Math.Max(r.CostPrice * t.StopLossRatio, peakPrice * (1m - t.TrailingStopRatio));
             if (r.Price <= line)
             {
                 r.Alerts.Add(
@@ -2639,35 +2662,253 @@ public class StockPortfolioService
         }
 
         // S3 分批止盈：只提示。仓位不足 3 手时减 1/3 不到一手，说实话比硬算个数字有用
-        if (r.HasQuote && r.CostPrice > 0 && r.Price >= r.CostPrice * (1m + TakeProfitRatio))
+        if (r.HasQuote && r.CostPrice > 0 && r.Price >= r.CostPrice * (1m + t.TakeProfitRatio))
         {
             var cutShares = Math.Floor(r.Shares / 3m / 100m) * 100m;
             var gainPct = (r.Price / r.CostPrice - 1m) * 100m;
+            var line = $"+{t.TakeProfitRatio * 100m:F0}%";
             r.Alerts.Add(cutShares > 0
-                ? $"浮盈 {gainPct:F1}% 已过 +30%：机械做法是减 1/3（{cutShares:N0} 股）锁定一部分，有计划目标价则按计划"
-                : $"浮盈 {gainPct:F1}% 已过 +30%：不足 3 手，减 1/3 不到一手，要么整笔了结要么继续拿");
+                ? $"浮盈 {gainPct:F1}% 已过 {line}：机械做法是减 1/3（{cutShares:N0} 股）锁定一部分，有计划目标价则按计划"
+                : $"浮盈 {gainPct:F1}% 已过 {line}：不足 3 手，减 1/3 不到一手，要么整笔了结要么继续拿");
         }
 
-        // S4 时间止损：只覆盖「小亏但拿太久」这一段，-15% 以下已经在 S1 报过了，别重复
+        // S4 时间止损：只覆盖「小亏但拿太久」这一段，跌破止损线的已经在 S1 报过了，别重复
         if (r.HasQuote && r.CostPrice > 0 && r.OpenDate != default)
         {
             var heldDays = (DateTime.Today - r.OpenDate.Date).Days;
-            if (heldDays >= TimeStopDays && r.Price < r.CostPrice && r.Price >= r.CostPrice * StopLossRatio)
+            if (heldDays >= TimeStopDays && r.Price < r.CostPrice && r.Price >= r.CostPrice * t.StopLossRatio)
             {
                 r.Alerts.Add($"已持有 {heldDays} 天（≥{TimeStopDays}）仍浮亏 {(r.Price / r.CostPrice - 1m) * 100m:F1}%：复核当初的买入理由是否还成立");
                 if (r.Action == "hold") r.Action = "review";
             }
         }
 
-        if ((cashRecorded || holdingCount >= MinHoldingsForConcentration) && r.Weight > MaxSingleWeight)
+        if ((cashRecorded || holdingCount >= t.MinHoldingsForConcentration) && r.Weight > t.MaxSingleWeight)
         {
-            r.Alerts.Add($"单票权重 {r.Weight:P1} 超过 40%，按规则应减回 1/3");
+            r.Alerts.Add($"单票权重 {r.Weight:P1} 超过 {t.MaxSingleWeight:P0} 上限，按规则应减回 1/3");
             r.Action = "reduce";
         }
 
         if (minTicketValue > 0 && r.MarketValue > 0 && r.MarketValue < minTicketValue)
             r.Alerts.Add($"持仓市值低于 {minTicketValue:N0} 元，最低佣金 {minCommission:F2} 元摊薄约 {(minCommission / r.MarketValue * 100m):F2}%");
     }
+
+    #region 规则阈值（可调）
+
+    /// <summary>
+    /// 每个可调项的合理区间。超出就直接拒绝，而不是悄悄截断到边界：
+    /// 「止损线 5%」这种值既没有回放证据，也会让界面显示成一个看不懂的数字。
+    /// </summary>
+    private static readonly Dictionary<string, (decimal Min, decimal Max)> RuleRanges = new()
+    {
+        ["concentration"] = (0.10m, 0.90m),
+        ["stoploss"] = (0.60m, 0.95m),
+        ["trailing"] = (0.03m, 0.40m),
+        ["takeprofit"] = (0.10m, 2.00m),
+        ["minholdings"] = (1m, 10m)
+    };
+
+    private static readonly Dictionary<string, string> RuleLabels = new()
+    {
+        ["concentration"] = "集中度上限",
+        ["stoploss"] = "止损线",
+        ["trailing"] = "移动止损回撤",
+        ["takeprofit"] = "分批止盈线",
+        ["minholdings"] = "最小持仓数"
+    };
+
+    private static string FormatRuleValue(string rule, decimal value)
+        => rule == "minholdings" ? $"{value:F0} 只" : $"{value * 100m:0.##}%";
+
+    /// <summary>
+    /// 把库里的覆盖项与代码默认合成为「当前生效设置」；没有行 = 全默认。
+    ///
+    /// CustomRules 记的是「用户明确选过哪几项」，不是「哪几项不等于默认」：
+    /// 用户改过又改回默认值的那一项仍然算自定义——他明确选过这个数，
+    /// 以后代码默认再变也不会悄悄跟过去。
+    /// </summary>
+    private static StockRuleSettingsDto ToRuleSettings(StockRuleSetting? row)
+    {
+        var d = StockRuleThresholds.Default;
+        var dto = new StockRuleSettingsDto
+        {
+            MaxSingleWeight = row?.MaxSingleWeight ?? d.MaxSingleWeight,
+            StopLossRatio = row?.StopLossRatio ?? d.StopLossRatio,
+            TrailingStopRatio = row?.TrailingStopRatio ?? d.TrailingStopRatio,
+            TakeProfitRatio = row?.TakeProfitRatio ?? d.TakeProfitRatio,
+            MinHoldingsForConcentration = row?.MinHoldingsForConcentration ?? d.MinHoldingsForConcentration,
+            UpdatedAt = row?.UpdatedAt
+        };
+        if (row != null)
+        {
+            if (row.MaxSingleWeight.HasValue) dto.CustomRules.Add("concentration");
+            if (row.StopLossRatio.HasValue) dto.CustomRules.Add("stoploss");
+            if (row.TrailingStopRatio.HasValue) dto.CustomRules.Add("trailing");
+            if (row.TakeProfitRatio.HasValue) dto.CustomRules.Add("takeprofit");
+            if (row.MinHoldingsForConcentration.HasValue) dto.CustomRules.Add("minholdings");
+        }
+        return dto;
+    }
+
+    /// <summary>这一行是否还有任何覆盖项；全空就删行，免得留下一张只剩时间戳的表</summary>
+    private static bool HasOverride(StockRuleSetting row)
+        => row.MaxSingleWeight.HasValue || row.StopLossRatio.HasValue || row.TrailingStopRatio.HasValue
+           || row.TakeProfitRatio.HasValue || row.MinHoldingsForConcentration.HasValue;
+
+    private static void ClearOverride(StockRuleSetting row, string rule)
+    {
+        switch (rule)
+        {
+            case "concentration": row.MaxSingleWeight = null; break;
+            case "stoploss": row.StopLossRatio = null; break;
+            case "trailing": row.TrailingStopRatio = null; break;
+            case "takeprofit": row.TakeProfitRatio = null; break;
+            case "minholdings": row.MinHoldingsForConcentration = null; break;
+        }
+    }
+
+    /// <summary>
+    /// 保存后值得说一句、但不算错误的情况。现在只有一条：
+    /// 移动止损线 = max(成本 × 止损线, 峰值 × (1 − 回撤))，回撤放宽到一定程度时，
+    /// 对「刚过前提浮盈」的持仓，峰值线会落到成本线以下——这条规则就退化成 S1，
+    /// 同一个下跌会被 S1、S2 各报一次。S2 只对涨幅更大的持仓才有独立作用。
+    /// </summary>
+    private static List<string> BuildRuleNotes(StockRuleThresholds t)
+    {
+        var notes = new List<string>();
+        var overlapAt = 1m - t.StopLossRatio / (1m + TrailingMinPeakGain);
+        if (t.TrailingStopRatio >= overlapAt)
+            notes.Add($"移动止损回撤 {t.TrailingStopRatio:P0} 已宽到会与止损线重合（刚过 +{TrailingMinPeakGain:P0} 浮盈的持仓就是这种）：同一个下跌可能被 S1、S2 各报一次，S2 只对涨幅更大的持仓才有独立作用");
+        return notes;
+    }
+
+    /// <summary>读当前生效的阈值设置（库里的覆盖项 + 代码默认）</summary>
+    public async Task<StockRuleSettingsDto> GetRuleSettingsAsync(CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var row = await db.StockRuleSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Id == RuleSettingId, ct);
+        return ToRuleSettings(row);
+    }
+
+    /// <summary>
+    /// 采纳某一档阈值（调参表里点「采用」），或恢复某一项 / 全部默认。
+    /// Value 为 null = 把这一项的覆盖清掉，让它重新跟着代码默认走（而不是「改成 0」）。
+    /// Rule=all 时清空整行，Value 忽略。
+    /// 校验不过时返回原因，不改库、不抛异常——阈值是「调」出来的，调错一次不该 500。
+    /// </summary>
+    public async Task<StockRuleThresholdUpdateResult> SaveRuleThresholdAsync(
+        StockRuleThresholdUpdateRequest request, CancellationToken ct = default)
+    {
+        var rule = (request.Rule ?? "").Trim().ToLowerInvariant();
+        if (rule == "all")
+        {
+            await using (var db = await _dbFactory.CreateDbContextAsync(ct))
+            {
+                var existing = await db.StockRuleSettings.FirstOrDefaultAsync(x => x.Id == RuleSettingId, ct);
+                if (existing != null)
+                {
+                    db.StockRuleSettings.Remove(existing);
+                    await db.SaveChangesAsync(ct);
+                }
+            }
+            _logger.LogInformation("规则阈值已全部恢复默认");
+            return new StockRuleThresholdUpdateResult
+            {
+                Success = true,
+                Message = "已全部恢复默认值",
+                Settings = await GetRuleSettingsAsync(ct)
+            };
+        }
+
+        if (!RuleRanges.TryGetValue(rule, out var range))
+        {
+            return new StockRuleThresholdUpdateResult
+            {
+                Success = false,
+                Message = $"未知的规则项「{request.Rule}」，可选：concentration / stoploss / trailing / takeprofit / minholdings / all"
+            };
+        }
+
+        await using (var db = await _dbFactory.CreateDbContextAsync(ct))
+        {
+            var row = await db.StockRuleSettings.FirstOrDefaultAsync(x => x.Id == RuleSettingId, ct);
+
+            // 恢复该项默认：清掉覆盖即可，不必先存一个「等于默认值」的数
+            if (request.Value is not { } value)
+            {
+                if (row == null)
+                {
+                    return new StockRuleThresholdUpdateResult
+                    {
+                        Success = true,
+                        Message = $"{RuleLabels[rule]} 本来就是默认值",
+                        Settings = ToRuleSettings(null)
+                    };
+                }
+
+                ClearOverride(row, rule);
+                if (!HasOverride(row)) db.StockRuleSettings.Remove(row);
+                else row.UpdatedAt = DateTime.Now;
+                await db.SaveChangesAsync(ct);
+                _logger.LogInformation("规则阈值 {Rule} 已恢复默认", rule);
+                return new StockRuleThresholdUpdateResult
+                {
+                    Success = true,
+                    Message = $"{RuleLabels[rule]} 已恢复默认值",
+                    Settings = ToRuleSettings(row)
+                };
+            }
+
+            if (value < range.Min || value > range.Max)
+            {
+                return new StockRuleThresholdUpdateResult
+                {
+                    Success = false,
+                    Message = $"{RuleLabels[rule]} 要在 {FormatRuleValue(rule, range.Min)} ~ {FormatRuleValue(rule, range.Max)} 之间"
+                };
+            }
+
+            if (rule == "minholdings" && value != Math.Floor(value))
+            {
+                return new StockRuleThresholdUpdateResult
+                {
+                    Success = false,
+                    Message = "最小持仓数要是整数"
+                };
+            }
+
+            if (row == null)
+            {
+                row = new StockRuleSetting { Id = RuleSettingId };
+                db.StockRuleSettings.Add(row);
+            }
+
+            switch (rule)
+            {
+                case "concentration": row.MaxSingleWeight = value; break;
+                case "stoploss": row.StopLossRatio = value; break;
+                case "trailing": row.TrailingStopRatio = value; break;
+                case "takeprofit": row.TakeProfitRatio = value; break;
+                case "minholdings": row.MinHoldingsForConcentration = (int)value; break;
+            }
+            row.UpdatedAt = DateTime.Now;
+            await db.SaveChangesAsync(ct);
+
+            var settings = ToRuleSettings(row);
+            var notes = BuildRuleNotes(settings.ToThresholds());
+            _logger.LogInformation("规则阈值已更新：{Rule} = {Value}", rule, FormatRuleValue(rule, value));
+
+            return new StockRuleThresholdUpdateResult
+            {
+                Success = true,
+                Message = $"{RuleLabels[rule]} 已改为 {FormatRuleValue(rule, value)}",
+                Settings = settings,
+                Notes = notes
+            };
+        }
+    }
+
+    #endregion
 
     /// <summary>
     /// 建仓以来「系统记录到的最高价」——移动止损的输入。

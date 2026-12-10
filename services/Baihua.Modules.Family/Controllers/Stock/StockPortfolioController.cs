@@ -592,6 +592,43 @@ public class StockPortfolioController : ControllerBase
         }
     }
 
+    /// <summary>当前生效的规则阈值（库里的覆盖项 + 代码默认；带 CustomRules 标出改过哪几项）</summary>
+    [HttpGet("portfolio/rule-settings")]
+    [ProducesResponseType(typeof(StockRuleSettingsDto), 200)]
+    public async Task<IActionResult> GetRuleSettings(CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _portfolio.GetRuleSettingsAsync(ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "读取规则阈值失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// 采纳某一档阈值（调参表里点「采用」）或恢复默认。
+    /// 校验不过返回 400 + 原因；Rule=all 时全部恢复默认。
+    /// </summary>
+    [HttpPost("portfolio/rule-thresholds")]
+    [ProducesResponseType(typeof(StockRuleThresholdUpdateResult), 200)]
+    public async Task<IActionResult> SaveRuleThreshold(
+        [FromBody] StockRuleThresholdUpdateRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var result = await _portfolio.SaveRuleThresholdAsync(request, ct);
+            return result.Success ? Ok(result) : BadRequest(result);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "保存规则阈值失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
     /// <summary>当前费率口径</summary>
     [HttpGet("portfolio/fees")]
     [ProducesResponseType(typeof(StockFeeSettings), 200)]

@@ -1103,6 +1103,9 @@ public class StockRuleTuningDto
     /// <summary>各规则的阈值敏感性（集中度、止损线…）</summary>
     public List<StockRuleTuningGroupDto> Groups { get; set; } = new();
 
+    /// <summary>当前生效的阈值（库里的覆盖项 + 代码默认）：界面用它标「自定义」并支持一键采纳</summary>
+    public StockRuleSettingsDto Settings { get; set; } = new();
+
     /// <summary>样本局限说明（少量快照时不要当成结论）</summary>
     public List<string> Notes { get; set; } = new();
 

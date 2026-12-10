@@ -363,6 +363,34 @@ public partial class ApiService
         return result;
     }
 
+    /// <summary>规则阈值（库里的覆盖项 + 代码默认）：快调用即可，一行数据</summary>
+    public async Task<StockRuleSettingsDto> GetStockRuleSettingsAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync("/api/stock/portfolio/rule-settings", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockRuleSettingsDto>(linked.Token)
+               ?? new StockRuleSettingsDto();
+    }
+
+    /// <summary>
+    /// 采纳某一档阈值（调参表里点「采用」）或恢复默认。
+    /// 400 也带结构化结果（校验原因在 Message 里），所以先读 body 再判状态码，
+    /// 否则界面只能显示「保存失败」而说不出哪里不对。
+    /// </summary>
+    public async Task<StockRuleThresholdUpdateResult> SaveStockRuleThresholdAsync(
+        StockRuleThresholdUpdateRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/portfolio/rule-thresholds", JsonContent.Create(request), linked.Token);
+        var result = await response.Content.ReadFromJsonAsync<StockRuleThresholdUpdateResult>(linked.Token)
+                     ?? new StockRuleThresholdUpdateResult { Success = false, Message = "服务端无响应" };
+        if (!response.IsSuccessStatusCode) result.Success = false;
+        return result;
+    }
+
     public async Task<StockFeeSettings> GetStockFeesAsync(CancellationToken cancellationToken = default)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);

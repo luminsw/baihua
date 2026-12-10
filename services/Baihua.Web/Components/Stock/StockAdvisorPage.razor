@@ -257,7 +257,8 @@
 
             <StockAiReviewPanel Visible="_panels.AiReview" />
 
-            <StockRuleTuningPanel Visible="@_panels.Tuning" Tuning="@_tuning" Loading="@_tuningLoading" Error="@_panelError" />
+            <StockRuleTuningPanel Visible="@_panels.Tuning" Tuning="@_tuning" Loading="@_tuningLoading" Error="@_panelError"
+                                   Message="@_tuningMessage" Saving="@_tuningSaving" OnApply="ApplyRuleThresholdAsync" />
 
             <StockDiagnosticsPanel Visible="_panels.Diag" />
 
@@ -435,6 +436,8 @@ else
     private string? _bonusMessage;
     private StockPerformanceDto _perf = new();
     private bool _tuningLoading;
+    private bool _tuningSaving;
+    private string? _tuningMessage;
     private StockRuleTuningDto _tuning = new();
     private bool _reconLoading;
     private StockReconciliationDto _recon = new();
@@ -522,6 +525,7 @@ else
                 break;
             case StockPanel.Tuning:
                 _tuningLoading = true;
+                _tuningMessage = null;
                 try { _tuning = await ApiService.GetStockRuleTuningAsync(); }
                 catch (Exception ex) { _panelError = ex.Message; }
                 finally { _tuningLoading = false; }
@@ -540,7 +544,8 @@ else
                 break;
             case StockPanel.Replay:
                 _replayLoading = true;
-                try { _replay = await ApiService.GetStockTradeReplayAsync(120, 0.40m); }
+                // 0 = 按当前生效的集中度上限回放（用户改过阈值后，回放还要按 40% 判超配会跟持仓页对不上）
+                try { _replay = await ApiService.GetStockTradeReplayAsync(120, 0m); }
                 catch (Exception ex) { _panelError = ex.Message; }
                 finally { _replayLoading = false; }
                 break;
@@ -697,6 +702,54 @@ else
 
     /// <summary>费率保存/重置后持仓行的「最低佣金摊薄」提示要跟着变：重拉持仓即可。</summary>
     private Task OnFeesSavedAsync() => LoadPortfolioAsync(showLoading: false);
+
+    /// <summary>
+    /// 调参表里点「采用 / 恢复默认」：写进阈值覆盖表，然后把持仓结论按新阈值重算一遍。
+    /// 改阈值就是为了看结论变没变——只改数字、不刷持仓，等于白改。
+    /// 保存返回的 Settings 直接回填调参表（当前值高亮、自定义徽标跟着变），
+    /// 不再拉一次调参数据：候选表的内容只跟快照有关，跟当前阈值无关。
+    /// </summary>
+    private async Task ApplyRuleThresholdAsync((string Rule, decimal? Value) arg)
+    {
+        _tuningSaving = true;
+        _panelError = null;
+        _tuningMessage = null;
+        try
+        {
+            var result = await ApiService.SaveStockRuleThresholdAsync(new StockRuleThresholdUpdateRequest
+            {
+                Rule = arg.Rule,
+                Value = arg.Value
+            });
+            _tuningMessage = result.Success
+                ? string.Join("；", new[] { result.Message }.Concat(result.Notes))
+                : $"⚠ {result.Message}";
+            if (!result.Success) return;
+
+            _tuning.Settings = result.Settings;
+            foreach (var g in _tuning.Groups)
+            {
+                g.CurrentValue = g.Rule switch
+                {
+                    "concentration" => result.Settings.MaxSingleWeight,
+                    "stoploss" => result.Settings.StopLossRatio,
+                    "trailing" => result.Settings.TrailingStopRatio,
+                    "takeprofit" => result.Settings.TakeProfitRatio,
+                    "minholdings" => result.Settings.MinHoldingsForConcentration,
+                    _ => g.CurrentValue
+                };
+            }
+            await LoadPortfolioAsync(showLoading: false);
+        }
+        catch (Exception ex)
+        {
+            _panelError = ex.Message;
+        }
+        finally
+        {
+            _tuningSaving = false;
+        }
+    }
 
     private void StartDividend(StockHoldingDto h)
     {

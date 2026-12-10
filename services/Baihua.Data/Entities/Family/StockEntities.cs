@@ -342,3 +342,37 @@ public class StockHoldingPlan
 
     public DateTime UpdatedAt { get; set; }
 }
+
+/// <summary>
+/// 规则阈值的本地覆盖（单行，Id 固定 1）。
+///
+/// 每个字段都**可空**，null 表示「没改过，跟着代码默认走」——这样代码里的默认值以后调整时，
+/// 没动过这一项的用户会自动跟上新默认，而不是被钉在某个历史版本上。
+///
+/// 独立成表而不是给别的表加列：本库初始化只补「缺失的表」，不给已有表加列。
+/// 只存「用户明确采纳过的档位」，所以这里没有「当前生效值」的概念，
+/// 生效值 = 库里的非空项 + 代码默认（由 StockRuleThresholds 合成）。
+/// </summary>
+public class StockRuleSetting
+{
+    /// <summary>固定 1：一套阈值，全家共用</summary>
+    [Key]
+    public int Id { get; set; } = 1;
+
+    /// <summary>单票权重上限（0.40 = 40%）；null = 用代码默认</summary>
+    public decimal? MaxSingleWeight { get; set; }
+
+    /// <summary>止损线（0.85 = 成本的 85%）；null = 用代码默认</summary>
+    public decimal? StopLossRatio { get; set; }
+
+    /// <summary>移动止损的回撤比例（0.10 = 从最高价回落 10%）；null = 用代码默认</summary>
+    public decimal? TrailingStopRatio { get; set; }
+
+    /// <summary>分批止盈线（0.30 = 浮盈 30%）；null = 用代码默认</summary>
+    public decimal? TakeProfitRatio { get; set; }
+
+    /// <summary>集中度规则的最小持仓数（少于几只不判超配）；null = 用代码默认</summary>
+    public int? MinHoldingsForConcentration { get; set; }
+
+    public DateTime UpdatedAt { get; set; }
+}

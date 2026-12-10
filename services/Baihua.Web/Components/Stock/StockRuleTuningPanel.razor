@@ -12,6 +12,11 @@
         {
             <div class="small text-warning">@Error</div>
         }
+        @* 保存结果（已改为 / 已恢复 / 重合提醒）由父组件写进来，不进 Error——它不是取数失败 *@
+        @if (!string.IsNullOrEmpty(Message))
+        {
+            <div class="small text-success">@Message</div>
+        }
         @if (!Loading && Tuning.Groups.Count > 0)
         {
             <div class="small mb-1">
@@ -27,6 +32,7 @@
                     </span>
                 }
             </div>
+            <div class="small text-muted mb-1">@L["Stock2_TuneApplyHint"]</div>
         }
         @if (Loading)
         {
@@ -40,7 +46,19 @@
         {
             @foreach (var g in Tuning.Groups)
             {
-                <div class="fw-semibold small mt-1">@g.Label <span class="text-muted">· @L["Stock2_TuneCurrentValue"] @StockUiText.Threshold(g.CurrentValue, g.Rule)</span></div>
+                <div class="fw-semibold small mt-1">
+                    @* 间距交给 CSS 的 ms-1：Razor 会吃掉换行处的空白，用 margin 比用空格可靠 *@
+                    @g.Label
+                    @if (Tuning.Settings.CustomRules.Contains(g.Rule))
+                    {
+                        <span class="badge bg-info text-dark ms-1">@L["Stock2_TuneCustom"]</span>
+                    }
+                    <span class="text-muted ms-1">· @L["Stock2_TuneCurrentValue"] @StockUiText.Threshold(g.CurrentValue, g.Rule)</span>
+                    @if (Tuning.Settings.CustomRules.Contains(g.Rule))
+                    {
+                        <button class="btn btn-link btn-sm py-0 px-1 ms-1" disabled="@Saving" @onclick="() => ApplyAsync(g.Rule, null)">@L["Stock2_TuneResetOne"]</button>
+                    }
+                </div>
                 @* 同一种「超额为正」，在止损表和止盈表里的含义正好相反；这行字是给用户读表用的，不是装饰 *@
                 @if (!string.IsNullOrWhiteSpace(g.Reading))
                 {
@@ -59,6 +77,7 @@
                             <th class="text-end" title="只用 high 档样本（快照分母 + 股数被快照明细校验过）重算">@L["Stock2_TuneHighOnly"] · @L["Stock2_TuneFlagged"]</th>
                             <th class="text-end">@L["Stock2_TuneHighOnly"] · @L["Stock2_ReviewF20"]</th>
                             <th class="text-end">@L["Stock2_TuneHighOnly"] · @L["Stock2_TuneEdge"]</th>
+                            <th class="text-end">@L["Stock2_TuneApply"]</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -167,12 +186,39 @@
                                     <td class="text-end">—</td>
                                     <td class="text-end">—</td>
                                 }
+                                @* 「采用」只在候选不是当前值时出现：当前值那一行不需要一个点了没反应的按钮 *@
+                                <td class="text-end">
+                                    @if (c.Threshold != g.CurrentValue)
+                                    {
+                                        <button class="btn btn-outline-primary btn-sm py-0" disabled="@Saving"
+                                                @onclick="() => ApplyAsync(g.Rule, c.Threshold)">@L["Stock2_TuneApply"]</button>
+                                    }
+                                </td>
                             </tr>
                         }
                     </tbody>
                 </table>
                 </div>
             }
+            @* 「哪些项被改过」写在最下面而不是每行都标：表已经很宽，重复的徽标只会添噪 *@
+            <div class="small mt-2 d-flex flex-wrap align-items-center gap-2">
+                @if (Tuning.Settings.Custom)
+                {
+                    <span class="text-muted">
+                        @L["Stock2_TuneCustom"]：
+                        @string.Join("、", Tuning.Settings.CustomRules.Select(r => Tuning.Groups.FirstOrDefault(x => x.Rule == r)?.Label ?? r))
+                        @if (Tuning.Settings.UpdatedAt is { } at)
+                        {
+                            <span>（@L["Stock2_TuneUpdatedAt"] @at.ToString("yyyy-MM-dd HH:mm")）</span>
+                        }
+                    </span>
+                    <button class="btn btn-outline-secondary btn-sm py-0" disabled="@Saving" @onclick="ResetAllAsync">@L["Stock2_TuneResetAll"]</button>
+                }
+                else
+                {
+                    <span class="text-muted">@L["Stock2_TuneDefaultAll"]</span>
+                }
+            </div>
             <div class="small text-muted">
                 @foreach (var n in Tuning.Notes)
                 {
@@ -196,5 +242,24 @@
     /// <summary>取数失败的提示；正常时 null。</summary>
     [Parameter] public string? Error { get; set; }
 
+    /// <summary>
+    /// 保存结果的一句话（「止损线 已改为 80%」/「已恢复默认值」/ 重合提醒）。
+    /// 与 Error 分开：保存成功不是错误，写进 Error 那一栏会让人以为又坏了。
+    /// </summary>
+    [Parameter] public string? Message { get; set; }
+
+    /// <summary>保存进行中：置 true 时所有「采用 / 恢复默认」按钮置灰，防连点。</summary>
+    [Parameter] public bool Saving { get; set; }
+
+    /// <summary>
+    /// 点「采用」时把 (规则项, 阈值) 交回父组件保存；Value=null 表示恢复该项默认，
+    /// Rule="all" 表示全部恢复默认。面板本身不发请求（规矩 5：纯展示）。
+    /// </summary>
+    [Parameter] public EventCallback<(string Rule, decimal? Value)> OnApply { get; set; }
+
     [Inject] private IStringLocalizer<SharedResources> L { get; set; } = default!;
+
+    private Task ApplyAsync(string rule, decimal? value) => OnApply.InvokeAsync((rule, value));
+
+    private Task ResetAllAsync() => ApplyAsync("all", null);
 }

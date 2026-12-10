@@ -53,6 +53,7 @@ public class FamilyDbContext : DbContext
     public DbSet<StockSnapshotHolding> StockSnapshotHoldings => Set<StockSnapshotHolding>();
     public DbSet<StockAllocationPolicy> StockAllocationPolicies => Set<StockAllocationPolicy>();
     public DbSet<StockHoldingPlan> StockHoldingPlans => Set<StockHoldingPlan>();
+    public DbSet<StockRuleSetting> StockRuleSettings => Set<StockRuleSetting>();
 
     // 家庭病历本：成员档案 + 病历记录 + AI 诊断
     public DbSet<MedicalMember> MedicalMembers => Set<MedicalMember>();
@@ -597,6 +598,15 @@ public class FamilyDbContext : DbContext
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).ValueGeneratedNever();
             entity.Property(e => e.Note).HasMaxLength(500).HasDefaultValue("");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        // 规则阈值的本地覆盖：同样单行；五个阈值全可空（null = 跟代码默认）
+        modelBuilder.Entity<StockRuleSetting>(entity =>
+        {
+            entity.ToTable("StockRuleSettings");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedNever();
             entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });
 

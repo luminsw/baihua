@@ -111,6 +111,12 @@ namespace Baihua.Web.Services
         /// <summary>保存投资政策单（校验失败时 Success=false，Message 里有原因）</summary>
         Task<StockAllocationSaveResult> SaveStockAllocationAsync(StockAllocationSaveRequest request, CancellationToken cancellationToken = default);
 
+        /// <summary>规则阈值（库里的覆盖项 + 代码默认；CustomRules 标出改过哪几项）</summary>
+        Task<StockRuleSettingsDto> GetStockRuleSettingsAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>采纳某一档阈值 / 恢复默认（Rule=all 全部恢复；校验失败时 Success=false）</summary>
+        Task<StockRuleThresholdUpdateResult> SaveStockRuleThresholdAsync(StockRuleThresholdUpdateRequest request, CancellationToken cancellationToken = default);
+
         Task<StockFeeSettings> GetStockFeesAsync(CancellationToken cancellationToken = default);
         Task<StockFeeSettings> SaveStockFeesAsync(StockFeeSettings settings, CancellationToken cancellationToken = default);
         Task<StockFeeSettings> ResetStockFeesAsync(CancellationToken cancellationToken = default);

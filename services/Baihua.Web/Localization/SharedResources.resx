@@ -6857,6 +6857,27 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_TuneCurrentValue" xml:space="preserve">
     <value>当前</value>
   </data>
+  <data name="Stock2_TuneApply" xml:space="preserve">
+    <value>采用</value>
+  </data>
+  <data name="Stock2_TuneResetOne" xml:space="preserve">
+    <value>恢复默认</value>
+  </data>
+  <data name="Stock2_TuneResetAll" xml:space="preserve">
+    <value>全部恢复默认</value>
+  </data>
+  <data name="Stock2_TuneCustom" xml:space="preserve">
+    <value>自定义</value>
+  </data>
+  <data name="Stock2_TuneDefaultAll" xml:space="preserve">
+    <value>当前全部为默认值（改过的项会在这里列出来）</value>
+  </data>
+  <data name="Stock2_TuneApplyHint" xml:space="preserve">
+    <value>点「采用」把这一档写进设置：持仓页的结论立刻按新阈值重算；「恢复默认」只清这一项，让它重新跟着代码默认走。</value>
+  </data>
+  <data name="Stock2_TuneUpdatedAt" xml:space="preserve">
+    <value>上次改动</value>
+  </data>
   <data name="Stock2_DiagEdit" xml:space="preserve">
     <value>数据体检 →</value>
   </data>
