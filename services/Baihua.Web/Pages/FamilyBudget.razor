@@ -211,7 +211,7 @@ else
     }
 
     .modal-content {
-        background: white;
+        background: var(--bh-surface);
         padding: 24px;
         border-radius: 8px;
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
@@ -223,7 +223,7 @@ else
     .modal-content h3 {
         margin-top: 0;
         margin-bottom: 12px;
-        color: #c94c4c;
+        color: var(--bh-danger);
     }
 
     .modal-actions {
@@ -234,8 +234,8 @@ else
     }
 
     .btn-secondary {
-        background-color: #5a6a72;
-        color: white;
+        background-color: var(--bh-neutral-solid);
+        color: var(--bh-on-cta); /* 实心按钮统一白字，--bh-on-dark 在浅灰底上只有 4.09 */
         border: none;
         padding: 8px 16px;
         border-radius: 4px;
@@ -243,8 +243,8 @@ else
     }
 
     .btn-danger {
-        background-color: #c94c4c;
-        color: white;
+        background-color: var(--bh-danger-solid);
+        color: var(--bh-on-danger);
         border: none;
         padding: 8px 16px;
         border-radius: 4px;
