@@ -61,7 +61,7 @@
             <div>@L["DailyCard_AllDone"]</div>
             @if (progress != null && progress.TotalCards == 0)
             {
-                <div style="margin-top:0.5rem;color:#666;font-size:0.9rem;">@L["DailyCard_NoCards"]</div>
+                <div style="margin-top:0.5rem;color:var(--bh-ink-500);font-size:0.9rem;">@L["DailyCard_NoCards"]</div>
             }
         </div>
     }
@@ -200,7 +200,7 @@
         align-items: center;
         gap: 0.25rem;
         font-weight: 600;
-        color: #a07050;
+        color: var(--bh-tier-bronze-fg);
         white-space: nowrap;
     }
 
@@ -214,7 +214,7 @@
 
     .streak-label {
         font-size: 0.8rem;
-        color: #888;
+        color: var(--bh-ink-500);
     }
 
     .progress-bar-wrap {
@@ -234,14 +234,14 @@
 
     .progress-fill {
         height: 100%;
-        background: linear-gradient(90deg, #6b9e75, #20c997);
+        background: linear-gradient(90deg, var(--bh-success), var(--bh-success-solid));
         border-radius: 5px;
         transition: width 0.3s ease;
     }
 
     .progress-text {
         font-size: 0.85rem;
-        color: #666;
+        color: var(--bh-ink-500);
         min-width: 3rem;
         text-align: right;
     }
@@ -269,7 +269,7 @@
         width: 100%;
         min-height: 220px;
         backface-visibility: hidden;
-        background: white;
+        background: var(--bh-surface);
         border: 1px solid var(--bh-border-strong);
         border-radius: 12px;
         padding: 1.5rem;
@@ -285,7 +285,7 @@
 
     .card-deck {
         font-size: 0.8rem;
-        color: #888;
+        color: var(--bh-ink-500);
         margin-bottom: 0.75rem;
     }
 
@@ -299,7 +299,7 @@
     .card-hint {
         text-align: center;
         font-size: 0.8rem;
-        color: #aaa;
+        color: var(--bh-ink-400);
         margin-top: 0.5rem;
     }
 
@@ -313,14 +313,14 @@
     .tag {
         font-size: 0.75rem;
         background: var(--bh-border);
-        color: #555;
+        color: var(--bh-ink-500);
         padding: 0.15rem 0.5rem;
         border-radius: 3px;
     }
 
     .flip-hint {
         text-align: center;
-        color: #888;
+        color: var(--bh-ink-500);
         font-size: 0.9rem;
     }
 
@@ -345,24 +345,24 @@
     }
 
     .btn-forgot {
-        background: #e0ecf4;
-        color: #4a2a30;
+        background: var(--bh-brand-50);
+        color: var(--bh-ink-700);
     }
 
     .btn-hard {
-        background: #f5eee0;
-        color: #6a5a3a;
+        background: var(--bh-tier-gold-bg);
+        color: var(--bh-tier-gold-fg);
     }
 
     .btn-remember {
-        background: #e0f0e5;
-        color: #3d6b45;
+        background: var(--bh-success-bg);
+        color: var(--bh-success);
     }
 
     .no-card {
         text-align: center;
         padding: 3rem 1rem;
-        color: #666;
+        color: var(--bh-ink-500);
     }
 
     .no-card-icon {
@@ -373,14 +373,14 @@
     .card-loading {
         text-align: center;
         padding: 3rem;
-        color: #888;
+        color: var(--bh-ink-500);
     }
 
     .custom-card-toggle {
         font-weight: 600;
         cursor: pointer;
         padding: 0.5rem 0;
-        color: #333;
+        color: var(--bh-ink-700);
     }
 
     .custom-card-form {
@@ -398,14 +398,14 @@
         display: block;
         font-size: 0.9rem;
         margin-bottom: 0.25rem;
-        color: #555;
+        color: var(--bh-ink-500);
     }
 
     .custom-card-form textarea,
     .custom-card-form input {
         width: 100%;
         padding: 0.5rem;
-        border: 1px solid #c8d4dc;
+        border: 1px solid var(--bh-border-strong);
         border-radius: 4px;
         font-size: 0.95rem;
     }
@@ -433,8 +433,8 @@
 
     .achievement-popup {
         position: relative;
-        background: linear-gradient(135deg, #fff9e6 0%, #fff 60%);
-        border: 2px solid #e0c860;
+        background: linear-gradient(135deg, var(--bh-tier-gold-bg) 0%, var(--bh-surface) 60%);
+        border: 2px solid var(--bh-tier-gold);
         border-radius: 16px;
         padding: 2rem;
         max-width: 360px;
@@ -464,7 +464,7 @@
     .achievement-header {
         font-size: 1rem;
         font-weight: 600;
-        color: #b8860b;
+        color: var(--bh-tier-gold-fg);
         margin-bottom: 0.75rem;
         letter-spacing: 2px;
     }
@@ -478,13 +478,13 @@
     .achievement-title {
         font-size: 1.4rem;
         font-weight: 700;
-        color: #333;
+        color: var(--bh-ink-700);
         margin-bottom: 0.5rem;
     }
 
     .achievement-desc {
         font-size: 0.9rem;
-        color: #666;
+        color: var(--bh-ink-500);
         margin-bottom: 1rem;
         line-height: 1.4;
     }
@@ -499,15 +499,15 @@
         letter-spacing: 1px;
     }
 
-    .tier-bronze { background: #f0e0c8; color: #8b6914; }
-    .tier-silver { background: #e8e8e8; color: #666; }
-    .tier-gold { background: #f5eee0; color: #b8860b; }
-    .tier-platinum { background: #e0e8f0; color: #4a5568; }
+    .tier-bronze { background: var(--bh-tier-bronze-bg); color: var(--bh-tier-bronze-fg); }
+    .tier-silver { background: var(--bh-tier-silver-bg); color: var(--bh-tier-silver-fg); }
+    .tier-gold { background: var(--bh-tier-gold-bg); color: var(--bh-tier-gold-fg); }
+    .tier-platinum { background: var(--bh-tier-platinum-bg); color: var(--bh-tier-platinum-fg); }
 
     .achievement-counter {
         margin-top: 0.75rem;
         font-size: 0.8rem;
-        color: #999;
+        color: var(--bh-ink-400);
     }
 
     .achievement-actions {
@@ -526,13 +526,13 @@
     }
 
     .btn-achievement-next {
-        background: linear-gradient(135deg, #e0c860, #ffaa00);
-        color: #fff;
+        background: linear-gradient(135deg, var(--bh-tier-gold), var(--bh-tier-gold-fg));
+        color: var(--bh-on-cta);
     }
 
     .btn-achievement-close {
-        background: linear-gradient(135deg, #6b9e75, #3d6b45);
-        color: #fff;
+        background: var(--bh-success-solid);
+        color: var(--bh-on-cta);
     }
 
     .btn-achievement-next:hover,
@@ -818,7 +818,7 @@
         gap: 0.35rem;
         padding: 0.28rem 0.7rem;
         background: var(--bh-warning-bg);
-        border: 1px solid #f0dfbc;
+        border: 1px solid var(--bh-warning);
         border-radius: 999px;
         font-size: 0.82rem;
         color: var(--bh-warning);
@@ -891,9 +891,9 @@
     /* 评分按钮 */
     .answer-buttons { display: flex; justify-content: center; gap: 0.6rem; flex-wrap: wrap; margin-top: 1rem; }
     .answer-buttons .btn { border-radius: 10px; padding: 0.45rem 1.1rem; font-size: 0.88rem; font-weight: 550; }
-    .answer-buttons .btn-forgot { background: var(--bh-danger-bg); color: var(--bh-danger); border: 1px solid #eebdbb; }
-    .answer-buttons .btn-hard { background: var(--bh-warning-bg); color: var(--bh-warning); border: 1px solid #f0dfbc; }
-    .answer-buttons .btn-remember { background: var(--bh-success-bg); color: var(--bh-success); border: 1px solid #cfe9da; }
+    .answer-buttons .btn-forgot { background: var(--bh-danger-bg); color: var(--bh-danger); border: 1px solid var(--bh-danger); }
+    .answer-buttons .btn-hard { background: var(--bh-warning-bg); color: var(--bh-warning); border: 1px solid var(--bh-warning); }
+    .answer-buttons .btn-remember { background: var(--bh-success-bg); color: var(--bh-success); border: 1px solid var(--bh-success); }
     .answer-buttons .btn:hover { filter: brightness(0.97); }
 
     .flip-hint { text-align: center; color: var(--bh-ink-400); font-size: 0.84rem; margin-top: 0.85rem; }

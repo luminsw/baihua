@@ -2243,10 +2243,10 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     .daily-card-page .btn-remember { background: #2e7d32; }
     .daily-card-page .btn-hard { background: #d84315; }
     .daily-card-page .btn-forgot { background: #5d4037; }
-    .daily-card-page .tier-bronze { background: #4a3826; color: #e0c080; }
-    .daily-card-page .tier-silver { background: #3a3f4a; color: #c0c8d0; }
-    .daily-card-page .tier-gold { background: #4a3d1e; color: #e0c860; }
-    .daily-card-page .tier-platinum { background: #1e3a44; color: #7fd4e8; }
+    .daily-card-page .tier-bronze { background: var(--bh-tier-bronze-bg); color: var(--bh-tier-bronze-fg); }
+    .daily-card-page .tier-silver { background: var(--bh-tier-silver-bg); color: var(--bh-tier-silver-fg); }
+    .daily-card-page .tier-gold { background: var(--bh-tier-gold-bg); color: var(--bh-tier-gold-fg); }
+    .daily-card-page .tier-platinum { background: var(--bh-tier-platinum-bg); color: var(--bh-tier-platinum-fg); }
 
     /* ---- Achievements 成就 ---- */
     .achievements-page .toolbar { background: #232a3b; border-color: #3d4558; }
@@ -2259,8 +2259,8 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     .achievements-page .stat-card { background: #232a3b; border-color: #3d4558; }
     .achievements-page .reward-section { background: #232a3b; border-color: #3d4558; }
     .achievements-page .add-learner-form { background: #1e2433; border-color: #3d4558; }
-    .achievements-page .achievement-card.tier-gold { background: #4a3d1e; border-color: #e0c860; }
-    .achievements-page .achievement-card.tier-diamond { background: #1e3a44; border-color: #b9f2ff; }
+    .achievements-page .achievement-card.tier-gold { background: var(--bh-tier-gold-bg); border-color: var(--bh-tier-gold); }
+    .achievements-page .achievement-card.tier-diamond { background: var(--bh-tier-diamond-bg); border-color: var(--bh-tier-diamond); }
     .achievements-page .learner-chip { background: #232a3b; border-color: #3d4558; color: #d4d8dd; }
     .achievements-page .achievement-date { color: #91a0b0; }
     .achievements-page .reward-empty, .achievements-page .reward-icon { color: #91a0b0; }
@@ -2512,6 +2512,26 @@ body.baihua-qr-fullscreen-open {
     --bh-on-dark-scroll: rgba(255, 255, 255, 0.15);
     --bh-on-dark-scroll-hover: rgba(255, 255, 255, 0.25);
 
+    /* 成就等级色（铜/银/金/铂金/钻石）。这两套页面原本各写各的：
+       DailyCard 用 #f0e0c8+#8b6914，Achievements 用 #cd7f32/#fffbea+#e0c860，
+       同一个「金」是两种黄。这里定成一套金属色，前景/底色/描边三件套。
+       底色保持浅色（徽章在暗色下也是浅底金属片），前景对比度均 ≥ 4.7。 */
+    --bh-tier-bronze: #cd7f32;
+    --bh-tier-bronze-bg: #f7ece0;
+    --bh-tier-bronze-fg: #8b5a1f;
+    --bh-tier-silver: #a8b2bb;
+    --bh-tier-silver-bg: #eff2f5;
+    --bh-tier-silver-fg: #5c6670;
+    --bh-tier-gold: #d4a72c;
+    --bh-tier-gold-bg: #fdf6e3;
+    --bh-tier-gold-fg: #8a6a12;
+    --bh-tier-platinum: #7e93a8;
+    --bh-tier-platinum-bg: #edf1f5;
+    --bh-tier-platinum-fg: #46586a;
+    --bh-tier-diamond: #6fc3d8;
+    --bh-tier-diamond-bg: #eefaff;
+    --bh-tier-diamond-fg: #1b6d80;
+
     /* 形状与阴影 */
     --bh-radius-sm: 8px;
     --bh-radius: 12px;
@@ -2566,6 +2586,18 @@ body.baihua-qr-fullscreen-open {
     --bh-warning-bg: rgba(179, 118, 27, 0.18);
     --bh-danger: #e58a86;
     --bh-danger-bg: rgba(192, 67, 63, 0.18);
+
+    /* 成就等级色在暗色下换成「深底浅字」：浅色金属片铺在深色页面上会亮成一排白斑 */
+    --bh-tier-bronze-bg: #3a2d20;
+    --bh-tier-bronze-fg: #e0b183;
+    --bh-tier-silver-bg: #313842;
+    --bh-tier-silver-fg: #c6cfd8;
+    --bh-tier-gold-bg: #3a331c;
+    --bh-tier-gold-fg: #e6c766;
+    --bh-tier-platinum-bg: #23313d;
+    --bh-tier-platinum-fg: #9fc3d8;
+    --bh-tier-diamond-bg: #1c3a44;
+    --bh-tier-diamond-fg: #7fd4e8;
 
     --bh-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
     --bh-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 16px rgba(0, 0, 0, 0.22);

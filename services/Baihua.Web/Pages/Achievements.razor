@@ -169,7 +169,7 @@
 
     .learner-chip.active {
         border-color: var(--learner-color, var(--bh-brand-500));
-        background: color-mix(in srgb, var(--learner-color, var(--bh-brand-500)) 15%, white);
+        background: color-mix(in srgb, var(--learner-color, var(--bh-brand-500)) 15%, var(--bh-surface));
     }
 
     .learner-avatar { font-size: 1.1rem; }
@@ -177,12 +177,12 @@
     .default-badge {
         font-size: 0.65rem;
         background: var(--learner-color, var(--bh-brand-500));
-        color: white;
+        color: var(--bh-on-cta);
         padding: 0.05rem 0.35rem;
         border-radius: 8px;
     }
 
-    .add-learner { color: #666; }
+    .add-learner { color: var(--bh-ink-500); }
 
     .add-learner-form {
         display: flex;
@@ -196,7 +196,7 @@
 
     .add-learner-form .form-control {
         padding: 0.4rem;
-        border: 1px solid #c8d4dc;
+        border: 1px solid var(--bh-border-strong);
         border-radius: 4px;
         font-size: 0.9rem;
     }
@@ -211,13 +211,13 @@
     .stat-card {
         text-align: center;
         padding: 1rem;
-        background: white;
+        background: var(--bh-surface);
         border: 1px solid var(--bh-border);
         border-radius: 8px;
     }
 
-    .stat-value { font-size: 1.5rem; font-weight: 700; color: #333; }
-    .stat-label { font-size: 0.8rem; color: #888; margin-top: 0.25rem; }
+    .stat-value { font-size: 1.5rem; font-weight: 700; color: var(--bh-ink-700); }
+    .stat-label { font-size: 0.8rem; color: var(--bh-ink-500); margin-top: 0.25rem; }
 
     .achievement-grid {
         display: grid;
@@ -230,7 +230,7 @@
         padding: 1rem;
         border-radius: 10px;
         border: 1px solid var(--bh-border);
-        background: white;
+        background: var(--bh-surface);
         transition: transform 0.2s;
     }
 
@@ -243,27 +243,27 @@
         box-shadow: 0 2px 6px rgba(0,0,0,0.06);
     }
 
-    .achievement-card.tier-bronze { border-color: #cd7f32; }
-    .achievement-card.tier-silver { border-color: #a0a0a0; }
-    .achievement-card.tier-gold { border-color: #e0c860; background: #fffbea; }
-    .achievement-card.tier-diamond { border-color: #b9f2ff; background: #f0fdff; }
+    .achievement-card.tier-bronze { border-color: var(--bh-tier-bronze); }
+    .achievement-card.tier-silver { border-color: var(--bh-tier-silver); }
+    .achievement-card.tier-gold { border-color: var(--bh-tier-gold); background: var(--bh-tier-gold-bg); }
+    .achievement-card.tier-diamond { border-color: var(--bh-tier-diamond); background: var(--bh-tier-diamond-bg); }
 
     .achievement-icon { font-size: 2rem; margin-bottom: 0.5rem; }
     .achievement-title { font-weight: 600; font-size: 0.95rem; margin-bottom: 0.25rem; }
-    .achievement-desc { font-size: 0.8rem; color: #666; }
-    .achievement-date { font-size: 0.75rem; color: #aaa; margin-top: 0.35rem; }
-    .loading { text-align: center; padding: 2rem; color: #888; }
+    .achievement-desc { font-size: 0.8rem; color: var(--bh-ink-500); }
+    .achievement-date { font-size: 0.75rem; color: var(--bh-ink-400); margin-top: 0.35rem; }
+    .loading { text-align: center; padding: 2rem; color: var(--bh-ink-500); }
 
     /* FAM-31 奖励区 */
-    .reward-section { background: #fff; border: 1px solid var(--bh-border); border-radius: 10px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
-    .reward-section h2 { font-size: 1.05rem; margin-bottom: 0.75rem; color: #333; }
-    .reward-empty { color: #888; font-size: 0.9rem; padding: 0.5rem 0; }
-    .reward-item { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 0; border-bottom: 1px dashed #eef2f5; }
+    .reward-section { background: var(--bh-surface); border: 1px solid var(--bh-border); border-radius: 10px; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+    .reward-section h2 { font-size: 1.05rem; margin-bottom: 0.75rem; color: var(--bh-ink-700); }
+    .reward-empty { color: var(--bh-ink-500); font-size: 0.9rem; padding: 0.5rem 0; }
+    .reward-item { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 0; border-bottom: 1px dashed var(--bh-border); }
     .reward-icon { font-size: 1.6rem; }
     .reward-body { flex: 1; }
-    .reward-name { font-weight: 600; color: #333; }
-    .reward-achieved { color: #e67e22; font-weight: 600; font-size: 0.9rem; }
-    .reward-progress-text { color: #666; font-size: 0.85rem; margin: 0.2rem 0; }
+    .reward-name { font-weight: 600; color: var(--bh-ink-700); }
+    .reward-achieved { color: var(--bh-warning); font-weight: 600; font-size: 0.9rem; }
+    .reward-progress-text { color: var(--bh-ink-500); font-size: 0.85rem; margin: 0.2rem 0; }
     .reward-item .progress { height: 8px; }
     .reward-add { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.75rem; flex-wrap: wrap; }
     .reward-add .form-control, .reward-add .form-select { width: auto; min-width: 120px; }
@@ -271,8 +271,8 @@
     /* FAM-31 达成庆祝动画 */
     .reward-celebration {
         position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
-        background: linear-gradient(135deg, #ffd54f, #ffb300);
-        color: #5d4037; border-radius: 16px; padding: 1.5rem 2rem;
+        background: linear-gradient(135deg, var(--bh-tier-gold), var(--bh-tier-gold-fg));
+        color: var(--bh-ink-900); border-radius: 16px; padding: 1.5rem 2rem;
         font-size: 1.2rem; font-weight: 700; text-align: center;
         box-shadow: 0 8px 30px rgba(255, 179, 0, 0.4); z-index: 1200;
         animation: celebration-pop 0.5s ease;
@@ -491,13 +491,13 @@
 
     .achievement-card.locked .achievement-icon { opacity: 0.45; }
     .achievement-card.locked .achievement-title { color: var(--bh-ink-500); font-weight: 500; }
-    .achievement-card.locked .achievement-desc { color: var(--bh-ink-300); }
+    .achievement-card.locked .achievement-desc { color: var(--bh-ink-500); }
 
     .achievement-card.unlocked { box-shadow: var(--bh-shadow-xs); }
-    .achievement-card.tier-bronze { border-color: #e3c7a8; }
-    .achievement-card.tier-silver { border-color: #d8dee3; }
-    .achievement-card.tier-gold { border-color: #eddba6; background: #fffdf5; }
-    .achievement-card.tier-diamond { border-color: #c9ecf7; background: #f6fdff; }
+    .achievement-card.tier-bronze { border-color: var(--bh-tier-bronze); }
+    .achievement-card.tier-silver { border-color: var(--bh-tier-silver); }
+    .achievement-card.tier-gold { border-color: var(--bh-tier-gold); background: var(--bh-tier-gold-bg); }
+    .achievement-card.tier-diamond { border-color: var(--bh-tier-diamond); background: var(--bh-tier-diamond-bg); }
 
     .achievement-icon { font-size: 1.75rem; margin-bottom: 0.45rem; }
     .achievement-title { font-weight: 650; font-size: 0.9rem; color: var(--bh-ink-900); margin-bottom: 0.2rem; }
