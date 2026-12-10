@@ -254,6 +254,11 @@ cd services/Baihua.Web && dotnet watch run --non-interactive
 dotnet build services/BaiHua.slnx -c Release
 ```
 
+**构建陷阱（必读）**：`bh start` 跑的是 `out\native\webui\bh-webui.exe`（`$OutDir` 优先 `apps\`，否则 `out\native`）。
+所以**验证 WebUI 改动必须 `bh build webui`**（必要时 `bh stop` → `bh build` → `bh start`），
+直接 `dotnet build` 只会构建到 `bin/Debug|Release`，前端资源改完也不会进运行中的二进制里，
+表现为「改了 CSS/Razor 但页面毫无变化」。另外带指纹的 CSS 会被浏览器缓存，验证前强制刷新。
+
 ## 端口
 
 | 服务 | 端口 | 说明 |

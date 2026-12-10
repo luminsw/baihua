@@ -1157,7 +1157,8 @@ h1:focus {
     border: 1px solid var(--bh-border-strong);
     border-radius: 999px;
     font-size: 0.9rem;
-    color: #4a5860;
+    /* 前景走变量：明暗各一档（暗色下 #4a5860 压在 #222c3a 上只有 1.92） */
+    color: var(--bh-chip-text);
     cursor: pointer;
     transition: all 0.15s ease;
     white-space: nowrap;
@@ -1169,16 +1170,18 @@ h1:focus {
     border-color: #a0aeb6;
 }
 
+/* 选中态用 --bh-cta + --bh-on-cta：白字压 --bh-brand-500 明暗都不达标
+   （亮色 3.53 / 暗色 2.85），--bh-cta 对白字是 4.58 */
 .enhanced-select-chip.selected {
-    background: var(--bh-brand-500);
-    border-color: var(--bh-brand-500);
-    color: white;
-    box-shadow: 0 2px 6px rgba(13, 110, 253, 0.3);
+    background: var(--bh-cta);
+    border-color: var(--bh-cta);
+    color: var(--bh-on-cta);
+    box-shadow: 0 2px 6px rgba(16, 101, 127, 0.3);
 }
 
 .enhanced-select-chip.selected:hover {
-    background: #0b5ed7;
-    border-color: #0a58ca;
+    background: var(--bh-cta-hover);
+    border-color: var(--bh-cta-hover);
 }
 
 .enhanced-select-chip:disabled {
@@ -1536,9 +1539,8 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     .form-floating > label, label.form-label {
         color: #91a0b0;
     }
-    .text-muted {
-        color: #708090 !important;
-    }
+    /* 注：这里曾有 .text-muted { color:#708090 !important }，与下方「描述/次要文字」
+       的统一规则（#91a0b0，5.36 达标）打架并把它压掉。已删除，只保留统一规则。 */
 
     /* ---- 页面通用背景 ---- */
     .card-body, .note-content-card, .result-group {
@@ -2286,9 +2288,9 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     .leaderboard-page .stat-label { color: #91a0b0; }
     .leaderboard-page .stat-value { color: #e0e8ee; }
     .leaderboard-page .tab { background: #2d3548; color: #91a0b0; }
-    .leaderboard-page .tab.active { background: var(--bh-brand-500); color: #fff; }
+    .leaderboard-page .tab.active { background: var(--bh-cta); color: var(--bh-on-cta); }
     .leaderboard-page .view-tab { background: #2d3548; color: #91a0b0; }
-    .leaderboard-page .view-tab.active { background: var(--bh-brand-500); color: #fff; }
+    .leaderboard-page .view-tab.active { background: var(--bh-cta); color: var(--bh-on-cta); }
 
     /* ---- Dashboard 家长看板 ---- */
     .dashboard-page .dashboard-first-screen { background: #1e2433; border-color: #3d4558; }
@@ -2468,6 +2470,15 @@ body.baihua-qr-fullscreen-open {
     --bh-ink-400: #738898;
     --bh-ink-300: #9aacb8;
 
+    /* chip（enhanced-select 平铺按钮）未选中态前景：亮色 7.01，暗色 6.91 */
+    --bh-chip-text: #4a5860;
+
+    /* Bootstrap 次要文字令牌校准。Bootstrap 5.3 的 .text-muted / .text-secondary 自带
+       !important，靠后面写 .text-muted{...} 覆盖不掉（会被 !important 压回默认值）。
+       所以直接改令牌：默认 --bs-secondary-rgb 偏灰，在浅底/暗底都不到 4.5。 */
+    --bs-secondary-rgb: 79, 101, 114;   /* #4f6572，浅底 5.82 */
+    --bs-secondary-color: #4f6572;
+
     /* 表面与描边 */
     --bh-surface: #ffffff;
     --bh-surface-2: #f7fafb;
@@ -2521,6 +2532,11 @@ body.baihua-qr-fullscreen-open {
     --bh-ink-500: #a7b8c3;
     --bh-ink-400: #8698a5;
     --bh-ink-300: #6c7f8c;
+
+    --bh-chip-text: #a7b8c3;
+
+    --bs-secondary-rgb: 167, 184, 195;  /* #a7b8c3，暗底 6.91 */
+    --bs-secondary-color: #a7b8c3;
 
     --bh-surface: #1d2633;
     --bh-surface-2: #222c3a;
@@ -3130,4 +3146,93 @@ hr { border-color: var(--bh-border); opacity: 1; }
 [data-bs-theme="dark"] .bg-light .form-text,
 [data-bs-theme="dark"] .bg-light .text-muted {
     color: #91a0b0 !important;
+}
+
+/* =============================================
+   404 页（原先是整页 inline style，暗色下是白纸黑字）
+   全部走 --bh-* 令牌，不写一条暗色覆盖也能跟随主题
+   ============================================= */
+.nf-wrap {
+    min-height: 80vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2rem;
+    background: linear-gradient(135deg, var(--bh-surface-3) 0%, var(--bh-border) 100%);
+}
+
+/* 注：选择器都挂在 .nf-wrap 下（0,2,0），否则会被全局 `.content h1 { color: --bh-ink-900 }`
+   和 `[data-bs-theme="dark"] h1`（0,1,1）压掉，红字和字号都会失效 */
+.nf-wrap .nf-card {
+    background: var(--bh-surface);
+    border: 1px solid var(--bh-border);
+    border-radius: 16px;
+    padding: 3rem;
+    max-width: 500px;
+    width: 100%;
+    text-align: center;
+    box-shadow: var(--bh-shadow-md);
+}
+
+.nf-wrap .nf-emoji {
+    font-size: 4rem;
+    margin-bottom: 1rem;
+}
+
+.nf-wrap .nf-code {
+    color: var(--bh-danger);
+    font-size: 4rem;
+    font-weight: bold;
+    margin: 0 0 0.5rem;
+}
+
+.nf-wrap .nf-title {
+    color: var(--bh-ink-700);
+    font-size: 1.5rem;
+    margin: 0 0 1rem;
+}
+
+.nf-wrap .nf-desc {
+    color: var(--bh-ink-500);
+    font-size: 1.1rem;
+    margin-bottom: 2rem;
+    line-height: 1.6;
+}
+
+.nf-actions {
+    display: flex;
+    gap: 1rem;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+
+.nf-btn {
+    padding: 0.75rem 2rem;
+    font-size: 1.1rem;
+    border-radius: 8px;
+    text-decoration: none;
+    display: inline-block;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.nf-btn-primary {
+    background: var(--bh-cta);
+    color: var(--bh-on-cta);
+    cursor: pointer;
+}
+
+.nf-btn-primary:hover {
+    background: var(--bh-cta-hover);
+    color: var(--bh-on-cta);
+}
+
+.nf-btn-secondary {
+    background: var(--bh-surface-3);
+    border: 1px solid var(--bh-border-strong);
+    color: var(--bh-ink-700);
+}
+
+.nf-btn-secondary:hover {
+    background: var(--bh-border);
+    color: var(--bh-ink-900);
 }

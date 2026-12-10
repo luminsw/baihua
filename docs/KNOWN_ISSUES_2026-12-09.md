@@ -8,6 +8,29 @@
 
 ---
 
+## 〇、2026-12-10 已修（本轮）
+
+一次提交做完 1.1 / 1.2 / 1.3 / 1.4 / 4.2，Playwright 实测（`channel:'msedge'`，明暗各一遍）全部过线：
+
+| 项 | 改法 | 实测（前 → 后） |
+|---|---|---|
+| 1.1 chip 未选中 | `app.css` 引入 `--bh-chip-text`：亮 `#4a5860` / 暗 `#a7b8c3` | 暗 1.92 → **6.91**；亮 7.01 不变 |
+| 1.2 白字压亮底 | 三处改 `--bh-cta` + `--bh-on-cta`（`.enhanced-select-chip.selected`、`.leaderboard-page .tab/.view-tab.active`、`.browse-page .filter-chip.active`） | 亮 3.53 → **4.58**；暗 2.85 / 2.36 → **4.58** |
+| 1.3 `.text-muted` | 删掉 `!important` 那条，并校准 Bootstrap 令牌 `--bs-secondary-rgb` / `--bs-secondary-color` | 亮 4.05 → **5.68**；暗 3.53 → **8.29**，约 40 处受益 |
+| 1.4 `/not-found` | inline 样式全部挪进 `app.css` 的 `.nf-*`（走 `--bh-*` 令牌），页面零内联色 | 暗 1.32 → 正文 **7.47** / 404 数字 **6.03** |
+| 4.2 构建陷阱 | `AGENTS.md`「常用命令」后补 `bh build webui` / `out\native` 一段 | — |
+
+验证：`dotnet test services/BaiHua.slnx -c Release` 1825 全绿；`bh stop` → `bh build webui` → `bh start webui` → 真实页面复查。
+
+**两个本轮新发现，比原文写的更关键**：
+
+1. **`.text-muted` 的真实对手不是 1675，而是 Bootstrap 自己的 `!important`**。Bootstrap 5.3 的 `.text-muted` 是 `color: var(--bs-secondary-color) !important`，所以删掉 1539 那条之后它不会落到 1675 的 `#91a0b0`，而是落回 Bootstrap 默认的 `rgba(...,0.75)`（实测暗色 **13.0**，比正文还亮，层级全没了）。正确解法是改令牌：在 `:root` / 暗色块里设置 `--bs-secondary-rgb` 与 `--bs-secondary-color`，`.text-muted`、`.text-secondary`、`.form-text` 一并受控，且不必再和 `!important` 打架。
+2. **页面级新类名会被 `.content h1`（0,1,1）压掉**。`.nf-code { color:... }` 第一版没生效（实测 fg 是 `--bh-ink-900`，红色 404 和 4rem 字号都丢了），改成 `.nf-wrap .nf-code`（0,2,0）才对。以后写页面级规则要么挂父容器，要么别指望单类名赢过 `.content h1`。
+
+**顺带更正 1.5 的页面清单**：`Achievements` / `DailyCard` / `Dashboard` / `KnowledgeGenerate` / `NoteDetail` / `BrowseVault` 六个页面**已经清干净**（grep `#fffbea` / `#e0ecf4` / `#f5eee0` / `background:white` 均为 0）。现在真正还留着颜色字面量的是 `InitializationTasks.razor`（3 处 `background: white`）、`SmartSelect.razor`、`QRToolPanel.razor`、`ServiceUnavailable.razor`。1.5 应按这 4 个文件重估，比原文的「9 个页面 1～1.5 天」小。
+
+---
+
 ## 零、怎么复现本文的结论
 
 | 手段 | 说明 |
@@ -21,7 +44,7 @@
 
 ## 一、P0：会让界面「看不清 / 看错」的问题
 
-### 1.1 暗色下 `.enhanced-select-chip` 未选中态几乎看不见（对比度 1.92）
+### 1.1 暗色下 `.enhanced-select-chip` 未选中态几乎看不见（对比度 1.92）【已修 2026-12-10】
 
 **现象**：`/achievements`、`/stock-advisor` 等页面的「chip 式下拉」（由 `wwwroot/js/enhanced-select.js` 把 `<select>` 换成按钮组）里，**未选中的选项在暗色下是深灰字压深灰底**。审计实测：
 
@@ -44,7 +67,7 @@ ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip 
 
 ---
 
-### 1.2 暗色下 chip / 标签的「白字压亮底」三处不达标
+### 1.2 暗色下 chip / 标签的「白字压亮底」三处不达标【已修 2026-12-10】
 
 同一类问题的三个实例，都是**前景写死白色、背景用品牌色变量，暗色下品牌色变亮**导致：
 
@@ -64,7 +87,7 @@ ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip 
 
 ---
 
-### 1.3 暗色下 `.text-muted` 停在 3.53，全站约 40 处
+### 1.3 暗色下 `.text-muted` 停在 3.53，全站约 40 处【已修 2026-12-10】
 
 **现象**：审计在 8 个页面报出 `text-muted` 系列对比度不足，聚合后是全站最大的一类：
 
@@ -90,7 +113,7 @@ ratio=1.92  fg=rgb(74, 88, 96)  bg=rgb(34, 44, 58)  button.enhanced-select-chip 
 
 ---
 
-### 1.4 `/not-found` 整页硬编码浅色，暗色下是「白纸黑字」
+### 1.4 `/not-found` 整页硬编码浅色，暗色下是「白纸黑字」【已修 2026-12-10】
 
 **现象**：审计只在 `/not-found` 报出**浅色块**（唯一一处）：
 
@@ -272,7 +295,7 @@ flows    = await db.StockCapitalFlows.OrderBy(f => f.Id).ToListAsync(ct);
 
 ---
 
-### 4.2 `bh start` 跑的是 `out/native`，`dotnet build` 改不到它
+### 4.2 `bh start` 跑的是 `out/native`，`dotnet build` 改不到它【已修 2026-12-10】
 
 **事实**：`bh start` 启动的是 `out\native\webui\bh-webui.exe`（`$OutDir` 优先 `apps\`，否则 `out\native`）。本轮第一次修复「看起来没生效」就是因为用 `dotnet build` 构建到了 `bin/Debug`。
 

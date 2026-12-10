@@ -1478,10 +1478,12 @@
 
     .browse-page .filter-chip:hover { border-color: var(--bh-brand-500); color: var(--bh-brand-700); }
 
+    /* 用 --bh-cta 而不是 --bh-brand-600：暗色下 brand-600 会翻成 #5cb4d0，
+       白字只有 2.36；--bh-cta 明暗同一值，白字 4.58 达标 */
     .browse-page .filter-chip.active {
-        background: var(--bh-brand-600);
-        border-color: var(--bh-brand-600);
-        color: #fff;
+        background: var(--bh-cta);
+        border-color: var(--bh-cta);
+        color: var(--bh-on-cta);
     }
 
     .browse-page .note-chip {
