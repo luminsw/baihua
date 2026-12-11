@@ -158,6 +158,15 @@ DSH 0.2.x 重做了「插件」页与设置表单，0.1.x 的客户端 API **整
   （仓库里那份的路径已写进 `.gitignore`，历史也已重写清除）；工具 = `tool-fs`（read/write/edit）+
   `tool-fs-search` + `skill-filesystem`(customSkillDirs) + `tool-skill` + `tool-ask-user` +
   `tool-web(fetch:false)` + compaction 组；不含 shell/子代理/工作流。桌面端照旧加本地副本。
+- 「百花股票」preset（`preset-baihua-stock`，order 52）随该 bundle 分发：
+  persona = 纪律化 A 股投研（三条铁律 + 六步框架 + 仓位/止损 + T+1/涨跌停/费用 + 写入需确认），
+  工具 = `tool-pwsh` / `tool-bash`（按平台二选一，跑数据 CLI）+ `tool-fs` + `tool-jobs` +
+  `skill-filesystem` + `tool-skill` + `tool-ask-user` + `tool-todo` + `tool-web(fetch:true)` +
+  `time-context` + compaction 组。
+  数据链路：百花 MCP `baihua_stock_*`（真实持仓/规则/收益/估值）→ `hithink-finance` CLI
+  （行情/财报/估值/资讯，npm 包 `@hithink-tech/hithink-finance-cli`，OAuth 登录；技能同步到
+  `~/.agents/skills`，DSH 默认扫描）→ web 检索。缺百花 MCP 或 CLI 时 persona 要求明说降级，
+  不编造持仓与行情。
 
 ### 2.4 DSH skill（与 CodeArts skill 的对应）
 
@@ -331,10 +340,10 @@ agent 侧直接调用 `bh_status` / `bh_logs` 应返回 launchd 形态的 `cell:
     会被 launchd **再拉起**，"退出 → 重开"于是变成死循环（2026-12-04 实际踩到：每 ~48 秒重启一次、
     连跑 7 轮，日志写满 `/tmp/dsh-restart.log`；收场靠 `launchctl remove <label>`）。
   - 确实需要自动化时：用 `at` 或"只跑一次"的锁文件 + 开头检查，并在脚本末尾自删标签。
-- 两个随包 preset（`baihua-tcm` / `baihua-baishi`）里的 `customSkillDirs` 与「拜师契约」路径
-  写的是 Windows 本机路径（`C:/Users/lumin/...`）。macOS 上要么把这两处改成
-  `~/Developer/baihua/.dsh/skills` 与 `~/.dsh/baishi/BAISHI_MASTER.md`，要么不用这两个 preset；
-  其余功能（桥接接口、状态卡片、bh 工具）不受影响。
+- 三个随包 preset 里，拜师的 `customSkillDirs` 与「拜师契约」路径、股票模式的 `hithink-finance`
+  CLI 预期，都写的是本机（Windows）路径/命令。macOS 上按需改成对应路径
+  （`~/Developer/baihua/.dsh/skills`、`~/.dsh/baishi/BAISHI_MASTER.md`、CLI 安装路径），
+  或不用这些 preset；其余功能（桥接接口、状态卡片、bh 工具）不受影响。
 
 ### hysteria-dsh-plugin（本机 Hysteria 2 代理）
 
