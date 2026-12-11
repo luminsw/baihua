@@ -147,4 +147,84 @@ public class BaihuaStockToolsTests
         Assert.True(root.GetProperty("ok").GetBoolean());
         Assert.True(root.TryGetProperty("performance", out _));
     }
+
+    // ---- 写工具 confirm 机制 ----
+
+    [Fact]
+    public async Task AddHolding_DryRun_DoesNotWrite()
+    {
+        var factory = await NewDbAsync();
+        var tools = NewTools(factory);
+
+        var json = await tools.AddHolding("600036", 300m, 40m);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        Assert.True(root.GetProperty("dryRun").GetBoolean());
+        // 预览模式不应有 result 字段
+        Assert.False(root.TryGetProperty("result", out _));
+    }
+
+    [Fact]
+    public async Task AddHolding_Confirm_WritesToDb()
+    {
+        var factory = await NewDbAsync();
+        var tools = NewTools(factory);
+
+        var json = await tools.AddHolding("600036", 300m, 40m, confirm: true);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        Assert.False(root.TryGetProperty("dryRun", out _));
+        // 验证真的写入了
+        await using var db = factory.CreateDbContext();
+        var holding = db.StockHoldings.FirstOrDefault(h => h.Code == "600036");
+        Assert.NotNull(holding);
+    }
+
+    [Fact]
+    public async Task Sell_DryRun_DoesNotWrite()
+    {
+        var factory = await NewDbAsync(db => SeedHolding(db, "600036", 300m, 40m));
+        var tools = NewTools(factory);
+
+        var json = await tools.Sell("600036", 100m, 45m);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        Assert.True(root.GetProperty("dryRun").GetBoolean());
+    }
+
+    [Fact]
+    public async Task RecordCapital_RejectsInvalidType()
+    {
+        var factory = await NewDbAsync();
+        var tools = NewTools(factory);
+
+        var json = await tools.RecordCapital("invalid", 1000m);
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        Assert.False(root.GetProperty("ok").GetBoolean());
+    }
+
+    [Fact]
+    public async Task SetCash_Confirm_WritesToDb()
+    {
+        var factory = await NewDbAsync();
+        var tools = NewTools(factory);
+
+        var json = await tools.SetCash(50_000m, confirm: true, account: "招行");
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        await using var db = factory.CreateDbContext();
+        var cash = db.StockAccountCashes.FirstOrDefault(c => c.Account == "招行");
+        Assert.NotNull(cash);
+        Assert.Equal(50_000m, cash.Cash);
+    }
 }
