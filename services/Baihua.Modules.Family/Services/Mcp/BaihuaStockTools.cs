@@ -16,11 +16,13 @@ namespace Baihua.Modules.Family.Services.Mcp;
 public sealed class BaihuaStockTools
 {
     private readonly StockPortfolioService _stock;
+    private readonly StockValuationService? _valuation;
     private static readonly JsonSerializerOptions JsonOpts = JsonSerializerOptions.Web;
 
-    public BaihuaStockTools(StockPortfolioService stock)
+    public BaihuaStockTools(StockPortfolioService stock, StockValuationService? valuation = null)
     {
         _stock = stock;
+        _valuation = valuation;
     }
 
     [McpServerTool(Name = "baihua_stock_portfolio"), Description("查看百花股票组合总览：持仓明细（代码/名称/股数/成本价/现价/浮动盈亏/权重/规则结论/提示/持有计划）、总资产/本金/真实收益/仓位占比、各账户汇总、跨账户敞口、组合级警告。")]
@@ -197,6 +199,24 @@ public sealed class BaihuaStockTools
             }
             var result = await _stock.RecordCapitalFlowAsync(req);
             return JsonSerializer.Serialize(new { ok = true, result }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
+    [McpServerTool(Name = "baihua_stock_valuation"), Description("查询一批 A 股代码的估值分位：PE/PB/PS 当期值与 5 年 / 3 年分位（「贵不贵」）。分位 0~100、越低越便宜，>80 视为贵。codes 为逗号分隔的 6 位代码（最多 40 只）。分位只说明贵贱的历史位置，不构成买卖理由。")]
+    public async Task<string> Valuation(string codes, CancellationToken ct = default)
+    {
+        try
+        {
+            if (_valuation == null)
+                return JsonSerializer.Serialize(new { ok = false, error = "估值服务未配置" }, JsonOpts);
+
+            var list = codes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var resp = await _valuation.GetAsync(list, ct);
+            return JsonSerializer.Serialize(new { ok = true, items = resp.Items, fetchedAt = resp.FetchedAt }, JsonOpts);
         }
         catch (Exception ex)
         {

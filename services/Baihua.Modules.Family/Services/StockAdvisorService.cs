@@ -48,6 +48,7 @@ public class StockAdvisorService
     /// 见 <see cref="StockSourceCooldown"/>：只有 failure 才开冷却，且全部源冷却时仍全试。
     /// </summary>
     private readonly StockSourceCooldown? _cooldown;
+    private readonly StockValuationService? _valuation;
 
     private static readonly TimeSpan QuoteCacheTtl = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RecCacheTtl = TimeSpan.FromMinutes(10);
@@ -68,7 +69,8 @@ public class StockAdvisorService
         IDbContextFactory<FamilyDbContext>? dbFactory = null,
         StockKlineCache? klineCache = null,
         StockMetricsService? metrics = null,
-        StockSourceCooldown? cooldown = null)
+        StockSourceCooldown? cooldown = null,
+        StockValuationService? valuation = null)
     {
         _aiClient = aiClient;
         _aiSettings = aiSettings;
@@ -79,6 +81,8 @@ public class StockAdvisorService
         _klineCache = klineCache;
         _metrics = metrics;
         _cooldown = cooldown;
+        // 估值取数是可选依赖：单测直接 new 时不注入，提示词降级为「估值分位不可用」
+        _valuation = valuation;
     }
 
     #region 候选池（A 股各行业龙头，供 AI 筛选）
@@ -533,6 +537,31 @@ public class StockAdvisorService
             $"{i + 1}. {q.Code} {q.Name} [{q.Industry}] 现价{q.Price:N2} 涨跌{q.ChangePercent:+#.##;-#.##;0}% " +
             $"换手{q.TurnoverRate:F2}% PE{q.Pe:F1} PB{q.Pb:F2} 市值{q.MarketCapYi:F0}亿"));
 
+        // 估值分位：让模型看到真实分位而不是凭知识猜「估值低」。取数失败不阻塞推荐
+        var valuationBlock = "";
+        if (_valuation != null)
+        {
+            try
+            {
+                var vr = await _valuation.GetAsync(pool.Select(x => x.Code), ct);
+                var nameByCode = quotes.ToDictionary(q => q.Code, q => q.Name, StringComparer.Ordinal);
+                var rows = new List<string>();
+                foreach (var item in vr.Items.Where(i => i.Error == null))
+                {
+                    var line = StockValuationDecision.FactLine(item);
+                    if (line == null) continue;
+                    var name = nameByCode.GetValueOrDefault(item.Code) ?? item.Name;
+                    rows.Add($"{item.Code} {name}：{line}");
+                }
+                if (rows.Count > 0)
+                    valuationBlock = "估值分位（5 年，0~100，越低越便宜）：" + "\n" + string.Join("\n", rows);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "推荐候选的估值分位取数失败，本次提示词不带分位");
+            }
+        }
+
         var taskInstruction = isSell
             ? "请从以上候选池中选出 10 只当前建议卖出或规避的股票（基本面转弱、估值过高、技术破位或量能异常），按卖出紧迫度从高到低排序。"
             : "请从以上候选池中选出 10 只当前最值得买入的股票，按建议度从高到低排序。";
@@ -544,6 +573,7 @@ public class StockAdvisorService
         var promptText = $$"""
             你是 A 股分析师。以下是候选股票的实时行情快照：
             {{table}}
+            {{valuationBlock}}
 
             分析策略：{{strategyDesc}}
             持有周期：{{horizonDesc}}
@@ -552,6 +582,7 @@ public class StockAdvisorService
 
             {{taskInstruction}}
             依据：遵循上述分析策略与持有周期，结合行情指标（估值、量能、趋势）与你的基本面知识综合判断。
+            估值分位只说明贵贱的历史位置，不单独构成买入或卖出理由。
             股票只能从上面的候选列表中选取，代码必须与列表严格一致，禁止编造候选列表之外的股票。
             只输出一个 JSON 数组（不要 markdown 代码块，不要任何其他文字）：
             {{jsonExample}}
@@ -721,13 +752,28 @@ public class StockAdvisorService
             ? $"现价 {quote.Price:N2} 元，涨跌 {quote.ChangePercent:+#.##;-#.##;0}%，换手 {quote.TurnoverRate:F2}%，PE {quote.Pe:F1}，PB {quote.Pb:F2}，总市值 {quote.MarketCapYi:F0} 亿"
             : "（行情数据不可用）";
 
+        string valuationText;
+        try
+        {
+            valuationText = _valuation == null
+                ? "（估值分位不可用）"
+                : await BuildValuationFactAsync(code, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "估值分位取数失败，本次分析不带分位");
+            valuationText = "（估值分位不可用）";
+        }
+
         var prompt = $$"""
             你是 A 股分析师。用户持有以下股票，请判断现在是否应该卖出：
             股票：{{quote?.Name ?? code}}（{{code}}）
             当前行情：{{quoteText}}
+            估值分位：{{valuationText}}（5 年，0~100，越低越便宜）
             近 30 个交易日收盘：{{klineText}}
 
             请结合近期走势、估值与量能给出卖出建议。
+            估值分位只说明贵贱的历史位置，不单独构成卖出或持有的理由。
             只输出一个 JSON 对象（不要 markdown 代码块，不要任何其他文字）：
             {"action":"sell"|"hold","confidence":80,"reason":"..."}
             action 只能是 sell 或 hold。confidence 为 0-100 整数。reason 控制在 40 字以内。
@@ -825,6 +871,15 @@ public class StockAdvisorService
             // 解析失败返回空，由调用方展示原始输出
             return new List<StockRecommendation>();
         }
+    }
+
+    /// <summary>单只票的估值分位事实行（如「PE 5 年分位 85%、PB 5 年分位 72%」）；取不到时返回「（估值分位不可用）」</summary>
+    private async Task<string> BuildValuationFactAsync(string code, CancellationToken ct)
+    {
+        var resp = await _valuation!.GetAsync(new[] { code }, ct);
+        var v = resp.Items.FirstOrDefault(i => i.Error == null);
+        var line = v == null ? null : StockValuationDecision.FactLine(v);
+        return line ?? "（估值分位不可用）";
     }
 
     private static (string action, int confidence, string reason) ParseEvaluation(string text)

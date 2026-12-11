@@ -18,6 +18,7 @@ public class StockPortfolioService
     private readonly StockAdvisorService _market;
     private readonly ILogger<StockPortfolioService> _logger;
     private readonly StockFeeSettingsService? _feeSettings;
+    private readonly StockValuationService? _valuation;
 
     /// <summary>
     /// 阈值覆盖表的固定主键：一套阈值，全家共用。
@@ -115,13 +116,16 @@ public class StockPortfolioService
         IDbContextFactory<FamilyDbContext> dbFactory,
         StockAdvisorService market,
         ILogger<StockPortfolioService> logger,
-        StockFeeSettingsService? feeSettings = null)
+        StockFeeSettingsService? feeSettings = null,
+        StockValuationService? valuation = null)
     {
         _dbFactory = dbFactory;
         _market = market;
         _logger = logger;
         // 费率设置是可选依赖：单测直接 new 时走默认「万 2.5 + 最低 5 元」口径
         _feeSettings = feeSettings;
+        // 估值取数是可选依赖：单测直接 new 时不注入，S3 估值提醒自动降级为不提醒
+        _valuation = valuation;
     }
 
     /// <summary>当前生效的费率（未注入设置服务时为默认口径）</summary>
@@ -424,6 +428,21 @@ public class StockPortfolioService
         var portfolio = await GetPortfolioAsync(ct);
         if (portfolio.Accounts.Count == 0)
             return Fail("还没有任何持仓/现金/出入金记录，本次不写快照");
+
+        // S3 估值过热：拍快照是用户主动动作，允许多一次估值取数（进程内缓存 15 分钟）。
+        // 取数失败只影响估值提醒、不阻塞快照本体；信号行当日重记时一并重写
+        if (_valuation != null && portfolio.Holdings.Count > 0)
+        {
+            try
+            {
+                var valuations = await _valuation.GetAsync(portfolio.Holdings.Select(h => h.Code), ct);
+                StockValuationDecision.ApplyOverheatAlerts(portfolio.Holdings, valuations.Items);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "拍快照时估值取数失败，本次规则信号不含 S3 估值提醒");
+            }
+        }
 
         var date = DateTime.Today;
         using var db = await _dbFactory.CreateDbContextAsync(ct);

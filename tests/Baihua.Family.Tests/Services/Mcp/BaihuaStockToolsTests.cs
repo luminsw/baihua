@@ -227,4 +227,38 @@ public class BaihuaStockToolsTests
         Assert.NotNull(cash);
         Assert.Equal(50_000m, cash.Cash);
     }
+
+    [Fact]
+    public async Task Valuation_未配置估值服务时返回错误()
+    {
+        var factory = await NewDbAsync();
+        var tools = NewTools(factory);
+
+        var json = await tools.Valuation("600519");
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        Assert.False(root.GetProperty("ok").GetBoolean());
+        Assert.Contains("估值服务未配置", root.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task Valuation_非法代码返回错误行不打网络()
+    {
+        var factory = await NewDbAsync();
+        var svc = new StockPortfolioService(factory, null!, NullLogger<StockPortfolioService>.Instance);
+        var valuation = new StockValuationService(new StockValuationCache(), NullLogger<StockValuationService>.Instance);
+        var tools = new BaihuaStockTools(svc, valuation);
+
+        // 600519x 会被截成 600519 去打网络，这里只用纯非法代码验证「不打网络」路径
+        var json = await tools.Valuation("abc,xyz");
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        var items = root.GetProperty("items");
+        Assert.Equal(2, items.GetArrayLength());
+        foreach (var item in items.EnumerateArray())
+            Assert.False(string.IsNullOrEmpty(item.GetProperty("error").GetString()));
+    }
 }
