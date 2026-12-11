@@ -253,6 +253,10 @@ tests/e2e/screenshots/
 
 # 原生部署构建产物（bh-*-native 脚本）
 out/
+
+# AI/分析导出的临时产物（股票报告、落盘数据等，常按日期命名，不入库）
+# 只忽略仓库根目录下的 output/；真需要留档的单个文件用 git add -f 显式入库
+/output/
 tests/Baihua.Web.E2e/test-results/
 
 k8s-test-data/
