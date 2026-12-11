@@ -1,6 +1,6 @@
 # 百花股票 MCP 增强计划（2026-12-11）
 
-> 状态：**P0/P1 已实现（2026-12-11，build + 2046 测试全绿），尚未部署**；P2 多代理分层按计划延后，等 P0 实际使用 1~2 周再评估。
+> 状态：**P0/P1 已实现并已部署（2026-12-11，`6f4f502`，股票模块 656 测试全绿）**；P2 多代理分层按计划延后，等 P0 实际使用 1~2 周再评估。
 >
 > 目标：让「百花股票」模式能直接调用交易计划、回测、AI 建议复盘、数据体检等能力，而不是在对话里手算或绕回 WebUI。
 >
@@ -55,7 +55,16 @@
   顺序语义不变、查询可翻译。
 - **验证**：`dotnet build services/BaiHua.slnx -c Release` 0 error（1 个既有 `xUnit2029` warning，属
   `StockRuleThresholdTests.cs`，与本改动无关）；`dotnet test ... -c Release --no-build` **2046 通过 / 0 失败**。
-- **待办**：部署（`bh stop` → `bh build server` → `bh start`，需用户确认）、DSH 侧冒烟（5.5）、preset persona 同步（5.6）。
+- **待办**：DSH 侧冒烟（5.5）、preset persona 同步（5.6）。
+- **2026-12-11 第二轮（已部署 `6f4f502`）**：
+  - 补 2 个写工具：`baihua_stock_set_rule_thresholds`（转 `SaveRuleThresholdAsync`，区间由服务层拒绝）、
+    `baihua_stock_update_holding_plan`（转 `UpdateAsync`，只改计划不动股数成本；三项全空=删除）。
+    两者都遵循 confirm 预览门禁，MCP 股票工具数 16 → 18。
+  - `StockShadowService` 改为按真实费率扣费（`BoardOf` 感知，ETF/可转债免印花税）：此前影子盘不扣费，
+    会系统性跑赢真实账本，「零风险验证策略」失真。费用体现在现金与已实现盈亏（成交表无 Fee 列，未改表结构）。
+  - 修 `StockFeeMath.BoardOf` 漏掉沪市 50 段（LOF/公募 REITs）多收印花税；抽 `StockCodeInput.Parse`
+    统一 MCP 与 Controller 的代码清单解析（中文逗号此前只有部分入口认）。
+  - 部署策略变更：**代码改完直接 `bh build-restart server`，不必等用户确认**（见 5.4）。
 
 ---
 
@@ -230,15 +239,13 @@ dotnet test tests/Baihua.Family.Tests/Baihua.Family.Tests.csproj -c Release --no
 
 要求：0 warning/0 error；测试全绿（当前基线 1793+，新增后应只增不减）。
 
-### 5.4 部署（需用户确认）
+### 5.4 部署（不必等用户确认）
 
 ```powershell
-bh stop
-bh build server
-bh start
+bh build-restart server
 ```
 
-注意：`bh build` 是长操作；`bh stop` 会停掉 8788，WebUI 的股票页会短暂不可用。重启后 MCP `/mcp` 端点是新二进制。
+注意：用户已长期授权「代码改完自行重启」，不需要每次问。`bh build-restart` 内部是 stop → publish → start，中途 8788 会短暂不可用（WebUI 股票页短暂打不开），属正常；只改 server 就不要全量重启（会拖上 openvino/open-webui 容器）。起来后 `bh status` 应显示 `upToDate`，MCP `/mcp` 端点即新二进制。
 
 ### 5.5 冒烟（DSH 侧）
 

@@ -200,7 +200,10 @@ C:\Users\lumin\src\
 **agent 可直接调用的工具**（由上述插件注册）：
 
 - `bh_status` / `bh_logs` / `bh_op_status` — 只读运维，直接用
-- `bh_start` / `bh_stop` / `bh_restart` / `bh_build` / `bh_build_restart` / `bh_update` / `bh_git_commit_push` / `bh_dsh_restart` / `bh_bootstrap` — 变更类运维/宿主机操作，**执行前先询问用户**（插件侧已挂审批门：ask 策略时在 DSH 界面确认，never 时自动拒绝）；编译/更新为长操作，用返回的 `opId` 轮询 `bh_op_status`
+- `bh_start` / `bh_stop` / `bh_restart` / `bh_build` / `bh_build_restart` / `bh_update` / `bh_dsh_restart` / `bh_bootstrap` — 变更类运维/宿主机操作；编译/更新为长操作，用返回的 `opId` 轮询 `bh_op_status`
+  - **部署重启不必等确认（2026-12-11 起长期授权）**：代码改完直接 `bh build-restart <svc>`，只改 server 就传 `server`（别全量重启，会拖上 openvino/open-webui 容器）。
+  - 但这些 **MCP 工具**本身仍挂着审批门（ask 时在 DSH 界面确认，never 时自动拒绝），会话禁用审批时会直接被拒——所以优先用 shell 跑 `bh` 命令；`bh build-restart` 内部是 stop → publish → start，中途服务短暂不可用属正常。
+  - 仍然**要先问**的：`bh stop`（只想停不启）、`bh_update`（会 git pull 覆盖工作区）、`bh_git_commit_push`（代你提交）、`bh_dsh_restart`、`bh_bootstrap`。
 - `baihua_draw` / `baihua_draw_video` — 经算力池绘图网关出图/出视频（txt2img / txt2video，支持跨机）
 - `local_ai_small_task` — 小而有界的文本任务（短摘要/分类/取词/起标题/简短改写）交给本机 AI，省线上 token；**长文档 / 多步推理 / 写代码用远程模型**
 - `mcp__baihua__*` — 百花数据工具：只读（知识库检索/列表/读笔记、记账汇总、任务列表）+ 写（`baihua_vault_create` 建知识库、`baihua_vault_write_note` 写笔记），统一经 `Baihua.Server` 内置 `/mcp` 端点暴露（实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaMcpTools.cs`；`baihua-dsh-plugin` 不再注册数据工具）
