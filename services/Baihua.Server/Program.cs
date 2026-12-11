@@ -218,7 +218,8 @@ builder.Services.AddMcpServer()
     .WithTools<BaihuaFamilyTools>()
     .WithTools<BaihuaLocalModelTools>()
     .WithTools<BaihuaLearnTools>()
-    .WithTools<BaihuaStudioTools>();
+    .WithTools<BaihuaStudioTools>()
+    .WithTools<BaihuaStockTools>();
 
 // ---------------- 限流 / 健康检查 / CORS ----------------
 // 配对码防暴力破解。

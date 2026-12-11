@@ -1,0 +1,150 @@
+using System.Text.Json;
+using Baihua.Data;
+using Baihua.Data.Entities;
+using Baihua.Modules.Family.Services.Mcp;
+using Baihua.Modules.Family.Services.Stock;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace Baihua.Family.Tests.Services.Mcp;
+
+/// <summary>
+/// 百花 MCP 股票工具测试（挂在 /mcp 端点、供 AI Agent 查询个人持仓数据）：
+/// ① baihua_stock_portfolio：返回 ok=true + 持仓明细与汇总
+/// ② baihua_stock_advisor：只返回动作/提示/计划（不含原始数字），适合 Agent 快速判断
+/// ③ baihua_stock_rule_settings：返回当前生效阈值
+/// ④ 空库时返回空列表而非报错
+/// </summary>
+public class BaihuaStockToolsTests
+{
+    private static async Task<PooledDbContextFactory<FamilyDbContext>> NewDbAsync(Action<FamilyDbContext>? seed = null)
+    {
+        var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+        var options = new DbContextOptionsBuilder<FamilyDbContext>().UseSqlite(conn).Options;
+        var factory = new PooledDbContextFactory<FamilyDbContext>(options);
+        using var db = factory.CreateDbContext();
+        await db.Database.EnsureCreatedAsync();
+        seed?.Invoke(db);
+        await db.SaveChangesAsync();
+        return factory;
+    }
+
+    private static BaihuaStockTools NewTools(PooledDbContextFactory<FamilyDbContext> factory)
+    {
+        var svc = new StockPortfolioService(factory, null!, NullLogger<StockPortfolioService>.Instance);
+        return new BaihuaStockTools(svc);
+    }
+
+    private static void SeedHolding(FamilyDbContext db, string code, decimal shares, decimal cost)
+        => db.StockHoldings.Add(new StockHolding
+        {
+            Code = code, Name = "测试票", Shares = shares, CostPrice = cost,
+            OpenDate = DateTime.Today.AddMonths(-1), Account = "招行",
+            CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow
+        });
+
+    private static void SeedCash(FamilyDbContext db, decimal cash)
+        => db.StockAccountCashes.Add(new StockAccountCash { Account = "招行", Cash = cash, UpdatedAt = DateTime.UtcNow });
+
+    [Fact]
+    public async Task Portfolio_ReturnsOkWithHoldings()
+    {
+        var factory = await NewDbAsync(db =>
+        {
+            SeedCash(db, 50_000m);
+            SeedHolding(db, "600036", 300m, 40m);
+        });
+        var tools = NewTools(factory);
+
+        var json = await tools.Portfolio();
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        var portfolio = root.GetProperty("portfolio");
+        var holdings = portfolio.GetProperty("holdings").EnumerateArray().ToList();
+        Assert.Single(holdings);
+        Assert.Equal("600036", holdings[0].GetProperty("code").GetString());
+        Assert.True(portfolio.GetProperty("totalAssets").GetDecimal() > 0);
+        Assert.True(portfolio.GetProperty("cashRecorded").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Advisor_ReturnsOnlyActionableFields()
+    {
+        var factory = await NewDbAsync(db =>
+        {
+            SeedCash(db, 50_000m);
+            SeedHolding(db, "600036", 300m, 40m);
+        });
+        var tools = NewTools(factory);
+
+        var json = await tools.Advisor();
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        var signals = root.GetProperty("signals").EnumerateArray().ToList();
+        Assert.Single(signals);
+        var s = signals[0];
+        Assert.Equal("600036", s.GetProperty("code").GetString());
+        // 必须有 action 和 alerts 字段（Agent 靠这两个判断）
+        Assert.True(s.TryGetProperty("action", out _));
+        Assert.True(s.TryGetProperty("alerts", out _));
+        // 不应包含原始数字字段（如 costPrice / price）——advisor 是结论视图
+        Assert.False(s.TryGetProperty("costPrice", out _));
+        Assert.False(s.TryGetProperty("price", out _));
+        // warnings 字段存在
+        Assert.True(root.TryGetProperty("warnings", out _));
+    }
+
+    [Fact]
+    public async Task RuleSettings_ReturnsOkWithThresholds()
+    {
+        var factory = await NewDbAsync();
+        var tools = NewTools(factory);
+
+        var json = await tools.RuleSettings();
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        var settings = root.GetProperty("settings");
+        // 阈值字段必须存在（Agent 靠这些理解规则边界）
+        Assert.True(settings.TryGetProperty("stopLossRatio", out _));
+        Assert.True(settings.TryGetProperty("maxSingleWeight", out _));
+    }
+
+    [Fact]
+    public async Task Portfolio_EmptyDb_ReturnsEmptyHoldings()
+    {
+        var factory = await NewDbAsync();
+        var tools = NewTools(factory);
+
+        var json = await tools.Portfolio();
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        var holdings = root.GetProperty("portfolio").GetProperty("holdings").EnumerateArray().ToList();
+        Assert.Empty(holdings);
+    }
+
+    [Fact]
+    public async Task Performance_ReturnsOk()
+    {
+        var factory = await NewDbAsync(db => SeedCash(db, 100_000m));
+        var tools = NewTools(factory);
+
+        var json = await tools.Performance();
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        Assert.True(root.TryGetProperty("performance", out _));
+    }
+}
