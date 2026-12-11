@@ -50,7 +50,7 @@ public static class StockFeeMath
 
     /// <summary>
     /// 板块识别（按代码段，纯规则）：
-    /// 沪市 ETF/LOF 51/56/58、深市 15/16/18 → 基金；11/12 开头 → 可转债；
+    /// 沪市 51/56/58（ETF）、50（LOF/公募 REITs）、深市 15/16/18 → 基金；11/12 开头 → 可转债；
     /// 5 位数字（00700）或带 .HK 后缀 → 港股通；其余按 A 股。
     /// </summary>
     public static StockBoard BoardOf(string? code)
@@ -63,8 +63,11 @@ public static class StockFeeMath
         if (c.Length != 6) return StockBoard.AShare;
         if (c.StartsWith("11", StringComparison.Ordinal) || c.StartsWith("12", StringComparison.Ordinal))
             return StockBoard.ConvertibleBond;
+        // 51/56/58 沪市 ETF、50 沪市 LOF+公募 REITs（501/502/505/506/508）、
+        // 15/16/18 深市 ETF/LOF。漏掉 50 段会让 LOF/REITs 按 A 股收 0.05% 印花税 + 0.001% 过户费。
         if (c.StartsWith("51", StringComparison.Ordinal) || c.StartsWith("56", StringComparison.Ordinal)
-            || c.StartsWith("58", StringComparison.Ordinal) || c.StartsWith("15", StringComparison.Ordinal)
+            || c.StartsWith("58", StringComparison.Ordinal) || c.StartsWith("50", StringComparison.Ordinal)
+            || c.StartsWith("15", StringComparison.Ordinal)
             || c.StartsWith("16", StringComparison.Ordinal) || c.StartsWith("18", StringComparison.Ordinal))
             return StockBoard.Fund;
         return StockBoard.AShare;

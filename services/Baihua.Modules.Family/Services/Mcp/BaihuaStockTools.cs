@@ -237,7 +237,7 @@ public sealed class BaihuaStockTools
             if (_valuation == null)
                 return JsonSerializer.Serialize(new { ok = false, error = "估值服务未配置" }, JsonOpts);
 
-            var list = codes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var list = StockCodeInput.Parse(codes);
             var resp = await _valuation.GetAsync(list, ct);
             return JsonSerializer.Serialize(new { ok = true, items = resp.Items, fetchedAt = resp.FetchedAt }, JsonOpts);
         }
@@ -256,9 +256,7 @@ public sealed class BaihuaStockTools
     {
         try
         {
-            var list = (codes ?? "")
-                .Split(new[] { ',', '，', ' ', ';' },
-                    StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var list = StockCodeInput.Parse(codes);
             var plan = await _stock.GetTradePlansAsync(list, maxPositionPct, ct);
             return JsonSerializer.Serialize(new { ok = true, plan }, JsonOpts);
         }

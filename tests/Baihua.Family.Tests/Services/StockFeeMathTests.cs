@@ -19,6 +19,8 @@ public class StockFeeMathTests
     [InlineData("900901", StockBoard.AShare)]
     [InlineData("510300", StockBoard.Fund)]
     [InlineData("588000", StockBoard.Fund)]
+    [InlineData("501018", StockBoard.Fund)]
+    [InlineData("508056", StockBoard.Fund)]
     [InlineData("159915", StockBoard.Fund)]
     [InlineData("161725", StockBoard.Fund)]
     [InlineData("113050", StockBoard.ConvertibleBond)]

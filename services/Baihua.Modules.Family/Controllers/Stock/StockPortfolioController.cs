@@ -65,7 +65,7 @@ public class StockPortfolioController : ControllerBase
     {
         try
         {
-            var list = (codes ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var list = StockCodeInput.Parse(codes);
             return Ok(await _valuation.GetAsync(list, ct));
         }
         catch (Exception ex)
@@ -402,8 +402,7 @@ public class StockPortfolioController : ControllerBase
     {
         try
         {
-            var list = (codes ?? "")
-                .Split(new[] { ',', '，', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var list = StockCodeInput.Parse(codes);
             return Ok(await _portfolio.GetTradePlansAsync(list, maxPositionPct, ct));
         }
         catch (Exception ex)
