@@ -179,6 +179,21 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<StockAiReviewDto>(linked.Token) ?? new StockAiReviewDto();
     }
 
+    /// <summary>策略回测：历史日 K 重演规则（与实盘共用 ApplyRules），拉 K 线慢，超时给足 90 秒</summary>
+    public async Task<StockBacktestResultDto> GetStockBacktestAsync(int days = 365, string? codes = null, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var qs = $"days={days}";
+        if (!string.IsNullOrWhiteSpace(codes))
+        {
+            qs += $"&codes={Uri.EscapeDataString(codes)}";
+        }
+        var response = await GetWithMetricsAsync($"/api/stock/portfolio/backtest?{qs}", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockBacktestResultDto>(linked.Token) ?? new StockBacktestResultDto();
+    }
+
     public async Task<StockTradePlanResponse> GetStockTradePlansAsync(IEnumerable<string> codes, decimal maxPositionPct = 0m, CancellationToken cancellationToken = default)
     {
         var list = string.Join(',', codes.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()));

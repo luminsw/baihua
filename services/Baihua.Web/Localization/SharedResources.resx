@@ -7265,6 +7265,45 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_BackupNone" xml:space="preserve">
     <value>还没有备份</value>
   </data>
+  <data name="Stock2_BacktestEntry" xml:space="preserve">
+    <value>策略回测</value>
+  </data>
+  <data name="Stock2_BacktestHint" xml:space="preserve">
+    <value>历史日 K 重演规则（与实盘同一套判定）：触发后 5/20 日涨跌 vs 随机买入基准，以及跟信号机械执行 vs 买入持有。口径见下方说明。</value>
+  </data>
+  <data name="Stock2_BacktestEmpty" xml:space="preserve">
+    <value>暂无回测数据（需要至少一只持仓或指定代码）</value>
+  </data>
+  <data name="Stock2_BacktestRule" xml:space="preserve">
+    <value>规则</value>
+  </data>
+  <data name="Stock2_BacktestEpisodes" xml:space="preserve">
+    <value>触发段</value>
+  </data>
+  <data name="Stock2_BacktestF5" xml:space="preserve">
+    <value>后5日</value>
+  </data>
+  <data name="Stock2_BacktestF20" xml:space="preserve">
+    <value>后20日</value>
+  </data>
+  <data name="Stock2_BacktestHit" xml:space="preserve">
+    <value>后20日下跌占比</value>
+  </data>
+  <data name="Stock2_BacktestBaseline" xml:space="preserve">
+    <value>无条件基准</value>
+  </data>
+  <data name="Stock2_BacktestStrategy" xml:space="preserve">
+    <value>跟信号执行</value>
+  </data>
+  <data name="Stock2_BacktestHold" xml:space="preserve">
+    <value>买入持有</value>
+  </data>
+  <data name="Stock2_BacktestMaxDd" xml:space="preserve">
+    <value>最大回撤</value>
+  </data>
+  <data name="Stock2_BacktestExits" xml:space="preserve">
+    <value>清仓</value>
+  </data>
   <data name="Stock2_ReplayEntry" xml:space="preserve">
     <value>逐日回放 →</value>
   </data>

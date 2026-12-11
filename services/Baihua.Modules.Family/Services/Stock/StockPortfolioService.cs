@@ -2649,13 +2649,18 @@ public class StockPortfolioService
     /// thresholds 是五个可调阈值（库里改过的 + 代码默认合成）；不传时按默认值，
     /// 便于纯函数单测不必先建库。holdingCount 为组合内持仓条数：未录现金时集中度只在
     /// 达到「最小持仓数」时判（1–2 只时高占比是结构必然）；录了现金（cashRecorded）
+    ///
+    /// fired（可选）：收集本次触发的规则 key（stoploss/trailing/takeprofit/timestop/concentration），
+    /// 供回测引擎做逐规则统计——key 与阈值表的 RuleLabels 同名。asOf（可选）：按指定日期算持有天数
+    /// （S4 时间止损用），不传按今天——回测逐日重演时必须传，否则 730 天判定会全部错位。
     /// 则权重已按总资产算，任何持仓数都按上限判。
     /// minTicketValue 默认 1 万、minCommission 默认 5 元，费率可配时由调用方传设置值。
     /// peakPrice = 建仓以来系统记录到的最高价（0 = 没有快照，移动止损无从算起，直接不判）。
     /// </summary>
     public static void ApplyRules(StockHoldingDto r, int holdingCount, bool cashRecorded,
         decimal minTicketValue = 10000m, decimal minCommission = 5m, decimal peakPrice = 0m,
-        StockRuleThresholds? thresholds = null)
+        StockRuleThresholds? thresholds = null,
+        List<string>? fired = null, DateTime? asOf = null)
     {
         var t = thresholds ?? StockRuleThresholds.Default;
 
@@ -2664,6 +2669,7 @@ public class StockPortfolioService
             // 百分比从阈值现算：止损线改成 80% 之后，提示里还写「−15%」就是骗人
             var lossPct = (1m - t.StopLossRatio) * 100m;
             r.Alerts.Add($"跌破成本 −{lossPct:F0}%（止损线 {r.CostPrice * t.StopLossRatio:F2}），触发强制复核");
+            fired?.Add("stoploss");
             r.Action = "review";
         }
 
@@ -2676,6 +2682,7 @@ public class StockPortfolioService
             {
                 r.Alerts.Add(
                     $"自最高 {peakPrice:F2} 回撤 {(1m - r.Price / peakPrice) * 100m:F1}%（高点曾有 {(peakPrice / r.CostPrice - 1m) * 100m:F1} 浮盈，移动止损线 {line:F2}），触发复核");
+                fired?.Add("trailing");
                 r.Action = "review";
             }
         }
@@ -2689,15 +2696,17 @@ public class StockPortfolioService
             r.Alerts.Add(cutShares > 0
                 ? $"浮盈 {gainPct:F1}% 已过 {line}：机械做法是减 1/3（{cutShares:N0} 股）锁定一部分，有计划目标价则按计划"
                 : $"浮盈 {gainPct:F1}% 已过 {line}：不足 3 手，减 1/3 不到一手，要么整笔了结要么继续拿");
+            fired?.Add("takeprofit");
         }
 
         // S4 时间止损：只覆盖「小亏但拿太久」这一段，跌破止损线的已经在 S1 报过了，别重复
         if (r.HasQuote && r.CostPrice > 0 && r.OpenDate != default)
         {
-            var heldDays = (DateTime.Today - r.OpenDate.Date).Days;
+            var heldDays = ((asOf ?? DateTime.Today) - r.OpenDate.Date).Days;
             if (heldDays >= TimeStopDays && r.Price < r.CostPrice && r.Price >= r.CostPrice * t.StopLossRatio)
             {
                 r.Alerts.Add($"已持有 {heldDays} 天（≥{TimeStopDays}）仍浮亏 {(r.Price / r.CostPrice - 1m) * 100m:F1}%：复核当初的买入理由是否还成立");
+                fired?.Add("timestop");
                 if (r.Action == "hold") r.Action = "review";
             }
         }
@@ -2705,6 +2714,7 @@ public class StockPortfolioService
         if ((cashRecorded || holdingCount >= t.MinHoldingsForConcentration) && r.Weight > t.MaxSingleWeight)
         {
             r.Alerts.Add($"单票权重 {r.Weight * 100:0.0}% 超过 {t.MaxSingleWeight * 100:0}% 上限，按规则应减回 1/3");
+            fired?.Add("concentration");
             r.Action = "reduce";
         }
 

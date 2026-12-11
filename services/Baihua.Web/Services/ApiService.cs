@@ -89,6 +89,9 @@ namespace Baihua.Web.Services
         Task<StockRuleReviewDto> GetStockRuleReviewAsync(int days = 60, CancellationToken cancellationToken = default);
         Task<StockAiReviewDto> GetStockAiReviewAsync(int days = 90, CancellationToken cancellationToken = default);
 
+        /// <summary>策略回测：历史日 K 重演规则，输出逐规则证据与净值对比</summary>
+        Task<StockBacktestResultDto> GetStockBacktestAsync(int days = 365, string? codes = null, CancellationToken cancellationToken = default);
+
         /// <summary>买入交易计划：入场区间 / 建议股数 / 止损位 / 风险敞口</summary>
         Task<StockTradePlanResponse> GetStockTradePlansAsync(IEnumerable<string> codes, decimal maxPositionPct = 0m, CancellationToken cancellationToken = default);
         Task<StockRuleTuningDto> GetStockRuleTuningAsync(int days = 180, string? thresholds = null, int minHoldings = 0, CancellationToken cancellationToken = default);

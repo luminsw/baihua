@@ -1,0 +1,145 @@
+@inject IApiService ApiService
+@inject IStringLocalizer<SharedResources> L
+
+@if (Visible)
+{
+    <div class="p-2 bg-light rounded mt-2">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+            <div class="small text-muted mb-1">@L["Stock2_BacktestHint"]</div>
+            @if (!_loading && _result.Rules.Count > 0)
+            {
+                <StockCopyButton FileName="策略回测" Text="复制回测" Headers="@CsvHeaders" Rows="@CsvRows" />
+            }
+        </div>
+
+        @if (!string.IsNullOrEmpty(_error))
+        {
+            <div class="small text-warning">@_error</div>
+        }
+
+        @if (_loading)
+        {
+            <StockSkeleton Rows="5" />
+        }
+        else if (_result.Rules.Count == 0)
+        {
+            <div class="small text-muted">@L["Stock2_BacktestEmpty"]</div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-sm mb-1">
+                    <thead>
+                        <tr class="small">
+                            <th>@L["Stock2_BacktestRule"]</th>
+                            <th class="text-end">@L["Stock2_BacktestEpisodes"]</th>
+                            <th class="text-end">@L["Stock2_BacktestF5"]</th>
+                            <th class="text-end">@L["Stock2_BacktestF20"]</th>
+                            <th class="text-end">@L["Stock2_BacktestHit"]</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in _result.Rules)
+                        {
+                            <tr class="small">
+                                <td>@r.Label</td>
+                                <td class="text-end">@r.Episodes</td>
+                                <td class="text-end" title="@(r.Measured5 == 0 ? "没有能算出 5 日涨跌的样本" : null)">
+                                    @(r.Measured5 == 0 ? "—" : r.AvgForward5Pct.ToString("F2") + "%")
+                                </td>
+                                <td class="text-end" title="@(r.Measured20 == 0 ? "没有走满 20 个交易日的样本" : null)">
+                                    @(r.AvgForward20Pct is null ? "—" : r.AvgForward20Pct.Value.ToString("F2") + "%")
+                                </td>
+                                <td class="text-end">@(r.Measured20 == 0 ? "—" : r.HitRate20Pct.ToString("F0") + "%")</td>
+                            </tr>
+                        }
+                        <tr class="small text-muted">
+                            <td>@L["Stock2_BacktestBaseline"]</td>
+                            <td class="text-end">—</td>
+                            <td class="text-end">@_result.BaselineAvgForward5Pct.ToString("F2")%</td>
+                            <td class="text-end">@(_result.BaselineAvgForward20Pct is null ? "—" : _result.BaselineAvgForward20Pct.Value.ToString("F2") + "%")</td>
+                            <td class="text-end">—</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="small mb-1">
+                <span class="me-3">@L["Stock2_BacktestStrategy"]: <strong>@_result.Strategy.FinalEquity.ToString("N0")</strong>
+                    （@(_result.Strategy.ReturnPct >= 0 ? "+" : "")@_result.Strategy.ReturnPct.ToString("F1")%，
+                    @L["Stock2_BacktestMaxDd"] @_result.Strategy.MaxDrawdownPct.ToString("F1")%，
+                    @L["Stock2_BacktestExits"] @_result.Strategy.ExitCount）</span>
+                <span class="text-muted">@L["Stock2_BacktestHold"]: <strong>@_result.Baseline.FinalEquity.ToString("N0")</strong>
+                    （@(_result.Baseline.ReturnPct >= 0 ? "+" : "")@_result.Baseline.ReturnPct.ToString("F1")%，
+                    @L["Stock2_BacktestMaxDd"] @_result.Baseline.MaxDrawdownPct.ToString("F1")%）</span>
+            </div>
+
+            @foreach (var note in _result.Notes)
+            {
+                <div class="small text-muted">· @note</div>
+            }
+        }
+    </div>
+}
+
+@code {
+    /// <summary>由父页面控制显隐；每次从「隐藏 → 显示」重新拉一次（回测按当前持仓现算）</summary>
+    [Parameter] public bool Visible { get; set; }
+
+    private StockBacktestResultDto _result = new();
+    private bool _loading;
+    private string? _error;
+    private bool _wasVisible;
+
+    private IReadOnlyList<string> CsvHeaders =>
+    [
+        L["Stock2_BacktestRule"].Value,
+        L["Stock2_BacktestEpisodes"].Value,
+        L["Stock2_BacktestF5"].Value,
+        L["Stock2_BacktestF20"].Value,
+        L["Stock2_BacktestHit"].Value
+    ];
+
+    private IReadOnlyList<IReadOnlyList<string>> CsvRows
+        => _result.Rules
+            .Select(r => (IReadOnlyList<string>)new[]
+            {
+                r.Label,
+                r.Episodes.ToString(),
+                r.Measured5 == 0 ? "—" : r.AvgForward5Pct.ToString("F2") + "%",
+                r.AvgForward20Pct is null ? "—" : r.AvgForward20Pct.Value.ToString("F2") + "%",
+                r.Measured20 == 0 ? "—" : r.HitRate20Pct.ToString("F0") + "%"
+            })
+            .ToList();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Visible)
+        {
+            _wasVisible = false;
+            return;
+        }
+        if (_wasVisible) return;
+        _wasVisible = true;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _error = null;
+        StateHasChanged();
+        try
+        {
+            _result = await ApiService.GetStockBacktestAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+}

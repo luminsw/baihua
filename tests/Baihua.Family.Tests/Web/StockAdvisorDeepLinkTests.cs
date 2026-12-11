@@ -258,6 +258,8 @@ public class StockAdvisorDeepLinkTests
             .ReturnsAsync(new StockRuleReviewDto());
         api.Setup(a => a.GetStockAiReviewAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StockAiReviewDto());
+        api.Setup(a => a.GetStockBacktestAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StockBacktestResultDto());
         api.Setup(a => a.GetStockTradesAsync(It.IsAny<StockTradeQuery?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StockTradePageDto());
         return api;
@@ -502,6 +504,19 @@ public class StockAdvisorDeepLinkTests
         Assert.Contains("还没有持仓", html);
         // 说明文案在空态下也要在：它解释「分位」是什么，不能只在有数据时才出现
         Assert.Contains("相对它自己过去几年", html);
+    }
+
+    /// <summary>
+    /// 策略回测面板（后补的第 20 个）：空数据时只展开面板、显示空态提示。
+    /// 有数据时的规则证据表由 StockBacktestEngineTests 纯函数层盖（引擎 13 条用例），
+    /// 深链快照只需钉住面板展开 + 空态文案。
+    /// </summary>
+    [Fact]
+    public async Task 深链展开回测面板时空态可见()
+    {
+        var html = Normalize(await RenderAsync("http://localhost/stock-advisor?open=backtest"));
+        Assert.Equal(1, CountOf(html, PanelClass));
+        Assert.Contains("暂无回测数据", html);
     }
 
     /// <summary>

@@ -30,7 +30,10 @@ public enum StockPanel
     Valuation,
 
     /// <summary>配置比例（投资政策单：本金/期限/回撤 → 股债现金目标，自取数）</summary>
-    Allocation
+    Allocation,
+
+    /// <summary>策略回测（历史日 K 重演规则，自取数）</summary>
+    Backtest
 }
 
 /// <summary>
@@ -65,6 +68,9 @@ public sealed class StockPanelSwitches
     /// <summary>配置比例面板（后补）</summary>
     public bool Allocation { get; set; }
 
+    /// <summary>策略回测面板（后补）</summary>
+    public bool Backtest { get; set; }
+
     /// <summary>
     /// 翻一下某个面板的开关，返回**翻完之后**是否展开（true = 现在开着）。
     /// 页面拿到这个返回值决定要不要补一次数据请求——收起来时不需要。
@@ -90,6 +96,7 @@ public sealed class StockPanelSwitches
         StockPanel.Fees => Fees = !Fees,
         StockPanel.Valuation => Valuation = !Valuation,
         StockPanel.Allocation => Allocation = !Allocation,
+        StockPanel.Backtest => Backtest = !Backtest,
         // 新增枚举成员却忘了加一行时，宁可编译期报错也不要静默翻错开关
         _ => throw new ArgumentOutOfRangeException(nameof(panel), panel, "未知面板")
     };
@@ -126,7 +133,8 @@ public static class StockPanelKeys
         (StockPanel.Replay, "replay"),
         (StockPanel.Fees, "fees"),
         (StockPanel.Valuation, "valuation"),
-        (StockPanel.Allocation, "allocation")
+        (StockPanel.Allocation, "allocation"),
+        (StockPanel.Backtest, "backtest")
     };
 
     /// <summary>深链 key → 面板。大小写不敏感、自动去空白；未知或空返回 null。</summary>

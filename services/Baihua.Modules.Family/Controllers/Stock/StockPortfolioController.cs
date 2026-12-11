@@ -18,6 +18,7 @@ public class StockPortfolioController : ControllerBase
     private readonly StockLedgerBackupService _backup;
     private readonly StockValuationService _valuation;
     private readonly StockAllocationService _allocation;
+    private readonly StockBacktestService _backtest;
     private readonly ILogger<StockPortfolioController> _logger;
 
     public StockPortfolioController(
@@ -26,6 +27,7 @@ public class StockPortfolioController : ControllerBase
         StockLedgerBackupService backup,
         StockValuationService valuation,
         StockAllocationService allocation,
+        StockBacktestService backtest,
         ILogger<StockPortfolioController> logger)
     {
         _portfolio = portfolio;
@@ -33,6 +35,7 @@ public class StockPortfolioController : ControllerBase
         _backup = backup;
         _valuation = valuation;
         _allocation = allocation;
+        _backtest = backtest;
         _logger = logger;
     }
 
@@ -343,6 +346,27 @@ public class StockPortfolioController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "规则复盘失败");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// 策略回测：历史日 K 上重演规则（与实盘共用 ApplyRules），输出逐规则证据
+    /// （触发段数 / 信号后 5·20 日涨跌 / 后 20 日下跌占比）与「跟信号机械执行 vs 买入持有」净值对比。
+    /// codes 留空 = 用当前持仓代码；阈值五项可选覆盖，不传用库里当前生效设置。
+    /// S3 估值过热规则不纳入（历史分位不可得，属未来函数）——见响应 Notes。
+    /// </summary>
+    [HttpGet("portfolio/backtest")]
+    [ProducesResponseType(typeof(StockBacktestResultDto), 200)]
+    public async Task<IActionResult> GetBacktest([FromQuery] StockBacktestRequestDto request, CancellationToken ct)
+    {
+        try
+        {
+            return Ok(await _backtest.RunAsync(request, ct));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "策略回测失败");
             return StatusCode(500, new { error = ex.Message });
         }
     }
