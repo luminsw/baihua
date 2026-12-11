@@ -166,6 +166,30 @@ public class StockPerformanceTwrTests
     }
 
     [Fact]
+    public async Task DepositOnFirstSnapshotDay_IsInsideOpeningEquity_NotALoss()
+    {
+        var today = DateTime.Today;
+        var factory = await NewDbAsync(db =>
+        {
+            // 全新账户：第一天入金 5 万，当天小亏 1000（快照是日终口径，入金已在期初资产里）
+            db.StockDailySnapshots.Add(Snap(today.AddDays(-1), 50000m));
+            db.StockDailySnapshots.Add(Snap(today, 49000m));
+            db.StockCapitalFlows.Add(Flow(today.AddDays(-1), 50000m));
+        });
+        var svc = NewService(factory);
+
+        var p = All((await svc.GetPerformanceAsync()).Periods);
+
+        // 回归：旧实现用 >= 把首日入金又当成期间净流入扣了一次，
+        // profit = 49000 − 50000 − 50000 = −51000，分母 50000 + 25000 = 75000，区间收益被算成 −68%，
+        // 于是新账户第一天就「亏掉三分之二」。首日入金必须只算一次（已在期初资产里）。
+        Assert.Equal(-1000m, p.Profit);
+        Assert.Equal(0m, p.NetFlow);
+        Assert.Equal(-2m, p.ReturnPct);
+        Assert.Equal(-2m, p.TwrPct);
+    }
+
+    [Fact]
     public async Task DrawdownUsesNetValueIndex_NotRawEquity()
     {
         var today = DateTime.Today;

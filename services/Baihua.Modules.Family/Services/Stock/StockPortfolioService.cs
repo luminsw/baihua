@@ -975,8 +975,12 @@ public class StockPortfolioService
 
             var startEquity = window[0].Equity;
             var endEquity = window[^1].Equity;
+            // 首个快照是「日终」口径：当日（含）之前的出入金已经落在期初资产里了。
+            // 若仍按 >= 把首日入金当成期间净流入，会再扣一次：新账户第一天入金 5 万、资产 4.995 万，
+            // 会被算成 profit = −5 万、区间收益 −66.7%。这里改用严格大于，与下面 TWR 分段的
+            // 「> prevDate」保持一致，两个口径才不会互相打架。
             var netFlow = ExternalNetFlow(flows
-                .Where(f => f.FlowDate.Date >= window[0].Date && f.FlowDate.Date <= window[^1].Date));
+                .Where(f => f.FlowDate.Date > window[0].Date && f.FlowDate.Date <= window[^1].Date));
             var profit = endEquity - startEquity - netFlow;
 
             // 分母取「期初 + 净入金的一半」：月中入金不该在收益率上按整月算
