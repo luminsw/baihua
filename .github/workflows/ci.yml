@@ -1,3 +1,7 @@
+# CI 分层策略（2026-12-11）：
+#   push/PR  → 只跑快 job（Color Guard + Solution Build，~1min 出结果）
+#   手动触发  → 全量（+ Service Tests / E2E / macOS，大阶段完成后跑一次）
+#   慢 job 用 `if: github.event_name == 'workflow_dispatch'` 门控。
 name: CI
 
 on:
@@ -25,8 +29,10 @@ jobs:
         shell: pwsh
         run: ./scripts/check-webui-colors.ps1
 
-  # ── 服务端单元测试（Linux 跑最快） ──
+  # ── 服务端单元测试（Linux 跑最快）──
+  # 耗时 ~2min，push/PR 不跑；大阶段完成后 workflow_dispatch 全量跑
   sdk-tests:
+    if: github.event_name == 'workflow_dispatch'
     name: Service Unit Tests
     runs-on: ubuntu-latest
     steps:
@@ -75,6 +81,7 @@ jobs:
   # 只跑不依赖外部 AI 模型的稳定 project（navigation/dashboard/migration），
   # CI 无 GPU/真实模型，避免触发模型推理的用例。
   e2e:
+    if: github.event_name == 'workflow_dispatch'
     name: Playwright E2E
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -185,6 +192,7 @@ jobs:
   # GitHub 的 macOS runner 在无 GUI 会话下 launchd 用户域不可靠，所以只做 build + 只读自检，
   # 不跑 bh start；真机 start/登录自启仍按 docs/MACOS_NATIVE.md 的验证记录人工做。
   bh-macos:
+    if: github.event_name == 'workflow_dispatch'
     name: bh macOS (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     continue-on-error: true
