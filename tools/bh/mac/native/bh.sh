@@ -108,7 +108,7 @@ validate_service() {
 
 plist_installed() { [ -f "$(plist_for "$1")" ]; }
 service_loaded() { launchctl print "$DOMAIN/$(label_for "$1")" >/dev/null 2>&1; }
-service_active() { service_loaded "$1" && launchctl print "$DOMAIN/$(label_for "$1")" 2>/dev/null | grep -q 'state = running'; }
+service_active() { service_loaded "$1" && grep -q 'state = running' <<< "$(launchctl print "$DOMAIN/$(label_for "$1")" 2>/dev/null)"; }
 
 git_head() { ( cd "$ROOT" && git rev-parse --short HEAD 2>/dev/null ) || echo unknown; }
 git_branch() { ( cd "$ROOT" && git rev-parse --abbrev-ref HEAD 2>/dev/null ) || echo unknown; }
@@ -710,7 +710,7 @@ doctor() {
         else
             doc_add warn "dotnet SDK" "${sdk}（构建需要 SDK 11）"
         fi
-        if dotnet --list-runtimes 2>/dev/null | grep -q 'Microsoft.NETCore.App 11\.'; then
+        if grep -q 'Microsoft.NETCore.App 11\.' <<< "$(dotnet --list-runtimes 2>/dev/null)"; then
             doc_add ok ".NET 运行时" "11.x 已安装"
         else
             doc_add warn ".NET 运行时" "未发现 11.x（framework-dependent 产物无法启动）"
