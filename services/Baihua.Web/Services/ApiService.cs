@@ -92,6 +92,15 @@ namespace Baihua.Web.Services
         /// <summary>策略回测：历史日 K 重演规则，输出逐规则证据与净值对比</summary>
         Task<StockBacktestResultDto> GetStockBacktestAsync(int days = 365, string? codes = null, CancellationToken cancellationToken = default);
 
+        /// <summary>影子模拟盘：虚拟组合总览（含实时行情与规则结论）</summary>
+        Task<StockShadowPortfolioDto> GetStockShadowPortfolioAsync(CancellationToken cancellationToken = default);
+        Task<StockShadowResult> RecordStockShadowTradeAsync(StockShadowTradeRequest request, CancellationToken cancellationToken = default);
+        Task<StockShadowResult> TakeStockShadowSnapshotAsync(CancellationToken cancellationToken = default);
+        Task<List<StockShadowSnapshotDto>> GetStockShadowNavAsync(CancellationToken cancellationToken = default);
+        Task<List<StockShadowTradeDto>> GetStockShadowTradesAsync(CancellationToken cancellationToken = default);
+        Task<StockShadowConfigDto> GetStockShadowConfigAsync(CancellationToken cancellationToken = default);
+        Task<StockShadowResult> UpdateStockShadowConfigAsync(StockShadowConfigDto request, CancellationToken cancellationToken = default);
+
         /// <summary>买入交易计划：入场区间 / 建议股数 / 止损位 / 风险敞口</summary>
         Task<StockTradePlanResponse> GetStockTradePlansAsync(IEnumerable<string> codes, decimal maxPositionPct = 0m, CancellationToken cancellationToken = default);
         Task<StockRuleTuningDto> GetStockRuleTuningAsync(int days = 180, string? thresholds = null, int minHoldings = 0, CancellationToken cancellationToken = default);

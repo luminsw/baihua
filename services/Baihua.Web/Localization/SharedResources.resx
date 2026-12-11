@@ -7265,6 +7265,63 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_BackupNone" xml:space="preserve">
     <value>还没有备份</value>
   </data>
+  <data name="Stock2_ShadowEntry" xml:space="preserve">
+    <value>影子模拟盘</value>
+  </data>
+  <data name="Stock2_ShadowHint" xml:space="preserve">
+    <value>虚拟组合，零风险验证策略：记纸面交易、看规则提醒、对比净值。与真实账本完全隔离。</value>
+  </data>
+  <data name="Stock2_ShadowEmpty" xml:space="preserve">
+    <value>还没有虚拟持仓，先记一笔买入试试</value>
+  </data>
+  <data name="Stock2_ShadowEquity" xml:space="preserve">
+    <value>总资产</value>
+  </data>
+  <data name="Stock2_ShadowCash" xml:space="preserve">
+    <value>现金</value>
+  </data>
+  <data name="Stock2_ShadowMv" xml:space="preserve">
+    <value>持仓市值</value>
+  </data>
+  <data name="Stock2_ShadowCode" xml:space="preserve">
+    <value>代码</value>
+  </data>
+  <data name="Stock2_ShadowShares" xml:space="preserve">
+    <value>股数</value>
+  </data>
+  <data name="Stock2_ShadowCost" xml:space="preserve">
+    <value>成本</value>
+  </data>
+  <data name="Stock2_ShadowPrice" xml:space="preserve">
+    <value>现价</value>
+  </data>
+  <data name="Stock2_ShadowPnl" xml:space="preserve">
+    <value>盈亏</value>
+  </data>
+  <data name="Stock2_ShadowWeight" xml:space="preserve">
+    <value>仓位</value>
+  </data>
+  <data name="Stock2_ShadowSide" xml:space="preserve">
+    <value>方向</value>
+  </data>
+  <data name="Stock2_ShadowBuy" xml:space="preserve">
+    <value>买入</value>
+  </data>
+  <data name="Stock2_ShadowSell" xml:space="preserve">
+    <value>卖出</value>
+  </data>
+  <data name="Stock2_ShadowRecord" xml:space="preserve">
+    <value>记一笔</value>
+  </data>
+  <data name="Stock2_ShadowSnapshot" xml:space="preserve">
+    <value>拍快照</value>
+  </data>
+  <data name="Stock2_ShadowRecentTrades" xml:space="preserve">
+    <value>最近交易</value>
+  </data>
+  <data name="Stock2_ShadowDate" xml:space="preserve">
+    <value>日期</value>
+  </data>
   <data name="Stock2_BacktestEntry" xml:space="preserve">
     <value>策略回测</value>
   </data>

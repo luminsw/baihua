@@ -194,6 +194,72 @@ public partial class ApiService
         return await response.Content.ReadFromJsonAsync<StockBacktestResultDto>(linked.Token) ?? new StockBacktestResultDto();
     }
 
+    // ── 影子模拟盘 ────────────────────────────────────────────────
+
+    public async Task<StockShadowPortfolioDto> GetStockShadowPortfolioAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync("/api/stock/shadow/portfolio", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockShadowPortfolioDto>(linked.Token) ?? new StockShadowPortfolioDto();
+    }
+
+    public async Task<StockShadowResult> RecordStockShadowTradeAsync(StockShadowTradeRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/shadow/trade", JsonContent.Create(request), linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockShadowResult>(linked.Token) ?? new StockShadowResult();
+    }
+
+    public async Task<StockShadowResult> TakeStockShadowSnapshotAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/stock/shadow/snapshot", null, linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockShadowResult>(linked.Token) ?? new StockShadowResult();
+    }
+
+    public async Task<List<StockShadowSnapshotDto>> GetStockShadowNavAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync("/api/stock/shadow/nav", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<List<StockShadowSnapshotDto>>(linked.Token) ?? new List<StockShadowSnapshotDto>();
+    }
+
+    public async Task<List<StockShadowTradeDto>> GetStockShadowTradesAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync("/api/stock/shadow/trades", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<List<StockShadowTradeDto>>(linked.Token) ?? new List<StockShadowTradeDto>();
+    }
+
+    public async Task<StockShadowConfigDto> GetStockShadowConfigAsync(CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync("/api/stock/shadow/config", linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockShadowConfigDto>(linked.Token) ?? new StockShadowConfigDto();
+    }
+
+    public async Task<StockShadowResult> UpdateStockShadowConfigAsync(StockShadowConfigDto request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        EnsurePrimaryBaseAddress();
+        var response = await _httpClient.PutAsync("/api/stock/shadow/config", JsonContent.Create(request), linked.Token);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<StockShadowResult>(linked.Token) ?? new StockShadowResult();
+    }
+
     public async Task<StockTradePlanResponse> GetStockTradePlansAsync(IEnumerable<string> codes, decimal maxPositionPct = 0m, CancellationToken cancellationToken = default)
     {
         var list = string.Join(',', codes.Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()));

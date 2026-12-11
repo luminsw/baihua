@@ -226,6 +226,7 @@
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Valuation)">@L["Stock2_ValuationEntry"]</button>
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Replay)">@L["Stock2_ReplayEntry"]</button>
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Backtest)">@L["Stock2_BacktestEntry"]</button>
+                    <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Shadow)">@L["Stock2_ShadowEntry"]</button>
                     <button class="btn btn-sm btn-link p-0 text-nowrap" @onclick="() => TogglePanelAsync(StockPanel.Tuning)">@L["Stock2_TuneEdit"]</button>
                 </span>
                 <span class="text-muted opacity-50 d-none d-md-inline">|</span>
@@ -281,6 +282,9 @@
 
             @* 策略回测：自取数（从当前持仓/指定代码拉 K 线重演规则），与实盘判定共用 ApplyRules *@
             <StockBacktestPanel Visible="@_panels.Backtest" />
+
+            @* 影子模拟盘：自取数（虚拟组合，独立于真实账本） *@
+            <StockShadowPanel Visible="@_panels.Shadow" />
         }
 
         @if (!string.IsNullOrEmpty(_portfolioError))

@@ -260,6 +260,10 @@ public class StockAdvisorDeepLinkTests
             .ReturnsAsync(new StockAiReviewDto());
         api.Setup(a => a.GetStockBacktestAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StockBacktestResultDto());
+        api.Setup(a => a.GetStockShadowPortfolioAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StockShadowPortfolioDto());
+        api.Setup(a => a.GetStockShadowTradesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<StockShadowTradeDto>());
         api.Setup(a => a.GetStockTradesAsync(It.IsAny<StockTradeQuery?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new StockTradePageDto());
         return api;
@@ -517,6 +521,18 @@ public class StockAdvisorDeepLinkTests
         var html = Normalize(await RenderAsync("http://localhost/stock-advisor?open=backtest"));
         Assert.Equal(1, CountOf(html, PanelClass));
         Assert.Contains("暂无回测数据", html);
+    }
+
+    /// <summary>
+    /// 影子模拟盘面板（后补的第 21 个）：空持仓时只展开面板、显示空态提示。
+    /// 交易录入表单的交互状态静态渲染覆盖不到，靠真实页面点（规矩 3）。
+    /// </summary>
+    [Fact]
+    public async Task 深链展开影子盘面板时空态可见()
+    {
+        var html = Normalize(await RenderAsync("http://localhost/stock-advisor?open=shadow"));
+        Assert.Equal(1, CountOf(html, PanelClass));
+        Assert.Contains("还没有虚拟持仓", html);
     }
 
     /// <summary>

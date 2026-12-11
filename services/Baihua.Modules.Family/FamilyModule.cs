@@ -52,6 +52,7 @@ public sealed class FamilyModule : IBaihuaModule
         services.AddSingleton<StockAdvisorService>();
         services.AddSingleton<StockPortfolioService>();
         services.AddSingleton<StockBacktestService>();
+        services.AddSingleton<StockShadowService>();
         // 估值分位（PE/PB/PS 5 年分位）：缓存与取数分开注册，缓存要跨请求复用（一次 1400 行）
         services.AddSingleton<StockValuationCache>();
         services.AddSingleton<StockValuationService>();

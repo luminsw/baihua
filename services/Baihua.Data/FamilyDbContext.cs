@@ -55,6 +55,12 @@ public class FamilyDbContext : DbContext
     public DbSet<StockHoldingPlan> StockHoldingPlans => Set<StockHoldingPlan>();
     public DbSet<StockRuleSetting> StockRuleSettings => Set<StockRuleSetting>();
 
+    // 影子模拟盘：虚拟组合与真实账本完全隔离（独立表）
+    public DbSet<StockShadowConfig> StockShadowConfigs => Set<StockShadowConfig>();
+    public DbSet<StockShadowHolding> StockShadowHoldings => Set<StockShadowHolding>();
+    public DbSet<StockShadowTrade> StockShadowTrades => Set<StockShadowTrade>();
+    public DbSet<StockShadowSnapshot> StockShadowSnapshots => Set<StockShadowSnapshot>();
+
     // 家庭病历本：成员档案 + 病历记录 + AI 诊断
     public DbSet<MedicalMember> MedicalMembers => Set<MedicalMember>();
     public DbSet<MedicalRecord> MedicalRecords => Set<MedicalRecord>();
