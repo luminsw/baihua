@@ -46,11 +46,14 @@ public sealed class StockBacktestService
         if (codes.Count == 0)
         {
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
-            codes = await db.StockHoldings.AsNoTracking()
+            // 排序必须放到内存里：EF 的 SQLite provider 翻译不了带 StringComparer 的 OrderBy，
+            // 写成 OrderBy(c => c, StringComparer.Ordinal) 会让整条查询抛「could not be translated」
+            // ——表现为「不带 codes 的回测（WebUI 回测面板、MCP trade plan 之后的第一步）直接失败」。
+            var heldCodes = await db.StockHoldings.AsNoTracking()
                 .Select(h => h.Code)
                 .Distinct()
-                .OrderBy(c => c, StringComparer.Ordinal)
                 .ToListAsync(ct);
+            codes = heldCodes.OrderBy(c => c, StringComparer.Ordinal).ToList();
         }
         if (codes.Count == 0)
         {

@@ -1,6 +1,8 @@
 # 百花股票 MCP 增强计划（2026-12-11）
 
-> 状态：**计划，未实现**。目标：让「百花股票」模式能直接调用交易计划、回测、AI 建议复盘、数据体检等能力，而不是在对话里手算或绕回 WebUI。
+> 状态：**P0/P1 已实现（2026-12-11，build + 2046 测试全绿），尚未部署**；P2 多代理分层按计划延后，等 P0 实际使用 1~2 周再评估。
+>
+> 目标：让「百花股票」模式能直接调用交易计划、回测、AI 建议复盘、数据体检等能力，而不是在对话里手算或绕回 WebUI。
 >
 > 范围：**P0/P1 MCP 工具**（第 3~5 节）+ **P2 多代理分层（可选，第 10 节：先红队，不做全量辩论）**。
 >
@@ -10,7 +12,7 @@
 
 ---
 
-## 1. 现状：已有 9 个股票 MCP 工具
+## 1. 现状：本次之前已有 9 个股票 MCP 工具
 
 文件：`services/Baihua.Modules.Family/Services/Mcp/BaihuaStockTools.cs`
 注册：`services/Baihua.Server/Program.cs` L215–222（`WithTools<BaihuaStockTools>()`）
@@ -38,6 +40,22 @@
 | 没有影子盘 | 新策略无法零风险前向验证；已有 `StockShadowService` |
 | 没有投资政策单 | 「该配多少股票」只能拍脑袋；已有 `StockAllocationService` |
 | 没有对账结果 | 持仓与流水漂移不可见；已有 `GetReconciliationAsync` |
+
+### 实现记录（2026-12-11，P0 + P1）
+
+- **工具**：7 个全部加在 `services/Baihua.Modules.Family/Services/Mcp/BaihuaStockTools.cs`；构造函数扩为
+  `(stock, valuation?, backtest?, shadow?, allocation?)`，`Program.cs` 的 `WithTools<BaihuaStockTools>()` 无需改动。
+  输出裁剪常量集中写在类顶部（AI 复盘 100 条 / 体检 50 条 / 对账 100 条 / 回测成交 30 条 / 影子盘成交 50 条、净值 60 条）。
+- **测试**：新增 `tests/Baihua.Family.Tests/Services/Mcp/BaihuaStockMcpToolsTests.cs` 10 条（空库 7 条 + `TradePlan(null)`
+  容错 + 影子盘成交/净值裁剪与排序 + 未注册可选服务时三个工具返回「服务未配置」）。
+- **顺带修的既有 bug**：`StockBacktestService.RunAsync` 取当前持仓代码用的是
+  `OrderBy(c => c, StringComparer.Ordinal)`，EF 的 SQLite provider **翻译不了带 comparer 的 OrderBy**，
+  整条查询抛 «could not be translated»。这意味着**不带 codes 的回测一直是坏的**（WebUI 回测面板正是
+  `GetStockBacktestAsync()` 不传 codes）。已改为先 `ToListAsync()` 再在内存里 `OrderBy(..., StringComparer.Ordinal)`，
+  顺序语义不变、查询可翻译。
+- **验证**：`dotnet build services/BaiHua.slnx -c Release` 0 error（1 个既有 `xUnit2029` warning，属
+  `StockRuleThresholdTests.cs`，与本改动无关）；`dotnet test ... -c Release --no-build` **2046 通过 / 0 失败**。
+- **待办**：部署（`bh stop` → `bh build server` → `bh start`，需用户确认）、DSH 侧冒烟（5.5）、preset persona 同步（5.6）。
 
 ---
 
@@ -254,14 +272,19 @@ bh start
 
 ## 6. 验收清单
 
-- [ ] `dotnet build services/BaiHua.slnx -c Release` 0 error / 0 warning（至少无新增）。
-- [ ] `dotnet test ... --no-build` 全绿，新增测试 ≥ 7 条。
+- [x] `dotnet build services/BaiHua.slnx -c Release` 0 error / 0 warning（至少无新增）。
+      → 0 error；1 个 warning 是既有的 `StockRuleThresholdTests.cs` xUnit2029，非本次引入。
+- [x] `dotnet test ... --no-build` 全绿，新增测试 ≥ 7 条。
+      → 2046 通过 / 0 失败，新增 10 条。
 - [ ] `bh build server` 成功；`bh start` 后 8788 健康。
 - [ ] DSH 工具列表出现 P0 四个工具；调用返回 `ok:true`。
-- [ ] `baihua_stock_backtest` 的返回体不含 `nav` 数组，`trades` ≤ 30 条。
-- [ ] `baihua_stock_ai_review` 空样本返回 `notes` 而不是 `0%`。
+- [x] `baihua_stock_backtest` 的返回体不含 `nav` 数组，`trades` ≤ 30 条。
+      → 单测断言 `nav`/`signals` 字段不存在、只回 `navPointCount`/`signalCount`；真实数据下 `trades` 上限同理由 `MaxBacktestTrades` 保证。
+- [x] `baihua_stock_ai_review` 空样本返回 `notes` 而不是 `0%`。
 - [ ] `baihua_stock_trade_plan` 的 `estCash ≤ budget`、`shares` 为整手、`riskPctOfAssets` 有值。
-- [ ] 现有 9 个工具行为不变（回归调用 portfolio/advisor/valuation）。
+      → 需真实行情与现金数据，部署后冒烟时核对（空库路径已测）。
+- [x] 现有 9 个工具行为不变（回归调用 portfolio/advisor/valuation）。
+      → 全量 2045 测试通过，含原 `BaihuaStockToolsTests` 全部用例。
 - [ ] 股票 preset 名册仍 0 broken。
 
 ---

@@ -15,14 +15,37 @@ namespace Baihua.Modules.Family.Services.Mcp;
 [McpServerToolType]
 public sealed class BaihuaStockTools
 {
+    /// <summary>AI 复盘单次回给模型的建议条数上限（按时间倒序取最近的）</summary>
+    private const int MaxReviewItems = 100;
+
+    /// <summary>体检/对账条目上限（正常账本远小于此，截断只为防异常账本撑爆结果）</summary>
+    private const int MaxDiagnosticItems = 50;
+    private const int MaxReconciliationItems = 100;
+
+    /// <summary>回测逐笔成交 / 影子盘成交与净值的回给上限</summary>
+    private const int MaxBacktestTrades = 30;
+    private const int MaxShadowTrades = 50;
+    private const int MaxShadowNav = 60;
+
     private readonly StockPortfolioService _stock;
     private readonly StockValuationService? _valuation;
+    private readonly StockBacktestService? _backtest;
+    private readonly StockShadowService? _shadow;
+    private readonly StockAllocationService? _allocation;
     private static readonly JsonSerializerOptions JsonOpts = JsonSerializerOptions.Web;
 
-    public BaihuaStockTools(StockPortfolioService stock, StockValuationService? valuation = null)
+    public BaihuaStockTools(
+        StockPortfolioService stock,
+        StockValuationService? valuation = null,
+        StockBacktestService? backtest = null,
+        StockShadowService? shadow = null,
+        StockAllocationService? allocation = null)
     {
         _stock = stock;
         _valuation = valuation;
+        _backtest = backtest;
+        _shadow = shadow;
+        _allocation = allocation;
     }
 
     [McpServerTool(Name = "baihua_stock_portfolio"), Description("查看百花股票组合总览：持仓明细（代码/名称/股数/成本价/现价/浮动盈亏/权重/规则结论/提示/持有计划）、总资产/本金/真实收益/仓位占比、各账户汇总、跨账户敞口、组合级警告。")]
@@ -217,6 +240,223 @@ public sealed class BaihuaStockTools
             var list = codes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             var resp = await _valuation.GetAsync(list, ct);
             return JsonSerializer.Serialize(new { ok = true, items = resp.Items, fetchedAt = resp.FetchedAt }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
+    // ---- 只读分析工具：交易计划 / AI 复盘 / 数据体检 / 回测 / 影子盘 / 政策单 / 对账 ----
+    // 全部转调现有 Service，本类只做参数解析与输出裁剪；不扩大账本写面。
+
+    [McpServerTool(Name = "baihua_stock_trade_plan"),
+     Description("生成买入交易计划：入场区间（现价 -0.5~+0.3 ATR）、止损、2R 机械目标、单票预算、整手股数、预估费用、止损亏损占总资产比例。codes 为逗号分隔的 6 位代码（最多 10 只）；maxPositionPct 为单票上限（%，0=用默认 10%）。只做仓位算术，不判断标的优劣。")]
+    public async Task<string> TradePlan(string codes, decimal maxPositionPct = 0m, CancellationToken ct = default)
+    {
+        try
+        {
+            var list = (codes ?? "")
+                .Split(new[] { ',', '，', ' ', ';' },
+                    StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var plan = await _stock.GetTradePlansAsync(list, maxPositionPct, ct);
+            return JsonSerializer.Serialize(new { ok = true, plan }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
+    [McpServerTool(Name = "baihua_stock_ai_review"),
+     Description("AI 建议复盘：回看最近 N 天真实模型调用留下的推荐样本，按 buy/sell/hold 统计 5/20 日平均涨跌与方向命中率；无样本返回 null 而不是 0。days 默认 90，范围 5~365；建议条数超过 100 时截断并标 itemsTruncated。")]
+    public async Task<string> AiReview(int days = 90, CancellationToken ct = default)
+    {
+        try
+        {
+            var r = await _stock.GetAiReviewAsync(days, ct);
+            var review = new
+            {
+                r.Summary,
+                r.Batches,
+                items = r.Items.Take(MaxReviewItems).ToList(),
+                r.Notes,
+                r.Truncated,
+                r.Days,
+                r.GeneratedAt,
+                itemsTruncated = r.Items.Count > MaxReviewItems
+            };
+            return JsonSerializer.Serialize(new { ok = true, review }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
+    [McpServerTool(Name = "baihua_stock_diagnostics"),
+     Description("账本数据体检：列出会让结论算错的录入缺口（缺现金/缺本金/成本异常/无买入流水/快照太稀/负现金），warn 级别会直接影响权重与集中度；只读，不做买卖建议。")]
+    public async Task<string> Diagnostics(CancellationToken ct = default)
+    {
+        try
+        {
+            var d = await _stock.GetDiagnosticsAsync(ct);
+            var diagnostics = new
+            {
+                d.GeneratedAt,
+                items = d.Items.Take(MaxDiagnosticItems).ToList(),
+                d.WarnCount,
+                d.AccountCount,
+                d.HoldingCount,
+                d.TradeCount,
+                d.SnapshotDays,
+                itemsTruncated = d.Items.Count > MaxDiagnosticItems
+            };
+            return JsonSerializer.Serialize(new { ok = true, diagnostics }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
+    [McpServerTool(Name = "baihua_stock_backtest"),
+     Description("策略回测：历史日 K 上重演止损/移动止损/止盈/时间止损/集中度规则，输出每条规则的触发段数、信号后 5/20 日涨跌、后 20 日下跌占比，以及机械执行 vs 买入持有的收益/回撤。codes 留空=当前持仓；days 默认 365（30~1095）；initialCapital 默认 10 万；阈值五项可选覆盖。计算较慢，首次调用可能需要数秒。逐日净值与信号明细只回计数（navPointCount / signalCount），逐笔成交只回前 30 条。")]
+    public async Task<string> Backtest(
+        string? codes = null, int days = 365, decimal initialCapital = 100_000m,
+        decimal? maxSingleWeight = null, decimal? stopLossRatio = null,
+        decimal? trailingStopRatio = null, decimal? takeProfitRatio = null,
+        int? minHoldingsForConcentration = null, CancellationToken ct = default)
+    {
+        try
+        {
+            if (_backtest == null)
+                return JsonSerializer.Serialize(new { ok = false, error = "回测服务未配置" }, JsonOpts);
+
+            var req = new StockBacktestRequestDto
+            {
+                Codes = codes, Days = days, InitialCapital = initialCapital,
+                MaxSingleWeight = maxSingleWeight, StopLossRatio = stopLossRatio,
+                TrailingStopRatio = trailingStopRatio, TakeProfitRatio = takeProfitRatio,
+                MinHoldingsForConcentration = minHoldingsForConcentration
+            };
+            var r = await _backtest.RunAsync(req, ct);
+
+            // 361 天的 Nav 有 361 个点，直接回给模型会撑爆结果：只回计数。
+            var backtest = new
+            {
+                r.GeneratedAt,
+                r.Codes,
+                r.StartDate,
+                r.EndDate,
+                r.TradingDays,
+                r.InitialCapital,
+                r.Thresholds,
+                r.Rules,
+                r.Strategy,
+                r.Baseline,
+                trades = r.Trades.Take(MaxBacktestTrades).ToList(),
+                tradeCount = r.Trades.Count,
+                tradesTruncated = r.TradesTruncated || r.Trades.Count > MaxBacktestTrades,
+                signalCount = r.Signals.Count,
+                signalsTruncated = r.SignalsTruncated,
+                navPointCount = r.Nav.Count,
+                r.BaselineAvgForward5Pct,
+                r.BaselineAvgForward20Pct,
+                r.Notes
+            };
+            return JsonSerializer.Serialize(new { ok = true, backtest }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
+    [McpServerTool(Name = "baihua_stock_shadow"),
+     Description("影子模拟盘：独立虚拟组合（与真实账本隔离）的配置、持仓、总资产/收益/规则动作；可选带最近成交与净值快照。includeTrades/includeNav 默认 false。")]
+    public async Task<string> Shadow(bool includeTrades = false, bool includeNav = false, CancellationToken ct = default)
+    {
+        try
+        {
+            if (_shadow == null)
+                return JsonSerializer.Serialize(new { ok = false, error = "影子盘服务未配置" }, JsonOpts);
+
+            var config = await _shadow.GetConfigAsync(ct);
+            var portfolio = await _shadow.GetPortfolioAsync(ct);
+
+            List<StockShadowTradeDto>? trades = null;
+            int? tradeCount = null;
+            bool tradesTruncated = false;
+            if (includeTrades)
+            {
+                // Service 已按成交日倒序（最近的在前）
+                var all = await _shadow.GetTradesAsync(ct);
+                tradeCount = all.Count;
+                tradesTruncated = all.Count > MaxShadowTrades;
+                trades = all.Take(MaxShadowTrades).ToList();
+            }
+
+            List<StockShadowSnapshotDto>? nav = null;
+            int? navCount = null;
+            bool navTruncated = false;
+            if (includeNav)
+            {
+                // Service 按快照日升序返回；这里只留最近 N 个点，并保持升序（便于直接画净值曲线）
+                var all = await _shadow.GetNavAsync(ct);
+                navCount = all.Count;
+                navTruncated = all.Count > MaxShadowNav;
+                nav = all.Skip(Math.Max(0, all.Count - MaxShadowNav)).ToList();
+            }
+
+            return JsonSerializer.Serialize(new
+            {
+                ok = true, config, portfolio,
+                trades, tradeCount, tradesTruncated,
+                nav, navCount, navTruncated
+            }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
+    [McpServerTool(Name = "baihua_stock_allocation"),
+     Description("投资政策单：读本金/期限/可承受回撤与推导出的股票/债券/现金目标比例（风险档位 conservative/steady/balanced/aggressive）；没填过时返回按 3 年/20% 回撤的草稿。")]
+    public async Task<string> Allocation(CancellationToken ct = default)
+    {
+        try
+        {
+            if (_allocation == null)
+                return JsonSerializer.Serialize(new { ok = false, error = "投资政策服务未配置" }, JsonOpts);
+
+            var policy = await _allocation.GetAsync(ct);
+            return JsonSerializer.Serialize(new { ok = true, policy }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
+    [McpServerTool(Name = "baihua_stock_reconciliation"),
+     Description("持仓 ⇄ 流水对账：按 (账户,代码) 重放流水，列出股数/成本价/成本总额差异及修法；diffCount=0 表示两套账一致。")]
+    public async Task<string> Reconciliation(CancellationToken ct = default)
+    {
+        try
+        {
+            var r = await _stock.GetReconciliationAsync(ct);
+            var reconciliation = new
+            {
+                r.GeneratedAt,
+                r.CheckedCount,
+                r.DiffCount,
+                r.Summary,
+                items = r.Items.Take(MaxReconciliationItems).ToList(),
+                itemsTruncated = r.Items.Count > MaxReconciliationItems
+            };
+            return JsonSerializer.Serialize(new { ok = true, reconciliation }, JsonOpts);
         }
         catch (Exception ex)
         {
