@@ -10,21 +10,28 @@ namespace Baihua.Modules.Family.Services.Stock;
 /// 影子模拟盘服务：虚拟组合的 CRUD + 行情合并 + 规则判定 + 快照。
 /// 与真实账本完全隔离（独立表），仅在规则判定处复用
 /// <see cref="StockPortfolioService.ApplyRules"/>（同一套阈值、同一套判定逻辑）。
+///
+/// 成交流水按真实费率扣费（<see cref="StockFeeMath"/>，板块感知：ETF/转债免印花税）：
+/// 影子盘存在的意义是「零风险前向验证策略」，不扣费会让每个策略都跑赢真实账本，
+/// 验证结论本身就是错的。费用体现在现金与已实现盈亏里（成交表没有单独的 Fee 列）。
 /// </summary>
 public class StockShadowService
 {
     private readonly IDbContextFactory<FamilyDbContext> _dbFactory;
     private readonly StockAdvisorService _market;
     private readonly ILogger<StockShadowService> _logger;
+    private readonly StockFeeSettingsService? _fees;
 
     public StockShadowService(
         IDbContextFactory<FamilyDbContext> dbFactory,
         StockAdvisorService market,
-        ILogger<StockShadowService> logger)
+        ILogger<StockShadowService> logger,
+        StockFeeSettingsService? fees = null)
     {
         _dbFactory = dbFactory;
         _market = market;
         _logger = logger;
+        _fees = fees;
     }
 
     #region 配置
@@ -81,6 +88,8 @@ public class StockShadowService
         var code = request.Code.Trim();
         var side = request.Side?.ToLowerInvariant() == "sell" ? "sell" : "buy";
         var amount = request.Shares * request.Price;
+        // 费率按代码识别板块：ETF/LOF 免印花税与过户费，可转债免印花税，其余走 A 股口径
+        var feeSettings = _fees?.Get() ?? new StockFeeSettings();
 
         using var db = await _dbFactory.CreateDbContextAsync(ct);
         var config = await db.StockShadowConfigs.FirstOrDefaultAsync(x => x.Id == 1, ct);
@@ -102,9 +111,14 @@ public class StockShadowService
 
         if (side == "buy")
         {
-            if (amount > config.Cash) return new StockShadowResult { Error = $"现金不足：需要 {amount:N0}，可用 {config.Cash:N0}" };
+            var buyFee = StockFeeMath.BuyFee(feeSettings, amount, code);
+            if (amount + buyFee > config.Cash)
+                return new StockShadowResult
+                {
+                    Error = $"现金不足：需要 {amount + buyFee:N0}（含费用 {buyFee:N0}），可用 {config.Cash:N0}"
+                };
 
-            config.Cash -= amount;
+            config.Cash -= amount + buyFee;
 
             var holding = await db.StockShadowHoldings.FirstOrDefaultAsync(h => h.Code == code, ct);
             if (holding == null)
@@ -137,8 +151,9 @@ public class StockShadowService
             if (holding == null) return new StockShadowResult { Error = $"没有 {code} 的持仓" };
             if (holding.Shares < request.Shares) return new StockShadowResult { Error = $"持股不足：持有 {holding.Shares}，要卖 {request.Shares}" };
 
-            var realizedPnl = (request.Price - holding.CostPrice) * request.Shares;
-            config.Cash += amount;
+            var sellFee = StockFeeMath.SellFee(feeSettings, amount, code);
+            var realizedPnl = (request.Price - holding.CostPrice) * request.Shares - sellFee;
+            config.Cash += amount - sellFee;
             holding.Shares -= request.Shares;
 
             if (holding.Shares <= 0)

@@ -78,6 +78,99 @@ public class BaihuaStockMcpToolsTests
     }
 
     [Fact]
+    public async Task SetRuleThresholds_默认只预览_confirm后才落库()
+    {
+        var factory = await NewDbAsync();
+        var tools = NewTools(factory);
+
+        // 预览：不回写
+        var preview = ParseOk(await tools.SetRuleThresholds("stoploss", 0.80m));
+        Assert.True(preview.GetProperty("dryRun").GetBoolean());
+        Assert.Equal("85%", preview.GetProperty("change").GetProperty("current").GetString());
+        Assert.Equal("80%", preview.GetProperty("change").GetProperty("next").GetString());
+        Assert.Equal(0.85m, (await NewPortfolio(factory).GetRuleSettingsAsync()).StopLossRatio);
+
+        // 确认：落库并回显生效值
+        var applied = ParseOk(await tools.SetRuleThresholds("stoploss", 0.80m, confirm: true));
+        Assert.Equal("80%", applied.GetProperty("effective").GetString());
+        Assert.Equal(0.80m, (await NewPortfolio(factory).GetRuleSettingsAsync()).StopLossRatio);
+    }
+
+    [Fact]
+    public async Task SetRuleThresholds_越界被服务端拒绝_不改库()
+    {
+        var factory = await NewDbAsync();
+        var tools = NewTools(factory);
+
+        // 止损线合理区间是 60%~95%，10% 属于「看不懂的数字」，应拒绝而不是夹到边界
+        using var doc = JsonDocument.Parse(await tools.SetRuleThresholds("stoploss", 0.10m, confirm: true));
+        Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal(0.85m, (await NewPortfolio(factory).GetRuleSettingsAsync()).StopLossRatio);
+    }
+
+    [Fact]
+    public async Task SetRuleThresholds_不传value即恢复默认()
+    {
+        var factory = await NewDbAsync();
+        var tools = NewTools(factory);
+
+        await tools.SetRuleThresholds("stoploss", 0.80m, confirm: true);
+        var restored = ParseOk(await tools.SetRuleThresholds("stoploss", null, confirm: true));
+
+        Assert.Equal("85%", restored.GetProperty("effective").GetString());
+        Assert.Equal(0.85m, (await NewPortfolio(factory).GetRuleSettingsAsync()).StopLossRatio);
+    }
+
+    [Fact]
+    public async Task UpdateHoldingPlan_预览不写_确认后写入_三项全空即删除()
+    {
+        var factory = await NewDbAsync();
+        using (var db = factory.CreateDbContext())
+        {
+            db.StockHoldings.Add(new StockHolding
+            {
+                Code = "600036", Name = "招商银行", Shares = 100m, CostPrice = 10m,
+                OpenDate = DateTime.Today, Account = "", Note = "",
+                CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow
+            });
+            await db.SaveChangesAsync();
+        }
+        var tools = NewTools(factory);
+        var planDate = DateTime.Today.AddMonths(6);
+
+        // 预览：不动库
+        var preview = ParseOk(await tools.UpdateHoldingPlan("600036", planDate, 12m, "跌破 9.2 清仓"));
+        Assert.True(preview.GetProperty("dryRun").GetBoolean());
+        var before = (await NewPortfolio(factory).GetPortfolioAsync()).Holdings.Single();
+        Assert.Null(before.PlanTargetPrice);
+
+        // 确认：写入
+        ParseOk(await tools.UpdateHoldingPlan("600036", planDate, 12m, "跌破 9.2 清仓", confirm: true));
+        var after = (await NewPortfolio(factory).GetPortfolioAsync()).Holdings.Single();
+        Assert.Equal(12m, after.PlanTargetPrice);
+        Assert.Equal("跌破 9.2 清仓", after.PlanExitNote);
+        Assert.Equal(100m, after.Shares);        // 只动计划，不动股数
+        Assert.Equal(10m, after.CostPrice);      // 也不动成本价
+
+        // 三项全空 = 删除计划
+        ParseOk(await tools.UpdateHoldingPlan("600036", null, null, null, confirm: true));
+        var cleared = (await NewPortfolio(factory).GetPortfolioAsync()).Holdings.Single();
+        Assert.Null(cleared.PlanTargetPrice);
+        Assert.Null(cleared.PlanExitNote);
+    }
+
+    [Fact]
+    public async Task UpdateHoldingPlan_代码不在持仓时给出可执行提示()
+    {
+        var factory = await NewDbAsync();
+        var tools = NewTools(factory);
+
+        using var doc = JsonDocument.Parse(await tools.UpdateHoldingPlan("600519", null, 100m, "x"));
+        Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Contains("不在持仓中", doc.RootElement.GetProperty("error").GetString());
+    }
+
+    [Fact]
     public async Task AiReview_空库_返回notes而不是0命中率()
     {
         var factory = await NewDbAsync();

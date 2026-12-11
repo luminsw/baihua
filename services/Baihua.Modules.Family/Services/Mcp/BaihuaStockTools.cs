@@ -461,4 +461,140 @@ public sealed class BaihuaStockTools
             return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
         }
     }
+
+    // ---- 追加写操作：规则阈值 / 持有计划（同样 confirm 门槛，绝不替用户拍板）----
+
+    /// <summary>规则项 → 当前生效值的可读形式，用于 confirm 预览</summary>
+    private static decimal? CurrentThreshold(StockRuleSettingsDto s, string rule) => rule switch
+    {
+        "concentration" => s.MaxSingleWeight,
+        "stoploss" => s.StopLossRatio,
+        "trailing" => s.TrailingStopRatio,
+        "takeprofit" => s.TakeProfitRatio,
+        "minholdings" => s.MinHoldingsForConcentration,
+        _ => null
+    };
+
+    private static string FormatThreshold(string rule, decimal? v)
+        => v is not { } x ? "(默认)" : rule == "minholdings" ? $"{x:F0} 只" : $"{x * 100m:0.##}%";
+
+    [McpServerTool(Name = "baihua_stock_set_rule_thresholds"),
+     Description("调整规则阈值。rule=concentration/stoploss/trailing/takeprofit/minholdings，value 为小数（0.25=25%）；value 省略=该项恢复默认；rule=all 全部恢复默认。越界由服务端拒绝。confirm=false 只回显「当前 → 新值」。")]
+    public async Task<string> SetRuleThresholds(string rule, decimal? value = null, bool confirm = false,
+        CancellationToken ct = default)
+    {
+        try
+        {
+            var key = (rule ?? "").Trim().ToLowerInvariant();
+            var settings = await _stock.GetRuleSettingsAsync(ct);
+            var current = CurrentThreshold(settings, key);
+            var preview = new
+            {
+                rule = key,
+                current = FormatThreshold(key, current),
+                next = key == "all" ? "全部恢复代码默认" : FormatThreshold(key, value)
+            };
+
+            if (!confirm)
+                return JsonSerializer.Serialize(new
+                {
+                    ok = true, dryRun = true, change = preview,
+                    hint = "确认无误后以 confirm=true 重新调用"
+                }, JsonOpts);
+
+            var result = await _stock.SaveRuleThresholdAsync(
+                new StockRuleThresholdUpdateRequest { Rule = key, Value = value }, ct);
+            var after = await _stock.GetRuleSettingsAsync(ct);
+            return JsonSerializer.Serialize(new { ok = result.Success, result, change = preview,
+                effective = key == "all" ? null : FormatThreshold(key, CurrentThreshold(after, key)),
+                customRules = after.CustomRules }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
+    [McpServerTool(Name = "baihua_stock_update_holding_plan"),
+     Description("写/改持有计划（持到日期、目标价、退出条件）。按 code(+account) 定位持仓，只改计划、不动股数与成本。三项都省略=删除该计划。confirm=false 只回显新旧计划。")]
+    public async Task<string> UpdateHoldingPlan(string code, DateTime? holdUntil = null, decimal? targetPrice = null,
+        string? exitNote = null, string? account = null, bool confirm = false, CancellationToken ct = default)
+    {
+        try
+        {
+            var wantCode = (code ?? "").Trim();
+            var wantAccount = (account ?? "").Trim();
+            var portfolio = await _stock.GetPortfolioAsync(ct);
+            var matches = portfolio.Holdings
+                .Where(h => string.Equals(h.Code, wantCode, StringComparison.Ordinal))
+                .Where(h => wantAccount.Length == 0 || string.Equals((h.Account ?? "").Trim(), wantAccount, StringComparison.Ordinal))
+                .ToList();
+
+            if (matches.Count == 0)
+            {
+                var held = string.Join("、", portfolio.Holdings.Select(h => h.Code).Distinct());
+                return JsonSerializer.Serialize(new
+                {
+                    ok = false,
+                    error = wantCode.Length == 0 ? "code 不能为空" : $"{wantCode} 不在持仓中（当前持有：{held}）"
+                }, JsonOpts);
+            }
+            if (matches.Count > 1)
+                return JsonSerializer.Serialize(new
+                {
+                    ok = false,
+                    error = $"{wantCode} 在多个账户持有，请用 account 指定：{string.Join("、", matches.Select(h => h.Account))}"
+                }, JsonOpts);
+
+            var holding = matches[0];
+            var clearing = !holdUntil.HasValue && !targetPrice.HasValue && string.IsNullOrWhiteSpace(exitNote);
+            var change = new
+            {
+                code = holding.Code,
+                account = holding.Account ?? "",
+                before = new
+                {
+                    holdUntil = holding.PlanHoldUntil?.ToString("yyyy-MM-dd"),
+                    targetPrice = holding.PlanTargetPrice,
+                    exitNote = holding.PlanExitNote
+                },
+                after = clearing
+                    ? null
+                    : new
+                    {
+                        holdUntil = holdUntil?.ToString("yyyy-MM-dd"),
+                        targetPrice,
+                        exitNote = (exitNote ?? "").Trim()
+                    }
+            };
+
+            if (!confirm)
+                return JsonSerializer.Serialize(new
+                {
+                    ok = true, dryRun = true, change,
+                    hint = clearing
+                        ? "三项都为空 = 删除该持仓的持有计划；确认请以 confirm=true 重新调用"
+                        : "确认无误后以 confirm=true 重新调用"
+                }, JsonOpts);
+
+            var result = await _stock.UpdateAsync(holding.Id, new StockHoldingRequest
+            {
+                Code = holding.Code,
+                Name = holding.Name,
+                Shares = holding.Shares,
+                CostPrice = holding.CostPrice,
+                Account = holding.Account,
+                Note = holding.Note,
+                UpdatePlan = true,
+                PlanHoldUntil = holdUntil,
+                PlanTargetPrice = targetPrice,
+                PlanExitNote = exitNote
+            }, ct);
+            return JsonSerializer.Serialize(new { ok = result.Success, result, change }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
 }
