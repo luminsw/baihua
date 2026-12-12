@@ -24,6 +24,12 @@
 $All = @($args)
 
 $ErrorActionPreference = 'Stop'
+# 调用方不是传统 Windows 控制台时（Git Bash / MSYS，或输出被管道/文件接走）按 UTF-8 写中文，
+# 否则对方读到的是 GBK 字节（Git Bash 里表现为满屏乱码）。传统 cmd / Windows Terminal 不动，
+# 免得在 GBK 代码页控制台里反而把中文打成乱码。
+if ($env:MSYSTEM -or [Console]::IsOutputRedirected) {
+    try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
+}
 $Root = Split-Path -Parent $PSCommandPath          # tools/bh
 $Repo = Split-Path -Parent (Split-Path -Parent $Root)   # 仓库根 / 部署包根
 # 提权子进程首选 PowerShell 7（pwsh），没有就退回 Windows PowerShell
@@ -40,11 +46,19 @@ $IsDevRepo = Test-Path (Join-Path $Repo 'services\Baihua.Server\Baihua.Server.cs
 function Show-Help {
     Write-Host 'bh - 百花 CLI（Windows，native 形态：dotnet 进程 + SQLite）'
     Write-Host ''
-    Write-Host '用法:'
-    Write-Host '  bh                           状态总览'
-    Write-Host '  bh <command> [args]          native 形态命令（默认）'
-    Write-Host '  bh dev <command> [args]      等价别名（历史保留，同一实现）'
-    Write-Host '  bh doctor [--json] [--fix]   体检（SQLite / 产物 / lan / 容器组件）'
+    Write-Host '每天用这几个:'
+    Write-Host '  bh build-restart [svc]   编译并重启（只改后端 → bh build-restart server）'
+    Write-Host '  bh status                状态总览（不带参数也是它；--json 给脚本/插件）'
+    Write-Host '  bh logs <svc> [n] [-f]   看日志（默认 server 50 行；-f 跟随，-e 看 stderr）'
+    Write-Host '  bh doctor [--fix]        本机体检（--fix 自动修可确定的问题）'
+    Write-Host '  bh dashboard             打开管理面板（自动登录）'
+    Write-Host ''
+    Write-Host '服务控制:'
+    Write-Host '  bh start|stop|restart [svc]   默认全部（server 8788 → webui 5177）'
+    Write-Host '  bh build [svc]                只编译：会先停掉目标服务，编译完不自动拉起'
+    Write-Host '  bh update                     git pull + 重建 + 重启'
+    Write-Host ''
+    Write-Host '其他命令:'
     Write-Host '  bh autostart [on|off|status] 登录自启（用户级 Startup，不需要管理员）'
     Write-Host '  bh lan [on|off|status]       局域网入口（宿主 :80 -> :8788 portproxy）'
     Write-Host '  bh ovms [status|start|stop|restart|logs [n]]   本地模型服务 OVMS(:8000，wslc 容器 ovms-gpu)'
@@ -52,10 +66,9 @@ function Show-Help {
     Write-Host '  bh openobserve <start|stop|status|install>    指标/日志后端（wslc 容器 bh-openobserve，:5082）'
     Write-Host '  bh backup [目录] / restore <zip> [-y]          数据冷备份 / 恢复（~/.baihua）'
     Write-Host '  bh install / uninstall       安装 / 移除 定位器与用户 PATH'
+    Write-Host '  bh dev <command>             等价别名（历史保留，同一实现）'
     Write-Host ''
-    Write-Host '常用命令: build / build-restart / start / stop [svc] / restart / update / logs / status [--json]'
-    Write-Host '          dashboard / open / env / doctor / autostart / backup / restore'
-    Write-Host ''
+    Write-Host '退出码: 0 = 成功；非 0 = 有服务没起来/没停下/参数未知（可给脚本与 CI 判断）'
     Write-Host '服务: bh-server 8788（唯一后端，绑 0.0.0.0）、bh-webui 5177（回环）'
     Write-Host '数据: %USERPROFILE%\.baihua（BAIHUA_DATA_HOME 可覆盖；SQLite 单库 db\baihua.db）'
     Write-Host '依赖: .NET SDK 11（开发仓库 bh build 需要；部署包 apps\ 为自包含产物，无需 .NET）'
@@ -82,7 +95,16 @@ function Invoke-Install {
         if (-not (Test-Path $src)) { Write-Warning "[install] 缺少 $src（跳过 $($f.Dst)）"; continue }
         Copy-Item $src (Join-Path $bin $f.Dst) -Force
     }
-    Write-Host "[install] 已安装定位器: bh -> $bin"
+    # Git Bash / MSYS 里 `bh` 找不到（只装了 bh.ps1 / bh.cmd，sh 调不动这两个）：补一个 POSIX shim。
+    # 写入时强制 LF + 无 BOM —— 仓库若开了 core.autocrlf，检出的 CRLF 会让 `#!/bin/sh\r` 直接失效。
+    $shimSrc = Join-Path $Root 'bh-bash.sh'
+    if (Test-Path $shimSrc) {
+        $shimText = [System.IO.File]::ReadAllText($shimSrc) -replace "`r`n", "`n"
+        [System.IO.File]::WriteAllText((Join-Path $bin 'bh'), $shimText, (New-Object System.Text.UTF8Encoding($false)))
+    } else {
+        Write-Warning '[install] 缺少 bh-bash.sh（跳过 Git Bash shim）'
+    }
+    Write-Host "[install] 已安装定位器: bh -> $bin（含 Git Bash shim）"
 
     # 清理旧版遗留的 bh-k3s 定位器（k3s 形态已退役）
     $legacy = @('bh-k3s.ps1', 'bh-k3s.cmd') | ForEach-Object { Join-Path $bin $_ }
@@ -139,10 +161,10 @@ function Invoke-Uninstall {
         [Environment]::SetEnvironmentVariable('Path', $kept -join ';', 'User')
         Write-Host "[uninstall] 已从用户 PATH 移除: $bin"
     }
-    foreach ($n in @('bh.ps1', 'bh.cmd', 'bh-k3s.ps1', 'bh-k3s.cmd')) {
+    foreach ($n in @('bh.ps1', 'bh.cmd', 'bh', 'bh-k3s.ps1', 'bh-k3s.cmd')) {
         Remove-Item (Join-Path $bin $n) -Force -ErrorAction SilentlyContinue
     }
-    Write-Host '[uninstall] 已移除 %USERPROFILE%\.local\bin\bh.ps1 / bh.cmd（含 k3s 遗留 bh-k3s.* 如有）'
+    Write-Host '[uninstall] 已移除 %USERPROFILE%\.local\bin\bh.ps1 / bh.cmd / bh（Git Bash shim）（含 k3s 遗留 bh-k3s.* 如有）'
     # 部署包形态的 install 设过用户级 BAIHUA_PKG_HOME=$Repo（见 Invoke-Install），uninstall 是逆操作。
     # 守卫①：本根不是 dev 仓库（无 services\Baihua.Server）——dev 仓库的 install 从不设 BAIHUA_PKG_HOME；
     # 守卫②：当前用户级值确实指向本根才删——用户手动设的其它值不误伤。

@@ -5,7 +5,9 @@
 
   Usage: bh <command> [args]（不带参数 = bh status）
     build [svc...]      dotnet publish to out/native/（开发仓库；部署包 apps\ 自包含产物不可 build）
-    build-restart [svc...]  build + restart（编译后立即重启，可指定服务，默认全部）
+                        ⚠ 会先停掉目标服务（Windows 无法覆盖运行中的 exe），编译完**不自动拉起**；
+                        想编译后直接恢复服务请用 build-restart
+    build-restart [svc...]  build + restart（编译后立即重启，可指定服务，默认全部；只改后端就 bh build-restart server）
     start [svc...]      start services（可指定服务，默认全部，按依赖顺序 server→webui）
     stop [svc...]       stop services（可指定服务，默认全部，逆依赖顺序）
     restart [svc...]    stop + start 指定服务（默认全部）
@@ -28,6 +30,8 @@
     dashboard           open browser with cli-token auto-login
     open                open browser to http://localhost:5177
     help                this help
+
+    退出码：0 = 成功；非 0 = 有服务没起来 / 没停下 / 服务名未知（脚本与 CI 可据此判断）
 #>
 # 不用 param()/CmdletBinding：子命令选项（-f / -e / --json / -Prebuilt / -U …）要原样透传，
 # 而 CmdletBinding 会先把 `-e` 当 PowerShell 参数解析（与 -ErrorAction 二义性 → 直接报错）。
@@ -39,6 +43,15 @@ $Arg2 = if ($ArgList.Count -gt 2) { [string]$ArgList[2] } else { '' }
 $MoreArgs = @($ArgList | Select-Object -Skip 3)
 
 $ErrorActionPreference = 'Stop'
+# 调用方不是传统 Windows 控制台时（Git Bash / MSYS，或输出被管道/文件接走）按 UTF-8 写中文，
+# 否则对方读到的是 GBK 字节（Git Bash 里表现为满屏乱码）。传统 cmd / Windows Terminal 不动，
+# 免得在 GBK 代码页控制台里反而把中文打成乱码。
+if ($env:MSYSTEM -or [Console]::IsOutputRedirected) {
+    try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
+}
+# 退出码累加器：任何「没起来 / 没停下 / 参数未知」都在这里记一笔，脚本末尾统一 exit。
+# 以前末尾无条件 exit 0 —— 编译失败、服务没监听、外来进程占端口，调用方（脚本 / CI / DSH 桥）全看到 0。
+$script:ExitCode = 0
 $Root = Split-Path -Parent $PSCommandPath
 $Root = Split-Path -Parent $Root
 $Root = Split-Path -Parent $Root
@@ -72,7 +85,28 @@ $Services = @(
 )
 
 function Help-Text {
-    Get-Content $PSCommandPath | Select-Object -First 48 | Where-Object { $_ -match '^\s{4}[a-z]' } | ForEach-Object { $_.Trim() }
+    # 头部 usage 注释块是唯一一份命令清单（不另写一份字面量，免得两处漂移）。
+    # 旧实现是 `Get-Content | Select -First 48`：注释块一长就悄悄截断，而且正则 `^\s{4}[a-z]`
+    # 只认「恰好 4 个空格 + 小写字母」，缩进更深的续行（openobserve preset 的 webhook 说明、
+    # ovms / open-webui 的第二行）全被吞掉。现在读到 `#>` 为止，续行（4 个以上空格）一并输出。
+    $usage = @()
+    $inBlock = $false
+    foreach ($l in @(Get-Content $PSCommandPath -TotalCount 200)) {
+        if (-not $inBlock) { if ($l -match '^\s*Usage:') { $inBlock = $true }; continue }
+        if ($l -match '^#>') { break }
+        if ($l -match '^\s{4,}\S') { $usage += $l.TrimEnd() }
+    }
+    Write-Host 'bh - 百花 CLI（Windows native：dotnet 进程 + SQLite）'
+    Write-Host ''
+    Write-Host '每天用这几个:'
+    Write-Host '  bh build-restart [svc]   编译并重启（只改后端 → bh build-restart server）'
+    Write-Host '  bh status                状态总览（不带参数也是它；--json 给脚本/插件）'
+    Write-Host '  bh logs <svc> [n] [-f]   看日志（默认 server 50 行；-f 跟随，-e 看 stderr）'
+    Write-Host '  bh doctor [--fix]        本机体检（--fix 自动修可确定的问题）'
+    Write-Host '  bh dashboard             打开管理面板（自动登录）'
+    Write-Host ''
+    Write-Host '全部命令:'
+    foreach ($l in $usage) { Write-Host $l }
 }
 
 function Ensure-Dotnet {
@@ -149,7 +183,7 @@ function Get-BytesFingerprint([byte[]]$bytes) {
 }
 
 function Invoke-Build {
-    param([string[]]$Names = @())
+    param([string[]]$Names = @(), [switch]$WillRestart)
     if ($IsPackageLayout) {
         throw '[build] 部署包形态（apps\ 自包含产物）无需编译；更新请重新下载部署包并 bh install'
     }
@@ -162,7 +196,14 @@ function Invoke-Build {
     } else {
         Write-Host "[build] targets: $($targets.Name -join ', ')"
     }
-    for ($i = $targets.Count - 1; $i -ge 0; $i--) { Stop-One $targets[$i] }
+    # `bh build` 会把服务停掉且不拉起 —— 这是 Windows 的硬约束（无法覆盖运行中的 exe），
+    # 但以前只在停完之后才让人发现「服务没了」。build-restart 会自己拉起，所以只在纯 build 时提醒。
+    if (-not $WillRestart) {
+        Write-Host '[build] 注意：会先停掉目标服务（Windows 无法覆盖运行中的 exe），编译完不会自动拉起' -ForegroundColor DarkYellow
+        Write-Host '       想编译后直接恢复服务请用: bh build-restart' -ForegroundColor DarkGray
+    }
+    # $null = ：Stop-One 的 bool 返回值不能漏进管道（否则 `bh build` 会在日志里打印一行 "True"）
+    for ($i = $targets.Count - 1; $i -ge 0; $i--) { $null = Stop-One $targets[$i] }
     foreach ($svc in $targets) {
         if (-not (Wait-PortClosed $svc.Port 15)) {
             Write-Warning "[$($svc.Name)] port $($svc.Port) 15s 内未释放（有残留进程？请检查）"
@@ -207,7 +248,7 @@ function Update-Services {
     Write-Host '[update] git pull origin main ...'
     git -C $Root pull origin main
     if ($LASTEXITCODE -ne 0) { throw 'git pull 失败，请检查网络/代理' }
-    Invoke-Build
+    Invoke-Build -WillRestart
     Start-Services
     $rule = netsh advfirewall firewall show rule name='Baihua Server 8788' 2>$null
     if ($LASTEXITCODE -ne 0) {
@@ -1208,22 +1249,57 @@ function Start-One($svc) {
     return $false
 }
 
-# 启动结果统一收口：Start-One 已经自证过（返回 $true），只有它失败时才需要再等 $Timeout 秒。
-function Wait-StartedService($svc, [bool]$StartedOk, [int]$Timeout = 60) {
-    if ($StartedOk -or (Wait-Port $svc.Port $Timeout)) {
-        # 端口开着 ≠ 服务就绪：可能被外来进程占着（Start-One 已判失败）。
-        # 以前这里只看端口，于是外来进程占位时照样打印 "ready on 5177"。
-        $info = Get-PortOwnerInfo $svc.Port
-        if ($info.State -eq 'foreign') {
-            Write-Warning ("[{0}] port {1} 被外来进程 {2}(pid {3}) 占用，服务并未就绪" -f $svc.Name, $svc.Port, $info.Name, $info.Pid)
-            return $false
+# 启动结果统一收口。
+# Start-One 返回 $true = 已自证（15s 内端口开），直接收口；
+# 返回 $false 有两种情况，必须分开处理：
+#   ① 进程活着、端口还没开 —— 冷启动（DB 初始化 / 补表 / 索引）实测能到 2~3 分钟
+#      （2026-12-12 实测 2 分 47 秒才监听）。固定等 60s 会把「还在启动」误报成失败，
+#      而且失败时没登记 pid，`bh status` 还会把在跑的服务标成「外部启动」。
+#   ② 进程根本没起来（启动脚本/计划任务/日志占用）—— Start-One 已打印诊断，这里快速失败，不空等。
+function Wait-StartedService($svc, [bool]$StartedOk, [int]$Timeout = 180) {
+    $ready = $StartedOk
+    if (-not $ready) {
+        $start = Get-Date
+        $deadline = $start.AddSeconds($Timeout)
+        $nextTick = $start.AddSeconds(15)
+        $seenAlive = $false
+        while ((Get-Date) -lt $deadline) {
+            if (Test-PortOpen $svc.Port) { $ready = $true; break }
+            if (Test-ServiceProcessAlive $svc) { $seenAlive = $true }
+            elseif (-not $seenAlive -and ((Get-Date) - $start).TotalSeconds -ge 20) {
+                Write-Warning "[$($svc.Name)] 进程 20s 内没有出现，端口 $($svc.Port) 未监听（原因见上方诊断）"
+                return $false
+            }
+            if ((Get-Date) -ge $nextTick) {
+                $elapsed = [int]((Get-Date) - $start).TotalSeconds
+                $state = if ($seenAlive) { '进程存活，端口未开' } else { '进程尚未出现' }
+                Write-Host "[$($svc.Name)] 仍在启动（已等 ${elapsed}s，$state）… 日志 $(Get-ActiveLogPath $svc.Name)"
+                $nextTick = (Get-Date).AddSeconds(15)
+            }
+            Start-Sleep -Milliseconds 500
         }
-        $null = Update-RealPid $svc
-        Write-Host "[$($svc.Name)] ready on $($svc.Port)"
-        return $true
     }
-    Write-Warning "[$($svc.Name)] port $($svc.Port) not ready in ${Timeout}s（原因见上方诊断；bh doctor 可复查日志/端口）"
-    return $false
+    if (-not $ready) {
+        Write-Warning "[$($svc.Name)] port $($svc.Port) not ready in ${Timeout}s（进程可能仍在初始化；bh logs $($svc.Name) 看原因，bh doctor 复查端口/日志）"
+        # 超时也要登记真实 pid：否则 status 会把在跑的服务标成「外部启动」，stop 只能靠端口兜底
+        $null = Update-RealPid $svc
+        return $false
+    }
+    # 端口开着 ≠ 服务就绪：可能被外来进程占着（Start-One 已判失败）。
+    # 以前这里只看端口，于是外来进程占位时照样打印 "ready on 5177"。
+    $info = Get-PortOwnerInfo $svc.Port
+    if ($info.State -eq 'foreign') {
+        Write-Warning ("[{0}] port {1} 被外来进程 {2}(pid {3}) 占用，服务并未就绪" -f $svc.Name, $svc.Port, $info.Name, $info.Pid)
+        return $false
+    }
+    $null = Update-RealPid $svc
+    Write-Host "[$($svc.Name)] ready on $($svc.Port)"
+    return $true
+}
+
+function Test-ServiceProcessAlive($svc) {
+    $procName = $svc.Exe -replace '\.exe$', ''
+    return @(Get-Process -Name $procName -ErrorAction SilentlyContinue).Count -gt 0
 }
 
 function Update-RealPid($svc) {
@@ -1246,7 +1322,12 @@ function Start-Services {
     foreach ($svc in $Services) {
         if (-not (Wait-StartedService $svc $started[$svc.Name])) { $ok = $false }
     }
-    if ($ok) { Write-Host "[start] all services up. WebUI: http://localhost:5177" }
+    if ($ok) {
+        Write-Host "[start] all services up. WebUI: http://localhost:5177"
+    } else {
+        Write-Warning '[start] 有服务未就绪（详见上方诊断）；退出码记为失败'
+        $script:ExitCode = 1
+    }
     # AI 对话页：wslc 容器 bh-open-webui（:8080）。容器已创建未运行 → 拉起；
     # 未创建只提示（镜像拉取耗时，交给显式 bh open-webui install）。
     $owState = Get-OpenWebUiContainerState
@@ -1279,7 +1360,11 @@ function Stop-One($svc) {
     # 外来进程不动 —— 它可能是用户别的应用，杀掉它是越权；如实报「未完全停止」即可。
     if (Test-PortOpen $svc.Port) {
         $info = Get-PortOwnerInfo $svc.Port
-        if ($info.State -eq 'foreign') {
+        if ($info.State -eq 'foreign' -and $info.Pid -le 0) {
+            # 端口看着还开着，但连接表里已经查不到监听进程 —— 刚 kill 完、状态还没刷新，
+            # 不是外来占用（Get-PortOwnerInfo 查不到候选时返回 Name='?'/Pid=0）。
+            # 以前这里照样喊「被外来进程 ?(pid 0) 占用」，把正常停止说成异常。
+        } elseif ($info.State -eq 'foreign') {
             Write-Warning ("[{0}] port {1} 被外来进程 {2}(pid {3}) 占用，bh 不会杀它" -f $svc.Name, $svc.Port, $info.Name, $info.Pid)
         } elseif ($info.Pid -gt 0 -and $killed -notcontains $info.Pid) {
             Write-Host "[$($svc.Name)] stopped by port pid=$($info.Pid)"
@@ -1305,17 +1390,42 @@ function Stop-Services {
     }
     if ($failed.Count -gt 0) {
         Write-Warning "[stop] 未完全停止：$($failed -join ', ')（端口仍被占用，详见上方告警）"
+        $script:ExitCode = 1
     } else {
         Write-Host '[stop] done'
     }
 }
 
-function Resolve-SingleService($name, [ref]$svcRef) {
-    if (-not $name) { return $false }
-    $svc = $Services | Where-Object { $_.Name -eq $name.ToLower() }
-    if (-not $svc) { Write-Host "unknown service: $name (server|webui)" -ForegroundColor Yellow; return $true }
-    $svcRef.Value = $svc
-    return $false
+# 停掉一批指定服务（逆依赖顺序），返回没停下的服务名数组（调用方据此决定是否继续启动）
+function Stop-Targets($targets) {
+    $failed = @()
+    for ($i = $targets.Count - 1; $i -ge 0; $i--) {
+        if (-not (Stop-One $targets[$i])) { $failed += $targets[$i].Name }
+    }
+    if ($failed.Count -gt 0) {
+        Write-Warning "[stop] 未完全停止：$($failed -join ', ')（端口仍被占用，详见上方告警）"
+        $script:ExitCode = 1
+    }
+    return @($failed)
+}
+
+# 拉起一批指定服务并等健康，返回没就绪的服务名数组
+function Start-Targets($targets, [string]$Tag = 'start') {
+    $started = @{}
+    foreach ($svc in $targets) {
+        Write-Host "[$Tag] $($svc.Name) ..."
+        $started[$svc.Name] = [bool](Start-One $svc)
+    }
+    Write-Host "[$Tag] waiting for health ..."
+    $failed = @()
+    foreach ($svc in $targets) {
+        if (-not (Wait-StartedService $svc $started[$svc.Name])) { $failed += $svc.Name }
+    }
+    if ($failed.Count -gt 0) {
+        Write-Warning "[$Tag] 未就绪：$($failed -join ', ')（详见上方诊断）"
+        $script:ExitCode = 1
+    }
+    return @($failed)
 }
 
 function Resolve-ServiceList {
@@ -1337,6 +1447,8 @@ function Resolve-ServiceList {
     }
     if ($unknown.Count -gt 0) {
         Write-Host "unknown service: $($unknown -join ', ') (server|webui)" -ForegroundColor Yellow
+        # 服务名写错不能算成功：以前只打印一行就 exit 0，脚本/桥接插件完全看不出「什么都没做」
+        $script:ExitCode = 1
     }
     if ($found.Count -eq 0) { return ,@() }
     return ,@($Services | Where-Object { $_.Name -in ($found.Name) })
@@ -1355,15 +1467,24 @@ function Get-ServiceArgs {
 # 于是设置页卡片上这两个服务的按钮全是空操作（2026-09-17 实测）。
 $SpecialServices = @('open-webui', 'openobserve', 'openvino', 'ovms')
 
-function Get-SpecialList {
+function Split-ServiceArgs {
+    # 把命令行里的服务名拆成「特殊服务（容器/外部）」与「本仓库产物服务」两堆。
+    # start / stop / restart / build-restart 四个分支共用：以前每个分支各写一遍
+    # `Get-SpecialList $names` + `@($names | Where-Object { $SpecialServices -notcontains $_.ToLower() })`，
+    # 两处过滤一旦不同步就会出现「只处理了一半」的命令。
     param([string[]]$Names = @())
-    $found = @()
+    $special = @()
+    $regular = @()
     foreach ($n in $Names) {
         if ([string]::IsNullOrWhiteSpace($n)) { continue }
         $k = $n.ToLower()
-        if (($SpecialServices -contains $k) -and ($found -notcontains $k)) { $found += $k }
+        if ($SpecialServices -contains $k) {
+            if ($special -notcontains $k) { $special += $k }
+        } else {
+            $regular += $n
+        }
     }
-    return @($found)
+    return [pscustomobject]@{ Special = @($special); Regular = @($regular) }
 }
 
 function Start-Special($name) {
@@ -1431,34 +1552,37 @@ function Get-PortOwnerInfo($port) {
     return [pscustomobject]@{ State = 'foreign'; Pid = $candidates[0].Pid; Name = $candidates[0].Name }
 }
 
+# 服务状态统一判定（status / status --json 共用）：
+# 端口是否开、pid 文件登记的是谁、端口上真正的占用者是谁 —— 三者必须同源。
+# 以前 Show-Status 自己重写了一套「owner 是不是 bh-* / 父进程是不是 dotnet.exe」，
+# 与 Get-PortOwnerInfo（Start-One / Stop-One / Wait-StartedService 用的是它）各判各的，
+# 同一次故障能在 status 与 start 里给出两种结论；而且 pid 文件用 [int] 强转，
+# 空文件/脏内容会让 `bh status` 直接抛异常中断。
+function Get-ServiceState($svc) {
+    $info = Get-PortOwnerInfo $svc.Port
+    $pid2 = 0
+    $pf = Get-PidFile $svc.Name
+    if (Test-Path $pf) {
+        $null = [int]::TryParse((Get-Content $pf -Raw -ErrorAction SilentlyContinue), [ref]$pid2)
+    }
+    $pidAlive = $pid2 -gt 0 -and [bool](Get-Process -Id $pid2 -ErrorAction SilentlyContinue)
+    $portOpen = $info.State -ne 'closed'
+    $state = if ($portOpen -and $pidAlive -and $info.Pid -eq $pid2) { 'RUNNING (release)' }
+             elseif ($portOpen -and $info.State -eq 'dotnetrun') { 'RUNNING (dotnet run)' }
+             elseif ($portOpen -and $info.State -eq 'ours') { 'RUNNING (release, 外部启动)' }
+             elseif ($portOpen) { "PORT-OPEN (foreign:$($info.Name))" }
+             elseif ($pidAlive) { 'PROC-ALIVE' }
+             else { 'stopped' }
+    return [pscustomobject]@{
+        State = $state; PortOpen = $portOpen; PidAlive = $pidAlive
+        Pid = $pid2; OwnerPid = $info.Pid; OwnerName = $info.Name; OwnerState = $info.State
+    }
+}
+
 function Show-Status {
     foreach ($svc in $Services) {
-        $portOpen = Test-PortOpen $svc.Port
-        $pf = Get-PidFile $svc.Name
-        $pidAlive = $false
-        if (Test-Path $pf) {
-            $pid2 = [int](Get-Content $pf)
-            $pidAlive = [bool](Get-Process -Id $pid2 -ErrorAction SilentlyContinue)
-        }
-        $owner = if ($portOpen) { Get-PortOwnerProcess $svc.Port } else { $null }
-        $ownerName = if ($owner) { $owner.ProcessName } else { '' }
-        $isReleaseExe = $ownerName -like 'bh-*'
-        $isDotnetRun = $false
-        if ($owner -and -not $isReleaseExe) {
-            # 只在「不是自己产物」时才多查两层父进程（CIM 查询慢，别拖慢 bh status）
-            try {
-                $ownerProc = Get-CimInstance Win32_Process -Filter "ProcessId=$($owner.Id)" -ErrorAction Stop
-                $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($ownerProc.ParentProcessId)" -ErrorAction Stop
-                $isDotnetRun = $parent.Name -eq 'dotnet.exe'
-            } catch { $isDotnetRun = $false }
-        }
-
-        $state = if ($portOpen -and $pidAlive) { 'RUNNING (release)' }
-                 elseif ($portOpen -and $isDotnetRun) { 'RUNNING (dotnet run)' }
-                 elseif ($portOpen -and $isReleaseExe) { 'RUNNING (release, 外部启动)' }
-                 elseif ($portOpen) { "PORT-OPEN (foreign:$ownerName)" }
-                 elseif ($pidAlive) { 'PROC-ALIVE' }
-                 else { 'stopped' }
+        $st = Get-ServiceState $svc
+        $state = $st.State
         $color = if ($state -like 'RUNNING*') { 'Green' } elseif ($state -like 'PORT-OPEN*') { 'Yellow' } elseif ($state -eq 'stopped') { 'DarkGray' } else { 'Yellow' }
         Write-Host ("{0,-8} port={1,-5} {2}" -f $svc.Name, $svc.Port, $state) -ForegroundColor $color
         # 服务没起来时顺手把「日志被占用」暴露出来——这是最容易被误判成"启动慢/卡住"的原因
@@ -1516,15 +1640,11 @@ function Show-StatusJson {
     }
     $entries = @()
     foreach ($svc in $Services) {
-        $portOpen = Test-PortOpen $svc.Port
-        $pf = Get-PidFile $svc.Name
-        $pidAlive = $false
-        if (Test-Path $pf) {
-            $pid2 = [int](Get-Content $pf)
-            $pidAlive = [bool](Get-Process -Id $pid2 -ErrorAction SilentlyContinue)
-        }
-        $running = $portOpen -and $pidAlive
-        $phase = if ($running) { 'Running' } elseif ($portOpen) { 'PortOpen' } elseif ($pidAlive) { 'ProcAlive' } else { 'Stopped' }
+        $st = Get-ServiceState $svc
+        # ready/phase 的语义保持不变（DSH 桥插件按这两个字段渲染卡片）：
+        # ready = 端口开 + pid 文件登记的进程活着；phase 区分 Running/PortOpen/ProcAlive/Stopped
+        $running = $st.PortOpen -and $st.PidAlive
+        $phase = if ($running) { 'Running' } elseif ($st.PortOpen) { 'PortOpen' } elseif ($st.PidAlive) { 'ProcAlive' } else { 'Stopped' }
         $entries += [pscustomobject]@{
             name = $svc.Name
             ready = if ($running) { 1 } else { 0 }
@@ -1593,7 +1713,11 @@ function Show-StatusJson {
 
 function Show-Logs($svcName, $n, [switch]$Follow, [switch]$ErrLog) {
     $svc = $Services | Where-Object { $_.Name -eq $svcName }
-    if (-not $svc) { Write-Host "unknown service: $svcName (server|webui)" -ForegroundColor Yellow; return }
+    if (-not $svc) {
+        Write-Host "unknown service: $svcName (server|webui)" -ForegroundColor Yellow
+        $script:ExitCode = 1
+        return
+    }
     # 当前生效的日志：可能是默认 <svc>.log，也可能因"被占用改道"成了 <svc>-<时间戳>.log
     $active = Get-ActiveLogPath $svcName
     $log = if ($ErrLog) { "$active.err" } else { $active }
@@ -2681,7 +2805,7 @@ function Invoke-DoctorFix {
             $wereUp = @()
             foreach ($svc in $Services) { if (Test-PortOpen $svc.Port) { $wereUp += $svc.Name } }
             try {
-                Invoke-Build
+                Invoke-Build -WillRestart
                 $ok = $true
                 foreach ($svc in $Services) {
                     if (-not (Test-Path (Join-Path $OutDir ($svc.Name + '\' + $svc.Exe)))) { $ok = $false }
@@ -2804,23 +2928,23 @@ switch ($Command.ToLower()) {
         $names = Get-ServiceArgs
         # open-webui / openvino 是本仓库之外的东西（wslc 容器 / 外部 OVMS），没有编译目标，
         # 明确提示而不是走 Resolve-ServiceList 打一句 unknown 就静默退出。
-        foreach ($s in Get-SpecialList $names) {
+        $split = Split-ServiceArgs $names
+        foreach ($s in $split.Special) {
             $why = if ($s -eq 'open-webui') { 'wslc 容器，非本仓库构建' } else { '外部 OVMS，非本仓库构建' }
             Write-Warning "[build-restart] $s 没有编译目标（$why）；如需重启请用: bh restart $s"
+            $script:ExitCode = 1   # 什么都没编译也没重启，不能算成功
         }
-        $regular = if ($names.Count -eq 0) { @() } else { @($names | Where-Object { $SpecialServices -notcontains $_.ToLower() }) }
+        $regular = @($split.Regular | Where-Object { $_ })
         if ($names.Count -gt 0 -and $regular.Count -eq 0) { break }
         $targets = Resolve-ServiceList $regular
         if ($targets.Count -eq 0) { break }
-        Invoke-Build $targets.Name
+        Invoke-Build $targets.Name -WillRestart
         if ($targets.Count -eq $Services.Count) {
             Start-Services
         } else {
-            $started = @{}
-            foreach ($svc in $targets) { $started[$svc.Name] = [bool](Start-One $svc) }
-            Write-Host "[build-restart] waiting for health ..."
-            foreach ($svc in $targets) { [void](Wait-StartedService $svc $started[$svc.Name]) }
-            Write-Host "[build-restart] done: $($targets.Name -join ', ')"
+            $failed = Start-Targets $targets 'build-restart'
+            # 以前这里无条件打印 done：服务根本没监听也报「done: server」（2026-12-12 实测）
+            if ($failed.Count -eq 0) { Write-Host "[build-restart] done: $($targets.Name -join ', ')" }
         }
     }
     'start'     {
@@ -2829,60 +2953,45 @@ switch ($Command.ToLower()) {
         # 特殊服务（open-webui/openvino）先处理；其余交给 $Services。
         # 注意：过滤后若为空不能再调 Resolve-ServiceList —— 它对空数组会返回**全部**
         # $Services，那样 `bh start open-webui` 会误把 server+webui 一起拉起来。
-        foreach ($s in Get-SpecialList $names) { Start-Special $s }
-        $regular = @($names | Where-Object { $SpecialServices -notcontains $_.ToLower() })
+        $split = Split-ServiceArgs $names
+        foreach ($s in $split.Special) { Start-Special $s }
+        $regular = @($split.Regular | Where-Object { $_ })
         if ($regular.Count -gt 0) {
             $targets = Resolve-ServiceList $regular
-            if ($targets.Count -gt 0) {
-                $started = @{}
-                foreach ($svc in $targets) {
-                    Write-Host "[start] $($svc.Name) ..."
-                    $started[$svc.Name] = [bool](Start-One $svc)
-                }
-                Write-Host "[start] waiting for health ..."
-                foreach ($svc in $targets) { [void](Wait-StartedService $svc $started[$svc.Name]) }
-            }
+            if ($targets.Count -gt 0) { $null = Start-Targets $targets 'start' }
         }
     }
     'stop'      {
         $names = Get-ServiceArgs
         if ($names.Count -eq 0) { Stop-Services; break }
-        foreach ($s in Get-SpecialList $names) { Stop-Special $s }
-        $regular = @($names | Where-Object { $SpecialServices -notcontains $_.ToLower() })
+        $split = Split-ServiceArgs $names
+        foreach ($s in $split.Special) { Stop-Special $s }
+        $regular = @($split.Regular | Where-Object { $_ })
         if ($regular.Count -gt 0) {
             $targets = Resolve-ServiceList $regular
             if ($targets.Count -gt 0) {
-                $failed = @()
-                for ($i = $targets.Count - 1; $i -ge 0; $i--) {
-                    if (-not (Stop-One $targets[$i])) { $failed += $targets[$i].Name }
-                }
-                if ($failed.Count -gt 0) {
-                    Write-Warning "[stop] 未完全停止：$($failed -join ', ')（端口仍被占用，详见上方告警）"
-                } else {
-                    Write-Host "[stop] done: $($targets.Name -join ', ')"
-                }
+                $failed = Stop-Targets $targets
+                if ($failed.Count -eq 0) { Write-Host "[stop] done: $($targets.Name -join ', ')" }
             }
         }
     }
     'restart'   {
         $names = Get-ServiceArgs
         if ($names.Count -eq 0) { Stop-Services; Start-Services; break }
-        $specials = Get-SpecialList $names
-        foreach ($s in $specials) { Stop-Special $s }
-        foreach ($s in $specials) { Start-Special $s }
-        $regular = @($names | Where-Object { $SpecialServices -notcontains $_.ToLower() })
+        $split = Split-ServiceArgs $names
+        foreach ($s in $split.Special) { Stop-Special $s }
+        foreach ($s in $split.Special) { Start-Special $s }
+        $regular = @($split.Regular | Where-Object { $_ })
         if ($regular.Count -gt 0) {
             $targets = Resolve-ServiceList $regular
             if ($targets.Count -gt 0) {
-                $failed = @()
-                for ($i = $targets.Count - 1; $i -ge 0; $i--) {
-                    if (-not (Stop-One $targets[$i])) { $failed += $targets[$i].Name }
-                }
+                $failed = Stop-Targets $targets
                 Write-Host "[restart] restarting: $($targets.Name -join ', ')"
                 foreach ($svc in $targets) {
-                    if ($failed -contains $svc.Name) { Write-Warning "[restart] $($svc.Name) 未停下，跳过启动"; continue }
-                    [void](Wait-StartedService $svc ([bool](Start-One $svc)))
+                    if ($failed -contains $svc.Name) { Write-Warning "[restart] $($svc.Name) 未停下，跳过启动" }
                 }
+                $toStart = @($targets | Where-Object { $failed -notcontains $_.Name })
+                if ($toStart.Count -gt 0) { $null = Start-Targets $toStart 'restart' }
             }
         }
     }
@@ -2969,4 +3078,6 @@ switch ($Command.ToLower()) {
     default     { Help-Text }
 }
 
-exit 0
+# 失败一律体现在退出码上（脚本 / CI / DSH 桥据此判断）：以前这里无条件 exit 0，
+# 编译失败、服务没监听、外来进程占端口、服务名写错，调用方全都看到「成功」。
+exit $script:ExitCode
