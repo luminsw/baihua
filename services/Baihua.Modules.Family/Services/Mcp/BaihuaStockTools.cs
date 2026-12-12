@@ -123,10 +123,21 @@ public sealed class BaihuaStockTools
     {
         try
         {
+            var wantCode = (code ?? "").Trim();
+            if (wantCode.Length != 6 || !wantCode.All(char.IsDigit))
+                return JsonSerializer.Serialize(new { ok = false, error = "code 必须是 6 位数字" }, JsonOpts);
+            if (shares <= 0)
+                return JsonSerializer.Serialize(new { ok = false, error = "shares 必须大于 0" }, JsonOpts);
+            var lotError = StockTradingUnit.Validate(shares, wantCode);
+            if (lotError != null)
+                return JsonSerializer.Serialize(new { ok = false, error = lotError }, JsonOpts);
+            if (costPrice <= 0)
+                return JsonSerializer.Serialize(new { ok = false, error = "costPrice 必须大于 0" }, JsonOpts);
+
             var req = new StockHoldingRequest
             {
-                Code = code, Name = name, Shares = shares, CostPrice = costPrice,
-                Account = account, Note = note, UpdatePlan = false
+                Code = (code ?? "").Trim(), Name = name ?? "", Shares = shares, CostPrice = costPrice,
+                Account = account ?? "", Note = note ?? "", UpdatePlan = false
             };
             if (!confirm)
             {
@@ -151,6 +162,13 @@ public sealed class BaihuaStockTools
     {
         try
         {
+            if (shares <= 0)
+                return JsonSerializer.Serialize(new { ok = false, error = "shares 必须大于 0" }, JsonOpts);
+            if (price <= 0)
+                return JsonSerializer.Serialize(new { ok = false, error = "price 必须大于 0" }, JsonOpts);
+            if (fee is < 0)
+                return JsonSerializer.Serialize(new { ok = false, error = "fee 不能为负数" }, JsonOpts);
+
             var req = new StockSellRequest
             {
                 Code = code, Shares = shares, Price = price,
@@ -179,6 +197,9 @@ public sealed class BaihuaStockTools
     {
         try
         {
+            if (cash < 0)
+                return JsonSerializer.Serialize(new { ok = false, error = "cash 不能为负数" }, JsonOpts);
+
             var req = new StockCashRequest { Account = account, Cash = cash };
             if (!confirm)
             {
@@ -205,6 +226,8 @@ public sealed class BaihuaStockTools
         {
             if (type is not ("deposit" or "withdraw"))
                 return JsonSerializer.Serialize(new { ok = false, error = "type 只能是 deposit 或 withdraw" }, JsonOpts);
+            if (amount <= 0)
+                return JsonSerializer.Serialize(new { ok = false, error = "amount 必须大于 0" }, JsonOpts);
 
             var req = new StockCapitalFlowRequest
             {
@@ -435,13 +458,50 @@ public sealed class BaihuaStockTools
                 return JsonSerializer.Serialize(new { ok = false, error = "side 只能是 buy 或 sell" }, JsonOpts);
 
             var wantCode = (code ?? "").Trim();
+
+            // 预览也要跑一遍硬校验：以前传 100 股 × 1500 元、账户只有 10 万现金，
+            // 预览仍返回 ok，用户确认后才报「现金不足」，预览等于没有信息量。
+            if (wantCode.Length != 6 || !wantCode.All(char.IsDigit))
+                return JsonSerializer.Serialize(new { ok = false, error = "code 必须是 6 位数字" }, JsonOpts);
+            if (shares <= 0)
+                return JsonSerializer.Serialize(new { ok = false, error = "shares 必须大于 0" }, JsonOpts);
+            if (price <= 0)
+                return JsonSerializer.Serialize(new { ok = false, error = "price 必须大于 0" }, JsonOpts);
+            if (wantSide == "buy")
+            {
+                var lotError = StockTradingUnit.Validate(shares, wantCode);
+                if (lotError != null)
+                    return JsonSerializer.Serialize(new { ok = false, error = lotError }, JsonOpts);
+            }
+
             if (!confirm)
+            {
+                var preview = await _shadow.GetPortfolioAsync(ct);
+                var amount = shares * price;
+                if (wantSide == "buy" && amount > preview.TotalCash)
+                    return JsonSerializer.Serialize(new
+                    {
+                        ok = false,
+                        error = $"影子盘现金不足：本次成交金额 {amount:N0} 元，可用 {preview.TotalCash:N0} 元（未计费用）"
+                    }, JsonOpts);
+                if (wantSide == "sell")
+                {
+                    var held = preview.Holdings.Where(h => h.Code == wantCode).Sum(h => h.Shares);
+                    if (held < shares)
+                        return JsonSerializer.Serialize(new
+                        {
+                            ok = false,
+                            error = $"影子盘 {wantCode} 持仓不足：持有 {held:N0} 股，本次要卖 {shares:N0} 股"
+                        }, JsonOpts);
+                }
+
                 return JsonSerializer.Serialize(new
                 {
                     ok = true, dryRun = true,
                     message = $"将在影子盘{(wantSide == "buy" ? "买入" : "卖出")}：{wantCode} {shares} 股 × {price} 元 ≈ {shares * price:N0} 元",
                     hint = "确认无误后请以 confirm=true 重新调用"
                 }, JsonOpts);
+            }
 
             var result = await _shadow.RecordTradeAsync(new StockShadowTradeRequest
             {

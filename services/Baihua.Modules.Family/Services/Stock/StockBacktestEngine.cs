@@ -238,7 +238,8 @@ public static class StockBacktestEngine
                     HasQuote = true
                 };
                 // cashRecorded 映射「组合里有没有现金」：全仓且不足最小持仓数时，
-                // 高权重是结构必然（与实盘「未录现金不判集中度」同一语义）
+                // 高权重是结构必然（与实盘「未录现金不判集中度」同一语义）。
+                // 注意：这意味着「单票满仓」的回测不会报集中度；要看集中度信号请回测 ≥3 只。
                 StockPortfolioService.ApplyRules(dto, openCount, cashRecorded: cash > 0,
                     minTicketValue: 0m, minCommission: 0m, peakPrice: e.Peak,
                     thresholds: thresholds, fired: fired, asOf: day);

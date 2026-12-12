@@ -335,4 +335,62 @@ public class BaihuaStockMcpToolsTests
             Assert.Contains("服务未配置", root.GetProperty("error").GetString());
         }
     }
+
+    [Fact]
+    public async Task ShadowTrade_预览时现金不足直接拒绝()
+    {
+        var factory = await NewDbAsync();
+        var tools = NewTools(factory);
+
+        // 新旧本金都是 10 万：100 股 × 1500 元 = 15 万，确认前就该拦下，而不是预览 ok、写入才报错
+        var json = await tools.ShadowTrade("600519", "buy", 100m, 1500m);
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        Assert.False(root.GetProperty("ok").GetBoolean());
+        Assert.Contains("现金不足", root.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task ShadowTrade_预览时持仓不足直接拒绝()
+    {
+        var factory = await NewDbAsync();
+        var tools = NewTools(factory);
+
+        var json = await tools.ShadowTrade("600519", "sell", 100m, 1500m);
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        Assert.False(root.GetProperty("ok").GetBoolean());
+        Assert.Contains("持仓不足", root.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task AddHolding_预览时按板块校验股数()
+    {
+        var factory = await NewDbAsync();
+        var tools = NewTools(factory);
+
+        // 贵州茅台是主板：150 股不是 100 的整数倍，预览就该拒绝
+        var json = await tools.AddHolding("600519", 150m, 1500m);
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        Assert.False(root.GetProperty("ok").GetBoolean());
+        Assert.Contains("100", root.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task RecordCapital_预览时金额必须为正()
+    {
+        var factory = await NewDbAsync();
+        var tools = NewTools(factory);
+
+        var json = await tools.RecordCapital("deposit", 0m);
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        Assert.False(root.GetProperty("ok").GetBoolean());
+        Assert.Contains("大于 0", root.GetProperty("error").GetString());
+    }
 }
