@@ -51,7 +51,7 @@ function Show-Help {
     Write-Host '  bh status                状态总览（不带参数也是它；--json 给脚本/插件）'
     Write-Host '  bh logs <svc> [n] [-f]   看日志（默认 server 50 行；-f 跟随，-e 看 stderr）'
     Write-Host '  bh doctor [--fix]        本机体检（--fix 自动修可确定的问题）'
-    Write-Host '  bh dashboard             打开管理面板（自动登录）'
+    Write-Host '  bh dashboard             打开管理面板（自动登录），并打印可粘贴到其它浏览器的登录链接（--no-open 只打印）'
     Write-Host ''
     Write-Host '服务控制:'
     Write-Host '  bh start|stop|restart [svc]   默认全部（server 8788 → webui 5177）'

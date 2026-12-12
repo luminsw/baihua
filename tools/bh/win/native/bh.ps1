@@ -27,7 +27,8 @@
                         preset = 幂等预置「百花 · 股票模块可观测」仪表板 + 5 条告警；
                         第二个参数给 https:// 开头的是 webhook（自动建目的地并挂上，
                         必须是公网 URL——OpenObserve 的 SSRF 防护拒绝内网地址）
-    dashboard           open browser with cli-token auto-login
+    dashboard [--no-open]  open browser with cli-token auto-login；同时打印带 cli-token 的登录链接
+                        （5 分钟内有效，可粘贴到任意浏览器），--no-open 只打印不打开
     open                open browser to http://localhost:5177
     help                this help
 
@@ -103,7 +104,7 @@ function Help-Text {
     Write-Host '  bh status                状态总览（不带参数也是它；--json 给脚本/插件）'
     Write-Host '  bh logs <svc> [n] [-f]   看日志（默认 server 50 行；-f 跟随，-e 看 stderr）'
     Write-Host '  bh doctor [--fix]        本机体检（--fix 自动修可确定的问题）'
-    Write-Host '  bh dashboard             打开管理面板（自动登录）'
+    Write-Host '  bh dashboard [--no-open] 打开管理面板（自动登录），并打印可粘贴到其它浏览器的登录链接'
     Write-Host ''
     Write-Host '全部命令:'
     foreach ($l in $usage) { Write-Host $l }
@@ -1741,14 +1742,24 @@ function Show-Logs($svcName, $n, [switch]$Follow, [switch]$ErrLog) {
 }
 
 function Open-Dashboard {
+    param([switch]$NoOpen)
+    $base = 'http://127.0.0.1:5177'
     try {
-        $resp = Invoke-WebRequest -Uri 'http://127.0.0.1:5177/api/auth/cli-token' -Method POST -UseBasicParsing -TimeoutSec 15
+        $resp = Invoke-WebRequest -Uri "$base/api/auth/cli-token" -Method POST -UseBasicParsing -TimeoutSec 15
         $token = ($resp.Content | ConvertFrom-Json).token
-        Start-Process "http://127.0.0.1:5177/?cli-token=$token"
-        Write-Host "[dashboard] opened with cli-token"
+        $url = "$base/?cli-token=$token"
+        # cli-token 在 5 分钟内可重复使用（AuthService.ValidateCliToken），所以打印出来给别的浏览器
+        # 粘贴同样有效：每个浏览器各自拿到登录 Cookie，302 之后地址栏不再带 token。
+        Write-Host '[dashboard] 登录链接（5 分钟内有效，可粘贴到任意浏览器；请勿外传）:'
+        Write-Host "           $url"
+        if ($NoOpen) { Write-Host '[dashboard] --no-open：未打开浏览器'; return }
+        Start-Process $url
+        Write-Host '[dashboard] 已在默认浏览器打开'
     } catch {
         Write-Host "[dashboard] cli-token failed ($($_.Exception.Message)), opening plain URL"
-        Start-Process 'http://127.0.0.1:5177'
+        Write-Host "           $base"
+        if ($NoOpen) { return }
+        Start-Process $base
     }
 }
 
@@ -3070,7 +3081,10 @@ switch ($Command.ToLower()) {
     }
     'ovms'      { Invoke-OvmsCommand }
     'openvino'  { Invoke-OvmsCommand }
-    'dashboard' { Open-Dashboard }
+    'dashboard' {
+        $dArgs = @(Get-ServiceArgs)
+        Open-Dashboard -NoOpen:($dArgs -contains '--no-open')
+    }
     'open'      { Start-Process 'http://127.0.0.1:5177' }
     'open-webui' { Invoke-OpenWebUI $Arg1 }
     'openobserve' { Invoke-OpenObserve $Arg1 }
