@@ -118,7 +118,7 @@ public sealed class BaihuaStockTools
 
     // ---- 写操作（带 confirm 确认机制）----
 
-    [McpServerTool(Name = "baihua_stock_add_holding"), Description("录入持仓（买入）。confirm=false（默认）只返回预览，confirm=true 才真正写入。code 为 6 位证券代码，shares 为股数（100 的整数倍），costPrice 为摊薄成本价，account 可选（多账户时必填），note 可选备注。同代码已有持仓时按加权成本合并。")]
+    [McpServerTool(Name = "baihua_stock_add_holding"), Description("录入持仓（买入）。confirm=false（默认）只返回预览，confirm=true 才真正写入。code 为 6 位证券代码，shares 为股数（按板块校验：主板 100 股整数倍，科创板 200 股起、1 股递增，北交所 100 股起），costPrice 为摊薄成本价，account 可选（多账户时必填），note 可选备注。同代码已有持仓时按加权成本合并。")]
     public async Task<string> AddHolding(string code, decimal shares, decimal costPrice, bool confirm = false, string? name = null, string? account = null, string? note = null, CancellationToken ct = default)
     {
         try

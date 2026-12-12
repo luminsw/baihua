@@ -228,9 +228,24 @@ public class StockShadowService
                 .FirstOrDefaultAsync(x => x.Id == StockPortfolioService.RuleSettingId, ct);
         }
 
-        response.InitialCapital = config?.InitialCapital ?? 100_000m;
-        response.TotalCash = config?.Cash ?? 0m;
-        if (holdings.Count == 0) return response;
+        // 还没落过 config 行时按「新开影子盘」处理：本金 10 万、现金 10 万。
+        // 不能把现金落成 0——首屏会显示「总资产 0」，而 GetConfigAsync 又会建一条 10 万的记录。
+        var initialCapital = config?.InitialCapital ?? 100_000m;
+        response.InitialCapital = initialCapital;
+        response.TotalCash = config?.Cash ?? initialCapital;
+        if (holdings.Count == 0)
+        {
+            // 空仓（刚建影子盘 / 清仓后）也是有效组合：总资产 = 现金，收益 = 现金 − 本金。
+            // 以前这里直接 return，TotalEquity 留在默认 0，快照会把「10 万现金」记成 0 资产，
+            // NAV 曲线随后从 0 跳到 10 万，收益与回撤全部失真。
+            response.TotalMarketValue = 0m;
+            response.TotalEquity = response.TotalCash;
+            response.TotalPnl = response.TotalEquity - response.InitialCapital;
+            response.TotalPnlPct = response.InitialCapital > 0
+                ? response.TotalPnl / response.InitialCapital * 100m
+                : 0m;
+            return response;
+        }
 
         // 阈值与费率都取当前生效值：影子盘验证的是「用户现在这套规则」，
         // 沿用代码默认会让改了阈值之后的影子盘信号与实盘对不上

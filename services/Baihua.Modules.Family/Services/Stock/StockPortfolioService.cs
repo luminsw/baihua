@@ -2351,8 +2351,16 @@ public class StockPortfolioService
             }
             plan.Budget = Math.Round(budget, 2, MidpointRounding.AwayFromZero);
 
-            // 整手：A 股买入必须 100 股的整数倍，向下取整（宁可少买一手，不能超预算）
+            // 整手：A 股买入必须 100 股的整数倍，向下取整（宁可少买一手，不能超预算）。
+            // 费用也要算进预算：只按「金额 ≤ 预算」取整时，预算恰好卡在整手边界，
+            // EstCash 会比可用现金多出一个手续费，照计划下单反而买不起。
             var shares = budget > 0 ? Math.Floor(budget / price / 100m) * 100m : 0m;
+            while (shares > 0)
+            {
+                var lotAmount = shares * price;
+                if (lotAmount + StockFeeMath.BuyFee(fees, lotAmount, code) <= budget) break;
+                shares -= 100m;
+            }
             plan.Shares = shares;
             plan.EstAmount = Math.Round(shares * price, 2, MidpointRounding.AwayFromZero);
             plan.EstFee = shares > 0 ? Math.Round(StockFeeMath.BuyFee(fees, plan.EstAmount, code), 2, MidpointRounding.AwayFromZero) : 0m;
@@ -3281,15 +3289,18 @@ public class StockPortfolioService
         var note = (req.Note ?? "").Trim();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
+        // 两条腿共用同一个时间戳：删除时靠「金额 + 日期 + 相反类型 + 同一 CreatedAt」定位配对，
+        // 两次 DateTime.UtcNow 可能相差几毫秒，会让同一天两笔等额调拨无法区分。
+        var transferAt = DateTime.UtcNow;
         db.StockCapitalFlows.Add(new StockCapitalFlow
         {
             Account = from, Type = "transfer_out", Amount = req.Amount, FlowDate = date,
-            Note = note.Length > 0 ? note : $"调拨至「{to}」", CreatedAt = DateTime.UtcNow
+            Note = note.Length > 0 ? note : $"调拨至「{to}」", CreatedAt = transferAt
         });
         db.StockCapitalFlows.Add(new StockCapitalFlow
         {
             Account = to, Type = "transfer_in", Amount = req.Amount, FlowDate = date,
-            Note = note.Length > 0 ? note : $"由「{from}」调入", CreatedAt = DateTime.UtcNow
+            Note = note.Length > 0 ? note : $"由「{from}」调入", CreatedAt = transferAt
         });
 
         fromRow!.Cash -= req.Amount;
@@ -3326,13 +3337,36 @@ public class StockPortfolioService
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var legs = new List<StockCapitalFlow> { flow };
 
-        // 调拨是成对写的：删一条就必须连另一条一起删，否则两边现金会一多一少
+        // 调拨是成对写的：删一条就必须连另一条一起删，否则两边现金会一多一少。
+        // 配对条件必须唯一：同一天可能有多笔等额调拨（A→B、C→D 各 5000），只按金额+日期取 First
+        // 会把「另一笔调拨的反向腿」删掉，B 多了钱、C 少了钱，而且没有任何提示。
         if (flow.Type is "transfer_in" or "transfer_out")
         {
             var opposite = flow.Type == "transfer_out" ? "transfer_in" : "transfer_out";
-            var pair = await db.StockCapitalFlows.FirstOrDefaultAsync(f =>
-                f.Id != flow.Id && f.Type == opposite && f.Amount == flow.Amount
-                && f.FlowDate == flow.FlowDate && f.Account != flow.Account, ct);
+            var candidates = await db.StockCapitalFlows
+                .Where(f => f.Id != flow.Id && f.Type == opposite && f.Amount == flow.Amount
+                            && f.FlowDate == flow.FlowDate && f.Account != flow.Account)
+                .ToListAsync(ct);
+            StockCapitalFlow? pair = null;
+            if (candidates.Count == 1)
+            {
+                pair = candidates[0];
+            }
+            else if (candidates.Count > 1)
+            {
+                // 新写入的两条腿共用同一 CreatedAt，先按它收窄；仍不唯一就拒绝删除，
+                // 宁可让用户手工核对，也不要静默改错账户。
+                var sameInstant = candidates.Where(c => c.CreatedAt == flow.CreatedAt).ToList();
+                if (sameInstant.Count == 1)
+                {
+                    pair = sameInstant[0];
+                }
+                else
+                {
+                    return Fail($"同一天检测到 {candidates.Count} 笔等额反向调拨，无法唯一确定与这条流水的配对，" +
+                                "已取消删除以免改错账户；请先在流水中核对后再删");
+                }
+            }
             if (pair != null) legs.Add(pair);
         }
 

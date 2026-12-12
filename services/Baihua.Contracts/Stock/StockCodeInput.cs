@@ -10,7 +10,9 @@ namespace Baihua.Contracts.Stock;
 /// </summary>
 public static class StockCodeInput
 {
-    private static readonly char[] Separators = { ',', '，', ';', '；', ' ', '\t', '\r', '\n' };
+    // 全角空格（U+3000）与顿号（、）是中文输入法下最常见的分隔符：
+    // 缺了它们，'600519、000858' 会被整串当成一个代码，行情/估值静默返回空。
+    private static readonly char[] Separators = { ',', '，', ';', '；', '、', ' ', '\u3000', '\t', '\r', '\n' };
 
     /// <summary>解析代码清单；null/空白返回空列表。</summary>
     public static List<string> Parse(string? codes)
