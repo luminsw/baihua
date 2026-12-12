@@ -13,7 +13,7 @@ namespace Baihua.Modules.Family.Services.Stock;
 ///
 /// 成交流水按真实费率扣费（<see cref="StockFeeMath"/>，板块感知：ETF/转债免印花税）：
 /// 影子盘存在的意义是「零风险前向验证策略」，不扣费会让每个策略都跑赢真实账本，
-/// 验证结论本身就是错的。费用体现在现金与已实现盈亏里（成交表没有单独的 Fee 列）。
+/// 验证结论本身就是错的。买入费计入摊薄成本、卖出费从已实现盈亏里扣（成交表没有单独的 Fee 列）。
 /// </summary>
 public class StockShadowService
 {
@@ -68,7 +68,9 @@ public class StockShadowService
             return new StockShadowResult { Error = "已有持仓，不能修改本金（清仓后可改）" };
 
         row.InitialCapital = initialCapital;
-        if (!hasHoldings) row.Cash = initialCapital;
+        // 只有从未成交过才把现金对齐到新本金：清仓后的现金里含已实现盈亏，
+        // 重置成新本金等于把历史盈亏抹掉、NAV 曲线当场断掉
+        if (!hasHoldings && !await db.StockShadowTrades.AnyAsync(ct)) row.Cash = initialCapital;
         row.StartedAt = row.StartedAt == default ? DateTime.Today : row.StartedAt;
         row.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
@@ -87,6 +89,12 @@ public class StockShadowService
 
         var code = request.Code.Trim();
         var side = request.Side?.ToLowerInvariant() == "sell" ? "sell" : "buy";
+        // 买入按板块校验申报数量（卖出不限：零股必须能卖掉），与实盘录入同一套规则
+        if (side == "buy")
+        {
+            var lotError = StockTradingUnit.Validate(request.Shares, code);
+            if (lotError != null) return new StockShadowResult { Error = lotError };
+        }
         var amount = request.Shares * request.Price;
         // 费率按代码识别板块：ETF/LOF 免印花税与过户费，可转债免印花税，其余走 A 股口径
         var feeSettings = _fees?.Get() ?? new StockFeeSettings();
@@ -120,6 +128,10 @@ public class StockShadowService
 
             config.Cash -= amount + buyFee;
 
+            // 摊薄成本含买入费（实盘的 CostPrice 就是券商口径的含费摊薄成本）：
+            // 只从现金里扣费、不进货价的话，影子盘浮盈会系统性比真实账本乐观
+            var costAmount = amount + buyFee;
+
             var holding = await db.StockShadowHoldings.FirstOrDefaultAsync(h => h.Code == code, ct);
             if (holding == null)
             {
@@ -128,7 +140,7 @@ public class StockShadowService
                     Code = code,
                     Name = name,
                     Shares = request.Shares,
-                    CostPrice = request.Price,
+                    CostPrice = costAmount / request.Shares,
                     OpenDate = DateTime.Today,
                     PeakPrice = request.Price,
                     CreatedAt = DateTime.UtcNow,
@@ -139,7 +151,7 @@ public class StockShadowService
             {
                 // 加权成本合并
                 var totalShares = holding.Shares + request.Shares;
-                holding.CostPrice = (holding.CostPrice * holding.Shares + request.Price * request.Shares) / totalShares;
+                holding.CostPrice = (holding.CostPrice * holding.Shares + costAmount) / totalShares;
                 holding.Shares = totalShares;
                 if (string.IsNullOrEmpty(holding.Name) && !string.IsNullOrEmpty(name)) holding.Name = name;
                 holding.UpdatedAt = DateTime.UtcNow;
@@ -204,15 +216,26 @@ public class StockShadowService
 
         List<StockShadowHolding> holdings;
         StockShadowConfig? config;
+        StockRuleSetting? ruleRow;
+        StockRuleKnobSetting? knobRow;
         using (var db = await _dbFactory.CreateDbContextAsync(ct))
         {
             holdings = await db.StockShadowHoldings.AsNoTracking().OrderBy(h => h.Id).ToListAsync(ct);
             config = await db.StockShadowConfigs.AsNoTracking().FirstOrDefaultAsync(x => x.Id == 1, ct);
+            ruleRow = await db.StockRuleSettings.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.Id == StockPortfolioService.RuleSettingId, ct);
+            knobRow = await db.StockRuleKnobSettings.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.Id == StockPortfolioService.RuleSettingId, ct);
         }
 
         response.InitialCapital = config?.InitialCapital ?? 100_000m;
         response.TotalCash = config?.Cash ?? 0m;
         if (holdings.Count == 0) return response;
+
+        // 阈值与费率都取当前生效值：影子盘验证的是「用户现在这套规则」，
+        // 沿用代码默认会让改了阈值之后的影子盘信号与实盘对不上
+        var limits = StockPortfolioService.ToRuleSettings(ruleRow, knobRow).ToThresholds();
+        var fees = _fees?.Get() ?? new StockFeeSettings();
 
         // 拉实时行情
         var quotes = new Dictionary<string, StockQuote>(StringComparer.Ordinal);
@@ -280,7 +303,9 @@ public class StockShadowService
                 Weight = dto.Weight,
                 HasQuote = dto.HasQuote
             };
-            StockPortfolioService.ApplyRules(adapter, response.HoldingCount, cashRecorded, peakPrice: dto.PeakPrice);
+            StockPortfolioService.ApplyRules(adapter, response.HoldingCount, cashRecorded,
+                fees.MinTicketValue, StockFeeMath.Effective(fees, dto.Code).MinCommission,
+                peakPrice: dto.PeakPrice, thresholds: limits);
             dto.Action = adapter.Action;
             dto.Alert = string.Join("；", adapter.Alerts);
         }

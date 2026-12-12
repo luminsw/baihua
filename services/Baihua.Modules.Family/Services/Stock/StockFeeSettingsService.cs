@@ -71,12 +71,33 @@ public class StockFeeSettingsService
         return new StockFeeSettings();
     }
 
-    private static StockFeeSettings Normalize(StockFeeSettings s) => new()
+    private static StockFeeSettings Normalize(StockFeeSettings s)
     {
-        CommissionRate = Math.Clamp(s.CommissionRate, 0m, 0.01m),
-        MinCommission = Math.Clamp(s.MinCommission, 0m, 100m),
-        TransferFeeRate = Math.Clamp(s.TransferFeeRate, 0m, 0.001m),
-        StampDutyRate = Math.Clamp(s.StampDutyRate, 0m, 0.01m),
-        MinTicketValue = Math.Clamp(s.MinTicketValue, 0m, 1_000_000m)
-    };
+        var defaults = new StockFeeSettings();
+        return new StockFeeSettings
+        {
+            CommissionRate = Math.Clamp(s.CommissionRate, 0m, 0.01m),
+            MinCommission = Math.Clamp(s.MinCommission, 0m, 100m),
+            TransferFeeRate = Math.Clamp(s.TransferFeeRate, 0m, 0.001m),
+            StampDutyRate = Math.Clamp(s.StampDutyRate, 0m, 0.01m),
+            MinTicketValue = Math.Clamp(s.MinTicketValue, 0m, 1_000_000m),
+            // 板块费率必须原样带过去：漏掉它们，ETF/可转债/港股通每次读写都回落到属性默认值，
+            // 面板里改的板块费率等于没保存（ETF 还会重新被按 A 股收印花税）
+            Fund = NormalizeBoard(s.Fund, defaults.Fund),
+            Bond = NormalizeBoard(s.Bond, defaults.Bond),
+            HkConnect = NormalizeBoard(s.HkConnect, defaults.HkConnect)
+        };
+    }
+
+    /// <summary>板块费率夹到合法区间；老文件里缺这一段（null）时回落到该板块默认口径，而不是 0</summary>
+    private static StockFeeBoardSettings NormalizeBoard(StockFeeBoardSettings? board, StockFeeBoardSettings fallback)
+        => board is null
+            ? fallback
+            : new StockFeeBoardSettings
+            {
+                CommissionRate = Math.Clamp(board.CommissionRate, 0m, 0.01m),
+                MinCommission = Math.Clamp(board.MinCommission, 0m, 100m),
+                TransferFeeRate = Math.Clamp(board.TransferFeeRate, 0m, 0.001m),
+                StampDutyRate = Math.Clamp(board.StampDutyRate, 0m, 0.01m)
+            };
 }

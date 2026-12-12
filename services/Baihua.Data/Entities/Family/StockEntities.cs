@@ -376,3 +376,22 @@ public class StockRuleSetting
 
     public DateTime UpdatedAt { get; set; }
 }
+
+/// <summary>
+/// 不进调参表的规则参数：目前只有「减仓目标权重」。
+///
+/// 单独一张表而不是给 <see cref="StockRuleSetting"/> 加列：本库初始化只补缺失的表、不给已有表加列，
+/// 加一列会让所有已存在的库在第一次查询时报「no such column」。
+/// 同样只存「用户明确改过的值」，null = 跟代码默认。
+/// </summary>
+public class StockRuleKnobSetting
+{
+    /// <summary>固定 1：一套参数，全家共用</summary>
+    [Key]
+    public int Id { get; set; } = 1;
+
+    /// <summary>集中度触发减仓后要减到的权重（0.3333… = 1/3）；null = 用代码默认</summary>
+    public decimal? ReduceTargetWeight { get; set; }
+
+    public DateTime UpdatedAt { get; set; }
+}

@@ -200,11 +200,13 @@ C:\Users\lumin\src\
 **agent 可直接调用的工具**（由上述插件注册）：
 
 - `bh_status` / `bh_logs` / `bh_op_status` — 只读运维，直接用
-- `bh_start` / `bh_stop` / `bh_restart` / `bh_build` / `bh_build_restart` / `bh_update` / `bh_dsh_restart` / `bh_bootstrap` — 变更类运维/宿主机操作；编译/更新为长操作，用返回的 `opId` 轮询 `bh_op_status`
-  - **部署重启不必等确认（2026-12-11 起长期授权）**：代码改完直接 `bh build-restart <svc>`，只改 server 就传 `server`（别全量重启，会拖上 openvino/open-webui 容器）。
-  - 但这些 **MCP 工具**本身仍挂着审批门（ask 时在 DSH 界面确认，never 时自动拒绝），会话禁用审批时会直接被拒——所以优先用 shell 跑 `bh` 命令；`bh build-restart` 内部是 stop → publish → start，中途服务短暂不可用属正常。
-  - 仍然**要先问**的：`bh stop`（只想停不启）、`bh_update`（会 git pull 覆盖工作区）、`bh_git_commit_push`（代你提交）、`bh_dsh_restart`、`bh_bootstrap`。
-- `baihua_draw` / `baihua_draw_video` — 经算力池绘图网关出图/出视频（txt2img / txt2video，支持跨机）
+- `bh_build` / `bh_git_commit_push` / `bh_bootstrap` — 变更类运维/宿主机操作；编译为长操作，用返回的 `opId` 轮询 `bh_op_status`
+  - **插件不再提供 `bh_start` / `bh_stop` / `bh_restart` / `bh_build_restart` / `bh_update` / `bh_dsh_restart` 工具**（`20a2b25`、`9f4a7db` 移除：插件经 child_process 起的服务是 DSH 的后代进程，DSH 退出时会被连带杀掉）。启动/重启/更新只能在宿主机 shell 里跑 `bh`；停服只剩桥接端点 `/dsh-bridge/bh/action`（`action=stop`，token 鉴权）。
+  - **部署重启不必等确认（2026-12-11 起长期授权）**：代码改完直接在 shell 跑 `bh build-restart <svc>`，只改 server 就传 `server`（别全量重启，会拖上 openvino/open-webui 容器）。
+  - 但 `bh_build` / `bh_git_commit_push` / `bh_bootstrap` 这些 **MCP 工具**本身仍挂着审批门（ask 时在 DSH 界面确认，never 时自动拒绝），会话禁用审批时会直接被拒——所以优先用 shell 跑 `bh` 命令；`bh build-restart` 内部是 stop → publish → start，中途服务短暂不可用属正常。
+  - 仍然**要先问**的（shell 命令）：`bh stop`（只想停不启）、`bh update`（会 git pull 覆盖工作区）、`bh git-commit-push`（代你提交）、`bh bootstrap`。
+- `baihua_draw_status` / `baihua_draw` / `baihua_draw_video` — 经算力池绘图网关查能力 / 出图 / 出视频（txt2img / txt2video，支持跨机）
+- `baihua_medical_members` / `_member_get` / `_member_create` / `_record_save` / `_record_search` — 家庭病历（成员与记录），`enableMedical: false` 可关
 - `local_ai_small_task` — 小而有界的文本任务（短摘要/分类/取词/起标题/简短改写）交给本机 AI，省线上 token；**长文档 / 多步推理 / 写代码用远程模型**
 - `mcp__baihua__*` — 百花数据工具：只读（知识库检索/列表/读笔记、记账汇总、任务列表）+ 写（`baihua_vault_create` 建知识库、`baihua_vault_write_note` 写笔记），统一经 `Baihua.Server` 内置 `/mcp` 端点暴露（实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaMcpTools.cs`；`baihua-dsh-plugin` 不再注册数据工具）
 - `mcp__baihua__studio_*` — 六模态生成工作台（文生图/图生图/文生视频/图生视频/图生文/视频生文）：`studio_status`、`studio_generate`（提交返回 task_id）、`studio_task`（轮询结果）、`studio_presets`、`studio_gallery`、`studio_service`（服务启停）。实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaStudioTools.cs`。生成是异步两步，图片传服务端本地路径；存储生命周期与按需启停见 `docs/COMFY_MULTIMODAL.md` 第 11-13 节

@@ -70,8 +70,8 @@ public class StockShadowFeeTests
         Assert.Equal(100_000m - 1005.01m + 1100m - sellFee, await CashAsync(svc));
 
         var trade = (await svc.GetTradesAsync()).First(t => t.Side == "sell");
-        // 价差 100 元 − 费用；不扣费时这里会是 100，比真实账本虚高
-        Assert.Equal(100m - sellFee, trade.RealizedPnl);
+        // 价差 100 元 − 买入费（已进货价）− 卖出费；不扣费时这里会是 100，比真实账本虚高
+        Assert.Equal(100m - 5.01m - sellFee, trade.RealizedPnl);
     }
 
     [Fact]
@@ -88,7 +88,8 @@ public class StockShadowFeeTests
         Assert.Equal(100_000m - 4000m - 5m + 4100m - 5m, await CashAsync(svc));
 
         var trade = (await svc.GetTradesAsync()).First(t => t.Side == "sell");
-        Assert.Equal(100m - 5m, trade.RealizedPnl);
+        // 买入费 5 元已进摊薄成本，卖出费 5 元从已实现盈亏里扣
+        Assert.Equal(100m - 5m - 5m, trade.RealizedPnl);
     }
 
     [Fact]

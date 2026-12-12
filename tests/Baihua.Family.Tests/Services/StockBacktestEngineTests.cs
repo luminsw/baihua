@@ -186,7 +186,8 @@ public class StockBacktestEngineTests
         var loose = RunOne(bars);
         var tight = RunOne(bars, new StockRuleThresholds(
             MaxSingleWeight: 0.40m, StopLossRatio: 0.95m, TrailingStopRatio: 0.10m,
-            TakeProfitRatio: 0.30m, MinHoldingsForConcentration: 3));
+            TakeProfitRatio: 0.30m, MinHoldingsForConcentration: 3,
+            ReduceTargetWeight: StockRuleThresholds.Default.ReduceTargetWeight));
 
         Assert.DoesNotContain(loose.Rules, r => r.Rule == "stoploss" && r.Episodes > 0);
         Assert.Contains(tight.Rules, r => r.Rule == "stoploss" && r.Episodes == 1);

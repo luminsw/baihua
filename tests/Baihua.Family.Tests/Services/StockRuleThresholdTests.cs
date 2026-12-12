@@ -181,7 +181,7 @@ public class StockRuleThresholdTests
     public void ApplyRules_用传入的止损线而不是代码常量()
     {
         // 成本 100：默认线 85（−15%），改成 80 之后 84 元不再触发、79 元仍然触发
-        var custom = new StockRuleThresholds(0.40m, 0.80m, 0.10m, 0.30m, 3);
+        var custom = new StockRuleThresholds(0.40m, 0.80m, 0.10m, 0.30m, 3, 1m / 3m);
 
         var at84 = Holding(100m, 84m);
         StockPortfolioService.ApplyRules(at84, 1, true, thresholds: custom);
@@ -197,7 +197,7 @@ public class StockRuleThresholdTests
     [Fact]
     public void ApplyRules_集中度文案跟着阈值走()
     {
-        var t = new StockRuleThresholds(0.30m, 0.85m, 0.10m, 0.30m, 1);
+        var t = new StockRuleThresholds(0.30m, 0.85m, 0.10m, 0.30m, 1, 1m / 3m);
         var r = Holding(10m, 10m);
         r.Weight = 0.35m;
 
@@ -210,7 +210,7 @@ public class StockRuleThresholdTests
     [Fact]
     public void 止盈文案跟着阈值走()
     {
-        var t = new StockRuleThresholds(0.40m, 0.85m, 0.10m, 0.20m, 3);
+        var t = new StockRuleThresholds(0.40m, 0.85m, 0.10m, 0.20m, 3, 1m / 3m);
         var r = Holding(10m, 12.1m, 300m);   // 浮盈 21%，过了 +20% 那条线
 
         StockPortfolioService.ApplyRules(r, 1, true, thresholds: t);
@@ -241,5 +241,88 @@ public class StockRuleThresholdTests
 
         Assert.Empty(ok.Notes);
         Assert.Contains(wide.Notes, n => n.Contains("重合"));
+    }
+
+    [Fact]
+    public async Task 减仓目标权重默认三分之一_采纳后只写另一张表()
+    {
+        var factory = await NewDbAsync();
+        var svc = NewService(factory);
+
+        Assert.Equal(StockRuleThresholds.Default.ReduceTargetWeight, (await svc.GetRuleSettingsAsync()).ReduceTargetWeight);
+
+        var r = await svc.SaveRuleThresholdAsync(Req("reducetarget", 0.50m));
+
+        Assert.True(r.Success);
+        Assert.Equal(0.50m, r.Settings.ReduceTargetWeight);
+        Assert.Contains("reducetarget", r.Settings.CustomRules);
+        using var db = factory.CreateDbContext();
+        Assert.False(await db.StockRuleSettings.AnyAsync());   // 不进调参表
+        Assert.Equal(0.50m, (await db.StockRuleKnobSettings.SingleAsync()).ReduceTargetWeight);
+    }
+
+    [Fact]
+    public async Task 减仓目标权重越界被拒且不落库()
+    {
+        var factory = await NewDbAsync();
+        var svc = NewService(factory);
+
+        var tooLow = await svc.SaveRuleThresholdAsync(Req("reducetarget", 0.05m));
+        var tooHigh = await svc.SaveRuleThresholdAsync(Req("reducetarget", 0.60m));
+
+        Assert.False(tooLow.Success);
+        Assert.Contains("减仓目标权重", tooLow.Message);
+        Assert.False(tooHigh.Success);
+        using var db = factory.CreateDbContext();
+        Assert.False(await db.StockRuleKnobSettings.AnyAsync());
+    }
+
+    [Fact]
+    public async Task 恢复减仓目标默认_不动调参表里的其他项()
+    {
+        var factory = await NewDbAsync();
+        var svc = NewService(factory);
+        await svc.SaveRuleThresholdAsync(Req("stoploss", 0.80m));
+        await svc.SaveRuleThresholdAsync(Req("reducetarget", 0.50m));
+
+        var r = await svc.SaveRuleThresholdAsync(Req("reducetarget", null));
+
+        Assert.True(r.Success);
+        Assert.Equal(StockRuleThresholds.Default.ReduceTargetWeight, r.Settings.ReduceTargetWeight);
+        Assert.Equal(new[] { "stoploss" }, r.Settings.CustomRules.ToArray());
+        Assert.Equal(0.80m, r.Settings.StopLossRatio);
+        using var db = factory.CreateDbContext();
+        Assert.False(await db.StockRuleKnobSettings.AnyAsync());
+        Assert.Equal(0.80m, (await db.StockRuleSettings.SingleAsync()).StopLossRatio);
+    }
+
+    [Fact]
+    public async Task 全部恢复默认两张表都清()
+    {
+        var factory = await NewDbAsync();
+        var svc = NewService(factory);
+        await svc.SaveRuleThresholdAsync(Req("stoploss", 0.80m));
+        await svc.SaveRuleThresholdAsync(Req("reducetarget", 0.50m));
+
+        var r = await svc.SaveRuleThresholdAsync(Req("all", null));
+
+        Assert.True(r.Success);
+        Assert.False(r.Settings.Custom);
+        Assert.Equal(StockRuleThresholds.Default.ReduceTargetWeight, r.Settings.ReduceTargetWeight);
+        using var db = factory.CreateDbContext();
+        Assert.False(await db.StockRuleSettings.AnyAsync());
+        Assert.False(await db.StockRuleKnobSettings.AnyAsync());
+    }
+
+    [Fact]
+    public async Task 减仓目标不低于单票上限时给提醒()
+    {
+        var svc = NewService(await NewDbAsync());
+
+        var ok = await svc.SaveRuleThresholdAsync(Req("reducetarget", 0.30m));
+        var high = await svc.SaveRuleThresholdAsync(Req("reducetarget", 0.50m));   // 默认单票上限 40%
+
+        Assert.Empty(ok.Notes);
+        Assert.Contains(high.Notes, n => n.Contains("不低于单票上限"));
     }
 }

@@ -7185,7 +7185,7 @@ Shift+Enter 换行，Enter 发送</value>
     <value>账户分布</value>
   </data>
   <data name="Stock2_ExposureSuggest" xml:space="preserve">
-    <value>减回 1/3 需卖</value>
+    <value>减到目标权重需卖</value>
   </data>
   <data name="Stock2_Edit" xml:space="preserve">
     <value>编辑</value>

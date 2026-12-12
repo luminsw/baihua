@@ -27,13 +27,13 @@ public sealed class BaihuaVaultTools
     }
 
     [McpServerTool(Name = "baihua_vault_search"), Description("搜索百花知识库（全文/语义），返回命中的笔记片段。query 为关键词，vaultId 可选（留空搜全部知识库）。")]
-    public async Task<string> VaultSearch(string query, string? vaultId = null)
+    public async Task<string> VaultSearch(string query, string? vaultId = null, CancellationToken ct = default)
     {
         try
         {
             if (!string.IsNullOrWhiteSpace(vaultId))
             {
-                var outcome = await _vaultQuery.SearchAsync(query, vaultId);
+                var outcome = await _vaultQuery.SearchAsync(query, vaultId, ct);
                 return JsonSerializer.Serialize(new { results = outcome.Results, status = outcome.Status }, JsonOpts);
             }
 
@@ -42,7 +42,7 @@ public sealed class BaihuaVaultTools
             Baihua.Contracts.Search.SearchStatusInfo? lastStatus = null;
             foreach (var vault in _vaultSettings.GetVaults())
             {
-                var outcome = await _vaultQuery.SearchAsync(query, vault.Id);
+                var outcome = await _vaultQuery.SearchAsync(query, vault.Id, ct);
                 merged.AddRange(outcome.Results);
                 lastStatus = outcome.Status;
             }
@@ -59,16 +59,23 @@ public sealed class BaihuaVaultTools
     [McpServerTool(Name = "baihua_vault_list"), Description("列出百花全部知识库（名称/路径/来源）。")]
     public string VaultList()
     {
-        var vaults = _vaultSettings.GetVaults();
-        return JsonSerializer.Serialize(new { vaults }, JsonOpts);
+        try
+        {
+            var vaults = _vaultSettings.GetVaults();
+            return JsonSerializer.Serialize(new { vaults }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
     }
 
     [McpServerTool(Name = "baihua_vault_read_note"), Description("读取百花知识库中的一条笔记（markdown 全文）。path 为笔记相对路径（如 基础认识/笔记.md），vaultId 为知识库 id。")]
-    public async Task<string> VaultReadNote(string path, string vaultId)
+    public async Task<string> VaultReadNote(string path, string vaultId, CancellationToken ct = default)
     {
         try
         {
-            var note = await _vaultQuery.ReadNoteAsync(path, vaultId);
+            var note = await _vaultQuery.ReadNoteAsync(path, vaultId, ct);
             return JsonSerializer.Serialize(new { ok = true, note }, JsonOpts);
         }
         catch (VaultQueryException ex)
@@ -96,11 +103,11 @@ public sealed class BaihuaVaultTools
     }
 
     [McpServerTool(Name = "baihua_vault_write_note"), Description("在百花知识库中新建或覆盖一篇笔记。path 为笔记相对路径（如 学习计划/入门.md），vaultId 为知识库 id（先经 baihua_vault_list 或 baihua_vault_create 取得），content 为 markdown 全文。")]
-    public async Task<string> VaultWriteNote(string path, string vaultId, string content)
+    public async Task<string> VaultWriteNote(string path, string vaultId, string content, CancellationToken ct = default)
     {
         try
         {
-            await _vaultQuery.WriteNoteAsync(path, vaultId, content);
+            await _vaultQuery.WriteNoteAsync(path, vaultId, content, ct);
             return JsonSerializer.Serialize(new { ok = true, success = true }, JsonOpts);
         }
         catch (VaultQueryException ex)
@@ -134,17 +141,31 @@ public sealed class BaihuaFamilyTools
     [McpServerTool(Name = "baihua_budget_summary"), Description("查看百花家庭记账汇总（本月收入/支出/结余/分类）。")]
     public async Task<string> BudgetSummary()
     {
-        var summary = await _budget.GetSummaryAsync(null, null);
-        return JsonSerializer.Serialize(summary, JsonOpts);
+        try
+        {
+            var summary = await _budget.GetSummaryAsync(null, null);
+            return JsonSerializer.Serialize(summary, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
     }
 
     [McpServerTool(Name = "baihua_tasks_list"), Description("查看百花家庭任务/待办列表（标题/状态/时间）。status 可选筛选状态，limit 限制返回数量（默认 50，最大 200）。")]
     public string TasksList(string? status = null, int limit = 50)
     {
-        var tasks = _taskManager.GetAllTasks(limit: Math.Clamp(limit, 1, 200));
-        if (!string.IsNullOrEmpty(status))
-            tasks = tasks.Where(t => t.Status.ToString().Equals(status, StringComparison.OrdinalIgnoreCase)).ToList();
-        return JsonSerializer.Serialize(new { tasks, total = tasks.Count }, JsonOpts);
+        try
+        {
+            var tasks = _taskManager.GetAllTasks(limit: Math.Clamp(limit, 1, 200));
+            if (!string.IsNullOrEmpty(status))
+                tasks = tasks.Where(t => t.Status.ToString().Equals(status, StringComparison.OrdinalIgnoreCase)).ToList();
+            return JsonSerializer.Serialize(new { tasks, total = tasks.Count }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
     }
 }
 
@@ -188,14 +209,28 @@ public sealed class BaihuaLocalModelTools
     [McpServerTool(Name = "baihua_local_model_list"), Description("列出百花已注册的本地大模型。tool 可选筛选后端类型（如 oms/llama.cpp/vllm/ollama），留空返回全部。")]
     public async Task<string> List(string? tool = null)
     {
-        var models = await _registry.ListAsync(tool);
-        return JsonSerializer.Serialize(new { models, total = models.Count }, JsonOpts);
+        try
+        {
+            var models = await _registry.ListAsync(tool);
+            return JsonSerializer.Serialize(new { models, total = models.Count }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
     }
 
     [McpServerTool(Name = "baihua_local_model_unregister"), Description("从百花注册表注销一个本地大模型（按 tool+model_id）。")]
     public async Task<string> Unregister(string tool, string model_id)
     {
-        var removed = await _registry.RemoveAsync(tool, model_id);
-        return JsonSerializer.Serialize(new { ok = true, removed }, JsonOpts);
+        try
+        {
+            var removed = await _registry.RemoveAsync(tool, model_id);
+            return JsonSerializer.Serialize(new { ok = true, removed }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
     }
 }

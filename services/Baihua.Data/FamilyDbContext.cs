@@ -54,6 +54,7 @@ public class FamilyDbContext : DbContext
     public DbSet<StockAllocationPolicy> StockAllocationPolicies => Set<StockAllocationPolicy>();
     public DbSet<StockHoldingPlan> StockHoldingPlans => Set<StockHoldingPlan>();
     public DbSet<StockRuleSetting> StockRuleSettings => Set<StockRuleSetting>();
+    public DbSet<StockRuleKnobSetting> StockRuleKnobSettings => Set<StockRuleKnobSetting>();
 
     // 影子模拟盘：虚拟组合与真实账本完全隔离（独立表）
     public DbSet<StockShadowConfig> StockShadowConfigs => Set<StockShadowConfig>();
@@ -611,6 +612,15 @@ public class FamilyDbContext : DbContext
         modelBuilder.Entity<StockRuleSetting>(entity =>
         {
             entity.ToTable("StockRuleSettings");
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Id).ValueGeneratedNever();
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        // 不进调参表的规则参数（减仓目标权重）：单行；可空（null = 跟代码默认）
+        modelBuilder.Entity<StockRuleKnobSetting>(entity =>
+        {
+            entity.ToTable("StockRuleKnobSettings");
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).ValueGeneratedNever();
             entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");

@@ -82,7 +82,7 @@ public class StockExposureTests
         Assert.Equal(1400m, cmb.SuggestSellShares);
         Assert.Equal(2700m, htp.TargetShares);
         Assert.Equal(2300m, htp.SuggestSellShares);
-        Assert.Contains(cmb.Alerts, a => a.Contains("按合计口径 1/3"));
+        Assert.Contains(cmb.Alerts, a => a.Contains("按合计口径 33.3%"));
         // 敞口建议金额与逐行建议对齐（整手取整后的实际可减金额）
         Assert.Equal(cmb.SuggestSellValue + htp.SuggestSellValue, exposure.SuggestSellValue);
         Assert.Equal(80000m - exposure.SuggestSellValue, exposure.TargetMarketValue);
@@ -162,5 +162,28 @@ public class StockExposureTests
 
         Assert.Equal(300m, row.TargetShares);
         Assert.Equal(737m, row.SuggestSellShares);
+    }
+
+    [Fact]
+    public async Task ReduceTarget_FollowsSavedKnob()
+    {
+        // 与 ReduceTarget_GivesSharesAndAmount 同一笔持仓：默认目标 1/3 → 300 股，改成 50% → 500 股
+        var factory = await NewDbAsync(db =>
+        {
+            AddHolding(db, "600036", "招行", 1000m, 10m);
+            db.StockAccountCashes.Add(new StockAccountCash { Account = "招行", Cash = 1000m, UpdatedAt = DateTime.UtcNow });
+        });
+        var svc = NewService(factory);
+        var saved = await svc.SaveRuleThresholdAsync(
+            new StockRuleThresholdUpdateRequest { Rule = "reducetarget", Value = 0.50m });
+        Assert.True(saved.Success);
+
+        var row = Assert.Single((await svc.GetPortfolioAsync()).Holdings);
+
+        Assert.Equal("reduce", row.Action);
+        Assert.Equal(500m, row.TargetShares);
+        Assert.Equal(500m, row.SuggestSellShares);
+        Assert.Equal(5000m, row.SuggestSellValue);
+        Assert.Contains(row.Alerts, a => a.Contains("按规则应减到 50%"));
     }
 }

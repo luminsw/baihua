@@ -1,7 +1,7 @@
 namespace Baihua.Contracts.Stock;
 
 /// <summary>
-/// 五条规则的阈值设置：库里的覆盖项 + 代码默认，合成为「当前生效值」。
+/// 六条规则参数的阈值设置：库里的覆盖项 + 代码默认，合成为「当前生效值」。
 ///
 /// 界面要回答两个问题，所以除了数值还带 <see cref="CustomRules"/>：
 /// 「现在用的是多少」与「这是我改过的、还是系统默认」。只说数值的话，
@@ -24,7 +24,10 @@ public class StockRuleSettingsDto
     /// <summary>集中度规则的最小持仓数</summary>
     public int MinHoldingsForConcentration { get; set; } = StockRuleThresholds.Default.MinHoldingsForConcentration;
 
-    /// <summary>用户明确改过的项（concentration / stoploss / trailing / takeprofit / minholdings）</summary>
+    /// <summary>集中度触发减仓后要减到的权重（默认 1/3 ≈ 33.3%）</summary>
+    public decimal ReduceTargetWeight { get; set; } = StockRuleThresholds.Default.ReduceTargetWeight;
+
+    /// <summary>用户明确改过的项（concentration / stoploss / trailing / takeprofit / minholdings / reducetarget）</summary>
     public List<string> CustomRules { get; set; } = new();
 
     /// <summary>改过至少一项：false 时界面显示「全部为默认值」</summary>
@@ -33,7 +36,8 @@ public class StockRuleSettingsDto
     public DateTime? UpdatedAt { get; set; }
 
     public StockRuleThresholds ToThresholds() => new(
-        MaxSingleWeight, StopLossRatio, TrailingStopRatio, TakeProfitRatio, MinHoldingsForConcentration);
+        MaxSingleWeight, StopLossRatio, TrailingStopRatio, TakeProfitRatio,
+        MinHoldingsForConcentration, ReduceTargetWeight);
 }
 
 /// <summary>
@@ -42,7 +46,7 @@ public class StockRuleSettingsDto
 /// </summary>
 public class StockRuleThresholdUpdateRequest
 {
-    /// <summary>concentration / stoploss / trailing / takeprofit / minholdings；all = 全部恢复默认（此时 Value 忽略）</summary>
+    /// <summary>concentration / stoploss / trailing / takeprofit / minholdings / reducetarget；all = 全部恢复默认（此时 Value 忽略）</summary>
     public string Rule { get; set; } = "";
 
     /// <summary>新的阈值（小数口径）；null = 把这一项恢复成代码默认</summary>

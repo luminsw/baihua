@@ -156,7 +156,7 @@ public static class StockBacktestEngine
             }
         }
         result.Notes.Add(
-            "机械口径：止损 / 移动止损触发 → 次日收盘清仓；集中度触发 → 次日收盘减到约 1/3 权重；" +
+            $"机械口径：止损 / 移动止损触发 → 次日收盘清仓；集中度触发 → 次日收盘减到约 {thresholds.ReduceTargetWeight * 100:0.#}% 权重；" +
             "分批止盈 / 时间止损只记信号不交易（实盘是人工复核，不是自动卖出）");
         result.Notes.Add("成交价按信号次日收盘价，未计手续费、滑点与停牌；允许碎股");
         result.Notes.Add("峰值按区间内收盘价序列计算（实盘用快照价口径，移动止损可能比实盘略迟钝）");
@@ -169,6 +169,9 @@ public static class StockBacktestEngine
         var dayFired = entries.Keys.ToDictionary(c => c, _ => new HashSet<string>(StringComparer.Ordinal),
             StringComparer.Ordinal);
         var acc = new Dictionary<string, Acc>(StringComparer.Ordinal);
+        // 汇总计数独立于明细：明细超过 MaxDetailRows 会被截断，从截断后的列表里数会少算
+        var exitCount = 0;
+        var tradeCount = 0;
 
         foreach (var day in grid)
         {
@@ -185,6 +188,8 @@ public static class StockBacktestEngine
                     e.Shares -= sell;
                     cash += sell * price;
                     if (e.Shares <= 0) { e.Shares = 0; openCount--; }
+                    tradeCount++;
+                    if (o.Kind == "exit") exitCount++;
                     if (result.Trades.Count < MaxDetailRows)
                     {
                         result.Trades.Add(new StockBacktestTradeDto
@@ -272,7 +277,7 @@ public static class StockBacktestEngine
                     orders.Add((code, "exit", "trailing", e.Shares));
                 else if (fired.Contains("concentration") && e.Shares > 0)
                 {
-                    var targetShares = Math.Clamp((equity / 3m) / price, 0m, e.Shares);
+                    var targetShares = Math.Clamp((equity * thresholds.ReduceTargetWeight) / price, 0m, e.Shares);
                     var sell = e.Shares - targetShares;
                     if (sell > 0) orders.Add((code, "trim", "concentration", sell));
                 }
@@ -321,7 +326,7 @@ public static class StockBacktestEngine
             });
         }
         FillNavSummary(result.Strategy, result.Nav.Select(p => p.StrategyNav).ToList(), initialCapital,
-            result.Trades.Count(t => t.Kind == "exit"), result.Trades.Count);
+            exitCount, tradeCount);
         FillNavSummary(result.Baseline, result.Nav.Select(p => p.BaselineNav).ToList(), initialCapital, 0, 0);
         result.BaselineAvgForward5Pct = baseF5.Count > 0 ? baseF5.Average() : 0m;
         result.BaselineAvgForward20Pct = baseF20.Count > 0 ? baseF20.Average() : null;

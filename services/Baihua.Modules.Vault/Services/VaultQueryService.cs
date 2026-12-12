@@ -249,11 +249,17 @@ public sealed class VaultQueryService : IVaultQueryService
 
             var notesRoot = Path.Combine(baseVaultPath, "notes");
             var filePath = Path.GetFullPath(Path.Combine(notesRoot, path + ".md"));
-            var baseFullPath = Path.GetFullPath(baseVaultPath);
+            // 必须落在 notes/ 内，且前缀比较要带尾分隔符：
+            // 只比 baseVaultPath 的话，「vaults/foo」的同级「vaults/foobar」会被当成在库内，
+            // 传绝对路径还能写到库根下 notes/ 以外的文件
+            var notesRootFull = Path.GetFullPath(notesRoot);
+            var rootWithSeparator = notesRootFull.EndsWith(Path.DirectorySeparatorChar)
+                ? notesRootFull
+                : notesRootFull + Path.DirectorySeparatorChar;
 
-            if (!filePath.StartsWith(baseFullPath, StringComparison.OrdinalIgnoreCase))
+            if (!filePath.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase))
             {
-                _logger.LogWarning("写入路径遍历被阻止: {FilePath} 不在 {BasePath} 内", filePath, baseFullPath);
+                _logger.LogWarning("写入路径遍历被阻止: {FilePath} 不在 {BasePath} 内", filePath, notesRootFull);
                 throw new VaultQueryException(VaultErrorCode.IllegalPath, _loc["Vault_IllegalPath"].Value);
             }
 

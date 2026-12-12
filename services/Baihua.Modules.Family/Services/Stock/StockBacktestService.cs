@@ -42,7 +42,7 @@ public sealed class StockBacktestService
         var startDate = endDate.AddDays(-days);
 
         // 1) 代码清单
-        var codes = ParseCodes(request.Codes);
+        var codes = StockCodeInput.Parse(request.Codes);
         if (codes.Count == 0)
         {
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
@@ -71,7 +71,8 @@ public sealed class StockBacktestService
             StopLossRatio: request.StopLossRatio ?? settings.StopLossRatio,
             TrailingStopRatio: request.TrailingStopRatio ?? settings.TrailingStopRatio,
             TakeProfitRatio: request.TakeProfitRatio ?? settings.TakeProfitRatio,
-            MinHoldingsForConcentration: request.MinHoldingsForConcentration ?? settings.MinHoldingsForConcentration);
+            MinHoldingsForConcentration: request.MinHoldingsForConcentration ?? settings.MinHoldingsForConcentration,
+            ReduceTargetWeight: settings.ReduceTargetWeight);
 
         // 3) K 线：多要 60 根尾巴，让窗口末尾的信号也能算出前瞻收益（能算多少算多少）
         var klines = new Dictionary<string, List<(DateTime Date, decimal Close)>>(StringComparer.Ordinal);
@@ -102,19 +103,6 @@ public sealed class StockBacktestService
             result.Strategy.FinalEquity, result.Baseline.FinalEquity,
             result.Strategy.ReturnPct, result.Baseline.ReturnPct);
         return result;
-    }
-
-    /// <summary>逗号/分号/空白分隔的代码串 → 去重列表（保持输入顺序）</summary>
-    public static List<string> ParseCodes(string? raw)
-    {
-        var list = new List<string>();
-        if (string.IsNullOrWhiteSpace(raw)) return list;
-        foreach (var part in raw.Split(new[] { ',', ';', ' ', '\t', '\r', '\n' },
-                     StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            if (!list.Contains(part, StringComparer.Ordinal)) list.Add(part);
-        }
-        return list;
     }
 
     private static StockBacktestResultDto Empty(string note) => new()

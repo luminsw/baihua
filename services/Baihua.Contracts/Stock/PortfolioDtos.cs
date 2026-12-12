@@ -149,7 +149,7 @@ public class StockHoldingDto
     /// <summary>规则结论：hold / review / reduce</summary>
     public string Action { get; set; } = "hold";
 
-    /// <summary>S5 减仓目标：权重降到 1/3 时应持有的股数（按 100 股向下取整；不触发减仓时为 0）</summary>
+    /// <summary>S5 减仓目标：权重降到减仓目标权重（默认 1/3）时应持有的股数（按 100 股向下取整；不触发减仓时为 0）</summary>
     public decimal TargetShares { get; set; }
 
     /// <summary>S5 建议卖出股数 = 当前 − 目标（卖出不要求整手，零股也能卖）</summary>
@@ -555,7 +555,7 @@ public class StockCodeExposureDto
     /// <summary>是否超过单票 40% 上限</summary>
     public bool Overweight { get; set; }
 
-    /// <summary>超配时的目标总市值（权重降到 1/3 对应的市值）；不超配时等于当前市值</summary>
+    /// <summary>超配时的目标总市值（权重降到减仓目标权重对应的市值）；不超配时等于当前市值</summary>
     public decimal TargetMarketValue { get; set; }
 
     /// <summary>跨账户合计建议卖出的金额（不超配时为 0）</summary>

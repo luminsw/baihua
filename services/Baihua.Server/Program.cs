@@ -581,9 +581,9 @@ app.Use(async (context, next) =>
         if (remoteIp is null || !AdminNetworkPolicy.IsAllowed(remoteIp, allowed))
         {
             var expected = context.RequestServices.GetRequiredService<IConfiguration>()["BAIHUA_AI_EXTERNAL_TOKEN"] ?? "";
+            var ok = false;
             if (!string.IsNullOrEmpty(expected))
             {
-                var ok = false;
                 var auth = context.Request.Headers.Authorization.FirstOrDefault();
                 if (!string.IsNullOrEmpty(auth) && auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
                     ok = string.Equals(auth["Bearer ".Length..].Trim(), expected, StringComparison.Ordinal);
@@ -594,12 +594,20 @@ app.Use(async (context, next) =>
                     var q = context.Request.Query["token"].FirstOrDefault() ?? context.Request.Query["x-server-token"].FirstOrDefault();
                     ok = string.Equals(q, expected, StringComparison.Ordinal);
                 }
-                if (!ok)
-                {
-                    context.Response.StatusCode = 401;
-                    await context.Response.WriteAsJsonAsync(new { error = "unauthorized" });
-                    return;
-                }
+            }
+            else
+            {
+                // 没配 token 就不放行：能走到这里说明请求既不是回环也不在管理网段
+                // （只可能是 BAIHUA_SKIP_ACCESS_CONTROL 之类的部署），静默放行等于把账本写面敞开
+                context.RequestServices.GetRequiredService<ILogger<Program>>()
+                    .LogWarning("[MCP] BAIHUA_AI_EXTERNAL_TOKEN 未配置，拒绝来自 {RemoteIP} 的 /mcp 请求", remoteIp?.ToString());
+            }
+
+            if (!ok)
+            {
+                context.Response.StatusCode = 401;
+                await context.Response.WriteAsJsonAsync(new { error = "unauthorized" });
+                return;
             }
         }
     }
