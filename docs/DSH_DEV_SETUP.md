@@ -347,15 +347,15 @@ node C:\Users\<你>\src\win-shell-dsh-plugin\selftest.mjs   # 仅 Windows，15 �
 
 | 检查 | 命令 / 动作 | 结果 |
 |---|---|---|
-| 版本门 | `plugin_manager { action: "list_plugins" }` | `include:dsh-baihua-bridge`、`include:dsh-hysteria-proxy`、`include:preset-baihua-tcm`、`include:preset-baihua-baishi` 均 `active` |
+| 版本门 | `plugin_manager { action: "list_plugins" }` | `include:dsh-baihua-bridge`、`include:dsh-hysteria-proxy`、`include:preset-baihua-{tcm,baishi,stock}` 均 `active` |
 | 桥接健康 | `curl -s http://127.0.0.1:<端口>/dsh-bridge/status` | `200`，`{"service":"dsh-baihua-bridge","ok":true,…}` |
 | 百花卡片 | `curl -s http://127.0.0.1:<端口>/dsh-bridge/bh/status-ui` | `200`，返回服务/数据库状态 |
 | 代理卡片 | `curl -s http://127.0.0.1:<端口>/dsh-bridge/proxy/status-ui` | `200`，hysteria + auth-proxy 运行中 |
 | 运维工具 | agent 调 `bh_status` | 正常（macOS 走 `bh` 的 `.sh`） |
 | 代理工具 | agent 调 `proxy_status` | 正常，HTTP :7890 / SOCKS5 :1080 连通 |
 
-preset 行数以本机 checkout 为准：本机装的 `baihua-dsh-plugin` 是 2 个 preset
-（`tcm` / `baishi`）；origin/master 的 `24ec1c7` 又加了 `baihua-stock`，拉到最新后会变成 3 行。
+三个 preset 对应 `baihua-dsh-plugin` 的 `presets/*.patch.yml`；`stock` 依赖的外部能力
+（`hithink-finance` CLI、`baihua_stock_*` 工具）缺失时 persona 会降级说明，不报错，`tcm` / `baishi` 无外部依赖。
 
 未验证：设置页卡片在界面里的实际渲染、`/dsh-bridge/chat` 拉起 agent 会话的端到端流程。
 
