@@ -156,6 +156,29 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1/mg/manifest # 401（�
 BAIHUA_DASHBOARD_PRINT_ONLY=1 bh dashboard     # URL 变成 http://<局域网IP>/?cli-token=…，打开返回 200
 ```
 
+## 可选容器组件（open-webui / openobserve）
+
+2026-12-13 起 macOS 也支持这两个可选组件，运行时用 **OrbStack 提供的 docker CLI**：
+
+```bash
+brew install orbstack        # 装好即提供 docker 命令（Apple Silicon 原生）
+bh openobserve install       # 指标/日志后端，容器 :5082 → 只绑 127.0.0.1
+bh restart server            # 让 server 读到注入的 OpenObserve__Password
+bh open-webui install        # AI 对话页，容器 :8080 → 只绑 127.0.0.1
+bh open-webui status         # RUNNING / 启动中 / 未创建
+bh open-webui logs 100       # 容器日志
+```
+
+- 共享实现在 `tools/bh/shared/containers.sh`，命令、镜像版本、卷名、端口与 Windows wslc 版一致；
+  OrbStack 缺失时仅降级提示，不影响 server/webui。
+- `bh openobserve install` 生成 32 位 root 口令写入 `$BAIHUA_HOME/openobserve-password.txt`，
+  并同步注入 `$BAIHUA_HOME/config/server.env` 的 `OpenObserve__Password`（launch.sh 的 `set -a; . server.env`
+  会加载）。**必须 `bh restart server` 后指标推送才不 401**。
+- `ZO_ROOT_USER_*` 只在空卷首启生效，之后改口令需进 UI 或删卷（`bh openobserve stop` 保留卷，数据不丢）。
+- 镜像拉取直连失败时自动走镜像站（open-webui 用 `ghcr.nju.edu.cn`，openobserve 用 `docker.m.daocloud.io`）
+  再 retag 回官方名；在国内网络下比干等超时可靠。
+- **不进 `bh status --json`**：JSON 契约由 DSH 插件消费，容器组件用独立 `bh open-webui status` 查看。
+
 ## 与 Linux 实现的差异
 
 | 能力 | Linux | macOS |

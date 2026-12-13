@@ -44,6 +44,27 @@
 > （会打印 "Overriding address(es) ... Binding to endpoints defined via IConfiguration"）。
 > 要改端口，在 `config/server.env` / `config/webui.env` 里设 `Kestrel__Endpoints__Http__Url=http://0.0.0.0:<port>`。
 
+## 可选容器组件（open-webui / openobserve）
+
+2026-12-13 起 Linux 也支持这两个可选组件，运行时用 **podman rootless**（无 daemon、无需 root）：
+
+```bash
+sudo apt install podman      # 或 dnf install podman
+bh openobserve install       # 指标/日志后端，容器 :5082 → 只绑 127.0.0.1
+bh restart server            # 让 server 读到注入的 OpenObserve__Password
+bh open-webui install        # AI 对话页，容器 :8080 → 只绑 127.0.0.1
+bh open-webui status / logs 100
+```
+
+- 共享实现在 `tools/bh/shared/containers.sh`，命令、镜像版本、卷名、端口与 Windows/macOS 一致；
+  podman 缺失时仅降级提示，不影响 server/webui。
+- 想开机自启需 `loginctl enable-linger "$USER"`（rootless podman 的用户级 restart policy 依赖 linger）。
+- `bh openobserve install` 生成口令写入 `$BAIHUA_HOME/openobserve-password.txt`，并注入
+  `$BAIHUA_HOME/config/server.env` 的 `OpenObserve__Password`（systemd 单元 `EnvironmentFile` 加载）。
+  **必须 `bh restart server` 后指标推送才不 401**。`ZO_ROOT_USER_*` 只在空卷首启生效。
+- 镜像站回退、卷保留语义与 macOS 相同（详见 `docs/MACOS_NATIVE.md` 同名章节）。
+- **不进 `bh status --json`**：JSON 契约由 DSH 插件消费，容器组件用独立 `bh open-webui status` 查看。
+
 ## 安装
 
 ```bash

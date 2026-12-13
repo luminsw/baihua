@@ -39,6 +39,11 @@ warn() { printf '[%s] %s\n' "${TAG:-bh}" "$*" >&2; }
 die()  { printf '[%s] %s\n' "${TAG:-bh}" "$*" >&2; exit 1; }
 tag()  { TAG="$1"; }
 
+# 可选容器组件（open-webui / openobserve）共享实现：Linux 用 podman rootless。
+# 放在输出辅助之后——共享库依赖 info/warn/die 与 DATA_HOME/CONFIG_DIR。
+# shellcheck source=../../shared/containers.sh
+[ -f "$ROOT/tools/bh/shared/containers.sh" ] && . "$ROOT/tools/bh/shared/containers.sh"
+
 # ---------- .NET SDK 解析 ----------
 # 仓库 TFM 统一是 net11.0：构建要 SDK >= 11，运行要 11.x 运行时。
 # Linux 上常见的多套安装：/usr/share/dotnet（Microsoft deb/rpm）、/usr/lib/dotnet（发行版包）、
@@ -140,6 +145,12 @@ bh — 百花 Linux 原生服务管理（systemd + SQLite）
   bh dashboard               取 CLI token 并输出/打开 WebUI 地址
   bh update                   git pull --ff-only + build + restart
   bh uninstall [--purge]     停服务、删单元与定位器（--purge 同时删数据，慎用）
+
+可选容器组件（Linux 用 podman rootless，未装仅降级）
+  bh open-webui [install|start|stop|restart|status|logs [n]]
+                             AI 对话页（容器 bh-open-webui，:8080）
+  bh openobserve [install|start|stop|restart|status|logs [n]]
+                             指标/日志后端（容器 bh-openobserve，:5082）
 
 环境变量
   BAIHUA_HOME                数据目录（默认 ~/.baihua）
@@ -920,6 +931,8 @@ case "${1:-help}" in
         [ "${2:-}" = "install" ] || die "用法: bh proxy install"
         configure_proxy
         ;;
+    open-webui)   tag open-webui;   ct_invoke open-webui   "${2:-status}" "${3:-}" ;;
+    openobserve)  tag openobserve;  ct_invoke openobserve  "${2:-status}" "${3:-}" ;;
     dashboard) open_dashboard ;;
     update)    update_all ;;
     *)

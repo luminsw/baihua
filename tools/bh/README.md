@@ -5,8 +5,9 @@
 > Linux 只有**原生 systemd + SQLite**一种（`linux/native/bh.sh`，`bh` 即入口，见 `docs/LINUX_NATIVE.md`）；
 > macOS 只有**原生 launchd + SQLite**一种（`mac/native/bh.sh`，`bh` 即入口，见 `docs/MACOS_NATIVE.md`）。
 > 三者由 `bh.sh` 按 `uname -s` 自动分发，命令名与 `status --json` 输出保持一致。
-> wslc 容器栈已退役（2026-11）；可选容器组件（ovms-gpu / bh-open-webui）仍走 WSL3 自带 `wslc.exe`，
-> 不需要 Docker Desktop，缺失仅对应功能降级。
+> 可选容器组件（`open-webui` / `openobserve`）三平台形态：Windows 走 WSL 容器 CLI `wslc.exe`；
+> macOS 走 OrbStack 提供的 `docker` CLI；Linux 走 podman rootless。缺失仅对应功能降级，
+> 不影响 server/webui 核心功能。容器逻辑共享在 `tools/bh/shared/containers.sh`。
 
 ## 首次运行（macOS）
 
@@ -90,13 +91,25 @@ bh autostart on                   # 登录自启（不需要管理员）
 - `bh stop` 会等到端口真正释放才报 `done`；端口被外来进程占着时**不会杀它**，而是报「未完全停止」，避免越权杀掉用户别的应用。
 - pid 文件只在确认监听者属于本服务时才写入；空 pid 文件会导致 `status` 误判「外部启动」、`stop` 找不到人，已一并修掉。
 
-**可选容器组件（形态无关；需 WSL ≥ 2.9.3 自带 `wslc.exe`）**
+**可选容器组件（三平台均可；运行时按平台自动探测）**
+
+| 平台 | 运行时 | 安装方式 |
+|---|---|---|
+| Windows | wslc（WSL ≥ 2.9.3 自带） | `wsl --update`，无需 Docker Desktop |
+| macOS | OrbStack 提供的 `docker` CLI | `brew install orbstack`（装好即有 `docker`） |
+| Linux | podman rootless | `sudo apt install podman` / `sudo dnf install podman` |
+
+`BAIHUA_CONTAINER_RUNTIME=docker\|podman` 可强制指定（默认按平台探测）。缺失时组件降级，不影响核心功能。
 
 | 命令 | 说明 |
 |---|---|
-| `bh ovms status\|start\|stop\|restart\|logs [n]` | 本地推理 OVMS(:8000)：自动识别 wslc 容器 / Windows 服务 / 外部进程 |
-| `bh open-webui install\|start\|stop\|restart\|status\|logs [n]` | AI 对话页（wslc 容器 `bh-open-webui`，:8080；镜像固定 v0.13.3，数据卷 `bh-openwebui-data`） |
-| `bh openobserve install\|start\|stop\|restart\|status\|logs [n]` | 指标/日志后端（wslc 容器 `bh-openobserve`，:5082；数据卷 `bh-openobserve-data`；root 口令与 `bh-server` 注入的来源同一份 `%BAIHUA_HOME%\openobserve-password.txt`） |
+| `bh ovms status\|start\|stop\|restart\|logs [n]` | 本地推理 OVMS(:8000)：**仅 Windows**（wslc 容器 / Windows 服务 / 外部进程） |
+| `bh open-webui install\|start\|stop\|restart\|status\|logs [n]` | AI 对话页（容器 `bh-open-webui`，:8080；镜像固定 v0.13.5，数据卷 `bh-openwebui-data`） |
+| `bh openobserve install\|start\|stop\|restart\|status\|logs [n]` | 指标/日志后端（容器 `bh-openobserve`，:5082；数据卷 `bh-openobserve-data`；root 口令与 `bh-server` 注入共用，mac/Linux 写在 `$BAIHUA_HOME/config/server.env`、Windows 在 `%BAIHUA_HOME%\openobserve-password.txt`） |
+
+口令两边必须一致，否则指标推送全 401：容器用 `ZO_ROOT_USER_PASSWORD` 建 root，`bh-server` 用
+`OpenObserve__Password` 推送。mac/Linux 由 `bh openobserve install` 生成口令并写入 `server.env`，
+**之后需 `bh restart server` 注入生效**；`ZO_ROOT_USER_*` 只在空库首启生效，换密码要删卷（数据全丢）。
 
 **局域网入口**
 

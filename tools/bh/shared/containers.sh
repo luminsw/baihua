@@ -1,0 +1,359 @@
+#!/usr/bin/env bash
+# bh — 可选容器组件共享实现（open-webui / openobserve）
+#
+# 由 macOS / Linux 的 native/bh.sh source，不单独执行。
+# 宿主脚本须先定义：DATA_HOME, CONFIG_DIR, info/warn/die/tag。
+#
+# 运行时（按平台探测，可用 BAIHUA_CONTAINER_RUNTIME 覆盖）：
+#   - macOS：OrbStack 提供的 docker CLI（brew install orbstack，装完即有 docker）
+#   - Linux：podman rootless（无 daemon；也可用 docker 兼容）
+# wslc（Windows）那套命令语法与 docker 基本一致，参数（镜像/卷/端口/环境变量）
+# 全部沿用 Windows 实现，保证三平台行为一致。
+#
+# 口令一致性：openobserve 容器用 ZO_ROOT_USER_PASSWORD 建 root，bh-server 用
+# OpenObserve__Password 推指标，两边必须同一口令。这里把口令写进 CONFIG_DIR/server.env，
+# macOS launch.sh 的 `set -a; . server.env` 与 Linux systemd 的 EnvironmentFile 都会加载。
+
+# ---------- 运行时探测 ----------
+CT_RUNTIME=""
+CT_BIN=""
+
+ct_detect_runtime() {
+    [ -n "$CT_BIN" ] && return 0
+    local want="${BAIHUA_CONTAINER_RUNTIME:-}" c
+    if [ -n "$want" ]; then
+        case "$want" in
+            docker|podman)
+                c="$(command -v "$want" 2>/dev/null || true)"
+                [ -n "$c" ] && { CT_RUNTIME="$want"; CT_BIN="$c"; return 0; }
+                warn "BAIHUA_CONTAINER_RUNTIME=$want 未在 PATH 中找到，回退自动探测"
+                ;;
+            *) warn "未知运行时 ${want}（可用: docker / podman），回退自动探测" ;;
+        esac
+    fi
+    # macOS 优先 OrbStack 的 docker；Linux 优先 podman rootless
+    if [ "$(uname -s)" = "Darwin" ]; then
+        for c in docker podman; do
+            command -v "$c" >/dev/null 2>&1 && { CT_RUNTIME="$c"; CT_BIN="$(command -v "$c")"; return 0; }
+        done
+    else
+        for c in podman docker; do
+            command -v "$c" >/dev/null 2>&1 && { CT_RUNTIME="$c"; CT_BIN="$(command -v "$c")"; return 0; }
+        done
+    fi
+    return 1
+}
+
+ct_available() { ct_detect_runtime 2>/dev/null; }
+
+# 统一命令包装：所有容器操作都经这里，CT_BIN 只在首次调用时探测
+ctr() {
+    ct_detect_runtime || return 127
+    "$CT_BIN" "$@"
+}
+
+ct_install_hint() {
+    if [ "$(uname -s)" = "Darwin" ]; then
+        warn "  未找到容器运行时。macOS 请装 OrbStack：brew install orbstack"
+        warn "  （OrbStack 装好即有 docker 命令；Docker Desktop 亦可）"
+    else
+        warn "  未找到容器运行时。Linux 请装 podman rootless：sudo apt install podman"
+        warn "  （或 sudo dnf install podman；不必 sudo 运行容器）"
+    fi
+}
+
+# ---------- 通用工具 ----------
+ct_port_open() {
+    # $1=port；macOS 用 lsof、Linux 用 ss
+    if [ "$(uname -s)" = "Darwin" ]; then
+        lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | grep -q LISTEN
+    else
+        ss -ltn "sport = :$1" 2>/dev/null | grep -q LISTEN
+    fi
+}
+
+ct_wait_port() {
+    local port="$1" secs="$2" i=0
+    while [ "$i" -lt "$secs" ]; do
+        ct_port_open "$port" && return 0
+        i=$((i + 1)); sleep 1
+    done
+    return 1
+}
+
+ct_state() {
+    # 容器状态：running / exited / created / ''（不存在）
+    local name="$1" out
+    out="$(ctr container inspect --format '{{.State.Status}}' "$name" 2>/dev/null)" || return 0
+    printf '%s' "$out"
+}
+
+ct_image_has() { ctr image inspect "$1" >/dev/null 2>&1; }
+
+ct_ensure_image() {
+    # $1=官方镜像名 $2=镜像站名（可空）
+    local image="$1" mirror="${2:-}"
+    ct_image_has "$image" && { printf '%s' "$image"; return 0; }
+    # 镜像站拉过的旧 tag 直接 retag，避免每次等回源超时
+    if [ -n "$mirror" ] && ct_image_has "$mirror"; then
+        ctr tag "$mirror" "$image" >/dev/null 2>&1 && { printf '%s' "$image"; return 0; }
+    fi
+    info "拉取镜像 $image ..."
+    # pull 输出保留（几百 MB 时用户能看到进度，不会以为卡死）；只把 stderr 的 warning 留着
+    if ctr pull "$image"; then printf '%s' "$image"; return 0; fi
+    if [ -n "$mirror" ]; then
+        warn "直连失败，尝试镜像站 $mirror ..."
+        if ctr pull "$mirror"; then
+            ctr tag "$mirror" "$image" >/dev/null 2>&1
+            printf '%s' "$image"; return 0
+        fi
+    fi
+    warn "镜像拉取失败：${image}（网络/代理问题）；稍后重试 bh $3 install"
+    return 1
+}
+
+ct_ensure_network() {
+    ctr network inspect bh-net >/dev/null 2>&1 || {
+        info "创建网络 bh-net"
+        ctr network create bh-net >/dev/null 2>&1 || warn "创建网络 bh-net 失败（容器仍可独立运行）"
+    }
+}
+
+ct_ensure_volume() {
+    ctr volume inspect "$1" >/dev/null 2>&1 || {
+        info "创建数据卷 $1"
+        ctr volume create "$1" >/dev/null 2>&1 || { warn "创建数据卷 $1 失败"; return 1; }
+    }
+}
+
+# ---------- OpenObserve 口令（与 bh-server 注入共用） ----------
+OO_CONTAINER="bh-openobserve"
+OO_PORT=5082
+OO_CPORT=5080
+OO_VOLUME="bh-openobserve-data"
+OO_IMAGE="openobserve/openobserve:latest"
+OO_MIRROR="docker.m.daocloud.io/openobserve/openobserve:latest"
+OO_USER="root@localhost.com"
+OO_PASS_FILE="$DATA_HOME/openobserve-password.txt"
+
+# 口令规则：8-128 位，含小写/大写/数字/特殊字符。只用 ASCII 安全字符集。
+oo_gen_password() {
+    local chars='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#$*+-_?~' pw="" i c
+    while :; do
+        pw=""
+        i=0
+        while [ "$i" -lt 32 ]; do
+            c="${chars:$(( $(od -An -N1 -tu1 /dev/urandom 2>/dev/null | tr -d ' ') % ${#chars} )):1}"
+            pw="$pw$c"; i=$((i + 1))
+        done
+        case "$pw" in
+            *[a-z]*)
+                case "$pw" in
+                    *[A-Z]*)
+                        case "$pw" in
+                            *[0-9]*)
+                                case "$pw" in
+                                    *[!a-zA-Z0-9]*) printf '%s' "$pw"; return 0 ;;
+                                esac ;;
+                        esac ;;
+                esac ;;
+        esac
+    done
+}
+
+oo_strong_password() {
+    local p="$1"
+    [ "${#p}" -ge 8 ] && [ "${#p}" -le 128 ] || return 1
+    case "$p" in
+        *[a-z]*)
+            case "$p" in
+                *[A-Z]*)
+                    case "$p" in
+                        *[0-9]*)
+                            case "$p" in
+                                *[!a-zA-Z0-9]*) return 0 ;;
+                            esac ;;
+                    esac ;;
+            esac ;;
+    esac
+    return 1
+}
+
+oo_get_password() {
+    local p=""
+    if [ -f "$OO_PASS_FILE" ]; then
+        p="$(tr -d '\r\n' < "$OO_PASS_FILE" 2>/dev/null)"
+        if [ -n "$p" ] && oo_strong_password "$p"; then printf '%s' "$p"; return 0; fi
+        [ -n "$p" ] && warn "现有口令强度不足（需大小写+数字+特殊字符），重新生成"
+    fi
+    p="$(oo_gen_password)"
+    mkdir -p "$DATA_HOME" 2>/dev/null
+    printf '%s' "$p" > "$OO_PASS_FILE" && chmod 0600 "$OO_PASS_FILE" 2>/dev/null
+    # 同步注入 server.env：launch.sh（mac）/ EnvironmentFile（linux）都会加载
+    mkdir -p "$CONFIG_DIR" 2>/dev/null
+    local env_file="$CONFIG_DIR/server.env"
+    touch "$env_file"; chmod 0600 "$env_file" 2>/dev/null
+    if grep -q '^OpenObserve__Password=' "$env_file" 2>/dev/null; then
+        # macOS sed -i 要空串参数，GNU 不要；用临时文件规避差异
+        local tmp="${env_file}.oo.tmp"
+        grep -v '^OpenObserve__Password=' "$env_file" > "$tmp" 2>/dev/null
+        printf 'OpenObserve__Password=%s\n' "$p" >> "$tmp"
+        mv "$tmp" "$env_file"
+    else
+        printf '\n# OpenObserve 推指标用（与容器 root 口令一致，由 bh openobserve install 生成）\nOpenObserve__Password=%s\n' "$p" >> "$env_file"
+    fi
+    info "已生成 root 口令 -> ${OO_PASS_FILE}（并注入 ${env_file}，重启 server 生效）"
+    printf '%s' "$p"
+}
+
+# ---------- Open WebUI 常量 ----------
+OW_CONTAINER="bh-open-webui"
+OW_PORT=8080
+OW_NETWORK="bh-net"
+OW_VOLUME="bh-openwebui-data"
+OW_IMAGE="ghcr.io/open-webui/open-webui:v0.13.5"
+OW_MIRROR="ghcr.nju.edu.cn/open-webui/open-webui:v0.13.5"
+
+# ---------- 容器创建 ----------
+ow_new_container() {
+    local image="$1" ov_env=""
+    ct_ensure_network
+    ct_ensure_volume "$OW_VOLUME" || return 1
+    # 本机推理（ovms-gpu）存在时经容器名互访；mac/linux 的 ovms 尚未移植，通常为空
+    if [ -n "$(ct_state ovms-gpu 2>/dev/null)" ]; then
+        ov_env=" -e ENABLE_OPENAI_API=true -e OPENAI_API_BASE_URL=http://ovms-gpu:8000/v1 -e RAG_OPENAI_API_BASE_URL=http://ovms-gpu:8000/v1"
+        ctr network connect bh-net ovms-gpu >/dev/null 2>&1 || true
+    fi
+    info "创建容器 $OW_CONTAINER ..."
+    # shellcheck disable=SC2086
+    ctr run -d --name "$OW_CONTAINER" --network "$OW_NETWORK" --restart always \
+        -p "127.0.0.1:$OW_PORT:8080" -v "$OW_VOLUME:/app/backend/data" \
+        -e ENABLE_OLLAMA_API=false -e OLLAMA_BASE_URL=http://localhost:1 \
+        -e OPENAI_API_KEY=dummy -e RAG_OPENAI_API_KEY=dummy \
+        -e RAG_EMBEDDING_ENGINE=openai -e RAG_EMBEDDING_MODEL=qwen3-embedding-0.6b \
+        -e VIDEO_GENERATION_TIMEOUT=3600 -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 \
+        -e WEBUI_AUTH=false $ov_env "$image" >/dev/null 2>&1 || {
+        warn "创建容器失败（bh open-webui logs 看详情）"
+        return 1
+    }
+}
+
+oo_new_container() {
+    local image="$1" pw="$2"
+    ct_ensure_volume "$OO_VOLUME" || return 1
+    info "创建容器 $OO_CONTAINER ..."
+    ctr run -d --name "$OO_CONTAINER" --restart always \
+        -p "127.0.0.1:$OO_PORT:$OO_CPORT" -v "$OO_VOLUME:/data" \
+        -e "ZO_ROOT_USER_EMAIL=$OO_USER" -e "ZO_ROOT_USER_PASSWORD=$pw" \
+        -e ZO_DATA_DIR=/data -e ZO_TELEMETRY=false -e TZ=Asia/Shanghai \
+        "$image" >/dev/null 2>&1 || {
+        warn "创建容器失败（bh openobserve logs 看详情）"
+        return 1
+    }
+}
+
+# ---------- 生命周期 ----------
+ct_start() {
+    local kind="$1" name port state img mirror pw hint
+    if [ "$kind" = open-webui ]; then
+        name="$OW_CONTAINER"; port="$OW_PORT"; img="$OW_IMAGE"; mirror="$OW_MIRROR"; hint="AI 对话页"
+    else
+        name="$OO_CONTAINER"; port="$OO_PORT"; img="$OO_IMAGE"; mirror="$OO_MIRROR"; hint="观测栈"
+    fi
+    if ! ct_available; then ct_install_hint; warn "$hint 可选，不影响核心功能"; return; fi
+
+    state="$(ct_state "$name")"
+    if [ "$state" = running ] && ct_port_open "$port"; then
+        info "已在运行 http://127.0.0.1:$port"; return
+    fi
+    if [ "$state" = running ] && ! ct_port_open "$port"; then
+        warn "容器在跑但 :$port 未监听（启动中？bh $kind status 确认）"; return
+    fi
+    if [ -z "$state" ]; then
+        info "容器未创建，首次安装（拉镜像 + 建容器）..."
+        img="$(ct_ensure_image "$img" "$mirror" "$kind")" || return
+        if [ "$kind" = open-webui ]; then
+            ow_new_container "$img" || return
+        else
+            pw="$(oo_get_password)" || { warn "拿不到 root 口令，取消创建"; return; }
+            oo_new_container "$img" "$pw" || return
+        fi
+    else
+        info "启动容器 $name ..."
+        ctr container start "$name" >/dev/null 2>&1 || {
+            warn "启动失败（bh $kind logs 看日志）"; return
+        }
+    fi
+    if ct_wait_port "$port" 120; then
+        if [ "$kind" = openobserve ]; then
+            info "就绪 http://127.0.0.1:${port}（账号 ${OO_USER}，口令见 ${OO_PASS_FILE}；需 bh restart server 注入）"
+        else
+            info "就绪 http://127.0.0.1:$port"
+        fi
+    else
+        warn "120s 内 :$port 未就绪（bh $kind logs 看日志）"
+    fi
+}
+
+ct_stop() {
+    local kind="$1" name
+    if ! ct_available; then warn "未找到容器运行时"; return; fi
+    if [ "$kind" = open-webui ]; then name="$OW_CONTAINER"; else name="$OO_CONTAINER"; fi
+    [ -n "$(ct_state "$name")" ] || { info "容器不存在"; return; }
+    ctr container stop "$name" >/dev/null 2>&1 || true
+    ctr container rm -f "$name" >/dev/null 2>&1 || true
+    local vol; if [ "$kind" = open-webui ]; then vol="$OW_VOLUME"; else vol="$OO_VOLUME"; fi
+    info "已停止并移除容器（数据卷 $vol 保留，重装不丢数据）"
+}
+
+ct_logs() {
+    local kind="$1" n="${2:-50}" name
+    if ! ct_available; then warn "未找到容器运行时"; return; fi
+    if [ "$kind" = open-webui ]; then name="$OW_CONTAINER"; else name="$OO_CONTAINER"; fi
+    [ -n "$(ct_state "$name")" ] || { warn "容器不存在"; return; }
+    ctr logs --tail "$n" "$name" 2>&1
+}
+
+ct_status() {
+    local kind="$1" name port vol state
+    if [ "$kind" = open-webui ]; then name="$OW_CONTAINER"; port="$OW_PORT"; vol="$OW_VOLUME"; else name="$OO_CONTAINER"; port="$OO_PORT"; vol="$OO_VOLUME"; fi
+    if ! ct_available; then
+        if [ "$(uname -s)" = "Darwin" ]; then
+            info "未找到 docker（建议 brew install orbstack）：观测/对话页不可用"
+        else
+            info "未找到 podman（建议安装 podman rootless）：观测/对话页不可用"
+        fi
+        return
+    fi
+    state="$(ct_state "$name")"
+    if [ "$state" = running ] && ct_port_open "$port"; then
+        info "RUNNING http://127.0.0.1:${port}（容器 ${name}，数据卷 ${vol}，运行时 $(basename "$CT_BIN" 2>/dev/null || printf '%s' "$CT_BIN")）"
+    elif [ "$state" = running ]; then
+        info "容器 $name 运行中，:$port 尚未就绪（启动中）"
+    elif [ -n "$state" ]; then
+        info "容器 ${name} 状态 ${state}（bh ${kind} start 启动）"
+    elif ct_port_open "$port"; then
+        info ":$port 被容器外进程占用（另一个实例？）"
+    else
+        info "容器未创建（bh $kind install 安装）"
+    fi
+}
+
+# $1=kind(open-webui|openobserve) $2=action $3=可选参数
+ct_invoke() {
+    local kind="$1" action="${2:-status}" arg3="${3:-}"
+    case "$action" in
+        install)
+            if ct_available && [ -n "$(ct_state "$([ "$kind" = open-webui ] && printf '%s' "$OW_CONTAINER" || printf '%s' "$OO_CONTAINER")")" ]; then
+                info "容器已存在，直接 start"; ct_start "$kind"; return
+            fi
+            ct_start "$kind"
+            ;;
+        start)   ct_start "$kind" ;;
+        stop)    ct_stop "$kind" ;;
+        restart) ct_stop "$kind"; ct_start "$kind" ;;
+        logs)    ct_logs "$kind" "$arg3" ;;
+        status)  ct_status "$kind" ;;
+        *) warn "用法: bh $kind [install|start|stop|restart|status|logs [n]]" ;;
+    esac
+}
