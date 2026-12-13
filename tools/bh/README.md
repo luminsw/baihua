@@ -64,6 +64,21 @@ bh autostart on                   # 登录自启（不需要管理员）
 > 现在 `bh doctor` 还会区分两种情况：规则存在但被禁用（`warn`，`--fix` 会启用它）、
 > 被 block 规则拦住（`fail`，拦优先于放行，需先删拦截规则）。
 
+**旧机器上的规则去重（一次性，管理员终端）**：改名换过几轮，旧规则不会自动消失，同一端口可能被
+多条规则重复放行。顺序必须是「先补规范规则、再删旧名」，中间不留无规则窗口：
+
+```powershell
+netsh advfirewall firewall add rule name="Baihua Server 8788" dir=in action=allow protocol=TCP localport=8788
+netsh advfirewall firewall add rule name="Baihua LAN 80" dir=in action=allow protocol=TCP localport=80
+netsh advfirewall firewall delete rule name="TaskRunner"
+netsh advfirewall firewall delete rule name="Baihua Family 8788"
+netsh advfirewall firewall delete rule name="baihua-k3s-80"
+```
+
+删完用 `bh doctor` 复核：`防火墙 TCP 8788` 应显示命中哪条规则，`局域网入口 :80` 应为 ok。
+⚠️ 只按**精确规则名**删——机器上可能还有别的软件的 `taskrunner.exe` 规则（如 DevEco Studio 自带），
+那不是本项目的，删了会破坏那个软件的网络访问。
+
 操作步骤：浏览器 `bh dashboard` 打开 WebUI → 首页「设备集成 → 扫码配对」刷新二维码 →
 手机花记扫该码 → WebUI「待授权设备」出现后点授权 → 手机端若仍停在"等待授权"，
 退出重进 App（重连 WS + 重新注册）即可。
