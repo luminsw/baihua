@@ -165,10 +165,16 @@ brew install orbstack        # 装好即提供 docker 命令（Apple Silicon 原
 # 装完首次启动 OrbStack 后，不用重开终端：bh 会主动探测 ~/.orbstack/bin/docker
 bh openobserve install       # 指标/日志后端，容器 :5082 → 只绑 127.0.0.1
 bh restart server            # 让 server 读到注入的 OpenObserve__Password
-bh open-webui install        # AI 对话页，容器 :8080 → 只绑 127.0.0.1
+bh open-webui install        # AI 对话页，容器 :8080 → 绑 0.0.0.0（局域网可访问）
 bh open-webui status         # RUNNING / 启动中 / 未创建
 bh open-webui logs 100       # 容器日志
 ```
+
+> **AI 对话页地址**：WebUI「AI 对话页」给出的地址（默认 `http://<局域网IP>:8080`）
+> 现在对局域网设备也有效——open-webui 容器绑 `0.0.0.0:8080`，手机等同一 WiFi 设备可直接打开。
+> 代价是 `$WEBUI_AUTH=false`，内网任何人可访问，家庭内网可接受；公网部署请自行加认证/防火墙。
+> `bh proxy install` 会把 Homebrew nginx.conf 自带的 `:8080` 欢迎页 server 挪到 `:8090`
+> 避让容器（改动前备份为 `nginx.conf.bak-baihua`）；若不通过 bh 配 nginx，请手动避让 8080。
 
 - 共享实现在 `tools/bh/shared/containers.sh`，命令、镜像版本、卷名、端口与 Windows wslc 版一致；
   OrbStack 缺失时仅降级提示，不影响 server/webui。
@@ -183,6 +189,63 @@ bh open-webui logs 100       # 容器日志
 - 国内加速还可在 `~/.orbstack/config/docker.json` 配 `registry-mirrors`（如 daocloud/1ms），
   配完 `orbctl restart -a` 生效。
 - **不进 `bh status --json`**：JSON 契约由 DSH 插件消费，容器组件用独立 `bh open-webui status` 查看。
+
+## Apple Silicon 本地推理（MLX）
+
+Windows 的本地推理走 OVMS（Intel OpenVINO），**Apple Silicon（M 系列）用不了**。
+macOS 用 **MLX**（Apple 官方框架，Metal 加速）提供本地模型，通过 `mlx_lm.server`
+暴露 OpenAI 兼容接口（`/v1/models` + `/v1/chat/completions`），百花现有 AI provider
+体系和模型健康探测可直接复用，无需改动后端。
+
+```bash
+bh mlx install               # 装 mlx-lm（venv 隔离）+ 下载模型 + launchd 托管
+bh mlx status                # RUNNING / 未安装 / 已安装未运行
+bh mlx logs 100              # 看启动与模型下载进度
+bh mlx model mlx-community/Qwen3-4B-4bit   # 切换模型（重启生效）
+bh mlx stop                  # 停止（venv 与模型缓存保留）
+```
+
+- **要求**：macOS arm64 + Python ≥3.11（推荐 3.12：`brew install python@3.12`）。
+  用内置/其它 Python 可通过 `BAIHUA_MLX_PYTHON=/path/to/python3` 指定。
+  脚本默认取 PATH 里的 `python3`；系统 `/usr/bin/python3` 是 3.9，不满足，需另装。
+- **端口**：默认 `:8010`，绑 `0.0.0.0`（局域网可用）。用 `BAIHUA_MLX_PORT` 覆盖。
+- **模型**：默认 `mlx-community/Qwen3-4B-4bit`（4bit 量化约 2.5GB，M 系列 16G 统一内存可跑）。
+  用 `BAIHUA_MLX_MODEL` 或 `bh mlx model` 改。更大的模型按内存选（32G 可上 8B/14B 4bit）。
+- **下载源**：HuggingFace 主站国内常不可达，默认走 `https://hf-mirror.com`；
+  用 `BAIHUA_MLX_HF_ENDPOINT` 覆盖。**首次下载模型较慢**（按网速几分钟到十几分钟），
+  `bh mlx logs` 可看进度，下载完成后 launchd 会 KeepAlive 自动拉起。
+- **思考模式默认关闭（重要）**：Qwen3 是混合思考模型，默认会把推理过程写进 `reasoning`
+  字段、正文 `content` 留空——Open WebUI / 百花网关这类标准 OpenAI 客户端会显示**空白回复**。
+  脚本启动时统一带 `--chat-template-args '{"enable_thinking":false}'`，让正文直接进 `content`。
+  换非 Qwen3 模型（模板不认 `enable_thinking`）时用空值关掉该参数：
+  `BAIHUA_MLX_TEMPLATE_ARGS= bh mlx restart`。
+- **接入百花**：装好后到 WebUI「AI 配置」新增一个 OpenAI 兼容提供方：
+  Base URL 填 `http://127.0.0.1:8010/v1`，模型名填 HuggingFace 仓库名（如 `mlx-community/Qwen3-4B-4bit`），
+  Tier 选"本地"。之后「AI 对话页」的模型检测会把它显示为「本机推理」。
+  也可直接调接口（服务端本机免鉴权）：
+  ```bash
+  curl -X POST http://127.0.0.1:8788/api/ai/config/providers -H 'Content-Type: application/json' \
+    -d '{"id":"local-mlx","name":"本机 MLX 推理","baseUrl":"http://127.0.0.1:8010/v1","tier":2,
+         "isMain":false,"apiKey":"","models":[{"name":"mlx-community/Qwen3-4B-4bit","isMain":false,"category":"chat"}]}'
+  ```
+- **验证**：`curl -s http://127.0.0.1:8010/v1/models` 应列出模型；
+  发一条对话确认 `content` 非空：
+  ```bash
+  curl -s http://127.0.0.1:8010/v1/chat/completions -H 'Content-Type: application/json' \
+    -d '{"messages":[{"role":"user","content":"你好"}],"max_tokens":32}' | grep -o '"content":"[^"]*"'
+  ```
+- **与算力池的区别**：「AI 对话页」里 Tier2 提供方按地址区分——本机地址显示「本机推理」，
+  局域网其它机器的（如 `192.168.x.x` 算力池）显示「局域网算力池」。后者模型可用
+  不代表本机在跑推理，页面会明确标注。
+- **launchd 不可用时的回退**：个别 mac 的 `gui/<uid>` 域会卡死——`launchctl bootstrap`
+  对**任何**新单元都报 `Bootstrap failed: 5: Input/output error`（连 `/bin/sleep` 的最小 plist 也一样），
+  `launchctl load` 甚至返回 0 却不拉起进程。此时 `bh mlx` 会自动回退到**后台进程托管**
+  （pid 记在 `$BAIHUA_HOME/mlx/mlx.pid`），`bh mlx status` 照常显示 RUNNING。
+  区别只是**不能自启**：启动它的终端/会话结束后进程可能被回收，需要再 `bh mlx start`。
+  该域状态只能靠**重新登录或重启**恢复；plist 已在 `~/Library/LaunchAgents`，
+  下次登录 launchd 会自动加载（RunAtLoad + KeepAlive），无需再手动启动。
+- **数据与卸载**：venv 在 `$BAIHUA_HOME/mlx/venv`，模型缓存在 `~/.cache/huggingface`（受 HF_ENDPOINT 影响），
+  launchd 单元 `~/Library/LaunchAgents/com.baihua.mlx.plist`。`bh mlx stop` 只停服务不删数据。
 
 ## 与 Linux 实现的差异
 

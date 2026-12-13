@@ -253,8 +253,11 @@ ow_new_container() {
     # 与 openobserve 同样：保留真实报错 + 失败重试一次（首次拉镜像后偶发 run 失败）
     for attempt in 1 2; do
         # shellcheck disable=SC2086
+        # 绑 0.0.0.0 让局域网设备（手机等）也能打开 AI 对话页；只绑 loopback 时
+        # 局域网访问会落到 nginx 默认站点 :8080，看到的是 nginx 欢迎页而非对话页。
+        # 代价：WEBUI_AUTH=false 下内网任何人可访问，家庭内网可接受；公网部署请自行加认证/防火墙。
         err="$(ctr run -d --name "$OW_CONTAINER" --network "$OW_NETWORK" --restart always \
-            -p "127.0.0.1:$OW_PORT:8080" -v "$OW_VOLUME:/app/backend/data" \
+            -p "$OW_PORT:8080" -v "$OW_VOLUME:/app/backend/data" \
             -e ENABLE_OLLAMA_API=false -e OLLAMA_BASE_URL=http://localhost:1 \
             -e OPENAI_API_KEY=dummy -e RAG_OPENAI_API_KEY=dummy \
             -e RAG_EMBEDDING_ENGINE=openai -e RAG_EMBEDDING_MODEL=qwen3-embedding-0.6b \

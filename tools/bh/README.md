@@ -124,8 +124,9 @@ netsh advfirewall firewall delete rule name="baihua-k3s-80"
 
 | 命令 | 说明 |
 |---|---|
-| `bh ovms status\|start\|stop\|restart\|logs [n]` | 本地推理 OVMS(:8000)：**仅 Windows**（wslc 容器 / Windows 服务 / 外部进程） |
-| `bh open-webui install\|start\|stop\|restart\|status\|logs [n]` | AI 对话页（容器 `bh-open-webui`，:8080；镜像固定 v0.13.5，数据卷 `bh-openwebui-data`） |
+| `bh ovms status\|start\|stop\|restart\|logs [n]` | 本地推理 OVMS(:8000)：**仅 Windows / Intel**（wslc 容器 / Windows 服务 / 外部进程）；Apple Silicon 用不了 |
+| `bh mlx install\|start\|stop\|restart\|status\|logs [n]\|model <name>` | **Apple Silicon 本地推理**（:8010，OpenAI 兼容）：mlx-lm + launchd 托管，替代 Windows OVMS；仅 macOS arm64，详见 `docs/MACOS_NATIVE.md` |
+| `bh open-webui install\|start\|stop\|restart\|status\|logs [n]` | AI 对话页（容器 `bh-open-webui`，:8080 绑 0.0.0.0 供局域网访问；镜像固定 v0.13.5，数据卷 `bh-openwebui-data`） |
 | `bh openobserve install\|start\|stop\|restart\|status\|logs [n]` | 指标/日志后端（容器 `bh-openobserve`，:5082；数据卷 `bh-openobserve-data`；root 口令与 `bh-server` 注入共用，mac/Linux 写在 `$BAIHUA_HOME/config/server.env`、Windows 在 `%BAIHUA_HOME%\openobserve-password.txt`） |
 
 口令两边必须一致，否则指标推送全 401：容器用 `ZO_ROOT_USER_PASSWORD` 建 root，`bh-server` 用

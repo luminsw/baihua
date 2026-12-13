@@ -55,6 +55,9 @@ tag()  { TAG="$1"; }
 # 放在输出辅助之后——共享库依赖 info/warn/die 与 DATA_HOME/CONFIG_DIR。
 # shellcheck source=../../shared/containers.sh
 [ -f "$ROOT/tools/bh/shared/containers.sh" ] && . "$ROOT/tools/bh/shared/containers.sh"
+# Apple Silicon 本地推理（MLX），仅 macOS arm64 可用；与容器组件一样按需安装。
+# shellcheck source=../../shared/mlx.sh
+[ -f "$ROOT/tools/bh/shared/mlx.sh" ] && . "$ROOT/tools/bh/shared/mlx.sh"
 
 # ---------- .NET SDK 解析 ----------
 # 仓库 TFM 统一是 net11.0：构建要 SDK >= 11，运行要 11.x 运行时。
@@ -174,6 +177,12 @@ bh — 百花 macOS 原生服务管理（launchd + SQLite）
                              AI 对话页（容器 bh-open-webui，:8080）
   bh openobserve [install|start|stop|restart|status|logs [n]]
                              指标/日志后端（容器 bh-openobserve，:5082）
+
+Apple Silicon 本地推理（仅 M 系列 mac，替代 Windows 的 OVMS）
+  bh mlx install             装 mlx-lm + 下载模型 + launchd 托管（OpenAI 兼容 :8010）
+  bh mlx start|stop|restart|status
+  bh mlx logs [n]            查看推理服务日志（含模型下载进度）
+  bh mlx model <name>        切换模型（默认 mlx-community/Qwen3-4B-4bit）
 
 Windows 专有（macOS 上明确报错，避免误以为未实现）
   bh lan on|off              局域网 :80 入口 —— macOS 用 bh proxy install 或路由器端口映射
@@ -1042,6 +1051,39 @@ configure_proxy() {
     cp "$headers" "$conf_dir/server-proxy-headers.conf" || true
     rm -f "$temp"
 
+    # Homebrew 默认 nginx.conf 自带一个 listen 8080 的欢迎页 server，会和
+    # bh-open-webui（绑 0.0.0.0:8080，供局域网设备访问 AI 对话页）抢端口。
+    # 注释掉它让位；幂等（已注释则跳过），改动前留一份备份。
+    local nginx_conf="$conf_dir/nginx.conf"
+    if grep -qE '^[[:space:]]*listen[[:space:]]+8080[[:space:]]*;' "$nginx_conf" 2>/dev/null; then
+        # 用临时文件改写再 cp 回去：macOS/BSD 的 sed -i '' 在部分 shell 下会把脚本误当文件名，
+        # 导致「改动没落地却报成功」。改写后立刻校验，失败则回滚，绝不半途留残缺配置。
+        local nc_tmp
+        nc_tmp="$(mktemp)"
+        sed -E 's/^([[:space:]]*)listen[[:space:]]+8080[[:space:]]*;/\1listen       8090;  # 从 8080 让位 bh-open-webui（AI 对话页）/' \
+            "$nginx_conf" > "$nc_tmp"
+        # 校验：替换确实生效（有 8090、无未注释的 8080），且行数没变（没误伤其它行）
+        local before_lines after_lines
+        before_lines="$(wc -l < "$nginx_conf" | tr -d ' ')"
+        after_lines="$(wc -l < "$nc_tmp" | tr -d ' ')"
+        if grep -qE '^[[:space:]]*listen[[:space:]]+8090' "$nc_tmp" \
+            && ! grep -qE '^[[:space:]]*listen[[:space:]]+8080[[:space:]]*;' "$nc_tmp" \
+            && [ "$before_lines" = "$after_lines" ]; then
+            cp "$nginx_conf" "$nginx_conf.bak-baihua" 2>/dev/null || true
+            cp "$nc_tmp" "$nginx_conf" || { rm -f "$nc_tmp"; die "写回 nginx.conf 失败，已保留备份 ${nginx_conf}.bak-baihua"; }
+            # 写回后用真实的全局配置做语法校验，失败则回滚备份
+            if ! nginx -t >/dev/null 2>&1; then
+                cp "$nginx_conf.bak-baihua" "$nginx_conf" 2>/dev/null || true
+                warn "改写后 nginx 配置校验失败，已回滚；bh-open-webui 可能无法绑定 8080"
+            else
+                info "已将 nginx.conf 默认站点从 :8080 挪到 :8090（让位 AI 对话页），备份 ${nginx_conf}.bak-baihua"
+            fi
+        else
+            warn "nginx.conf :8080 让位改写未通过校验，已跳过；可手动把默认 server 的 listen 8080 改成 8090"
+        fi
+        rm -f "$nc_tmp"
+    fi
+
     nginx -t 2>&1 | tail -3
     if ! nginx -t >/dev/null 2>&1; then
         die "nginx 配置校验失败，未重载"
@@ -1149,6 +1191,7 @@ case "${1:-help}" in
         ;;
     open-webui)   tag open-webui;   ct_invoke open-webui   "${2:-status}" "${3:-}" ;;
     openobserve)  tag openobserve;  ct_invoke openobserve  "${2:-status}" "${3:-}" ;;
+    mlx)          tag mlx;          mlx_invoke "${2:-status}" "${3:-}" ;;
     dashboard) open_dashboard ;;
     update)    update_all ;;
     lan|autostart)

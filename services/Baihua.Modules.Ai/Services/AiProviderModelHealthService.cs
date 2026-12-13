@@ -64,6 +64,7 @@ public sealed class AiProviderModelHealthService
             Tier = provider.Tier,
             IsReachable = probe.IsReachable,
             ErrorCode = probe.ErrorCode,
+            IsLocalMachine = IsLocalMachineAddress(provider.AiBaseUrl),
             Models = modelNames.Select(name =>
             {
                 var configured = configuredModels.Contains(name, StringComparer.OrdinalIgnoreCase);
@@ -205,6 +206,57 @@ public sealed class AiProviderModelHealthService
         if (result.ErrorCode != null)
             _logger.LogDebug("AI 本地模型探测失败，Provider={ProviderId}, Error={ErrorCode}", provider.Id, result.ErrorCode);
         return result;
+    }
+
+    /// <summary>
+    /// 判断 provider 地址是否指向本机：回环地址，或本机任一网卡 IP。
+    /// 用于让前端区分「本机推理」和「局域网其它机器的算力池」——两者 Tier 都是 Tier2，
+    /// 但远程算力池的模型可用并不代表本机在跑推理。
+    /// </summary>
+    internal static bool IsLocalMachineAddress(string baseUrl)
+    {
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host))
+            return false;
+
+        if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // 统一先解析成 IP 列表：IP 直填直接解析（IPv6 需去掉 Uri.Host 带的方括号），
+        // 主机名（如 xxx.local）走 DNS。解析失败按远程处理。
+        var candidates = new List<System.Net.IPAddress>();
+        if (System.Net.IPAddress.TryParse(uri.Host.Trim('[', ']'), out var parsed))
+        {
+            candidates.Add(parsed);
+        }
+        else
+        {
+            try
+            {
+                candidates.AddRange(System.Net.Dns.GetHostAddresses(uri.Host));
+            }
+            catch (System.Net.Sockets.SocketException)
+            {
+                return false;
+            }
+        }
+
+        if (candidates.Count == 0)
+            return false;
+
+        // 回环（127.0.0.0/8、::1）一定算本机
+        if (candidates.Exists(System.Net.IPAddress.IsLoopback))
+            return true;
+
+        // 其余与本机各网卡地址比对，覆盖「用局域网 IP 访问自己」的情况
+        try
+        {
+            var localAddresses = System.Net.Dns.GetHostAddresses(System.Net.Dns.GetHostName());
+            return candidates.Exists(c => Array.Exists(localAddresses, l => l.Equals(c)));
+        }
+        catch (System.Net.Sockets.SocketException)
+        {
+            return false;
+        }
     }
 
     private sealed record ProbeResult(bool IsReachable, string? ErrorCode, HashSet<string> ModelIds);

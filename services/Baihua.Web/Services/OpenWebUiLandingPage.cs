@@ -128,11 +128,11 @@ public static class OpenWebUiLandingPage
       <strong id="diagnostics-title">百花模型连接检测</strong>
       <button id="diagnostics-refresh" type="button">重新检测</button>
     </div>
-    <p class="diagnostics-status" id="diagnostics-status" aria-live="polite">正在检测本地模型服务…</p>
+    <p class="diagnostics-status" id="diagnostics-status" aria-live="polite">正在检测模型服务…</p>
     <div id="model-list"></div>
     <p class="device-status" id="device-status"></p>
     <div class="actions">
-      <button class="test-button" id="test-local-model" type="button" disabled>测试本地模型</button>
+      <button class="test-button" id="test-local-model" type="button" disabled>测试模型</button>
       <span class="muted">仅发送固定短提示词，不会保存到聊天记录。</span>
     </div>
     <p class="test-result" id="test-result" aria-live="polite"></p>
@@ -174,10 +174,11 @@ API Key:             随便填一个非空值（如 baihua）</pre>
             容器里的 <code>localhost</code> 指向容器自己，不能填 localhost。</li>
         </ul>
       </li>
-      <li><strong>（可选）添加 OVMS 直连</strong>：如需给本机视觉模型发送图片，
-        在「连接 → OpenAI API」中添加一个新的连接，地址填 <code>http://&lt;本机IP&gt;:8000/v3</code>，API Key 留空。
-        需要本机已部署 OVMS（compose `--profile inference` 的 openvino 容器等）；模型 ID 带 <code>ovms.</code> 前缀。
-        当前模型支持文本和图片，不提供音频、视频或 embedding。</li>
+      <li><strong>（可选）添加本地推理服务直连</strong>：如需额外的本地模型连接，
+        在「连接 → OpenAI API」中添加一个新的连接，地址填对应服务的 OpenAI 兼容端点，API Key 留空或随意填写。
+        平台说明：Intel 机器可部署 OVMS（OpenVINO，地址形如 <code>http://&lt;本机IP&gt;:8000/v3</code>）；
+        Apple Silicon（M 系列）用 MLX，OVMS/OpenVINO 不适用。模型 ID 前缀取决于所用服务。
+        这些本地服务提供文本（部分含图片），不提供音频、视频或 embedding。</li>
       <li><strong>装在别的机器 / 换端口时</strong>：把百花 WebUI 的配置
         <code>OpenWebUi:BaseUrl</code>（环境变量 <code>OpenWebUi__BaseUrl</code>）改成
         <code>http://&lt;那台机器的IP&gt;:&lt;端口&gt;</code>，重启 webui 后本页按钮立即指向它。
@@ -225,12 +226,24 @@ docker volume rm open-webui         # 连数据一起删（不可恢复，先导
       if (stepsEl) { stepsEl.open = true; }
     });
 
+  // Tier2 细分为「本机推理」与「局域网算力池」：两者都能提供模型，但本机是否有推理服务不同。
+  function providerKind(provider) {
+    if (provider.tier === 2) return provider.isLocalMachine ? '本机推理' : '局域网算力池';
+    if (provider.tier === 3) return '云端模型';
+    return '模型提供方';
+  }
+  function modelCategory(provider) {
+    if (provider.tier === 2) return provider.isLocalMachine ? '本机' : '算力池';
+    if (provider.tier === 3) return '云端';
+    return '其他';
+  }
+
   function appendModelRow(provider, model) {
     var row = document.createElement('p');
     row.className = 'model-row';
     var title = document.createElement('strong');
     title.textContent = model.id;
-    var category = provider.tier === 2 ? '本地' : provider.tier === 3 ? '云端' : '其他';
+    var category = modelCategory(provider);
     var status = provider.tier === 2
       ? model.isAvailable === true ? '已加载'
         : model.isAvailable === false ? '未加载'
@@ -243,7 +256,7 @@ docker volume rm open-webui         # 连数据一起删（不可恢复，先导
   }
 
   async function loadDiagnostics() {
-    diagnosticsStatusEl.textContent = '正在检测本地模型服务…';
+    diagnosticsStatusEl.textContent = '正在检测模型服务…';
     diagnosticsStatusEl.className = 'diagnostics-status';
     modelListEl.textContent = '';
     deviceStatusEl.textContent = '';
@@ -255,11 +268,12 @@ docker volume rm open-webui         # 连数据一起删（不可恢复，先导
       if (!response.ok) throw new Error('HTTP ' + response.status);
       var payload = await response.json();
       var providers = payload.gateway && payload.gateway.providers ? payload.gateway.providers : [];
-      var readyCount = 0;
+      var localReady = 0;   // 本机推理服务上已加载的模型
+      var poolReady = 0;    // 局域网算力池上已加载的模型
       providers.forEach(function (provider) {
         var heading = document.createElement('p');
         heading.className = 'model-row';
-        var kind = provider.tier === 2 ? '本地模型服务' : provider.tier === 3 ? '云端模型配置' : '模型提供方';
+        var kind = providerKind(provider);
         var health = '未进行连通性检测';
         if (provider.tier === 2) {
           if (!provider.errorCode) health = '服务可达';
@@ -275,24 +289,39 @@ docker volume rm open-webui         # 连数据一起删（不可恢复，先导
         (provider.models || []).forEach(function (model) {
           appendModelRow(provider, model);
           if (provider.tier === 2 && model.isConfigured && model.isAvailable === true) {
-            readyCount++;
+            if (provider.isLocalMachine) localReady++; else poolReady++;
             if (!selectedModelId) selectedModelId = model.id;
           }
         });
       });
-      diagnosticsStatusEl.textContent = providers.length
-        ? readyCount
-          ? '检测完成：' + readyCount + ' 个本地模型可用。'
-          : '检测完成：没有已加载的本地模型；云端模型状态需在 Open WebUI 中实际试用。'
-        : '尚未配置 AI 模型提供方。';
-      diagnosticsStatusEl.className = 'diagnostics-status ' + (readyCount ? 'status ok' : 'status warn');
+      if (!providers.length) {
+        diagnosticsStatusEl.textContent = '尚未配置 AI 模型提供方。';
+      } else if (!localReady && !poolReady) {
+        diagnosticsStatusEl.textContent = '检测完成：没有已加载的模型；云端模型状态需在 Open WebUI 中实际试用。';
+      } else {
+        var parts = [];
+        if (localReady) parts.push('本机推理 ' + localReady + ' 个');
+        if (poolReady) parts.push('局域网算力池 ' + poolReady + ' 个');
+        diagnosticsStatusEl.textContent = '检测完成：' + parts.join('、') + ' 模型可用。'
+          + (localReady ? '' : '（本机未部署推理服务，模型由局域网其它机器提供）');
+      }
+      diagnosticsStatusEl.className = 'diagnostics-status '
+        + (localReady || poolReady ? 'status ok' : 'status warn');
       testButton.disabled = !selectedModelId;
 
+      // GPU 提示按平台区分：Apple Silicon 用 MLX、Intel 用 OpenVINO/OVMS、其它按 CPU 说明。
       var capability = payload.capability || {};
-      deviceStatusEl.textContent = capability.isIntelGpu
-        ? '主机检测到 Intel GPU：' + (capability.gpuName || '名称未知')
-          + '。OVMS 未通过模型列表接口报告实际推理设备，请以 OVMS 日志确认是否使用 GPU。'
-        : '主机未检测到 Intel GPU，本地推理可能使用 CPU，速度会较慢；实际设备请以 OVMS 日志为准。';
+      var gpuName = capability.gpuName || '';
+      if (capability.isIntelGpu) {
+        deviceStatusEl.textContent = '主机检测到 Intel GPU：' + (gpuName || '名称未知')
+          + '，可用 OpenVINO / OVMS 做本地推理；实际推理设备请以 OVMS 日志为准。';
+      } else if (/apple/i.test(gpuName)) {
+        deviceStatusEl.textContent = '主机为 Apple Silicon（' + gpuName
+          + '，统一内存 ' + (capability.maxVramGiB || '?') + ' GB）：本地推理推荐用 MLX，OVMS/OpenVINO 不适用此平台。';
+      } else {
+        deviceStatusEl.textContent = '主机未检测到可用于本地推理的 GPU（当前：' + (gpuName || '未知')
+          + '）；如无远程算力池，本地推理只能走 CPU，速度较慢。';
+      }
     } catch (error) {
       diagnosticsStatusEl.textContent = '检测失败：' + error.message;
       diagnosticsStatusEl.className = 'diagnostics-status status warn';
