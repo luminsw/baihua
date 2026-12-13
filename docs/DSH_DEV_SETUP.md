@@ -4,8 +4,8 @@
 > 插件生态的功能与架构总览见 [DSH_INTEGRATION.md](DSH_INTEGRATION.md)；本文只讲**安装、平台限制与配置**。
 > 清单实测于 2026-12-13：Windows 11 主力机同日升到 `0.3.0-rc.1`，**desktop profile 7 个插件全部 `active`**（§3.3）；
 > macOS 桌面版复核（DSH `0.3.0-rc.1`，**desktop profile** 装 `baihua-dsh-plugin` + `hysteria-dsh-plugin`
-> + `@luminsw/icon-standard`，见 §3.2）。0.3 的版本门、路由鉴权与「bundle 行加载哪份包」差异见
-> §2.1、§2.3、§5 第 3/9/10 条。路径按你的用户目录替换。
+> + `@luminsw/icon-standard` + `baihua-local-ai-dsh-plugin`（MLX），见 §3.2）。0.3 的版本门、路由鉴权与
+> 「bundle 行加载哪份包」差异见 §2.1、§2.3、§5 第 3/9/10 条。路径按你的用户目录替换。
 
 ## 1. 当前装了哪些插件
 
@@ -28,7 +28,7 @@ DSH 装在 `~/.dsh/`，插件挂在哪个 profile **取决于你用哪个入口*
 | 包名 | 版本 | 支持平台 | 作用（注册的 DSH 工具 / 端点） | 外部依赖 | 配置行 id |
 |---|---|---|---|---|---|
 | `baihua-dsh-plugin` | 0.1.0 | Windows / Linux / macOS | 百花桥 `/dsh-bridge/*`（agent 会话 HTTP+WS）、`bh_*` 运维、`baihua_draw*` 绘图、`baihua_medical_*` 病历、设置页「百花服务状态」卡片 | 百花服务（8788/5177）；`bh` CLI；`git` | `dsh-baihua-bridge` |
-| `baihua-local-ai-dsh-plugin` | 0.1.0 | Windows / Linux（需 OVMS） | `baihua-local` LLM provider 路由 + `local_ai_small_task` 小任务工具 + `/dsh-local-ai/status` | OVMS `:8000`（可选百花 AI shim `:8791`） | `dsh-baihua-local-ai` |
+| `baihua-local-ai-dsh-plugin` | 0.2.0 | Windows / Linux / macOS | `baihua-local` LLM provider 路由 + `local_ai_small_task` 小任务工具 + `/dsh-local-ai/status` | **macOS：MLX `:8010/v1`**（自动探测）；Windows/Linux：OVMS `:8000` 或百花 AI shim | `dsh-baihua-local-ai` |
 | `hysteria-dsh-plugin` | 0.1.0 | Windows / Linux / macOS | `proxy_status/start/stop/restart/check/diag/retry/fix_aliyun` + 卡片（`/dsh-bridge/proxy/status-ui`） | `hysteria` 二进制、`curl`、`config.yaml`（或配 `server`/`serverAuth`） | `dsh-hysteria-proxy` |
 | `openvino-dsh-plugin` | 0.2.0 | Windows / Linux（Intel GPU/CPU；macOS 仅诊断） | `openvino_env_diag` / `openvino_models_scan` / `openvino_status` / `openvino_bench` / `openvino_convert` | OpenVINO python 或 OVMS（状态类工具不依赖 python） | `dsh-openvino` |
 | `dsh-dev-workbench` | 0.1.0 | **仅 Windows** | `dev_build` / `dev_build_status` / `dev_test` / `dev_install` / `dev_verify` / `dev_devices` / `dev_connect_adb` / `dev_logcat` + 卡片 | .NET SDK、Android Studio（JDK21）、DevEco Studio、`adb`、`hdc` | `dsh-dev-workbench` |
@@ -58,7 +58,7 @@ DSH 装在 `~/.dsh/`，插件挂在哪个 profile **取决于你用哪个入口*
 | 插件 | 缺能力时的表现 | 处理 |
 |---|---|---|
 | `baihua-dsh-plugin` | `/dsh-bridge/status` 仍返回 200（DSH 侧是活的），但 `baihua_draw*` / `baihua_medical_*` 连不上百花；`bh_*` 报 `bh` 不存在或执行失败 | 装百花服务并确认 `bh status` 正常；纯 DSH 机器可只留桥、把 `drawGatewayUrl`/`drawToken` 留空 |
-| `baihua-local-ai-dsh-plugin` | `local_ai_small_task` 明确报错（不是静默降级），主 agent 回退远程模型；`/dsh-local-ai/status` 模型列表为空 | 先起 OVMS `:8000`（`bh ovms start`）；没有本机模型的机器可以不装 |
+| `baihua-local-ai-dsh-plugin` | `local_ai_small_task` 明确报错（不是静默降级），主 agent 回退远程模型；`/dsh-local-ai/status` 模型列表为空 | macOS：`bh mlx start`（默认 `:8010/v1`，插件自动探测）；Windows/Linux：起 OVMS `:8000`；没有本机模型的机器可以不装 |
 | `hysteria-dsh-plugin` | 默认 `autoStart` 会在 DSH 启动时尝试拉起代理，缺 `hysteria` 二进制时 spawn `ENOENT` 刷日志 | 没装代理的机器：整段删掉该插件的 config（§2.6），或 `autoStart: false`，或干脆不装 |
 | `openvino-dsh-plugin` | `openvino_env_diag` 报"未安装 bindings / OVMS 未运行"；`openvino_status` 仍能扫模型目录并报"已下载未注册"；`openvino_bench`/`openvino_convert --dryRun=false` 需要 python + optimum | 状态类工具零配置可用；要推理/转换再装 OpenVINO 运行时（建议独立 venv，用 `config.pythonCmd` 指过去，别污染 OVMS 自带解释器） |
 | `@luminsw/icon-standard` | `icon_render` 报"没有找到 Chrome/Edge" | 装一个支持 `--headless=new --screenshot` 的浏览器，或设 `CHROME=<可执行文件绝对路径>`；**macOS 不会自动探测** `/Applications/Google Chrome.app`，要显式传 `icon_render.browser` 或设 `CHROME`；`icon_blueprint`/`icon_audit` 不依赖浏览器 |
@@ -201,8 +201,8 @@ plugin_manager { action: "install_bundle", target: "github:luminsw/qihuang-icon-
 |---|---|---|
 | Windows 主力开发机（本机形态） | 全部 7 个 | — |
 | Windows 只做百花前端 / 不写移动端 | 聚合包，关掉 `dsh-dev-workbench` | — |
-| macOS / Linux | `baihua-dsh-plugin` + `hysteria-dsh-plugin` + `openvino-dsh-plugin` + `@luminsw/icon-standard` | `win-shell-dsh-plugin`、`dsh-dev-workbench` |
-| 没有 Intel 显卡 / 不跑本机模型 | 去掉 `openvino-dsh-plugin`、`baihua-local-ai-dsh-plugin` | — |
+| macOS / Linux | `baihua-dsh-plugin` + `hysteria-dsh-plugin` + `openvino-dsh-plugin` + `@luminsw/icon-standard` + `baihua-local-ai-dsh-plugin`（macOS 走 MLX） | `win-shell-dsh-plugin`、`dsh-dev-workbench` |
+| 没有 Intel 显卡 / 不跑本机模型 | 去掉 `openvino-dsh-plugin`；macOS 有 MLX 时保留 `baihua-local-ai-dsh-plugin` | — |
 | 没有代理 | 去掉 `hysteria-dsh-plugin` | — |
 
 > 聚合包与单插件二选一：**必须先停用单插件 bundle，再装聚合包**（行 id 相同）。
@@ -257,6 +257,7 @@ DSH 配置分两层，都是 YAML patch，**同一 id 在两层都 insert 会报
     drawToken: <与百花 BAIHUA_AI_EXTERNAL_TOKEN 同值>
 - id: dsh-baihua-local-ai
   config:
+    mlxUrl: ''                 # macOS 留空=自动探测 127.0.0.1:8010/v1；跨机/自定义端口时填全 URL
     ovmsUrl: ''
     baihuaShimUrl: 'http://127.0.0.1/mg/ai/v1'
     visionUrl: ''
@@ -314,7 +315,7 @@ Windows 本机惯例是 `~/.dsh/start-dsh.cmd`（后台跑并把日志写 `~/.ds
 ## 3. 装完怎么验证
 
 先看清单：`plugin_manager { action: "list_plugins" }`，7 行应该都是 `enabled: true, fiberPhase: active`
-（只装一部分的机器按实际数量看；macOS 桌面版是 4 行，见 §3.2）：
+（只装一部分的机器按实际数量看；macOS 桌面版是 4 个插件行 + 3 个 preset 行，见 §3.2）：
 
 `include:dsh-baihua-bridge` / `include:dsh-baihua-local-ai` / `include:dsh-hysteria-proxy` /
 `include:dsh-openvino` / `include:dsh-dev-workbench` / `include:icon-standard` / `include:dsh-win-shell`；
@@ -330,7 +331,7 @@ Windows 本机惯例是 `~/.dsh/start-dsh.cmd`（后台跑并把日志写 `~/.ds
 | 插件 | 验证动作 | 通过标准 |
 |---|---|---|
 | `baihua-dsh-plugin` | `curl http://127.0.0.1:<端口>/dsh-bridge/status` | 返回 JSON 且 `service: "dsh-baihua-bridge"`、`ok: true`；配了 `token` 时除 `/status` 外要求 Bearer |
-| `baihua-local-ai-dsh-plugin` | `curl http://127.0.0.1:<端口>/dsh-local-ai/status` | `models` 非空（没有 OVMS 时为空是预期，说明"能力缺失"不是"插件没装"） |
+| `baihua-local-ai-dsh-plugin` | `curl http://127.0.0.1:<端口>/dsh-local-ai/status` | `models` 非空（macOS 应出现 source `mlx` 的模型；没有 MLX/OVMS 时为空是预期，说明"能力缺失"不是"插件没装"） |
 | `hysteria-dsh-plugin` | agent 调 `proxy_status` | 返回代理运行状态；未装 hysteria 时启动类工具会明确报错，不会假装成功 |
 | `openvino-dsh-plugin` | agent 调 `openvino_env_diag` | 返回设备/版本/OVMS 注册模型；缺 OpenVINO 时给出修复建议而非崩溃 |
 | `dsh-dev-workbench` | `curl http://127.0.0.1:<端口>/dsh-dev-workbench/status` | 返回设备列表与后台操作；卡片在设置页可见 |
@@ -360,17 +361,18 @@ node C:\Users\<你>\src\win-shell-dsh-plugin\selftest.mjs   # 仅 Windows，15 �
 ### 3.2 macOS 桌面版（DSH 0.3）验证记录（2026-12-13）
 
 这台 Mac 跑的是 **DSH 桌面版 `0.3.0-rc.1`**，插件挂在 **desktop profile**（`~/.dsh/profiles/desktop`），
-不是 §2 示例的 web profile。三个插件以 `link:` 装在该 profile，修完版本门与路由鉴权后实测：
+不是 §2 示例的 web profile。四个插件以 `link:` 装在该 profile，修完版本门与路由鉴权后实测：
 
 | 检查 | 命令 / 动作 | 结果 |
 |---|---|---|
-| 版本门 | `plugin_manager { action: "list_plugins" }` | `include:dsh-baihua-bridge`、`include:dsh-hysteria-proxy`、`include:icon-standard`、`include:preset-baihua-{tcm,baishi,stock}` 均 `active` |
+| 版本门 | `plugin_manager { action: "list_plugins" }` | `include:dsh-baihua-bridge`、`include:dsh-baihua-local-ai`、`include:dsh-hysteria-proxy`、`include:icon-standard`、`include:preset-baihua-{tcm,baishi,stock}` 均 `active` |
 | 桥接健康 | `curl -s http://127.0.0.1:<端口>/dsh-bridge/status` | `200`，`{"service":"dsh-baihua-bridge","ok":true,…}` |
 | 百花卡片 | `curl -s http://127.0.0.1:<端口>/dsh-bridge/bh/status-ui` | `200`，返回服务/数据库状态 |
 | 代理卡片 | `curl -s http://127.0.0.1:<端口>/dsh-bridge/proxy/status-ui` | `200`，hysteria + auth-proxy 运行中 |
 | 运维工具 | agent 调 `bh_status` | 正常（macOS 走 `bh` 的 `.sh`） |
 | 代理工具 | agent 调 `proxy_status` | 正常，HTTP :7890 / SOCKS5 :1080 连通 |
 | 图标标准 | `icon_blueprint { platform: "web" }` / `icon_render`（显式传 `browser`） | blueprint 返回精确几何；render 出齐 5 张 PNG（32/180/192/512/maskable-512） |
+| 本地 AI（MLX） | `curl /dsh-local-ai/status` + `local_ai_small_task` | models 含 `mlx-community/Qwen3-4B-4bit`（source `mlx`、4B/4bit/32K）；小任务实测 0.25–0.9s、输出 4–20 tok |
 
 三个 preset 对应 `baihua-dsh-plugin` 的 `presets/*.patch.yml`；`stock` 依赖的外部能力
 （`hithink-finance` CLI、`baihua_stock_*` 工具）缺失时 persona 会降级说明，不报错，`tcm` / `baishi` 无外部依赖。
@@ -420,6 +422,8 @@ Windows 主力机同日升到 `0.3.0-rc.1`。升级后插件页出现 5 个「�
    换装顺序：先 `set_bundle` 停用单插件 bundle，再 `install_bundle` 聚合包。
 2. **`link:` 安装不装依赖**——profile 的 `pnpm install` 只建 junction，插件自己的 `ws`/`schemastery`
    要在插件仓库里再跑一次 `pnpm install`，否则 `failed to import: Cannot find package 'ws'`。
+   `baihua-local-ai-dsh-plugin` 还要 `@deepseek-ai/dsh-llm`/`dsh-tools`（peer，`pnpm install` 会按当前
+   DSH 版本装进插件 `node_modules`；删掉 peer 声明会让 reload 报 `ERR_MODULE_NOT_FOUND`）。
 3. **服务端插件代码改了，先试免重启**——HMR 的 watch root 只覆盖前端卡片；`apply()`/工具处理器
    通常不热生效，但 `plugin_manager { action: "set_bundle", target: "<包名>", enabled: false }`
    再 `enabled: true` 会让 loader 重新 import 并热应用（2026-12-13 在 desktop profile 实测有效，
