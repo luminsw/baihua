@@ -2,13 +2,16 @@
 
 > **定位**：本文回答"换一台机器（或新同事）要把 DSH + 百花插件生态跑起来，需要装哪些插件、配哪些东西"。
 > 插件生态的功能与架构总览见 [DSH_INTEGRATION.md](DSH_INTEGRATION.md)；本文只讲**安装、平台限制与配置**。
-> 清单实测于 2026-12-13（Windows 11 主力机，DSH `0.2.2-rc.5`，web profile 已加载 7 个自研插件），
-> 路径按你的用户目录替换。
+> 清单实测于 2026-12-13：Windows 11 主力机（DSH `0.2.2-rc.5`，web profile 已加载 7 个自研插件）；
+> 同日 macOS 桌面版复核（DSH `0.3.0-rc.1`，**desktop profile** 只装 `baihua-dsh-plugin` + `hysteria-dsh-plugin`，
+> 0.3 的版本门与路由鉴权差异见 §2.1、§3.2、§5 第 3/9 条）。路径按你的用户目录替换。
 
 ## 1. 当前装了哪些插件
 
-DSH 装在 `~/.dsh/`，插件装在 **web profile**（`~/.dsh/profiles/web/package.json`）。
-`desktop` / `headless` 两个 profile 保持干净（无插件），不要动。
+DSH 装在 `~/.dsh/`，插件装在 **web profile**（`~/.dsh/profiles/web/package.json`；
+DSH **桌面版**用的是 `profiles/desktop/`，别改错层，见 §3.2）。
+Windows 主力机上 `desktop` / `headless` 两个 profile 保持干净（插件只进 web）；
+macOS 桌面版是例外——它本身就跑在 `desktop` profile 里。
 
 实测 web profile 的组成：**1 个聚合 bundle + 7 个插件的行 + 3 个 agent preset + 5 个 MCP 服务**
 （`plugin_manager list_plugins` 里对应 `enabled: true, fiberPhase: active`）。
@@ -81,7 +84,9 @@ DSH 装在 `~/.dsh/`，插件装在 **web profile**（`~/.dsh/profiles/web/packa
 
 - **Node.js ≥ 22.19**（或 ≥ 24）
 - **pnpm ≥ 10**（`dsh plugin` 用它装包；从 git 装包时首次需要授权 build 脚本，见 §2.2）
-- **DSH ≥ 0.2.0-rc.2**（本机 `0.2.2-rc.5`；插件 peerDependencies 是 `^0.2.0-rc.2`，DSH 大版本升级后要同步 bump）
+- **DSH 0.2.2-rc.5 ~ 0.3.x**：插件现在声明 `engines.dsh: ">=0.2.2-rc.5 <0.3.0 || ^0.3.0-rc.1"`
+  （存在 `engines.dsh` 时**只有它**参与版本裁决，`peerDependencies` 不再拦；以前写的是 `^0.2.0-rc.2`，
+  0.3 一升就被拒）。DSH 换大版本只改这一处；0.2 → 0.3 还有路由鉴权差异，见 §5 第 9 条。
 - `git`（clone 插件仓库 / `bh_*` 的提交推送）
 - Windows 另建议：`pwsh` 7（插件与脚本都按 UTF-8 设计的；`powershell` 5.1 需要 BOM）
 
@@ -291,13 +296,19 @@ Windows 本机惯例是 `~/.dsh/start-dsh.cmd`（后台跑并把日志写 `~/.ds
 
 ## 3. 装完怎么验证
 
-先看清单：`plugin_manager { action: "list_plugins" }`，7 行应该都是 `enabled: true, fiberPhase: active`：
+先看清单：`plugin_manager { action: "list_plugins" }`，7 行应该都是 `enabled: true, fiberPhase: active`
+（只装一部分的机器按实际数量看；macOS 桌面版是 4 行，见 §3.2）：
 
 `include:dsh-baihua-bridge` / `include:dsh-baihua-local-ai` / `include:dsh-hysteria-proxy` /
 `include:dsh-openvino` / `include:dsh-dev-workbench` / `include:icon-standard` / `include:dsh-win-shell`；
 另有 `include:preset-baihua-{tcm,baishi,stock}` 三行、`include:mcp-*` 五行。
 
 再逐个插件做最小验证（`<端口>` = 当前 DSH web 的实际端口）：
+
+> **0.3 上先看 401**：DSH 0.3 的 `webServer.register()` / `registerUpgrade()` 不传 `auth` 时默认
+> `required`（要浏览器会话），插件路由会被宿主直接回 `401 unauthorized`，`/dsh-bridge/status` 也一样，
+> 看起来像"插件没加载"。插件源码已给这些路由显式加 `auth: "anonymous"`（仍只绑回环、插件自己的
+> `token` 鉴权不变），见 §5 第 9 条。
 
 | 插件 | 验证动作 | 通过标准 |
 |---|---|---|
@@ -322,10 +333,31 @@ node C:\Users\<你>\src\win-shell-dsh-plugin\selftest.mjs   # 仅 Windows，15 �
 | 现象 | 多半是 |
 |---|---|
 | `list_plugins` 里没有那一行 | 没装 / 没进 `dsh.profile.bundles` / 装了两份同 id 被去重 |
+| `list_bundles` 里 `error.code: incompatible-version`、行数为 0 | `engines.dsh`（缺省时看 `peerDependencies`）不接受当前 DSH 版本，改范围，见 §2.1 |
 | 行在、`fiberPhase: failed` | 模块导入失败（多半是 `link:` 没跑 `pnpm install`，`Cannot find package '…'`） |
+| 行 `active`、HTTP 却回 `401 unauthorized` | DSH 0.3 路由默认 `auth: "required"`，见 §5 第 9 条 |
 | 行 `active`、工具调用报"找不到命令/可执行文件" | 外部依赖缺失（`bh`/`hysteria`/`Chrome`/`adb`），不是插件问题 |
 | 行 `active`、`win_*` / `dev_*` 在 macOS/Linux 上必失败 | **平台不支持**（§1.1），不是配置问题 |
-| 改了源码没生效 | 需要重启 DSH（`apply()`/工具处理器不热生效；客户端卡片才走 HMR） |
+| 改了源码没生效 | 先 `set_bundle` 关→开强制重载（§5 第 3 条）；仍不行再重启 DSH |
+
+### 3.2 macOS 桌面版（DSH 0.3）验证记录（2026-12-13）
+
+这台 Mac 跑的是 **DSH 桌面版 `0.3.0-rc.1`**，插件挂在 **desktop profile**（`~/.dsh/profiles/desktop`），
+不是 §2 示例的 web profile。两个插件以 `link:` 装在该 profile，修完版本门与路由鉴权后实测：
+
+| 检查 | 命令 / 动作 | 结果 |
+|---|---|---|
+| 版本门 | `plugin_manager { action: "list_plugins" }` | `include:dsh-baihua-bridge`、`include:dsh-hysteria-proxy`、`include:preset-baihua-tcm`、`include:preset-baihua-baishi` 均 `active` |
+| 桥接健康 | `curl -s http://127.0.0.1:<端口>/dsh-bridge/status` | `200`，`{"service":"dsh-baihua-bridge","ok":true,…}` |
+| 百花卡片 | `curl -s http://127.0.0.1:<端口>/dsh-bridge/bh/status-ui` | `200`，返回服务/数据库状态 |
+| 代理卡片 | `curl -s http://127.0.0.1:<端口>/dsh-bridge/proxy/status-ui` | `200`，hysteria + auth-proxy 运行中 |
+| 运维工具 | agent 调 `bh_status` | 正常（macOS 走 `bh` 的 `.sh`） |
+| 代理工具 | agent 调 `proxy_status` | 正常，HTTP :7890 / SOCKS5 :1080 连通 |
+
+preset 行数以本机 checkout 为准：本机装的 `baihua-dsh-plugin` 是 2 个 preset
+（`tcm` / `baishi`）；origin/master 的 `24ec1c7` 又加了 `baihua-stock`，拉到最新后会变成 3 行。
+
+未验证：设置页卡片在界面里的实际渲染、`/dsh-bridge/chat` 拉起 agent 会话的端到端流程。
 
 ## 4. 机器特定项（照抄模板后必改）
 
@@ -349,8 +381,10 @@ node C:\Users\<你>\src\win-shell-dsh-plugin\selftest.mjs   # 仅 Windows，15 �
    换装顺序：先 `set_bundle` 停用单插件 bundle，再 `install_bundle` 聚合包。
 2. **`link:` 安装不装依赖**——profile 的 `pnpm install` 只建 junction，插件自己的 `ws`/`schemastery`
    要在插件仓库里再跑一次 `pnpm install`，否则 `failed to import: Cannot find package 'ws'`。
-3. **服务端插件代码改了必须重启 DSH**——HMR 的 watch root 只覆盖前端卡片，
-   `apply()`/工具处理器模块不热生效；改完一律重启再验证。
+3. **服务端插件代码改了，先试免重启**——HMR 的 watch root 只覆盖前端卡片；`apply()`/工具处理器
+   通常不热生效，但 `plugin_manager { action: "set_bundle", target: "<包名>", enabled: false }`
+   再 `enabled: true` 会让 loader 重新 import 并热应用（2026-12-13 在 desktop profile 实测有效，
+   `application: applied`）。不确定时仍以重启 DSH 为准。
 4. **`mcp-baihua` 只在 profile 层 insert**——挪到用户层会与 profile 层重复，
    报 `duplicate loader entry id: mcp-baihua`。
 5. **百花 MCP 的 URL 指向统一入口**（`:80`/nginx/Traefik + `/mcp`），
@@ -360,3 +394,9 @@ node C:\Users\<你>\src\win-shell-dsh-plugin\selftest.mjs   # 仅 Windows，15 �
 7. **改了 `link:` 指向的目录要重启**——loader 会报 `restart-required`（`package-moved`），
    热加载换不掉已经 import 的模块。
 8. `git push` 失败时的代理流程见 `AGENTS.md`「DSH 插件 / 集成」节。
+9. **DSH 0.3 的路由鉴权默认值变了**——`webServer.register()` / `registerUpgrade()` 不传 `auth` 时默认
+   `required`（要求浏览器会话），插件的 `/dsh-bridge/*` 会被宿主直接回 `401 unauthorized`，连
+   `/dsh-bridge/status` 也不例外。0.2 时代默认匿名，所以从 0.2 升上来会表现为"插件 `active`、HTTP 全 401"。
+   修法：这些路由显式传 `auth: "anonymous"`（`baihua-dsh-plugin` 9 条含 WS upgrade、
+   `hysteria-dsh-plugin` 2 条已改）；插件自己的 token 鉴权照旧，路由仍只注册在回环 webServer 上，
+   LAN 监听另走 `lanListen`。
