@@ -67,6 +67,11 @@ curl -fsSL https://raw.githubusercontent.com/luminsw/baihua/main/scripts/install
 前置条件：Linux + systemd、普通用户 + sudo、.NET SDK 11（仅构建需要；运行只要 .NET 11 运行时）。
 不需要 Docker / k3s / PostgreSQL。
 
+机器上并存多套 dotnet（`/usr/share/dotnet`、`/usr/lib/dotnet`、`/opt/dotnet`、`~/.dotnet`）时，
+`bh build` 会按"哪套真有 SDK ≥ 11"自动选并导出 `DOTNET_ROOT`/`PATH`；`bh doctor` 显示选中项，
+以及 PATH 上那个是否与它不同（不同则手动 `dotnet build` 仍会报 `NETSDK1045`）。显式指定：
+`BAIHUA_DOTNET_ROOT=/opt/dotnet bh build`。
+
 ### 常用命令
 
 | 命令 | 作用 |

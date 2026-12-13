@@ -12,6 +12,7 @@
 
 ```bash
 # .NET SDK 11：brew install dotnet，或用官方脚本装到 ~/.dotnet（无需 sudo）
+# 机器上有多套 dotnet 时，bh 自动挑带 SDK 11 的那套（bh doctor 显示选中了哪个）
 curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 11.0
 
 ./tools/bh/bh.sh install   # 写 LaunchAgent + 装定位器到 ~/.local/bin

@@ -39,6 +39,81 @@ warn() { printf '[%s] %s\n' "${TAG:-bh}" "$*" >&2; }
 die()  { printf '[%s] %s\n' "${TAG:-bh}" "$*" >&2; exit 1; }
 tag()  { TAG="$1"; }
 
+# ---------- .NET SDK 解析 ----------
+# 仓库 TFM 统一是 net11.0：构建要 SDK >= 11，运行要 11.x 运行时。
+# Linux 上常见的多套安装：/usr/share/dotnet（Microsoft deb/rpm）、/usr/lib/dotnet（发行版包）、
+# /opt/dotnet、$HOME/.dotnet（dotnet-install.sh）。PATH 里第一个不一定带 SDK 11，
+# 只信 `command -v dotnet` 会让 publish 阶段翻成一串 NETSDK1045。
+# 这里按"哪个安装里真有 SDK >= 11"挑根目录（与 mac/native 同一套逻辑）。
+DOTNET_MIN_MAJOR="${BAIHUA_DOTNET_MIN_MAJOR:-11}"
+DOTNET_ROOT_RESOLVED=""
+DOTNET_VERSION_RESOLVED=""
+# 解析前的 PATH 上的 dotnet（用于提示"你 shell 里那个不是 bh 用的这个"）
+DOTNET_ON_PATH_BEFORE="$(command -v dotnet 2>/dev/null || true)"
+
+# 软链换成真实路径（与 mac/native 同一套实现，不依赖 realpath）
+phys_dir() {
+    local p="$1" target
+    while [ -L "$p" ]; do
+        target="$(readlink "$p")"
+        case "$target" in
+            /*) p="$target" ;;
+            *)  p="$(dirname "$p")/$target" ;;
+        esac
+    done
+    ( cd "$(dirname "$p")" 2>/dev/null && pwd -P )
+}
+
+# 候选 dotnet 根目录（去重）：显式环境变量 > PATH 上的 dotnet > 常见安装位置
+dotnet_candidates() {
+    local c first=""
+    first="$(command -v dotnet 2>/dev/null)" || first=""
+    for c in "${BAIHUA_DOTNET_ROOT:-}" "${DOTNET_ROOT:-}" "$first" \
+             /usr/share/dotnet /usr/lib/dotnet /usr/local/share/dotnet /opt/dotnet "$HOME/.dotnet"; do
+        [ -n "$c" ] || continue
+        if [ -d "$c" ] && [ -x "$c/dotnet" ]; then
+            ( cd "$c" 2>/dev/null && pwd -P )
+        elif [ -x "$c" ] && [ ! -d "$c" ]; then
+            # PATH 上的 dotnet（常是 /usr/bin/dotnet 软链）：取它所在的安装根
+            phys_dir "$c"
+        fi
+    done | awk 'NF && !seen[$0]++'
+}
+
+# 该安装里最高的 SDK 主版本（只有运行时、没装 SDK 时输出空）
+dotnet_sdk_major() {
+    "$1/dotnet" --list-sdks 2>/dev/null | sed -n 's/^\([0-9][0-9]*\)\..*/\1/p' | sort -n | tail -n 1
+}
+
+# 选中安装并导出 PATH/DOTNET_ROOT；返回 0 表示选中的安装带 SDK >= 要求。
+# 找不到合格安装时仍记住现有安装（让 require_dotnet / doctor 报得出真实版本）。
+resolve_dotnet() {
+    local root major fallback="" fallback_version=""
+    if [ -z "$DOTNET_ROOT_RESOLVED" ]; then
+        while IFS= read -r root; do
+            [ -n "$root" ] || continue
+            major="$(dotnet_sdk_major "$root")"
+            [ -n "$major" ] || continue
+            if [ "$major" -ge "$DOTNET_MIN_MAJOR" ] 2>/dev/null; then
+                DOTNET_ROOT_RESOLVED="$root"
+                DOTNET_VERSION_RESOLVED="$("$root/dotnet" --version 2>/dev/null)"
+                break
+            fi
+            [ -n "$fallback" ] || { fallback="$root"; fallback_version="$("$root/dotnet" --version 2>/dev/null)"; }
+        done <<EOF
+$(dotnet_candidates)
+EOF
+        [ -n "$DOTNET_ROOT_RESOLVED" ] || { DOTNET_ROOT_RESOLVED="$fallback"; DOTNET_VERSION_RESOLVED="$fallback_version"; }
+    fi
+    [ -n "$DOTNET_ROOT_RESOLVED" ] || return 1
+    if [ "$(command -v dotnet 2>/dev/null)" != "$DOTNET_ROOT_RESOLVED/dotnet" ]; then
+        export PATH="$DOTNET_ROOT_RESOLVED:$PATH"
+    fi
+    export DOTNET_ROOT="$DOTNET_ROOT_RESOLVED"
+    major="$(dotnet_sdk_major "$DOTNET_ROOT_RESOLVED")"
+    [ "${major:-0}" -ge "$DOTNET_MIN_MAJOR" ] 2>/dev/null
+}
+
 usage() {
     cat <<'EOF'
 bh — 百花 Linux 原生服务管理（systemd + SQLite）
@@ -309,10 +384,18 @@ uninstall_all() {
 # ---------- 构建 ----------
 
 require_dotnet() {
-    command -v dotnet >/dev/null 2>&1 || die "需要 .NET SDK 11（dotnet）。安装后重试。"
-    local major
-    major="$(dotnet --version 2>/dev/null | cut -d. -f1)"
-    [ "${major:-0}" -ge 11 ] 2>/dev/null || warn "当前 dotnet 版本 $(dotnet --version 2>/dev/null) 可能低于 11，请确认"
+    if ! resolve_dotnet; then
+        local hint="curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel ${DOTNET_MIN_MAJOR}.0"
+        if [ -n "${DOTNET_ROOT_RESOLVED:-}" ]; then
+            warn "找到的 dotnet 最高只有 SDK ${DOTNET_VERSION_RESOLVED:-?}：${DOTNET_ROOT_RESOLVED}"
+            warn "已检查：$(dotnet_candidates | tr '\n' ' ')"
+            die "构建需要 .NET SDK ${DOTNET_MIN_MAJOR}+（仓库 TFM 为 net${DOTNET_MIN_MAJOR}.0）。安装：$hint"
+        fi
+        die "未找到 dotnet。安装 .NET SDK ${DOTNET_MIN_MAJOR}：$hint"
+    fi
+    if [ -n "$DOTNET_ON_PATH_BEFORE" ] && [ "$DOTNET_ON_PATH_BEFORE" != "$DOTNET_ROOT_RESOLVED/dotnet" ]; then
+        info "dotnet ${DOTNET_VERSION_RESOLVED}（${DOTNET_ROOT_RESOLVED}）；PATH 上原先是 $DOTNET_ON_PATH_BEFORE"
+    fi
 }
 
 publish_service() {
@@ -515,20 +598,23 @@ doctor() {
         warn "fail systemd 未运行（容器/WSL 内无法用 systemd 形态）"; failed=1
     fi
 
-    if command -v dotnet >/dev/null 2>&1; then
-        local sdk; sdk="$(dotnet --version 2>/dev/null)"
-        if [ "$(printf '%s' "${sdk%%.*}" | tr -dc '0-9')" -ge 11 ] 2>/dev/null; then
-            info "ok   dotnet SDK $sdk"
-        else
-            warn "warn dotnet $sdk（构建需要 SDK 11）"
+    if resolve_dotnet 2>/dev/null; then
+        info "ok   dotnet SDK ${DOTNET_VERSION_RESOLVED}（${DOTNET_ROOT_RESOLVED}）"
+        # PATH 上是另一套安装时要说清楚，否则手动 dotnet build 会莫名报 NETSDK1045
+        if [ -n "$DOTNET_ON_PATH_BEFORE" ] && [ "$DOTNET_ON_PATH_BEFORE" != "$DOTNET_ROOT_RESOLVED/dotnet" ]; then
+            info "info PATH 上是 $("$DOTNET_ON_PATH_BEFORE" --version 2>/dev/null)（${DOTNET_ON_PATH_BEFORE}），bh 用上面的安装"
         fi
-        if dotnet --list-runtimes 2>/dev/null | grep -q 'Microsoft.NETCore.App 11\.'; then
-            info "ok   .NET 11 运行时已安装"
-        else
-            warn "warn 未发现 .NET 11 运行时（framework-dependent 产物无法启动）"
-        fi
+    elif [ -n "${DOTNET_ROOT_RESOLVED:-}" ]; then
+        warn "warn dotnet 最高只有 SDK ${DOTNET_VERSION_RESOLVED:-未知}（${DOTNET_ROOT_RESOLVED}）；构建需要 SDK ${DOTNET_MIN_MAJOR}+（仓库 TFM net${DOTNET_MIN_MAJOR}.0）"
     else
         warn "warn 未安装 dotnet（仅运行已发布产物时可忽略）"
+    fi
+    if [ -n "${DOTNET_ROOT_RESOLVED:-}" ]; then
+        if "$DOTNET_ROOT_RESOLVED/dotnet" --list-runtimes 2>/dev/null | grep -q "Microsoft.NETCore.App ${DOTNET_MIN_MAJOR}\."; then
+            info "ok   .NET ${DOTNET_MIN_MAJOR} 运行时已安装（${DOTNET_ROOT_RESOLVED}）"
+        else
+            warn "warn 未发现 .NET ${DOTNET_MIN_MAJOR} 运行时（framework-dependent 产物无法启动）"
+        fi
     fi
 
     local svc unit bin
@@ -566,8 +652,15 @@ doctor() {
             local result
             result="$(python3 - "$DB_PATH" <<'PY' 2>/dev/null
 import sqlite3, sys
+path = sys.argv[1]
 try:
-    con = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+    # 先按只读打开。WAL 库在 -shm 不存在（服务已停）时 mode=ro 会报 SQLITE_CANTOPEN，
+    # 这时退回普通连接：本次只执行 pragma/select，不会写数据；而用 immutable=1 会绕过
+    # -wal 里未 checkpoint 的内容，integrity_check 结果不可信。
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    except sqlite3.OperationalError:
+        con = sqlite3.connect(path)
     print("|".join([
         con.execute("pragma integrity_check").fetchone()[0],
         str(len(con.execute("select name from sqlite_master where type='table'").fetchall())),

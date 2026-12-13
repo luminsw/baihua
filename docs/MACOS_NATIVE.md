@@ -40,6 +40,30 @@ bh status --json            # DSH 插件消费的状态
 bh doctor [--json]          # 体检
 ```
 
+### 多个 dotnet 安装并存时怎么选
+
+一台开发机常有不止一套 .NET：`~/.dotnet`（`dotnet-install.sh` 装的）、
+`/usr/local/share/dotnet`（官方 pkg）、brew 的 `libexec`。**PATH 里第一个不一定带 SDK 11**，
+而仓库 TFM 是 `net11.0` —— 只信 `command -v dotnet` 会让 `bh build` 在 publish 阶段翻成
+一串 `NETSDK1045: 当前 .NET SDK 不支持面向 .NET 11.0`，并连带 `bh update` 失败。
+
+所以 `bh` 自己解析：按 `BAIHUA_DOTNET_ROOT` → `DOTNET_ROOT` → PATH 上的 `dotnet` →
+`/usr/local/share/dotnet` / brew / `~/.dotnet` 的顺序，挑**第一个真有 SDK ≥ 11** 的安装，
+把它的 `DOTNET_ROOT`/`PATH` 导出给构建，并写进 `bh install` 生成的 wrapper 与 plist
+（启动服务用的是同一个安装，不会出现"构建用 11、运行找 10"）。
+
+`bh doctor` 会同时列出两边：
+
+```
+[doctor] ok   dotnet SDK 11.0.101（/usr/local/share/dotnet）
+[doctor] info dotnet PATH PATH 上是 10.0.404（/Users/you/.dotnet/dotnet），bh 用上面的安装
+```
+
+第二行出现时说明**你 shell 里的 `dotnet` 和 `bh` 用的不是同一个**：`bh build` 没问题，
+但手动 `dotnet build` 会走 PATH 那个（可能报 NETSDK1045）。要么把 SDK 11 装进 PATH 那套
+（`--install-dir ~/.dotnet`），要么调整 `~/.zprofile` 里的 `DOTNET_ROOT` / `PATH`。
+显式指定用：`BAIHUA_DOTNET_ROOT=/usr/local/share/dotnet bh build`。
+
 数据目录 `~/.baihua`（`BAIHUA_HOME` 可覆盖）：
 
 ```
@@ -155,8 +179,10 @@ BAIHUA_DASHBOARD_PRINT_ONLY=1 bh dashboard     # URL 变成 http://<局域网IP>
    `dotnet publish` 会产出 Linux 可执行文件，运行时报 `Exec format error`。
    `bh build` 因此显式传 `-r osx-arm64`（Intel 机器为 `osx-x64`）并 `--self-contained false`。
 2. **apphost 找不到运行时**：framework-dependent 产物由 launchd 启动时环境里没有 `DOTNET_ROOT`，
-   会报 `You must install .NET to run this application`。wrapper 和 plist 都会补
-   `DOTNET_ROOT=$HOME/.dotnet`（若该目录存在），也可以用 `config/server.env` 覆盖。
+   会报 `You must install .NET to run this application`。wrapper 和 plist 都写入 `bh` 解析出的
+   那套安装（见上一节"多个 dotnet 安装并存时怎么选"；解析不到时回退 `~/.dotnet`），
+   也可以用 `config/server.env` 覆盖。**构建与运行必须指向同一套 11.x**：只改一边就会出现
+   "发布成功但服务起不来"。
 3. **bash 3.2 + UTF-8 会吞字节**：macOS 自带 `/bin/bash` 是 3.2，在 UTF-8 locale 下
    `$var` 紧跟中文时，变量名会把中文首字节吞进去（轻则输出乱码，重则
    `unbound variable`）。**变量后接非 ASCII 一律写 `${var}`**：

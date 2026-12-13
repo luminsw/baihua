@@ -324,7 +324,9 @@ dotnet build services/BaiHua.slnx -c Release
   用户级 LaunchAgent `com.baihua.server` / `com.baihua.webui` 写在 `~/Library/LaunchAgents`，产物发布到
   `$BAIHUA_HOME/bin/{server,webui}`，日志为 `$BAIHUA_HOME/logs/<svc>.log`。macOS 上 `bh build` 必须显式用
   `-r osx-arm64`（或 `osx-x64`）覆盖项目里为 Linux 部署包写死的 `linux-x64` RID，否则产出的是 Linux 可执行文件。
-  详见 `docs/MACOS_NATIVE.md`。
+  机器上并存多套 dotnet（`~/.dotnet` / `/usr/local/share/dotnet` / brew）时，`bh` 按"哪套真有 SDK 11"自动选并写进
+  wrapper/plist（构建与运行同一套）；`bh doctor` 会显示选中项与 PATH 上那个是否一致。报 `NETSDK1045` 时先看这里，
+  不要去删 `bin`/`obj`。详见 `docs/MACOS_NATIVE.md`。
 - **禁止再引入/建议**：把仓库与工具链迁到 WSL 发行版里开发、在 WSL 内跑 k3s、Windows 侧 `bh-k3s` / Docker Desktop 等形态。
 - 新增部署方式前先确认能落进这三格，落不进就不做。
 
