@@ -25,8 +25,9 @@ bh dashboard               # 取 CLI token 并在浏览器打开 WebUI
 
 数据目录为 `~/.baihua`（`BAIHUA_HOME` 可覆盖），日志在 `~/.baihua/logs/<svc>.log`
 （超过 `BAIHUA_LOG_ROTATE_MB` 默认 64MB 时 `bh start` 轮换，保留 5 份）。
-macOS 上**没有** `bh lan` / `bh autostart`：launchd 的 `RunAtLoad` 就是登录自启，
-局域网入口用 `bh proxy install`（Homebrew nginx）或直接在路由器做端口映射。
+macOS 上**没有** `bh lan` / `bh autostart`：launchd 的 `RunAtLoad` 就是登录自启。
+`bh proxy install`（Homebrew nginx `:80` → 5177/8788）只是让浏览器能用不带端口的地址访问，
+**手机扫码配对不依赖它**——二维码走 `http://<IP>:8788` 直连，详见下面「手机连接」章节。
 
 ## 首次运行
 
@@ -35,14 +36,36 @@ winget install --id Microsoft.DotNet.SDK.10   # 部署包形态可跳过（apps\
 \tools\bh\bh.ps1 install          # 装定位器到 ~\.local\bin，加入用户 PATH
 bh build                          # dotnet publish 到 out\native（部署包形态不可 build）
 bh start                          # server(8788) → webui(5177)
-bh doctor                         # 体检：SQLite / 产物 / 端口 / lan / OVMS / AI 对话页
+bh doctor --fix                   # 体检并自动修可修项（放行防火墙 TCP 8788 —— 手机连服务器必须）
 bh dashboard                      # 打开 WebUI（自动登录）
-bh lan on                         # 局域网入口：宿主 :80 → 127.0.0.1:8788（手机/其它设备）
+bh lan on                         # 可选：:80 → 8788，方便浏览器用不带端口的地址访问（手机配对不依赖它）
 bh autostart on                   # 登录自启（不需要管理员）
 ```
 
 数据库为 SQLite（`%USERPROFILE%\.baihua\db\baihua.db`），无需本机 PostgreSQL；
 旧 PostgreSQL 数据用 `bh db-migrate`（`tools/db-migrate`）迁入。
+
+## 手机连接（花记扫码配对）
+
+配对二维码里的地址是 `http://<服务器局域网IP>:8788`（直连 Kestrel），
+**手机与服务器需在同一局域网，服务器放行 TCP 8788 即可**，不依赖 nginx / `:80` 反向代理。
+三平台要确保的事：
+
+| 平台 | 需要做的 | 说明 |
+|---|---|---|
+| Windows | `bh doctor --fix`（或 `bh update`）放行防火墙 TCP 8788 | 首次安装默认没放行；`bh lan on` 只是额外提供 `:80` 入口，手机配对**不需要**它 |
+| macOS | 无需额外操作 | 应用防火墙默认关闭；`bh proxy install` 只影响浏览器访问体验，手机配对不需要 |
+| Linux | 若发行版防火墙（ufw/firewalld）默认拒绝入站，放行 8788 | 脚本不自动放行防火墙；常见发行版 ufw 默认 inactive 则无需做 |
+
+操作步骤：浏览器 `bh dashboard` 打开 WebUI → 首页「设备集成 → 扫码配对」刷新二维码 →
+手机花记扫该码 → WebUI「待授权设备」出现后点授权 → 手机端若仍停在"等待授权"，
+退出重进 App（重连 WS + 重新注册）即可。
+
+连不上时的判断顺序：
+1. WebUI 待授权列表**空** → 注册请求没到服务端：查 `bh logs server 200` 有无 `/mg/register-device`；
+   没有就是手机没连上 8788（不同网段 / 防火墙 / IP 不对），不是授权逻辑问题。
+2. WebUI 授权成功但手机仍"等待授权" → WS 推送没收到，退出重进 App 自愈。
+3. 二维码显示的地址不带 `:8788` → 服务端不是最新代码，重新 `bh build` + `bh start`。
 
 ## 命令
 
@@ -79,7 +102,7 @@ bh autostart on                   # 登录自启（不需要管理员）
 
 | 命令 | 说明 |
 |---|---|
-| `bh lan on\|off\|status` | 宿主 `:80` → `127.0.0.1:8788` portproxy + 防火墙（移动端默认 80 端口无显式端号） |
+| `bh lan on\|off\|status` | 宿主 `:80` → `127.0.0.1:8788` portproxy + 防火墙（方便浏览器免端口访问；手机配对走 8788 直连，不依赖它） |
 
 ## 数据与环境
 
@@ -142,6 +165,8 @@ bh db-migrate --rewrite-prefix /app/data/vaults=$HOME/.baihua/vaults   # Postgre
 - 数据目录 `~/.baihua`（`BAIHUA_HOME` 覆盖）；`bh install` 会把单元里的 `%h/.baihua` 渲染成实际路径；
 - 端口由 appsettings 的 Kestrel 端点决定，改端口在 `config/server.env` 写
   `Kestrel__Endpoints__Http__Url=http://0.0.0.0:<port>`（`ASPNETCORE_URLS` 对已配置端点的应用不生效）；
+- 手机连接：脚本不自动配防火墙，若发行版 ufw/firewalld 默认拒绝入站需手动放行 TCP 8788；
+  改过端口的要把二维码地址里的 8788 换成实际端口。详见上面「手机连接」章节。
 - 更完整的迁移/备份/排障：`docs/LINUX_NATIVE.md`。
 
 ## macOS（原生 launchd + SQLite）
