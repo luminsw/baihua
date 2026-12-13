@@ -2,19 +2,24 @@
 
 > **定位**：本文回答"换一台机器（或新同事）要把 DSH + 百花插件生态跑起来，需要装哪些插件、配哪些东西"。
 > 插件生态的功能与架构总览见 [DSH_INTEGRATION.md](DSH_INTEGRATION.md)；本文只讲**安装、平台限制与配置**。
-> 清单实测于 2026-12-13：Windows 11 主力机（DSH `0.2.2-rc.5`，web profile 已加载 7 个自研插件）；
-> 同日 macOS 桌面版复核（DSH `0.3.0-rc.1`，**desktop profile** 装 `baihua-dsh-plugin` + `hysteria-dsh-plugin`
-> + `@luminsw/icon-standard`；0.3 的版本门与路由鉴权差异见 §2.1、§3.2、§5 第 3/9 条）。路径按你的用户目录替换。
+> 清单实测于 2026-12-13：Windows 11 主力机同日升到 `0.3.0-rc.1`，**desktop profile 7 个插件全部 `active`**（§3.3）；
+> macOS 桌面版复核（DSH `0.3.0-rc.1`，**desktop profile** 装 `baihua-dsh-plugin` + `hysteria-dsh-plugin`
+> + `@luminsw/icon-standard`，见 §3.2）。0.3 的版本门、路由鉴权与「bundle 行加载哪份包」差异见
+> §2.1、§2.3、§5 第 3/9/10 条。路径按你的用户目录替换。
 
 ## 1. 当前装了哪些插件
 
-DSH 装在 `~/.dsh/`，插件装在 **web profile**（`~/.dsh/profiles/web/package.json`；
-DSH **桌面版**用的是 `profiles/desktop/`，别改错层，见 §3.2）。
-Windows 主力机上 `desktop` / `headless` 两个 profile 保持干净（插件只进 web）；
-macOS 桌面版是例外——它本身就跑在 `desktop` profile 里。
+DSH 装在 `~/.dsh/`，插件挂在哪个 profile **取决于你用哪个入口**，别改错层：
 
-实测 web profile 的组成：**1 个聚合 bundle + 7 个插件的行 + 3 个 agent preset + 5 个 MCP 服务**
-（`plugin_manager list_plugins` 里对应 `enabled: true, fiberPhase: active`）。
+| 入口 | profile 目录 |
+|---|---|
+| DSH 桌面版（Windows / macOS） | `~/.dsh/profiles/desktop/` |
+| `npx @deepseek-ai/dsh web` | `~/.dsh/profiles/web/` |
+| headless / SDK | `~/.dsh/profiles/headless/`（保持干净） |
+
+2026-12-13 实测（Windows 主力机，DSH `0.3.0-rc.1`）：desktop 与 web 两个 profile 都是
+**7 个插件各选一个 bundle**（不是聚合包，原因见 §2.3 与 §5 第 10 条），另加 3 个 agent preset、
+5 个 MCP 服务；desktop 的 7 行在 `plugin_manager list_plugins` 里全部 `enabled: true, fiberPhase: active`。
 
 > **聚合 bundle**：`@luminsw/dsh-plugins`（本机 checkout 在 `~/src/dsh-plugins`，仓库 [luminsw/dsh-plugins](https://github.com/luminsw/dsh-plugins)）。
 > 它自身没有插件代码，只有一条 patch + 依赖声明，把下面 7 个插件一次插进 profile；行 id 与单插件安装时一致，
@@ -134,7 +139,13 @@ git clone https://github.com/luminsw/qihuang-icon-standard.git    ~/game/dsh-plu
       "bundles": [
         "@deepseek-ai/dsh-base",
         "@deepseek-ai/dsh-web-app",
-        "@luminsw/dsh-plugins"
+        "baihua-dsh-plugin",
+        "baihua-local-ai-dsh-plugin",
+        "hysteria-dsh-plugin",
+        "openvino-dsh-plugin",
+        "dsh-dev-workbench",
+        "win-shell-dsh-plugin",
+        "@luminsw/icon-standard"
       ]
     }
   },
@@ -151,9 +162,15 @@ git clone https://github.com/luminsw/qihuang-icon-standard.git    ~/game/dsh-plu
 }
 ```
 
-> **bundles 只写 3 项，别把单个插件也列进去**：聚合包的 patch 已经插入这 7 行，
-> 再把 `win-shell-dsh-plugin` / `hysteria-dsh-plugin` 当 bundle 选一次，同一 id 会被插两遍。
-> `@luminsw/icon-standard` 同理——它只需要出现在 `dependencies` 里。
+> **本机开发要选「7 个单插件 bundle」，不要选聚合包**（DSH ≥ 0.2.3-alpha.2 起的规则）：
+> 聚合包把它那 7 个插件写在 `dependencies` 里，于是**聚合包插入的行加载的是聚合包自己
+> `node_modules` 里的 GitHub 副本**，不是 profile 顶层 `link:` 的那份——改了 `~/src/<repo>`
+> 却不生效，步骤 5 的 `packageDir` 也会指到 `~/src/dsh-plugins/node_modules/…`。
+> 选单插件 bundle 时（它就是那个 `link:` 包本身），行才加载你的工作树，热改成立。
+>
+> 两者**不能同时选**：行 id 相同，同一 id 插两次会报错（§5 第 1 条）。
+> 聚合包留给"不需要改代码"的机器（§2.2）；这里不必把它写进 `bundles`，
+> 它仍可作为 `link:` 依赖留在 `dependencies` 里，只是不被选中。
 
 3）在该目录执行 `pnpm install`：`link:` 依赖被解析为 junction，各插件仓库的 `node_modules`
 复用 DSH 全局依赖层（`~/.dsh/profiles/node_modules`），版本与单例一致。
@@ -363,6 +380,24 @@ node C:\Users\<你>\src\win-shell-dsh-plugin\selftest.mjs   # 仅 Windows，15 �
 
 未验证：设置页卡片在界面里的实际渲染、`/dsh-bridge/chat` 拉起 agent 会话的端到端流程。
 
+### 3.3 Windows 桌面版（DSH 0.3，7 个插件）验证记录（2026-12-13）
+
+Windows 主力机同日升到 `0.3.0-rc.1`。升级后插件页出现 5 个「异常」：根因是这些包的
+`peerDependencies` 还写 `^0.2.0-rc.2`，被 0.3 的版本门拒了（补 `engines.dsh` 即可）；
+补完还要注意"聚合包插入的行加载聚合包自己的副本"（§5 第 10 条），所以 profile 改为选 7 个单插件 bundle。
+修复后实测：
+
+| 检查 | 动作 | 结果 |
+|---|---|---|
+| 版本门 | `plugin_manager { action: "list_bundles" }` | 7 个 bundle `enabled/installed = true`，返回全文 0 处 `incompatible-version` |
+| 行状态 | `plugin_manager { action: "list_plugins" }` | 7 行（`dsh-baihua-bridge` / `dsh-baihua-local-ai` / `dsh-hysteria-proxy` / `dsh-openvino` / `dsh-dev-workbench` / `dsh-win-shell` / `icon-standard`）全 `active` |
+| preset | 同上 | `preset-baihua-{tcm,baishi,stock}` 仍 `active`（来自 `baihua-dsh-plugin` 自己的 bundle patch） |
+| 状态路由 | `curl http://127.0.0.1:<端口>/{dsh-bridge,dsh-local-ai,dsh-openvino,dsh-dev-workbench}/status` | 全部 `200`（`auth: "anonymous"` 生效） |
+| 代理卡片 | `curl .../dsh-bridge/proxy/status-ui` | `200`，hysteria + auth-proxy running |
+| 工具 | `bh_status` / `proxy_status` / `openvino_status` / `dev_devices` / `win_probe` / `icon_blueprint` / `local_ai_small_task` | 各调一次均正常（本地模型 2.6s 返回摘要） |
+
+未验证：设置页卡片在界面里的渲染（只核了数据源 200）、`icon_render` 出图链路。
+
 ## 4. 机器特定项（照抄模板后必改）
 
 | 项 | 哪里 | 怎么取值 |
@@ -404,3 +439,8 @@ node C:\Users\<你>\src\win-shell-dsh-plugin\selftest.mjs   # 仅 Windows，15 �
    修法：这些路由显式传 `auth: "anonymous"`（`baihua-dsh-plugin` 9 条含 WS upgrade、
    `hysteria-dsh-plugin` 2 条已改）；插件自己的 token 鉴权照旧，路由仍只注册在回环 webServer 上，
    LAN 监听另走 `lanListen`。
+10. **bundle 插入的行加载「bundle 自己的包」，不是 profile 顶层的那份**（DSH ≥ 0.2.3-alpha.2）——
+    聚合包装的是它自己目录 `node_modules` 里的副本，而那份副本经常是旧的（升级后实测：
+    `openvino-dsh-plugin` 停在 0.1.0、`win-shell-dsh-plugin` 干脆没装）。后果就是"插件仓库里
+    `package.json` 已经改好，插件页仍显示异常 / 行被停用"。本机开发按 §2.3 选单插件 bundle；
+    继续用聚合包的机器要先在 `~/src/dsh-plugins` 里 `pnpm install` 把副本刷到新 commit。
