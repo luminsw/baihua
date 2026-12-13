@@ -192,18 +192,22 @@ bh open-webui logs 100       # 容器日志
   `OPENAI_API_BASE_URL=http://host.docker.internal:8788/mg/ai/v1`（Podman 下自动换成
   `host.containers.internal`），Open WebUI 的模型下拉直接列出本机 MLX、局域网算力池、云端模型，
   不必手工在「连接」里配。要改连别的 OpenAI 服务用 `BAIHUA_OW_OPENAI_BASE=<含/v1的地址>` 重建。
-  **坑**：Open WebUI 把连接配置持久化在 `webui.db` 的 `config` 表，DB 值优先于环境变量；
+  **坑**：Open WebUI 0.13 把连接配置持久化在 `webui.db` 的 `config` 表（key/value），
   老卷里存过 `["https://api.openai.com/v1"]` 时，界面会一直显示「暂无可用模型 / 连接 AI 服务后即可开始对话」，
-  日志里是 `get_all_models` 后跟 `Connection error:`。新容器带 `ENABLE_PERSISTENT_CONFIG=false`
-  不再读 DB，所以**重建容器即可修好**：
+  请求打到 api.openai.com、`dummy` key 401，列表自然为空。
+  `ENABLE_PERSISTENT_CONFIG=false` 只能挡住「写回」，挡不住这些**已经存在**的行（且
+  `get_openai_runtime_config()` 走 `Config` 层，是否读 DB 取决于该开关的实现细节，跨版本不可依赖）。
+  所以 `bh open-webui start` 现在每次都会核对并改写这 4 个键——`openai.api_base_urls`、
+  `openai.api_keys`、`rag.openai.api_base_url`、`rag.openai.api_key`——对齐到当前网关，
+  值有变化时自动重启容器让内存配置重载；对齐后重复执行不会再重启（幂等）。
+  要改连别的 OpenAI 服务用 `BAIHUA_OW_OPENAI_BASE=<含/v1的地址>`、换 key 用
+  `BAIHUA_OW_OPENAI_KEY=...`（默认 `dummy`，网关不校验），执行 `bh open-webui start` 即生效。
+  只想手工清一次老值：
   ```bash
-  bh open-webui stop && bh open-webui install   # 卷保留，聊天记录不丢
-  ```
-  若沿用旧容器（不带该 env），则清一次 DB 再重启：
-  ```bash
-  docker exec bh-open-webui python -c "import sqlite3;c=sqlite3.connect('/app/backend/data/webui.db');c.execute(\"delete from config where key like 'openai.%'\");c.commit()"
+  docker exec bh-open-webui python -c "import sqlite3;c=sqlite3.connect('/app/backend/data/webui.db');c.execute(\"delete from config where key like 'openai.api_base_urls' or key like 'openai.api_keys'\");c.commit()"
   docker restart bh-open-webui
   ```
+  清完别忘 `bh open-webui start`（会按 env 把正确的值补回去）。
 - **不进 `bh status --json`**：JSON 契约由 DSH 插件消费，容器组件用独立 `bh open-webui status` 查看。
 
 ## Apple Silicon 本地推理（MLX）

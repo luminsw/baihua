@@ -261,6 +261,68 @@ ow_api_base() {
     printf 'http://%s:%s/mg/ai/v1' "$(ct_host_alias)" "$OW_API_PORT"
 }
 
+# Open WebUI 0.13 起把「连接」配置整体搬进了 webui.db 的 config 表（key/value），
+# 且取连接走 Config 层；ENABLE_PERSISTENT_CONFIG=false 只挡住「写回」，挡不住老数据卷里
+# 已经存在的那几行。老卷残留的 https://api.openai.com/v1 + dummy key 会让界面永远显示
+# 「暂无可用模型」（请求打到 OpenAI、401 后列表为空），改 env 也不生效。
+# 这里在每次启动时把这几行对齐到当前网关；返回 0=有改动（需重启容器让内存配置重载）。
+ow_align_db_config() {
+    local base key out
+    [ "$(ct_state "$OW_CONTAINER" 2>/dev/null)" = running ] || return 1
+    base="$(ow_api_base)"
+    key="${BAIHUA_OW_OPENAI_KEY:-dummy}"
+    out="$(ctr exec -i "$OW_CONTAINER" python - "$base" "$key" <<'PY' 2>/dev/null
+import json, sqlite3, sys, time
+
+db = '/app/backend/data/webui.db'
+base, key = sys.argv[1], sys.argv[2]
+pairs = [
+    ('openai.api_base_urls', [base]),
+    ('openai.api_keys', [key]),
+    ('rag.openai.api_base_url', base),
+    ('rag.openai.api_key', key),
+]
+try:
+    con = sqlite3.connect(db, timeout=20)
+    con.execute('PRAGMA busy_timeout=20000')
+    if not con.execute("select 1 from sqlite_master where type='table' and name='config'").fetchone():
+        print('skip')
+        raise SystemExit(0)
+except Exception:
+    print('skip')
+    raise SystemExit(0)
+
+changed = 0
+for k, v in pairs:
+    row = con.execute('select value from config where key=?', (k,)).fetchone()
+    cur = json.loads(row[0]) if row and row[0] else None
+    if cur == v:
+        continue
+    nv = json.dumps(v, ensure_ascii=False)
+    if row:
+        con.execute('update config set value=?, updated_at=? where key=?', (nv, int(time.time()), k))
+    else:
+        con.execute('insert into config(key,value,updated_at) values(?,?,?)', (k, nv, int(time.time())))
+    changed += 1
+con.commit()
+print('changed:%d' % changed)
+PY
+)"
+    case "$out" in
+        changed:0) return 1 ;;
+        changed:*) return 0 ;;
+        *)         return 1 ;;
+    esac
+}
+
+# 对齐配置并在确有改动时重启容器（Config 在启动时读入内存，改库必须重启才生效）。
+ow_sync_db_config() {
+    ow_align_db_config || return 0
+    info "同步模型连接配置（webui.db -> $(ow_api_base)），重启容器 ..."
+    ctr container restart "$OW_CONTAINER" >/dev/null 2>&1 || return 0
+    ct_wait_port "$OW_PORT" 120 || warn "重启后 120s 内 :$OW_PORT 未就绪（bh open-webui logs 看日志）"
+}
+
 # ---------- 容器创建 ----------
 ow_new_container() {
     local image="$1" ov_env="" err attempt base
@@ -292,7 +354,8 @@ ow_new_container() {
         err="$(ctr run -d --name "$OW_CONTAINER" --network "$OW_NETWORK" --restart always \
             -p "$OW_PORT:8080" -v "$OW_VOLUME:/app/backend/data" \
             -e ENABLE_OLLAMA_API=false -e OLLAMA_BASE_URL=http://localhost:1 \
-            -e OPENAI_API_KEY=dummy -e RAG_OPENAI_API_KEY=dummy \
+            -e OPENAI_API_KEY="${BAIHUA_OW_OPENAI_KEY:-dummy}" \
+            -e RAG_OPENAI_API_KEY="${BAIHUA_OW_OPENAI_KEY:-dummy}" \
             -e RAG_EMBEDDING_ENGINE=openai -e RAG_EMBEDDING_MODEL=qwen3-embedding-0.6b \
             -e VIDEO_GENERATION_TIMEOUT=3600 -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 \
             -e ENABLE_PERSISTENT_CONFIG=false \
@@ -348,6 +411,8 @@ ct_start() {
 
     state="$(ct_state "$name")"
     if [ "$state" = running ] && ct_port_open "$port"; then
+        # 已运行不等于配置对：老数据卷里可能还留着 api.openai.com 的连接（见 ow_align_db_config）
+        [ "$kind" = open-webui ] && ow_sync_db_config
         info "已在运行 http://127.0.0.1:$port"; return
     fi
     if [ "$state" = running ] && ! ct_port_open "$port"; then
@@ -372,6 +437,8 @@ ct_start() {
         if [ "$kind" = openobserve ]; then
             info "就绪 http://127.0.0.1:${port}（账号 ${OO_USER}，口令见 ${OO_PASS_FILE}；需 bh restart server 注入）"
         else
+            # 首次启动时 config 表刚建出来，这里再对齐一次（新卷是空表，值等于 env，不会重启）
+            ow_sync_db_config
             info "就绪 http://127.0.0.1:$port"
         fi
     else
