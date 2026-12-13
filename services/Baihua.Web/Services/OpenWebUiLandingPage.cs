@@ -141,6 +141,10 @@ public static class OpenWebUiLandingPage
   <details id="ow-steps">
     <summary>还没有部署？展开看部署步骤（约 5 分钟）</summary>
     <ol>
+      <li><strong>用 bh 一键安装（推荐，可跳过下面的手工步骤）</strong>：<code>bh open-webui install</code>
+        会自动拉镜像、建容器，并把模型来源接到百花网关（容器内经 host 别名访问 8788 的
+        <code>/mg/ai/v1</code>，本机 MLX、局域网算力池、云端模型都会出现在下拉列表里）。
+        状态用 <code>bh open-webui status|logs</code> 查看。只有手工部署时才需要走下面 2～5 步。</li>
       <li><strong>拉取镜像</strong>（体积大，慢就换国内镜像站，内容相同、版本可能略滞后）：
         <pre>docker pull ghcr.io/open-webui/open-webui:main
 

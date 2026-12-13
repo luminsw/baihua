@@ -188,6 +188,22 @@ bh open-webui logs 100       # 容器日志
 - 容器创建偶发失败（首次拉镜像刚结束时引擎未就绪）会自动重试一次并打印真实报错，不再静默吞掉。
 - 国内加速还可在 `~/.orbstack/config/docker.json` 配 `registry-mirrors`（如 daocloud/1ms），
   配完 `orbctl restart -a` 生效。
+- **模型来源自动接好**：`bh open-webui install` 会给容器注入
+  `OPENAI_API_BASE_URL=http://host.docker.internal:8788/mg/ai/v1`（Podman 下自动换成
+  `host.containers.internal`），Open WebUI 的模型下拉直接列出本机 MLX、局域网算力池、云端模型，
+  不必手工在「连接」里配。要改连别的 OpenAI 服务用 `BAIHUA_OW_OPENAI_BASE=<含/v1的地址>` 重建。
+  **坑**：Open WebUI 把连接配置持久化在 `webui.db` 的 `config` 表，DB 值优先于环境变量；
+  老卷里存过 `["https://api.openai.com/v1"]` 时，界面会一直显示「暂无可用模型 / 连接 AI 服务后即可开始对话」，
+  日志里是 `get_all_models` 后跟 `Connection error:`。新容器带 `ENABLE_PERSISTENT_CONFIG=false`
+  不再读 DB，所以**重建容器即可修好**：
+  ```bash
+  bh open-webui stop && bh open-webui install   # 卷保留，聊天记录不丢
+  ```
+  若沿用旧容器（不带该 env），则清一次 DB 再重启：
+  ```bash
+  docker exec bh-open-webui python -c "import sqlite3;c=sqlite3.connect('/app/backend/data/webui.db');c.execute(\"delete from config where key like 'openai.%'\");c.commit()"
+  docker restart bh-open-webui
+  ```
 - **不进 `bh status --json`**：JSON 契约由 DSH 插件消费，容器组件用独立 `bh open-webui status` 查看。
 
 ## Apple Silicon 本地推理（MLX）

@@ -238,16 +238,45 @@ OW_NETWORK="bh-net"
 OW_VOLUME="bh-openwebui-data"
 OW_IMAGE="ghcr.io/open-webui/open-webui:v0.13.5"
 OW_MIRROR="ghcr.nju.edu.cn/open-webui/open-webui:v0.13.5"
+# 百花后端端口：Open WebUI 默认经它拉模型列表（/mg/ai/v1）
+OW_API_PORT="${BAIHUA_API_PORT:-8788}"
+
+# 容器内访问宿主的别名：Podman 提供 host.containers.internal，Docker/OrbStack 用
+# host.docker.internal。用错名字会导致容器里 DNS 解析失败、界面显示「暂无可用模型」。
+ct_host_alias() {
+    ct_detect_runtime 2>/dev/null || true
+    case "${CT_RUNTIME:-}" in
+        podman) printf 'host.containers.internal' ;;
+        *)      printf 'host.docker.internal' ;;
+    esac
+}
+
+# Open WebUI 的模型来源地址：默认百花网关（OpenAI 兼容 /mg/ai/v1）。
+# 需要直连其它 OpenAI 服务时用 BAIHUA_OW_OPENAI_BASE 覆盖（须含 /v1）。
+ow_api_base() {
+    if [ -n "${BAIHUA_OW_OPENAI_BASE:-}" ]; then
+        printf '%s' "$BAIHUA_OW_OPENAI_BASE"
+        return 0
+    fi
+    printf 'http://%s:%s/mg/ai/v1' "$(ct_host_alias)" "$OW_API_PORT"
+}
 
 # ---------- 容器创建 ----------
 ow_new_container() {
-    local image="$1" ov_env="" err attempt
+    local image="$1" ov_env="" err attempt base
     ct_ensure_network
     ct_ensure_volume "$OW_VOLUME" || return 1
-    # 本机推理（ovms-gpu）存在时经容器名互访；mac/linux 的 ovms 尚未移植，通常为空
+    # 模型来源：
+    #  - 有本机 OVMS 容器（Windows 方案）→ 直连 ovms-gpu:8000/v1，经容器名互访；
+    #  - 其它平台（mac/linux 原生）→ 连百花网关 /mg/ai/v1，网关再路由到本机 MLX / 算力池 / 云端。
+    # 不设这个变量时 Open WebUI 界面上是「暂无可用模型 / 连接 AI 服务后即可开始对话」。
     if [ -n "$(ct_state ovms-gpu 2>/dev/null)" ]; then
         ov_env=" -e ENABLE_OPENAI_API=true -e OPENAI_API_BASE_URL=http://ovms-gpu:8000/v1 -e RAG_OPENAI_API_BASE_URL=http://ovms-gpu:8000/v1"
         ctr network connect bh-net ovms-gpu >/dev/null 2>&1 || true
+    else
+        base="$(ow_api_base)"
+        ov_env=" -e ENABLE_OPENAI_API=true -e OPENAI_API_BASE_URL=$base -e RAG_OPENAI_API_BASE_URL=$base"
+        info "模型来源：百花网关 $base"
     fi
     info "创建容器 $OW_CONTAINER ..."
     # 与 openobserve 同样：保留真实报错 + 失败重试一次（首次拉镜像后偶发 run 失败）
@@ -256,12 +285,17 @@ ow_new_container() {
         # 绑 0.0.0.0 让局域网设备（手机等）也能打开 AI 对话页；只绑 loopback 时
         # 局域网访问会落到 nginx 默认站点 :8080，看到的是 nginx 欢迎页而非对话页。
         # 代价：WEBUI_AUTH=false 下内网任何人可访问，家庭内网可接受；公网部署请自行加认证/防火墙。
+        # ENABLE_PERSISTENT_CONFIG=false：否则 Open WebUI 把连接配置持久化进 webui.db，
+        # 数据库里的旧值（如 api.openai.com/v1）会盖过 OPENAI_API_BASE_URL，导致界面
+        # 一直显示「暂无可用模型」。关掉后每次启动都按环境变量取连接，改 env 即生效。
+        # 代价：在 UI 里改「连接」不会跨重启保留（本机就该以 bh 配置为准）。
         err="$(ctr run -d --name "$OW_CONTAINER" --network "$OW_NETWORK" --restart always \
             -p "$OW_PORT:8080" -v "$OW_VOLUME:/app/backend/data" \
             -e ENABLE_OLLAMA_API=false -e OLLAMA_BASE_URL=http://localhost:1 \
             -e OPENAI_API_KEY=dummy -e RAG_OPENAI_API_KEY=dummy \
             -e RAG_EMBEDDING_ENGINE=openai -e RAG_EMBEDDING_MODEL=qwen3-embedding-0.6b \
             -e VIDEO_GENERATION_TIMEOUT=3600 -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 \
+            -e ENABLE_PERSISTENT_CONFIG=false \
             -e WEBUI_AUTH=false $ov_env "$image" 2>&1)"
         [ -n "$(ct_state "$OW_CONTAINER" 2>/dev/null)" ] && return 0
         if [ "$attempt" = 1 ]; then
