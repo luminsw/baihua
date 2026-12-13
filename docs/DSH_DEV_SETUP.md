@@ -3,8 +3,8 @@
 > **定位**：本文回答"换一台机器（或新同事）要把 DSH + 百花插件生态跑起来，需要装哪些插件、配哪些东西"。
 > 插件生态的功能与架构总览见 [DSH_INTEGRATION.md](DSH_INTEGRATION.md)；本文只讲**安装、平台限制与配置**。
 > 清单实测于 2026-12-13：Windows 11 主力机（DSH `0.2.2-rc.5`，web profile 已加载 7 个自研插件）；
-> 同日 macOS 桌面版复核（DSH `0.3.0-rc.1`，**desktop profile** 只装 `baihua-dsh-plugin` + `hysteria-dsh-plugin`，
-> 0.3 的版本门与路由鉴权差异见 §2.1、§3.2、§5 第 3/9 条）。路径按你的用户目录替换。
+> 同日 macOS 桌面版复核（DSH `0.3.0-rc.1`，**desktop profile** 装 `baihua-dsh-plugin` + `hysteria-dsh-plugin`
+> + `@luminsw/icon-standard`；0.3 的版本门与路由鉴权差异见 §2.1、§3.2、§5 第 3/9 条）。路径按你的用户目录替换。
 
 ## 1. 当前装了哪些插件
 
@@ -56,7 +56,7 @@ macOS 桌面版是例外——它本身就跑在 `desktop` profile 里。
 | `baihua-local-ai-dsh-plugin` | `local_ai_small_task` 明确报错（不是静默降级），主 agent 回退远程模型；`/dsh-local-ai/status` 模型列表为空 | 先起 OVMS `:8000`（`bh ovms start`）；没有本机模型的机器可以不装 |
 | `hysteria-dsh-plugin` | 默认 `autoStart` 会在 DSH 启动时尝试拉起代理，缺 `hysteria` 二进制时 spawn `ENOENT` 刷日志 | 没装代理的机器：整段删掉该插件的 config（§2.6），或 `autoStart: false`，或干脆不装 |
 | `openvino-dsh-plugin` | `openvino_env_diag` 报"未安装 bindings / OVMS 未运行"；`openvino_status` 仍能扫模型目录并报"已下载未注册"；`openvino_bench`/`openvino_convert --dryRun=false` 需要 python + optimum | 状态类工具零配置可用；要推理/转换再装 OpenVINO 运行时（建议独立 venv，用 `config.pythonCmd` 指过去，别污染 OVMS 自带解释器） |
-| `@luminsw/icon-standard` | `icon_render` 报"没有找到 Chrome/Edge" | 装一个支持 `--headless=new --screenshot` 的浏览器，或设 `CHROME=<可执行文件绝对路径>`；`icon_blueprint`/`icon_audit` 不依赖浏览器 |
+| `@luminsw/icon-standard` | `icon_render` 报"没有找到 Chrome/Edge" | 装一个支持 `--headless=new --screenshot` 的浏览器，或设 `CHROME=<可执行文件绝对路径>`；**macOS 不会自动探测** `/Applications/Google Chrome.app`，要显式传 `icon_render.browser` 或设 `CHROME`；`icon_blueprint`/`icon_audit` 不依赖浏览器 |
 
 ### 1.3 随包分发的 agent preset（不是插件代码）
 
@@ -343,19 +343,23 @@ node C:\Users\<你>\src\win-shell-dsh-plugin\selftest.mjs   # 仅 Windows，15 �
 ### 3.2 macOS 桌面版（DSH 0.3）验证记录（2026-12-13）
 
 这台 Mac 跑的是 **DSH 桌面版 `0.3.0-rc.1`**，插件挂在 **desktop profile**（`~/.dsh/profiles/desktop`），
-不是 §2 示例的 web profile。两个插件以 `link:` 装在该 profile，修完版本门与路由鉴权后实测：
+不是 §2 示例的 web profile。三个插件以 `link:` 装在该 profile，修完版本门与路由鉴权后实测：
 
 | 检查 | 命令 / 动作 | 结果 |
 |---|---|---|
-| 版本门 | `plugin_manager { action: "list_plugins" }` | `include:dsh-baihua-bridge`、`include:dsh-hysteria-proxy`、`include:preset-baihua-{tcm,baishi,stock}` 均 `active` |
+| 版本门 | `plugin_manager { action: "list_plugins" }` | `include:dsh-baihua-bridge`、`include:dsh-hysteria-proxy`、`include:icon-standard`、`include:preset-baihua-{tcm,baishi,stock}` 均 `active` |
 | 桥接健康 | `curl -s http://127.0.0.1:<端口>/dsh-bridge/status` | `200`，`{"service":"dsh-baihua-bridge","ok":true,…}` |
 | 百花卡片 | `curl -s http://127.0.0.1:<端口>/dsh-bridge/bh/status-ui` | `200`，返回服务/数据库状态 |
 | 代理卡片 | `curl -s http://127.0.0.1:<端口>/dsh-bridge/proxy/status-ui` | `200`，hysteria + auth-proxy 运行中 |
 | 运维工具 | agent 调 `bh_status` | 正常（macOS 走 `bh` 的 `.sh`） |
 | 代理工具 | agent 调 `proxy_status` | 正常，HTTP :7890 / SOCKS5 :1080 连通 |
+| 图标标准 | `icon_blueprint { platform: "web" }` / `icon_render`（显式传 `browser`） | blueprint 返回精确几何；render 出齐 5 张 PNG（32/180/192/512/maskable-512） |
 
 三个 preset 对应 `baihua-dsh-plugin` 的 `presets/*.patch.yml`；`stock` 依赖的外部能力
 （`hithink-finance` CLI、`baihua_stock_*` 工具）缺失时 persona 会降级说明，不报错，`tcm` / `baishi` 无外部依赖。
+
+`@luminsw/icon-standard` 本机 link 自 `~/Developer/qihuang-icon-standard`（§2.3 的 `~/game/dsh-plugins/icon-standard`
+只是惯例路径，按实际 checkout 为准）。本机 `install_bundle github:...` 5 秒超时，改用 SSH clone + 绝对路径安装。
 
 未验证：设置页卡片在界面里的实际渲染、`/dsh-bridge/chat` 拉起 agent 会话的端到端流程。
 
