@@ -162,6 +162,7 @@ BAIHUA_DASHBOARD_PRINT_ONLY=1 bh dashboard     # URL 变成 http://<局域网IP>
 
 ```bash
 brew install orbstack        # 装好即提供 docker 命令（Apple Silicon 原生）
+# 装完首次启动 OrbStack 后，不用重开终端：bh 会主动探测 ~/.orbstack/bin/docker
 bh openobserve install       # 指标/日志后端，容器 :5082 → 只绑 127.0.0.1
 bh restart server            # 让 server 读到注入的 OpenObserve__Password
 bh open-webui install        # AI 对话页，容器 :8080 → 只绑 127.0.0.1
@@ -175,8 +176,12 @@ bh open-webui logs 100       # 容器日志
   并同步注入 `$BAIHUA_HOME/config/server.env` 的 `OpenObserve__Password`（launch.sh 的 `set -a; . server.env`
   会加载）。**必须 `bh restart server` 后指标推送才不 401**。
 - `ZO_ROOT_USER_*` 只在空卷首启生效，之后改口令需进 UI 或删卷（`bh openobserve stop` 保留卷，数据不丢）。
-- 镜像拉取直连失败时自动走镜像站（open-webui 用 `ghcr.nju.edu.cn`，openobserve 用 `docker.m.daocloud.io`）
-  再 retag 回官方名；在国内网络下比干等超时可靠。
+- 镜像拉取**优先走镜像站**（open-webui 用 `ghcr.nju.edu.cn`，openobserve 用 `docker.m.daocloud.io`），
+  失败再回退官方源，成功后 retag 回官方名。国内网络下 ghcr.io/docker.io 直连常被代理拖慢甚至卡死
+  （实测 ghcr.io 2.8s/次、镜像站亚秒响应），优先镜像站可靠得多。open-webui 镜像约 5.8GB，首次拉取较慢属正常。
+- 容器创建偶发失败（首次拉镜像刚结束时引擎未就绪）会自动重试一次并打印真实报错，不再静默吞掉。
+- 国内加速还可在 `~/.orbstack/config/docker.json` 配 `registry-mirrors`（如 daocloud/1ms），
+  配完 `orbctl restart -a` 生效。
 - **不进 `bh status --json`**：JSON 契约由 DSH 插件消费，容器组件用独立 `bh open-webui status` 查看。
 
 ## 与 Linux 实现的差异

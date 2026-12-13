@@ -36,6 +36,9 @@ ct_detect_runtime() {
         for c in docker podman; do
             command -v "$c" >/dev/null 2>&1 && { CT_RUNTIME="$c"; CT_BIN="$(command -v "$c")"; return 0; }
         done
+        # OrbStack 把 docker 软链放在 ~/.orbstack/bin，靠 shell init 注入 PATH。
+        # 已开的终端会话没 source 过 init.zsh，PATH 里就没有 —— 主动探测，装完即可用
+        [ -x "$HOME/.orbstack/bin/docker" ] && { CT_RUNTIME="docker"; CT_BIN="$HOME/.orbstack/bin/docker"; return 0; }
     else
         for c in podman docker; do
             command -v "$c" >/dev/null 2>&1 && { CT_RUNTIME="$c"; CT_BIN="$(command -v "$c")"; return 0; }
@@ -98,16 +101,20 @@ ct_ensure_image() {
     if [ -n "$mirror" ] && ct_image_has "$mirror"; then
         ctr tag "$mirror" "$image" >/dev/null 2>&1 && { printf '%s' "$image"; return 0; }
     fi
-    info "拉取镜像 $image ..."
-    # pull 输出保留（几百 MB 时用户能看到进度，不会以为卡死）；只把 stderr 的 warning 留着
-    if ctr pull "$image"; then printf '%s' "$image"; return 0; fi
+    # 国内环境优先镜像站：ghcr.io 直连常被代理拖慢/拦截（实测 2.8s 且易卡），
+    # 镜像站（ghcr.nju.edu.cn / daocloud）通常亚秒响应。官方源作为回退。
     if [ -n "$mirror" ]; then
-        warn "直连失败，尝试镜像站 $mirror ..."
+        info "拉取镜像 ${image}（镜像站 ${mirror}）..."
+        # pull 输出保留（几百 MB 时用户能看到进度，不会以为卡死）
         if ctr pull "$mirror"; then
             ctr tag "$mirror" "$image" >/dev/null 2>&1
             printf '%s' "$image"; return 0
         fi
+        warn "镜像站失败，尝试直连 ${image} ..."
+    else
+        info "拉取镜像 $image ..."
     fi
+    if ctr pull "$image"; then printf '%s' "$image"; return 0; fi
     warn "镜像拉取失败：${image}（网络/代理问题）；稍后重试 bh $3 install"
     return 1
 }
@@ -216,7 +223,7 @@ OW_MIRROR="ghcr.nju.edu.cn/open-webui/open-webui:v0.13.5"
 
 # ---------- 容器创建 ----------
 ow_new_container() {
-    local image="$1" ov_env=""
+    local image="$1" ov_env="" err attempt
     ct_ensure_network
     ct_ensure_volume "$OW_VOLUME" || return 1
     # 本机推理（ovms-gpu）存在时经容器名互访；mac/linux 的 ovms 尚未移植，通常为空
@@ -225,31 +232,49 @@ ow_new_container() {
         ctr network connect bh-net ovms-gpu >/dev/null 2>&1 || true
     fi
     info "创建容器 $OW_CONTAINER ..."
-    # shellcheck disable=SC2086
-    ctr run -d --name "$OW_CONTAINER" --network "$OW_NETWORK" --restart always \
-        -p "127.0.0.1:$OW_PORT:8080" -v "$OW_VOLUME:/app/backend/data" \
-        -e ENABLE_OLLAMA_API=false -e OLLAMA_BASE_URL=http://localhost:1 \
-        -e OPENAI_API_KEY=dummy -e RAG_OPENAI_API_KEY=dummy \
-        -e RAG_EMBEDDING_ENGINE=openai -e RAG_EMBEDDING_MODEL=qwen3-embedding-0.6b \
-        -e VIDEO_GENERATION_TIMEOUT=3600 -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 \
-        -e WEBUI_AUTH=false $ov_env "$image" >/dev/null 2>&1 || {
-        warn "创建容器失败（bh open-webui logs 看详情）"
-        return 1
-    }
+    # 与 openobserve 同样：保留真实报错 + 失败重试一次（首次拉镜像后偶发 run 失败）
+    for attempt in 1 2; do
+        # shellcheck disable=SC2086
+        err="$(ctr run -d --name "$OW_CONTAINER" --network "$OW_NETWORK" --restart always \
+            -p "127.0.0.1:$OW_PORT:8080" -v "$OW_VOLUME:/app/backend/data" \
+            -e ENABLE_OLLAMA_API=false -e OLLAMA_BASE_URL=http://localhost:1 \
+            -e OPENAI_API_KEY=dummy -e RAG_OPENAI_API_KEY=dummy \
+            -e RAG_EMBEDDING_ENGINE=openai -e RAG_EMBEDDING_MODEL=qwen3-embedding-0.6b \
+            -e VIDEO_GENERATION_TIMEOUT=3600 -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 \
+            -e WEBUI_AUTH=false $ov_env "$image" 2>&1)"
+        [ -n "$(ct_state "$OW_CONTAINER" 2>/dev/null)" ] && return 0
+        if [ "$attempt" = 1 ]; then
+            warn "创建容器失败，2 秒后重试：${err}"
+            sleep 2
+        else
+            warn "创建容器失败：${err}"
+            return 1
+        fi
+    done
 }
 
 oo_new_container() {
-    local image="$1" pw="$2"
+    local image="$1" pw="$2" err attempt
     ct_ensure_volume "$OO_VOLUME" || return 1
     info "创建容器 $OO_CONTAINER ..."
-    ctr run -d --name "$OO_CONTAINER" --restart always \
-        -p "127.0.0.1:$OO_PORT:$OO_CPORT" -v "$OO_VOLUME:/data" \
-        -e "ZO_ROOT_USER_EMAIL=$OO_USER" -e "ZO_ROOT_USER_PASSWORD=$pw" \
-        -e ZO_DATA_DIR=/data -e ZO_TELEMETRY=false -e TZ=Asia/Shanghai \
-        "$image" >/dev/null 2>&1 || {
-        warn "创建容器失败（bh openobserve logs 看详情）"
-        return 1
-    }
+    # 首次拉镜像刚结束时 docker engine 偶发 run 失败（镜像层尚未完全就绪），
+    # 保留真实报错并自动重试一次；两次都失败才放弃
+    for attempt in 1 2; do
+        err="$(ctr run -d --name "$OO_CONTAINER" --restart always \
+            -p "127.0.0.1:$OO_PORT:$OO_CPORT" -v "$OO_VOLUME:/data" \
+            -e "ZO_ROOT_USER_EMAIL=$OO_USER" -e "ZO_ROOT_USER_PASSWORD=$pw" \
+            -e ZO_DATA_DIR=/data -e ZO_TELEMETRY=false -e TZ=Asia/Shanghai \
+            "$image" 2>&1)"
+        # 以容器是否真实存在为准（docker run 的 stdout/stderr 归属各运行时不同）
+        if [ -n "$(ct_state "$OO_CONTAINER" 2>/dev/null)" ]; then return 0; fi
+        if [ "$attempt" = 1 ]; then
+            warn "创建容器失败，2 秒后重试：${err}"
+            sleep 2
+        else
+            warn "创建容器失败：${err}"
+            return 1
+        fi
+    done
 }
 
 # ---------- 生命周期 ----------
