@@ -194,10 +194,24 @@ namespace Baihua.Core.Services
                     ? settings.DisplayName
                     : System.Net.Dns.GetHostName();
 
-                // 优先使用配置的 PublicBaseUrl（Nginx 统一入口地址，如 http://192.168.1.5 或 https://mydomain.com）
+                // 优先使用配置的 PublicBaseUrl（统一入口地址，如 http://192.168.1.5 或 https://mydomain.com）。
+                // 不带端口的 http:// 地址是 nginx/Traefik :80 统一入口（bh proxy install 写入），
+                // 但移动端扫码后的注册请求与 WebSocket 推送必须能直连服务端：WS 地址由二维码 URL
+                // 派生（buildDeviceWsUrl 只是把 http 换成 ws），:80 反代一旦未装/未启动/重启丢失，
+                // 注册请求到不了服务端，授权推送也会因为客户端连不上而丢失（clients=0，
+                // 手机一直停在"等待授权"）。所以这里只在二维码地址上补回 Kestrel 端口，
+                // PublicBaseUrl 本身保持原值，服务器互联 / OpenWebUI 落地页等统一入口场景不受影响。
                 var publicBase = _configuration["Baihua:PublicBaseUrl"];
                 if (!string.IsNullOrWhiteSpace(publicBase))
-                    return (publicBase.TrimEnd('/'), hostName);
+                {
+                    var trimmed = publicBase.TrimEnd('/');
+                    if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+                        uri.Scheme == Uri.UriSchemeHttp && uri.IsDefaultPort)
+                    {
+                        return ($"http://{uri.Host}:{GetHttpPort()}", hostName);
+                    }
+                    return (trimmed, hostName);
+                }
 
                 // 优先使用 Domain（广域网 HTTPS）
                 if (!string.IsNullOrWhiteSpace(settings.Domain))
