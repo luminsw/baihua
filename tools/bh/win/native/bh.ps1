@@ -245,19 +245,85 @@ function Invoke-Build {
     Write-Host "[build] done -> $OutDir"
 }
 
+# ---- 防火墙：按端口判断是否已放行 -------------------------------------------
+# 历史坑：这条检测写死过规则名。规则显示名随服务改名换过几轮
+# （TaskRunner → Baihua Family 8788 → Baihua Server 8788），于是在「8788 其实已被
+# 旧规则放行」的机器上，`bh update` 仍报「放行失败（需要管理员权限）」——误报，
+# 还让人以为局域网/手机入口不通。
+# 现在按端口判定：枚举入站规则，看有没有覆盖该 TCP 端口的 allow 规则；
+# 顺带能区分真故障：规则存在但被禁用（disabled）、被 block 规则拦住（blocked）。
+function Get-FirewallPortState([int]$Port) {
+    $res = [pscustomobject]@{
+        State        = 'unknown'
+        AllowRule    = $null
+        DisabledRule = $null
+        BlockRule    = $null
+        Detail       = ''
+    }
+    try {
+        $fw = New-Object -ComObject HNetCfg.FwPolicy2
+        foreach ($r in $fw.Rules) {
+            if ([int]$r.Direction -ne 1) { continue }              # 1 = 入站
+            $proto = [int]$r.Protocol
+            if ($proto -ne 6 -and $proto -ne 256) { continue }     # 6 = TCP、256 = 任意
+            $ports = @(([string]$r.LocalPorts) -split ',')
+            $hit = $false
+            foreach ($p in $ports) {
+                if ($p.Trim() -eq [string]$Port) { $hit = $true; break }
+            }
+            if (-not $hit) { continue }
+            $name = [string]$r.Name
+            if ([int]$r.Action -eq 0) {                            # 0 = 拦截（拦优先于放行）
+                if (-not $res.BlockRule) { $res.BlockRule = $name }
+                continue
+            }
+            if (-not $r.Enabled) {
+                if (-not $res.DisabledRule) { $res.DisabledRule = $name }
+                continue
+            }
+            if (-not $res.AllowRule) { $res.AllowRule = $name }
+        }
+    } catch {
+        $res.State = 'unknown'
+        $res.Detail = $_.Exception.Message
+        return $res
+    }
+    if ($res.BlockRule) {
+        $res.State = 'blocked'
+    } elseif ($res.AllowRule) {
+        $res.State = 'allowed'
+    } elseif ($res.DisabledRule) {
+        $res.State = 'disabled'
+    } else {
+        $res.State = 'missing'
+    }
+    return $res
+}
+
 function Update-Services {
     Write-Host '[update] git pull origin main ...'
     git -C $Root pull origin main
     if ($LASTEXITCODE -ne 0) { throw 'git pull 失败，请检查网络/代理' }
     Invoke-Build -WillRestart
     Start-Services
-    $rule = netsh advfirewall firewall show rule name='Baihua Server 8788' 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        netsh advfirewall firewall add rule name='Baihua Server 8788' dir=in action=allow protocol=TCP localport=8788 | Out-Null
+    # 防火墙：按端口判定（见 Get-FirewallPortState 的头注释），不认规则名
+    $fwState = Get-FirewallPortState 8788
+    if ($fwState.State -eq 'allowed') {
+        Write-Host ('[update] 防火墙 TCP 8788 已放行（规则：' + $fwState.AllowRule + '）')
+    } elseif ($fwState.State -eq 'blocked') {
+        Write-Warning ('[update] 防火墙存在入站拦截规则「' + $fwState.BlockRule + '」，放行不会生效（拦优先于放）；' +
+            '需要局域网算力池/互联时请先确认并删除该规则')
+    } else {
+        if ($fwState.State -eq 'disabled') {
+            Write-Host ('[update] 防火墙规则「' + $fwState.DisabledRule + '」存在但被禁用 → 尝试启用')
+            netsh advfirewall firewall set rule name="$($fwState.DisabledRule)" new enable=yes | Out-Null
+        } else {
+            netsh advfirewall firewall add rule name='Baihua Server 8788' dir=in action=allow protocol=TCP localport=8788 | Out-Null
+        }
         if ($LASTEXITCODE -eq 0) {
             Write-Host '[update] 已放行防火墙 TCP 8788（局域网算力池/互联入口）'
         } else {
-            Write-Warning '[update] 放行防火墙 TCP 8788 失败（需要管理员权限），局域网算力池/互联可能不可达'
+            Write-Warning '[update] 放行防火墙 TCP 8788 失败（需要管理员权限），局域网算力池/互联可能不可达；管理员终端执行 bh doctor --fix'
         }
     }
     # open-webui（wslc 容器 bh-open-webui，:8080）：容器已创建就保持运行；未安装只提示。
@@ -2578,10 +2644,16 @@ function Invoke-DoctorChecks {
         Add-DoctorCheck $checks 'bh 定位器' 'ok' ($binDir + ' 已在用户 PATH') ''
     }
 
-    # 11) 防火墙（局域网/手机访问 8788 需要放行）
-    $null = netsh advfirewall firewall show rule name='Baihua Server 8788' 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        Add-DoctorCheck $checks '防火墙 TCP 8788' 'ok' '已放行（局域网入口）' ''
+    # 11) 防火墙（局域网/手机访问 8788 需要放行）——按端口判定，不认规则名
+    $fwState = Get-FirewallPortState 8788
+    if ($fwState.State -eq 'allowed') {
+        Add-DoctorCheck $checks '防火墙 TCP 8788' 'ok' ('已放行（规则 ' + $fwState.AllowRule + '）') ''
+    } elseif ($fwState.State -eq 'blocked') {
+        Add-DoctorCheck $checks '防火墙 TCP 8788' 'fail' ('被入站拦截规则「' + $fwState.BlockRule + '」拦住（拦优先于放行）') ('先确认该规则不是别的软件所需，再删除：netsh advfirewall firewall delete rule name="' + $fwState.BlockRule + '"')
+    } elseif ($fwState.State -eq 'disabled') {
+        Add-DoctorCheck $checks '防火墙 TCP 8788' 'warn' ('规则「' + $fwState.DisabledRule + '」存在但被禁用') 'bh doctor --fix（启用该规则；需要管理员）'
+    } elseif ($fwState.State -eq 'unknown') {
+        Add-DoctorCheck $checks '防火墙 TCP 8788' 'warn' ('查询失败：' + $fwState.Detail) '管理员终端手动确认：netsh advfirewall firewall show rule name=all dir=in'
     } else {
         Add-DoctorCheck $checks '防火墙 TCP 8788' 'warn' '未放行（本机访问不受影响）' 'bh update 会自动放行；或 netsh advfirewall firewall add rule name="Baihua Server 8788" dir=in action=allow protocol=TCP localport=8788'
     }
@@ -2718,19 +2790,35 @@ function Invoke-DoctorFix {
         if ($ok) { Write-Host '[fix]   ok' -ForegroundColor Green } else { Write-Warning '[fix]   失败' }
     }
 
-    # 2) 防火墙 TCP 8788（局域网/手机入口；需要管理员）
-    $null = netsh advfirewall firewall show rule name='Baihua Server 8788' 2>$null
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host '[fix] 防火墙未放行 TCP 8788 → 添加规则（可能弹 UAC）'
-        $ok = Invoke-ElevatedCmdFile @('@echo off', 'netsh advfirewall firewall add rule name="Baihua Server 8788" dir=in action=allow protocol=TCP localport=8788')
-        if ($ok) {
-            $null = netsh advfirewall firewall show rule name='Baihua Server 8788' 2>$null
-            $ok = ($LASTEXITCODE -eq 0)
+    # 2) 防火墙 TCP 8788（局域网/手机入口；按端口判定，需要管理员）
+    $fwState = Get-FirewallPortState 8788
+    if ($fwState.State -ne 'allowed') {
+        if ($fwState.State -eq 'blocked') {
+            Write-Warning ('[fix] 存在入站拦截规则「' + $fwState.BlockRule + '」→ 跳过（拦优先于放行，先确认该规则是否必要）')
+            [void]$actions.Add([pscustomobject]@{ action = '放行防火墙 TCP 8788'; ok = $false; detail = ('存在入站拦截规则「' + $fwState.BlockRule + '」：需先删除它，放行才生效') })
+        } else {
+            if ($fwState.State -eq 'disabled') {
+                Write-Host ('[fix] 防火墙规则「' + $fwState.DisabledRule + '」被禁用 → 启用（可能弹 UAC）')
+                $fwCmd = 'netsh advfirewall firewall set rule name="' + $fwState.DisabledRule + '" new enable=yes'
+            } else {
+                Write-Host '[fix] 防火墙未放行 TCP 8788 → 添加规则（可能弹 UAC）'
+                $fwCmd = 'netsh advfirewall firewall add rule name="Baihua Server 8788" dir=in action=allow protocol=TCP localport=8788'
+            }
+            $ok = Invoke-ElevatedCmdFile @('@echo off', $fwCmd)
+            if ($ok) {
+                if ($fwState.State -eq 'unknown') {
+                    # COM 查不到规则时退回归一化检查：只看自己那条规则名
+                    $null = netsh advfirewall firewall show rule name='Baihua Server 8788' 2>$null
+                    $ok = ($LASTEXITCODE -eq 0)
+                } else {
+                    $ok = ((Get-FirewallPortState 8788).State -eq 'allowed')
+                }
+            }
+            $detail = ''
+            if (-not $ok) { $detail = '需要管理员：' + $fwCmd }
+            [void]$actions.Add([pscustomobject]@{ action = '放行防火墙 TCP 8788'; ok = $ok; detail = $detail })
+            if ($ok) { Write-Host '[fix]   ok' -ForegroundColor Green }
         }
-        $detail = ''
-        if (-not $ok) { $detail = '需要管理员：netsh advfirewall firewall add rule name="Baihua Server 8788" dir=in action=allow protocol=TCP localport=8788' }
-        [void]$actions.Add([pscustomobject]@{ action = '放行防火墙 TCP 8788'; ok = $ok; detail = $detail })
-        if ($ok) { Write-Host '[fix]   ok' -ForegroundColor Green }
     }
 
     # 3) 局域网统一入口 :80 portproxy 未配置 → 重建（先清可能挂死的旧规则；需要管理员）
