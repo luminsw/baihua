@@ -145,7 +145,10 @@ OO_PASS_FILE="$DATA_HOME/openobserve-password.txt"
 
 # 口令规则：8-128 位，含小写/大写/数字/特殊字符。只用 ASCII 安全字符集。
 oo_gen_password() {
-    local chars='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#$*+-_?~' pw="" i c
+    # 字符集避开 shell/dotenv 特殊字符：$ 会被 sh source 时展开（连 $$ 变 PID）、
+    # # 在行首/空格后是注释、反引号与 \ 会转义、引号会截断。只留字母数字 + @%+=，
+    # 这些在 `set -a; . server.env` 和 systemd EnvironmentFile 下都是字面值。
+    local chars='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@%+=_-' pw="" i c
     while :; do
         pw=""
         i=0
@@ -186,30 +189,45 @@ oo_strong_password() {
     return 1
 }
 
+# 把口令写进一个 env 文件（存在则替换该行，不存在则追加）；macOS/GNU sed -i 行为不同，用临时文件规避。
+# 口令字符集只含字母数字 + @%+=_-（见 oo_gen_password），这些字符在
+# `set -a; . env文件`（macOS launch.sh）和 systemd EnvironmentFile（Linux）下都是字面值，
+# 裸写即可；绝不能含 $ 或 # —— 老版本口令含 $$ 被 shell 展开成 PID，导致推送 401。
+oo_inject_env() {
+    local env_file="$1" pw="$2" tmp
+    mkdir -p "$(dirname "$env_file")" 2>/dev/null
+    touch "$env_file"; chmod 0600 "$env_file" 2>/dev/null
+    if grep -q '^OpenObserve__Password=' "$env_file" 2>/dev/null; then
+        tmp="${env_file}.oo.tmp"
+        grep -v '^OpenObserve__Password=' "$env_file" > "$tmp" 2>/dev/null
+        printf 'OpenObserve__Password=%s\n' "$pw" >> "$tmp"
+        mv "$tmp" "$env_file"
+    else
+        printf '\n# OpenObserve 推指标/日志用（与容器 root 口令一致，由 bh openobserve install 生成）\nOpenObserve__Password=%s\n' "$pw" >> "$env_file"
+    fi
+}
+
 oo_get_password() {
     local p=""
     if [ -f "$OO_PASS_FILE" ]; then
         p="$(tr -d '\r\n' < "$OO_PASS_FILE" 2>/dev/null)"
-        if [ -n "$p" ] && oo_strong_password "$p"; then printf '%s' "$p"; return 0; fi
+        if [ -n "$p" ] && oo_strong_password "$p"; then
+            # 口令已存在：仍要确保两个 env 文件都注入（老版本只注入了 server.env，
+            # webui.env 漏掉会导致 WebUI 推日志/指标 401）
+            oo_inject_env "$CONFIG_DIR/server.env" "$p"
+            oo_inject_env "$CONFIG_DIR/webui.env" "$p"
+            printf '%s' "$p"; return 0
+        fi
         [ -n "$p" ] && warn "现有口令强度不足（需大小写+数字+特殊字符），重新生成"
     fi
     p="$(oo_gen_password)"
     mkdir -p "$DATA_HOME" 2>/dev/null
     printf '%s' "$p" > "$OO_PASS_FILE" && chmod 0600 "$OO_PASS_FILE" 2>/dev/null
-    # 同步注入 server.env：launch.sh（mac）/ EnvironmentFile（linux）都会加载
-    mkdir -p "$CONFIG_DIR" 2>/dev/null
-    local env_file="$CONFIG_DIR/server.env"
-    touch "$env_file"; chmod 0600 "$env_file" 2>/dev/null
-    if grep -q '^OpenObserve__Password=' "$env_file" 2>/dev/null; then
-        # macOS sed -i 要空串参数，GNU 不要；用临时文件规避差异
-        local tmp="${env_file}.oo.tmp"
-        grep -v '^OpenObserve__Password=' "$env_file" > "$tmp" 2>/dev/null
-        printf 'OpenObserve__Password=%s\n' "$p" >> "$tmp"
-        mv "$tmp" "$env_file"
-    else
-        printf '\n# OpenObserve 推指标用（与容器 root 口令一致，由 bh openobserve install 生成）\nOpenObserve__Password=%s\n' "$p" >> "$env_file"
-    fi
-    info "已生成 root 口令 -> ${OO_PASS_FILE}（并注入 ${env_file}，重启 server 生效）"
+    # 注入 server.env 和 webui.env：两边的 launch.sh（mac）/ EnvironmentFile（linux）都会加载。
+    # 两个服务都向 :5082 推日志/指标（Baihua.Web/Program.cs 读 OpenObserve:Password），漏一个就 401。
+    oo_inject_env "$CONFIG_DIR/server.env" "$p"
+    oo_inject_env "$CONFIG_DIR/webui.env" "$p"
+    info "已生成 root 口令 -> ${OO_PASS_FILE}（并注入 server.env + webui.env，重启 server/webui 生效）"
     printf '%s' "$p"
 }
 
@@ -286,6 +304,10 @@ ct_start() {
         name="$OO_CONTAINER"; port="$OO_PORT"; img="$OO_IMAGE"; mirror="$OO_MIRROR"; hint="观测栈"
     fi
     if ! ct_available; then ct_install_hint; warn "$hint 可选，不影响核心功能"; return; fi
+
+    # openobserve 每次都同步口令到 server.env + webui.env（幂等）：
+    # 老版本只注入了 server.env，WebUI 推日志/指标会 401；重新 install 即可补齐
+    [ "$kind" = openobserve ] && oo_get_password >/dev/null 2>&1
 
     state="$(ct_state "$name")"
     if [ "$state" = running ] && ct_port_open "$port"; then
