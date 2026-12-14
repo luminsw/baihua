@@ -48,6 +48,7 @@ public class FamilyDbContext : DbContext
     public DbSet<StockAccountCash> StockAccountCashes => Set<StockAccountCash>();
     public DbSet<StockCapitalFlow> StockCapitalFlows => Set<StockCapitalFlow>();
     public DbSet<StockDailySnapshot> StockDailySnapshots => Set<StockDailySnapshot>();
+    public DbSet<StockBenchmarkDaily> StockBenchmarkDailies => Set<StockBenchmarkDaily>();
     public DbSet<StockRuleSignal> StockRuleSignals => Set<StockRuleSignal>();
     public DbSet<StockAiRecommendation> StockAiRecommendations => Set<StockAiRecommendation>();
     public DbSet<StockSnapshotHolding> StockSnapshotHoldings => Set<StockSnapshotHolding>();
@@ -669,6 +670,18 @@ public class FamilyDbContext : DbContext
             entity.HasKey(e => e.Id);
             entity.HasIndex(e => new { e.SnapshotDate, e.Account }).IsUnique();
             entity.Property(e => e.Account).HasMaxLength(50).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        // 基准指数日收盘：同一天同一指数只留一行（重记即覆盖）
+        modelBuilder.Entity<StockBenchmarkDaily>(entity =>
+        {
+            entity.ToTable("StockBenchmarkDailies");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.TradeDate, e.Code }).IsUnique();
+            entity.HasIndex(e => e.TradeDate);
+            entity.Property(e => e.Code).HasMaxLength(20).IsRequired();
+            entity.Property(e => e.Name).HasMaxLength(50).IsRequired().HasDefaultValue("");
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });
 

@@ -19,6 +19,7 @@ public class StockPortfolioService
     private readonly ILogger<StockPortfolioService> _logger;
     private readonly StockFeeSettingsService? _feeSettings;
     private readonly StockValuationService? _valuation;
+    private readonly StockBenchmarkService? _benchmark;
 
     /// <summary>
     /// 阈值覆盖表的固定主键：一套阈值，全家共用。
@@ -117,7 +118,8 @@ public class StockPortfolioService
         StockAdvisorService market,
         ILogger<StockPortfolioService> logger,
         StockFeeSettingsService? feeSettings = null,
-        StockValuationService? valuation = null)
+        StockValuationService? valuation = null,
+        StockBenchmarkService? benchmark = null)
     {
         _dbFactory = dbFactory;
         _market = market;
@@ -126,6 +128,8 @@ public class StockPortfolioService
         _feeSettings = feeSettings;
         // 估值取数是可选依赖：单测直接 new 时不注入，S3 估值提醒自动降级为不提醒
         _valuation = valuation;
+        // 基准采集是可选依赖：不注入（如单测）时快照照记，只是少一条基准曲线
+        _benchmark = benchmark;
     }
 
     /// <summary>当前生效的费率（未注入设置服务时为默认口径）</summary>
@@ -522,6 +526,23 @@ public class StockPortfolioService
         }
 
         await db.SaveChangesAsync(ct);
+
+        // 基准收盘：与组合快照同时记，才有「同一天、同一口径」的可比性。
+        // 失败不影响快照本身——基准是增强项，事后能补录，快照丢了就补不回来了。
+        if (_benchmark != null)
+        {
+            try
+            {
+                var bench = await _benchmark.CaptureAsync(date, ct);
+                foreach (var note in bench.Notes)
+                    _logger.LogInformation("基准采集提示（{Date}）：{Note}", date, note);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "基准采集失败（{Date}），快照已正常记录", date);
+            }
+        }
+
         return new StockMutationResult
         {
             Success = true,

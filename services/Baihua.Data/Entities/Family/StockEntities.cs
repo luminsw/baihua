@@ -142,6 +142,39 @@ public class StockDailySnapshot
 }
 
 /// <summary>
+/// 基准指数日收盘：每天每个基准一行（沪深300 / 创业板指等）。
+///
+/// 为什么单独一张表、而不是给 <see cref="StockDailySnapshot"/> 加字段：
+/// 1. 基准是**市场级**数据，塞进按账户的快照会按账户数重复存同一份收盘价；
+/// 2. 新增表由 <see cref="DatabaseInitializer"/> 自动补齐，不必对已有库做 ALTER——
+///    而现有 5MB+ 的库里装着真实账本，能在不碰它的前提下加能力就不碰。
+///
+/// 有了它，才能回答「我到底是赚了钱，还是只是大盘涨了」：
+/// 组合净值曲线上叠一条基准曲线，相对收益才是可归因的。
+/// </summary>
+public class StockBenchmarkDaily
+{
+    [Key]
+    [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
+    public int Id { get; set; }
+
+    /// <summary>交易日（当天 00:00，本地时区）</summary>
+    public DateTime TradeDate { get; set; }
+
+    /// <summary>基准指数代码（带交易所后缀，如 000300.SH）</summary>
+    public string Code { get; set; } = "";
+
+    /// <summary>指数名称（如 沪深300）</summary>
+    public string Name { get; set; } = "";
+
+    /// <summary>收盘点位。盘中重记时为当时点位，收盘后重记即为收盘价</summary>
+    public decimal Close { get; set; }
+
+    /// <summary>最近写入时间（UTC）；同一天重记会被覆盖</summary>
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>
 /// 规则信号日志：每次日终快照时把每只持仓的规则结论（hold/review/reduce）落一行。
 /// 没有它就只能看到「今天该减仓」，永远无法回答「上次让你减仓的那只后来跌了没有」。
 /// </summary>
