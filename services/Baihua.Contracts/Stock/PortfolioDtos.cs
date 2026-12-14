@@ -433,6 +433,13 @@ public class StockSnapshotBackfillRequest
     public bool DryRun { get; set; }
 }
 
+/// <summary>基准历史回填请求</summary>
+public class StockBenchmarkBackfillRequest
+{
+    /// <summary>回填最近多少天（默认 180；上限由服务端限制为 400）</summary>
+    public int Days { get; set; } = 180;
+}
+
 /// <summary>补录结果：每个账户一行，外加不可信代码与降级说明</summary>
 public class StockSnapshotBackfillResult
 {

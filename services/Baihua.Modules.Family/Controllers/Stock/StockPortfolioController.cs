@@ -19,6 +19,7 @@ public class StockPortfolioController : ControllerBase
     private readonly StockValuationService _valuation;
     private readonly StockAllocationService _allocation;
     private readonly StockBacktestService _backtest;
+    private readonly StockBenchmarkService _benchmark;
     private readonly ILogger<StockPortfolioController> _logger;
 
     public StockPortfolioController(
@@ -28,6 +29,7 @@ public class StockPortfolioController : ControllerBase
         StockValuationService valuation,
         StockAllocationService allocation,
         StockBacktestService backtest,
+        StockBenchmarkService benchmark,
         ILogger<StockPortfolioController> logger)
     {
         _portfolio = portfolio;
@@ -36,6 +38,7 @@ public class StockPortfolioController : ControllerBase
         _valuation = valuation;
         _allocation = allocation;
         _backtest = backtest;
+        _benchmark = benchmark;
         _logger = logger;
     }
 
@@ -297,6 +300,28 @@ public class StockPortfolioController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "补录历史快照失败: {Date}", req.Date);
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// 回填基准指数历史收盘（沪深300 / 创业板指），只补空缺、不覆盖已有行。
+    /// 基准表是后加的，建表之前的历史快照没有对得上的基准点，靠它补齐才能做「组合 vs 大盘」对比。
+    /// </summary>
+    [HttpPost("portfolio/benchmarks/backfill")]
+    public async Task<IActionResult> BackfillBenchmarks(
+        [FromBody] StockBenchmarkBackfillRequest req, CancellationToken ct)
+    {
+        try
+        {
+            var days = req.Days <= 0 ? 180 : Math.Min(req.Days, StockBenchmarkService.MaxBackfillDays);
+            var to = DateTime.Today;
+            var result = await _benchmark.BackfillAsync(to.AddDays(-days), to, ct);
+            return Ok(new { ok = true, days, result.Captured, result.Notes });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "回填基准历史失败");
             return StatusCode(500, new { error = ex.Message });
         }
     }

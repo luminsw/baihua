@@ -124,6 +124,139 @@ public class StockBenchmarkService
         string Name,
         IReadOnlyList<(DateTime Date, decimal Close)> Points);
 
+    /// <summary>回填的时间跨度上限（天）：基准曲线用于对比，两三年足够，再长只是拖慢接口</summary>
+    public const int MaxBackfillDays = 400;
+
+    /// <summary>
+    /// 回填历史基准收盘（只补空缺，**不覆盖已有行**）。
+    ///
+    /// 为什么不覆盖：已有行可能是当天盘中采集的实时值，用前复权历史去覆盖会引入
+    /// 「复权口径」与「实时口径」混用；而缺口行本来就是空的，补进去只会变好。
+    /// </summary>
+    public async Task<CaptureResult> BackfillAsync(DateTime from, DateTime to, CancellationToken ct = default)
+    {
+        var start = from.Date;
+        var end = to.Date;
+        if (start > end) (start, end) = (end, start);
+        if (end > DateTime.Today) end = DateTime.Today;
+        if ((end - start).TotalDays > MaxBackfillDays) start = end.AddDays(-MaxBackfillDays);
+        if (start > end) return CaptureResult.None("回填区间无效");
+
+        // 多取几天，避免区间首日因节假日落在窗口外
+        var fetchDays = (int)(end - start).TotalDays + 10;
+        var notes = new List<string>();
+        var inserted = 0;
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var existing = await db.StockBenchmarkDailies
+            .Where(b => b.TradeDate >= start && b.TradeDate <= end)
+            .ToListAsync(ct);
+        var have = existing
+            .Select(b => (b.Code, Date: b.TradeDate.Date))
+            .ToHashSet();
+
+        foreach (var (code, name) in DefaultBenchmarks)
+        {
+            var history = await FetchHistoryAsync(code, fetchDays, ct);
+            if (history.Count == 0)
+            {
+                notes.Add($"{code} 历史 K 线未取到（三个源均失败），本次跳过");
+                continue;
+            }
+
+            var inRange = history.Where(h => h.Date >= start && h.Date <= end).ToList();
+            foreach (var (date, close) in inRange)
+            {
+                if (have.Contains((code, date))) continue;
+                db.StockBenchmarkDailies.Add(new StockBenchmarkDaily
+                {
+                    TradeDate = date,
+                    Code = code,
+                    Name = name,
+                    Close = close,
+                    CreatedAt = DateTime.UtcNow
+                });
+                inserted++;
+            }
+
+            notes.Add($"{code} 区间内 {inRange.Count} 个交易日，补入 {inRange.Count(h => !have.Contains((code, h.Date)))} 条");
+        }
+
+        if (inserted > 0)
+        {
+            await db.SaveChangesAsync(ct);
+            _logger.LogInformation("基准回填完成 {From}~{To}：补入 {Count} 条", start, end, inserted);
+        }
+
+        return new CaptureResult(inserted, 0, notes);
+    }
+
+    /// <summary>
+    /// 取指数历史日收盘：腾讯 → 腾讯 proxy → 东财，逐个尝试。
+    /// 复用 <see cref="StockKlineSources"/> 的地址构造与解析——它对已带 sh/sz 前缀的代码原样放行，
+    /// 所以 <c>sh000300</c> 能直接走个股那套解析，不必另写一份。
+    /// </summary>
+    private async Task<List<(DateTime Date, decimal Close)>> FetchHistoryAsync(
+        string code, int days, CancellationToken ct)
+    {
+        var symbol = ToTencentCode(code);   // sh000300
+        var secId = ToIndexSecId(code);     // 1.000300
+
+        var sources = new (string Name, string Url, bool IsEastmoney)[]
+        {
+            ("腾讯", StockKlineSources.BuildTencentUrl(symbol, days), false),
+            ("腾讯 proxy", StockKlineSources.BuildTencentProxyUrl(symbol, days), false),
+            ("东财", StockKlineSources.BuildEastmoneyUrl(secId, days), true)
+        };
+
+        foreach (var (name, url, isEastmoney) in sources)
+        {
+            try
+            {
+                using var resp = await Http.GetAsync(url, ct);
+                resp.EnsureSuccessStatusCode();
+                var json = await resp.Content.ReadAsStringAsync(ct);
+                var rows = isEastmoney
+                    ? StockKlineSources.ParseEastmoney(json)
+                    : StockKlineSources.ParseTencent(json, symbol);
+
+                if (rows is not { Count: > 0 }) continue;
+
+                var parsed = ParseCloses(rows);
+                if (parsed.Count > 0) return parsed;
+
+                _logger.LogInformation("基准历史 {Code} 在 {Source} 返回了 {Rows} 行但无有效收盘", code, name, rows.Count);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "取基准历史失败（{Source}，{Code}）", name, code);
+            }
+        }
+
+        return new List<(DateTime, decimal)>();
+    }
+
+    /// <summary>
+    /// 把 K 线行解析成 (日期, 收盘)。东财与腾讯的行都是 <c>日期,开盘,收盘,最高,最低,...</c>，
+    /// 收盘固定在下标 2——两个源位置一致，所以不用区分来源。
+    /// </summary>
+    public static List<(DateTime Date, decimal Close)> ParseCloses(IEnumerable<string> rows)
+    {
+        var result = new List<(DateTime, decimal)>();
+        foreach (var row in rows)
+        {
+            var parts = row.Split(',');
+            if (parts.Length < 3) continue;
+            if (!DateTime.TryParse(parts[0], CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                continue;
+            if (!decimal.TryParse(parts[2], NumberStyles.Any, CultureInfo.InvariantCulture, out var close))
+                continue;
+            if (close <= 0m) continue;
+            result.Add((date.Date, close));
+        }
+        return result;
+    }
+
     /// <summary>读取一段时间内的基准曲线，供「组合 vs 大盘」叠图</summary>
     public async Task<List<BenchmarkSeries>> GetSeriesAsync(
         DateTime from, DateTime to, CancellationToken ct = default)

@@ -187,4 +187,42 @@ public class StockBenchmarkServiceTests
         // 唯一索引兜底：重复插入必须失败，否则净值和相对收益会被算重
         await Assert.ThrowsAnyAsync<DbUpdateException>(() => db.SaveChangesAsync());
     }
+
+    [Fact]
+    public void 解析K线行取第三列收盘()
+    {
+        // 东财与腾讯都是「日期,开盘,收盘,最高,最低,...」，收盘固定在下标 2
+        var rows = new[]
+        {
+            "2026-12-10,4009.06,4016.95,4053.65,3993.71,17905375",
+            "2026-12-11,3976.23,3989.75,3995.91,3952.37,22779754"
+        };
+
+        var parsed = StockBenchmarkService.ParseCloses(rows);
+
+        Assert.Equal(2, parsed.Count);
+        Assert.Equal(new DateTime(2026, 12, 10), parsed[0].Date);
+        Assert.Equal(4016.95m, parsed[0].Close);
+        Assert.Equal(3989.75m, parsed[1].Close);
+    }
+
+    [Fact]
+    public void 解析K线时跳过坏行()
+    {
+        var rows = new[]
+        {
+            "",                                   // 空行
+            "2026-12-10,4009.06",                 // 列数不足
+            "not-a-date,1,4000,1,1,0",            // 日期非法
+            "2026-12-11,3976.23,abc,3995,3952,1", // 收盘非数字
+            "2026-12-12,3976.23,0,3995,3952,1",   // 收盘为 0（停牌/脏数据）
+            "2026-12-13,3976.23,4001.5,3995,3952,1"
+        };
+
+        var parsed = StockBenchmarkService.ParseCloses(rows);
+
+        var only = Assert.Single(parsed);
+        Assert.Equal(new DateTime(2026, 12, 13), only.Date);
+        Assert.Equal(4001.5m, only.Close);
+    }
 }
