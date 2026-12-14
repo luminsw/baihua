@@ -91,6 +91,29 @@
                     @_snapshots.FirstDate?.ToString("yyyy-MM-dd") → @_snapshots.LastDate?.ToString("yyyy-MM-dd")
                     · 蓝线 总资产，灰虚线 本金
                 </div>
+                var returnLines = BuildReturnLines();
+                @if (returnLines.Count > 0)
+                {
+                    <svg width="360" height="64" viewBox="0 0 360 64" class="mb-1">
+                        @if (ZeroLineY() is { } zy)
+                        {
+                            <line x1="2" y1="@zy" x2="358" y2="@zy" stroke-dasharray="2,4"
+                                  style="stroke: var(--bh-ink-300); stroke-width: 0.8" />
+                        }
+                        @foreach (var line in returnLines)
+                        {
+                            <polyline fill="none" stroke-dasharray="@line.Dash" style="@line.Style"
+                                      points="@line.Points" />
+                        }
+                    </svg>
+                    <div class="small text-muted mb-1">
+                        @BenchmarkBaseLabel()：
+                        @foreach (var line in returnLines)
+                        {
+                            <span class="me-2">@line.Label @line.LastValue.ToString("+0.00;-0.00;0.00")%</span>
+                        }
+                    </div>
+                }
             }
             <table class="table table-sm mb-0">
                 <thead>
@@ -245,5 +268,122 @@
             coords.Add($"{x:F1},{y:F1}");
         }
         return string.Join(" ", coords);
+    }
+
+    /// <summary>组合 vs 基准的一条线（已算好 SVG points 与样式）</summary>
+    private sealed record ReturnLine(
+        string Label, string Points, string Style, string? Dash, decimal LastValue);
+
+    /// <summary>
+    /// 组合（TwrPct）与基准（ReturnPct）的百分比曲线。
+    ///
+    /// 为什么不和上面那张图共用纵轴：上面画的是**绝对金额**（总资产/本金），
+    /// 基准是指数点位（3000+ 点），两者量级无关，硬叠在一起只会得到一根压平的线。
+    /// 归一化到百分比后才有可比性——这也是后端专门给 TwrPct 而不复用 RealReturnPct 的原因。
+    /// </summary>
+    private List<ReturnLine> BuildReturnLines()
+    {
+        var pts = _snapshots.Points;
+        if (pts.Count < 2 || _snapshots.Benchmarks.Count == 0) return new();
+
+        var dates = pts.Select(p => p.Date.Date).ToList();
+        var series = new List<(string Label, string Style, string? Dash, List<decimal?> Values)>
+        {
+            ("组合", "stroke: var(--bh-brand-500); stroke-width: 1.5", null,
+                pts.Select(p => (decimal?)p.TwrPct).ToList())
+        };
+
+        foreach (var b in _snapshots.Benchmarks)
+        {
+            // 按日期对齐到组合的横轴；基准缺某天就留空，不硬凑
+            var byDate = b.Points
+                .GroupBy(p => p.Date.Date)
+                .ToDictionary(g => g.Key, g => g.First().ReturnPct);
+            var vals = dates.Select(d => byDate.TryGetValue(d, out var v) ? v : (decimal?)null).ToList();
+            if (vals.Count(v => v.HasValue) < 2) continue;
+
+            var isGrowth = b.Code.StartsWith("399006", StringComparison.Ordinal);
+            series.Add((
+                b.Name,
+                isGrowth
+                    ? "stroke: var(--bh-danger); stroke-width: 1"
+                    : "stroke: var(--bh-ink-400); stroke-width: 1",
+                isGrowth ? "3,3" : null,
+                vals));
+        }
+
+        // 只有组合、没有可画的基准：这张图没有信息量，不画
+        if (series.Count < 2) return new();
+
+        var all = series.SelectMany(s => s.Values).Where(v => v.HasValue).Select(v => v!.Value).ToList();
+        if (all.Count == 0) return new();
+        var min = all.Min();
+        var max = all.Max();
+        // 波幅极小时给 0.2% 的底线，否则会把 0.01% 的抖动放大成瀑布
+        if (max - min < 0.2m)
+        {
+            var mid = (max + min) / 2m;
+            min = mid - 0.1m;
+            max = mid + 0.1m;
+        }
+
+        const double width = 356, height = 52, left = 2, top = 6;
+        var result = new List<ReturnLine>();
+        foreach (var s in series)
+        {
+            var coords = new List<string>();
+            decimal? last = null;
+            for (var i = 0; i < s.Values.Count; i++)
+            {
+                if (s.Values[i] is not { } v) continue;
+                var x = left + width * i / (s.Values.Count - 1);
+                var y = top + height - height * (double)((v - min) / (max - min));
+                coords.Add($"{x:F1},{y:F1}");
+                last = v;
+            }
+
+            if (coords.Count >= 2)
+                result.Add(new ReturnLine(s.Label, string.Join(" ", coords), s.Style, s.Dash, last ?? 0m));
+        }
+        return result;
+    }
+
+    /// <summary>0% 参考线的 y 坐标；0 不在可视区间内时返回 null（不画）</summary>
+    private double? ZeroLineY()
+    {
+        var pts = _snapshots.Points;
+        if (pts.Count < 2) return null;
+
+        var values = pts.Select(p => p.TwrPct).ToList();
+        foreach (var b in _snapshots.Benchmarks)
+        {
+            var dates = pts.Select(p => p.Date.Date).ToHashSet();
+            values.AddRange(b.Points.Where(p => dates.Contains(p.Date.Date)).Select(p => p.ReturnPct));
+        }
+        if (values.Count == 0) return null;
+
+        var min = values.Min();
+        var max = values.Max();
+        if (max - min < 0.2m)
+        {
+            var mid = (max + min) / 2m;
+            min = mid - 0.1m;
+            max = mid + 0.1m;
+        }
+        if (min > 0m || max < 0m) return null;
+
+        const double height = 52, top = 6;
+        return top + height - height * (double)((0m - min) / (max - min));
+    }
+
+    /// <summary>基准起算日的说明：告诉用户这几条线是从哪一天开始归零的</summary>
+    private string BenchmarkBaseLabel()
+    {
+        var baseDate = _snapshots.Benchmarks
+            .Select(b => (DateTime?)b.BaseDate)
+            .Where(d => d.HasValue)
+            .OrderBy(d => d)
+            .FirstOrDefault();
+        return baseDate is { } d ? $"归一化到 {d:yyyy-MM-dd}（0% 起算）" : "归一化到起点";
     }
 }
