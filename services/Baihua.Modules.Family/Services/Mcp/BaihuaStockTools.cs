@@ -587,6 +587,88 @@ public sealed class BaihuaStockTools
         }
     }
 
+    [McpServerTool(Name = "baihua_stock_set_allocation"),
+     Description("保存投资政策单（本金/投资年限/可承受回撤 → 股票/债券/现金目标比例）。confirm=false（默认）只回显「当前 → 新值」与重算后的目标比例，confirm=true 才真正写入。principal 本金（元）；termYears 投资年限（年，0=按默认 3 年）；maxDrawdownPct 可承受回撤（%，正数）；stockPct/bondPct/cashPct 为手动比例（%），要么三项都填且合计 100%，要么都不填（不填则按期限与回撤推导）；note 可选备注。校验规则与 WebUI 完全一致。")]
+    public async Task<string> SetAllocation(decimal principal, decimal termYears, decimal maxDrawdownPct,
+        decimal? stockPct = null, decimal? bondPct = null, decimal? cashPct = null,
+        string? note = null, bool confirm = false, CancellationToken ct = default)
+    {
+        try
+        {
+            if (_allocation == null)
+                return JsonSerializer.Serialize(new { ok = false, error = "投资政策服务未配置" }, JsonOpts);
+
+            var request = new StockAllocationSaveRequest
+            {
+                Principal = principal,
+                TermYears = termYears,
+                MaxDrawdownPct = maxDrawdownPct,
+                StockPct = stockPct,
+                BondPct = bondPct,
+                CashPct = cashPct,
+                Note = note ?? ""
+            };
+
+            // 预览与保存共用同一份校验，避免「预览放行、保存被拒」
+            var problems = StockAllocationService.Validate(request);
+            var targets = StockAllocationRules.Resolve(
+                termYears, maxDrawdownPct, stockPct, bondPct, cashPct);
+            var before = await _allocation.GetAsync(ct);
+
+            var change = new
+            {
+                before = new
+                {
+                    before.HasPolicy, before.Principal, before.TermYears, before.MaxDrawdownPct,
+                    before.StockTargetPct, before.BondTargetPct, before.CashTargetPct, before.Risk
+                },
+                after = new
+                {
+                    principal, termYears, maxDrawdownPct,
+                    stockTargetPct = targets.StockPct,
+                    bondTargetPct = targets.BondPct,
+                    cashTargetPct = targets.CashPct,
+                    risk = StockAllocationRules.RiskKey(targets.Risk),
+                    manual = targets.Manual
+                },
+                notes = targets.Notes
+            };
+
+            if (problems.Count > 0)
+            {
+                return JsonSerializer.Serialize(new
+                {
+                    ok = false, dryRun = true,
+                    error = string.Join("；", problems), change
+                }, JsonOpts);
+            }
+
+            if (!confirm)
+            {
+                return JsonSerializer.Serialize(new
+                {
+                    ok = true, dryRun = true, change,
+                    hint = "确认无误后以 confirm=true 重新调用"
+                }, JsonOpts);
+            }
+
+            var result = await _allocation.SaveAsync(request, ct);
+            var after = await _allocation.GetAsync(ct);
+            return JsonSerializer.Serialize(new
+            {
+                ok = result.Success, result, change,
+                effective = new
+                {
+                    after.StockTargetPct, after.BondTargetPct, after.CashTargetPct, after.Risk
+                }
+            }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
     [McpServerTool(Name = "baihua_stock_reconciliation"),
      Description("持仓 ⇄ 流水对账：按 (账户,代码) 重放流水，列出股数/成本价/成本总额差异及修法；diffCount=0 表示两套账一致。")]
     public async Task<string> Reconciliation(CancellationToken ct = default)

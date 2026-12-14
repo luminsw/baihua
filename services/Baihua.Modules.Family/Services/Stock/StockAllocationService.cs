@@ -79,7 +79,11 @@ public class StockAllocationService
         };
     }
 
-    private static List<string> Validate(StockAllocationSaveRequest r)
+    /// <summary>
+    /// 校验政策单输入。公开是为了让 MCP 的「预览」和真正的保存走同一套规则——
+    /// 预览若自己写一份校验，迟早会出现「预览放行、保存被拒」。
+    /// </summary>
+    public static List<string> Validate(StockAllocationSaveRequest r)
     {
         var problems = new List<string>();
         if (r.Principal < 0m) problems.Add("本金不能是负数");
