@@ -118,8 +118,14 @@ public class StockBenchmarkService
         return new CaptureResult(captured, DefaultBenchmarks.Length - captured, notes);
     }
 
-    /// <summary>读取一段时间内的基准曲线（按代码分组），供净值对比使用</summary>
-    public async Task<Dictionary<string, List<(DateTime Date, decimal Close)>>> GetSeriesAsync(
+    /// <summary>一条基准的日收盘序列（按日期升序）</summary>
+    public sealed record BenchmarkSeries(
+        string Code,
+        string Name,
+        IReadOnlyList<(DateTime Date, decimal Close)> Points);
+
+    /// <summary>读取一段时间内的基准曲线，供「组合 vs 大盘」叠图</summary>
+    public async Task<List<BenchmarkSeries>> GetSeriesAsync(
         DateTime from, DateTime to, CancellationToken ct = default)
     {
         var start = from.Date;
@@ -133,10 +139,13 @@ public class StockBenchmarkService
 
         return rows
             .GroupBy(b => b.Code, StringComparer.Ordinal)
-            .ToDictionary(
-                g => g.Key,
-                g => g.Select(r => (r.TradeDate, r.Close)).ToList(),
-                StringComparer.Ordinal);
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => new BenchmarkSeries(
+                g.Key,
+                // 名称可能某天没写进来，取第一个非空的，兜底用代码
+                g.Select(r => r.Name).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n)) ?? g.Key,
+                g.OrderBy(r => r.TradeDate).Select(r => (r.TradeDate, r.Close)).ToList()))
+            .ToList();
     }
 
     /// <summary>

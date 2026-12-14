@@ -926,14 +926,32 @@ public class StockPortfolioService
             .Where(s => s.SnapshotDate >= since)
             .OrderBy(s => s.SnapshotDate)
             .ToListAsync(ct);
+        // TWR 要剔除出入金，必须把同窗口的现金流一起读出来
+        var flows = await db.StockCapitalFlows
+            .Where(f => f.FlowDate >= since)
+            .ToListAsync(ct);
 
         var series = new StockSnapshotSeriesDto();
         decimal? prevEquity = null;
+        var prevDate = DateTime.MinValue;
+        // 相对序列首日的净值指数：与 GetPerformance 的 TWR 同一口径（剔出入金后逐段连乘）
+        var twrIndex = 1m;
+
         foreach (var day in rows.GroupBy(s => s.SnapshotDate).OrderBy(g => g.Key))
         {
             var equity = day.Sum(s => s.Equity);
             var principal = day.Sum(s => s.Principal);
             var realProfit = equity - principal;
+
+            if (prevEquity is > 0m)
+            {
+                var segFlow = ExternalNetFlow(flows
+                    .Where(f => f.FlowDate.Date > prevDate && f.FlowDate.Date <= day.Key));
+                var sub = (equity - segFlow) / prevEquity.Value;
+                if (sub < 0m) sub = 0m; // 极端脏数据（入金记错/资产归零）时不让净值变负
+                twrIndex *= sub;
+            }
+
             series.Points.Add(new StockSnapshotDto
             {
                 Date = day.Key,
@@ -945,17 +963,63 @@ public class StockPortfolioService
                 RealReturnPct = principal > 0 ? realProfit / principal * 100m : 0m,
                 // 相邻两日的资产变动：入金日会跳、出金日会掉，看净值要看下面那一列收益率
                 DayChangePct = prevEquity is > 0 ? (equity - prevEquity.Value) / prevEquity.Value * 100m : 0m,
+                TwrPct = (twrIndex - 1m) * 100m,
                 HoldingCount = day.Sum(s => s.HoldingCount)
             });
             prevEquity = equity;
+            prevDate = day.Key;
         }
 
         if (series.Points.Count > 0)
         {
             series.FirstDate = series.Points[0].Date;
             series.LastDate = series.Points[^1].Date;
+            series.Benchmarks = await LoadBenchmarksAsync(series.FirstDate.Value, series.LastDate.Value, ct);
         }
         return series;
+    }
+
+    /// <summary>
+    /// 取基准曲线并归一化。基准可能比账本晚开始采集，所以每条基准用自己的首个可用日做基点，
+    /// 而不是组合序列首日——从更早的日期硬编 0% 会凭空造出一段零波动。
+    /// </summary>
+    private async Task<List<StockBenchmarkSeriesDto>> LoadBenchmarksAsync(
+        DateTime from, DateTime to, CancellationToken ct)
+    {
+        if (_benchmark == null) return new List<StockBenchmarkSeriesDto>();
+
+        try
+        {
+            var raw = await _benchmark.GetSeriesAsync(from, to, ct);
+            var result = new List<StockBenchmarkSeriesDto>();
+            foreach (var s in raw)
+            {
+                if (s.Points.Count == 0) continue;
+                var baseClose = s.Points[0].Close;
+                if (baseClose <= 0m) continue;
+
+                result.Add(new StockBenchmarkSeriesDto
+                {
+                    Code = s.Code,
+                    Name = s.Name,
+                    BaseDate = s.Points[0].Date,
+                    BaseClose = baseClose,
+                    Points = s.Points.Select(p => new StockBenchmarkPointDto
+                    {
+                        Date = p.Date,
+                        Close = p.Close,
+                        ReturnPct = (p.Close / baseClose - 1m) * 100m
+                    }).ToList()
+                });
+            }
+            return result;
+        }
+        catch (Exception ex)
+        {
+            // 基准是增强项：取不到就不画基准，绝不连累组合曲线本身
+            _logger.LogWarning(ex, "读取基准曲线失败，本次不附基准");
+            return new List<StockBenchmarkSeriesDto>();
+        }
     }
 
     /// <summary>删除某一天的快照（记错了/测试数据用；不删历史其它日期）</summary>

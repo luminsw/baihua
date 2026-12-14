@@ -106,11 +106,68 @@ public class StockBenchmarkServiceTests
         var series = await NewService(factory).GetSeriesAsync(day1, day2);
 
         Assert.Equal(2, series.Count);
-        Assert.Equal(2, series["000300.SH"].Count);
-        Assert.Single(series["399006.SZ"]);
+
+        var hs300 = series.Single(s => s.Code == "000300.SH");
+        Assert.Equal("沪深300", hs300.Name);
+        Assert.Equal(2, hs300.Points.Count);
         // 按日期升序，便于直接画曲线 / 对齐组合净值
-        Assert.Equal(day1, series["000300.SH"][0].Date);
-        Assert.Equal(4016.95m, series["000300.SH"][1].Close);
+        Assert.Equal(day1, hs300.Points[0].Date);
+        Assert.Equal(4016.95m, hs300.Points[1].Close);
+
+        var cyb = series.Single(s => s.Code == "399006.SZ");
+        Assert.Equal("创业板指", cyb.Name);
+        Assert.Single(cyb.Points);
+    }
+
+    [Fact]
+    public async Task 快照序列附带归一化基准曲线()
+    {
+        var factory = await NewDbAsync();
+        var day1 = DateTime.Today.AddDays(-2);
+        var day2 = DateTime.Today.AddDays(-1);
+
+        using (var db = factory.CreateDbContext())
+        {
+            db.StockDailySnapshots.AddRange(
+                new StockDailySnapshot
+                {
+                    SnapshotDate = day1, Account = "", Equity = 50000m, Principal = 50000m,
+                    MarketValue = 40000m, Cash = 10000m, HoldingCount = 3, CreatedAt = DateTime.UtcNow
+                },
+                new StockDailySnapshot
+                {
+                    SnapshotDate = day2, Account = "", Equity = 50500m, Principal = 50000m,
+                    MarketValue = 40500m, Cash = 10000m, HoldingCount = 3, CreatedAt = DateTime.UtcNow
+                });
+            db.StockBenchmarkDailies.AddRange(
+                new StockBenchmarkDaily { TradeDate = day1, Code = "000300.SH", Name = "沪深300", Close = 4000m, CreatedAt = DateTime.UtcNow },
+                new StockBenchmarkDaily { TradeDate = day2, Code = "000300.SH", Name = "沪深300", Close = 4040m, CreatedAt = DateTime.UtcNow });
+            await db.SaveChangesAsync();
+        }
+
+        // 不注入行情源（null!），但注入基准服务
+        var svc = new StockPortfolioService(
+            factory,
+            null!,
+            NullLogger<StockPortfolioService>.Instance,
+            null,
+            null,
+            new StockBenchmarkService(factory, NullLogger<StockBenchmarkService>.Instance));
+
+        var series = await svc.GetSnapshotsAsync(30);
+
+        Assert.Equal(2, series.Points.Count);
+        // 组合：50000 → 50500，无出入金 → TWR +1%
+        Assert.Equal(0m, series.Points[0].TwrPct);
+        Assert.Equal(1m, series.Points[1].TwrPct);
+
+        var bench = Assert.Single(series.Benchmarks);
+        Assert.Equal("000300.SH", bench.Code);
+        Assert.Equal(day1, bench.BaseDate);
+        Assert.Equal(4000m, bench.BaseClose);
+        Assert.Equal(0m, bench.Points[0].ReturnPct);          // 基点恒为 0
+        Assert.Equal(1m, bench.Points[1].ReturnPct);          // 4000 → 4040
+        Assert.Equal(series.Points[1].TwrPct, bench.Points[1].ReturnPct); // 同口径可比
     }
 
     [Fact]

@@ -748,7 +748,47 @@ public class StockSnapshotDto
     /// <summary>相对上一个快照日的涨跌 %（首日记 0）</summary>
     public decimal DayChangePct { get; set; }
 
+    /// <summary>
+    /// 相对序列首日的时间加权收益率 %（首日记 0）。已剔除出入金，与基准的累计涨幅同口径可比。
+    /// 与 <see cref="RealReturnPct"/> 的区别：后者是「相对本金」，入金会改变基数，不能拿去做曲线对比。
+    /// </summary>
+    public decimal TwrPct { get; set; }
+
     public int HoldingCount { get; set; }
+}
+
+/// <summary>基准曲线上的一个点</summary>
+public class StockBenchmarkPointDto
+{
+    public DateTime Date { get; set; }
+
+    /// <summary>指数收盘点位</summary>
+    public decimal Close { get; set; }
+
+    /// <summary>相对 <see cref="StockBenchmarkSeriesDto.BaseDate"/> 的累计涨跌 %</summary>
+    public decimal ReturnPct { get; set; }
+}
+
+/// <summary>
+/// 一条基准曲线。归一化的起点是 <see cref="BaseDate"/> 而不是组合序列首日——
+/// 基准可能比账本晚开始采集（比如基准表刚建），从更早的日期硬编 0% 会凭空造出一段零波动。
+/// 比较时请从 BaseDate 起算；它晚于组合首日时，只能比 BaseDate 之后的那一段。
+/// </summary>
+public class StockBenchmarkSeriesDto
+{
+    /// <summary>指数代码（如 000300.SH）</summary>
+    public string Code { get; set; } = "";
+
+    /// <summary>指数名称</summary>
+    public string Name { get; set; } = "";
+
+    /// <summary>归一化基准日（该日 ReturnPct 恒为 0）</summary>
+    public DateTime BaseDate { get; set; }
+
+    /// <summary>基准日收盘点位</summary>
+    public decimal BaseClose { get; set; }
+
+    public List<StockBenchmarkPointDto> Points { get; set; } = new();
 }
 
 /// <summary>快照序列（按日期升序，供净值曲线/区间收益）</summary>
@@ -759,6 +799,12 @@ public class StockSnapshotSeriesDto
     /// <summary>区间首个与最后一个快照日（无数据时为空）</summary>
     public DateTime? FirstDate { get; set; }
     public DateTime? LastDate { get; set; }
+
+    /// <summary>
+    /// 基准曲线（沪深300 / 创业板指），供「组合 vs 大盘」叠图。
+    /// 没有基准数据时为空——那说明基准采集还没跑起来，不代表跑赢或跑输。
+    /// </summary>
+    public List<StockBenchmarkSeriesDto> Benchmarks { get; set; } = new();
 }
 
 /// <summary>
