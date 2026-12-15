@@ -1,4 +1,5 @@
 using Baihua.Contracts.Ai;
+using Baihua.Contracts.CompanyAccounting;
 using Baihua.Core.Models;
 using Baihua.Core.Services;
 using System.IO.Compression;
@@ -24,6 +25,7 @@ public class RestoreService
     private readonly IAiConfigService _aiConfig;
     private readonly ILogger<RestoreService> _logger;
     private readonly IStringLocalizer<SharedResources> _loc;
+    private readonly string _companyAttachmentRoot;
 
     public RestoreService(
         VaultSettingsService vaultSettings,
@@ -31,7 +33,8 @@ public class RestoreService
         IDbContextFactory<FamilyDbContext> familyDbContextFactory,
         IAiConfigService aiConfig,
         ILogger<RestoreService> logger,
-        IStringLocalizer<SharedResources> loc)
+        IStringLocalizer<SharedResources> loc,
+        string? companyAttachmentRoot = null)
     {
         _vaultSettings = vaultSettings;
         _vaultDbContextFactory = vaultDbContextFactory;
@@ -39,6 +42,9 @@ public class RestoreService
         _aiConfig = aiConfig;
         _logger = logger;
         _loc = loc;
+        _companyAttachmentRoot = string.IsNullOrWhiteSpace(companyAttachmentRoot)
+            ? CompanyAccountingStorage.AttachmentsRoot
+            : companyAttachmentRoot;
     }
 
     /// <summary>
@@ -87,7 +93,7 @@ public class RestoreService
                 ? vaultRootPathOverride
                 : _vaultSettings.VaultRootPathPreference;
 
-            var dbResult = await RestoreDatabaseAsync(tempDir, password, vaultRootPath, overwrite, cancellationToken);
+            var (dbResult, hasCompanyBackup) = await RestoreDatabaseDataAsync(tempDir, password, vaultRootPath, overwrite, cancellationToken);
             if (!dbResult)
             {
                 return new FullRestoreResult { Success = false, Error = _loc["Restore_DatabaseFailed"] };
@@ -97,6 +103,7 @@ public class RestoreService
 
             RestoreConfigFiles(tempDir);
             await RestoreVaultFilesAsync(tempDir, vaultRootPath, overwrite, cancellationToken);
+            await RestoreCompanyAttachmentFilesAsync(tempDir, overwrite, hasCompanyBackup, cancellationToken);
 
             _logger.LogInformation("全量备份恢复成功：{Path}", backupPath);
 
@@ -127,10 +134,11 @@ public class RestoreService
         }
     }
 
-    private async Task<bool> RestoreDatabaseAsync(string tempDir, string? password, string vaultRootPath, bool overwrite, CancellationToken cancellationToken)
+    private async Task<(bool Success, bool HasCompanyBackup)> RestoreDatabaseDataAsync(
+        string tempDir, string? password, string vaultRootPath, bool overwrite, CancellationToken cancellationToken)
     {
         var dbDir = Path.Combine(tempDir, "db");
-        if (!Directory.Exists(dbDir)) return true;
+        if (!Directory.Exists(dbDir)) return (true, false);
 
         using var db = _vaultDbContextFactory.CreateDbContext();
         using var familyDb = _familyDbContextFactory.CreateDbContext();
@@ -190,7 +198,7 @@ public class RestoreService
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "AI 提供方导入失败（数据无效），恢复中止");
-                return false;
+                return (false, false);
             }
         }
 
@@ -239,6 +247,105 @@ public class RestoreService
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+        var hasCompanyBackup = await RestoreCompanyDatabaseAsync(familyDb, dbDir, overwrite, cancellationToken);
+
+        return (true, hasCompanyBackup);
+    }
+
+    private async Task<bool> RestoreCompanyDatabaseAsync(
+        FamilyDbContext familyDb, string dbDir, bool overwrite, CancellationToken cancellationToken)
+    {
+        string[] companyFiles =
+        [
+            "company_books.json",
+            "company_tax_settings.json",
+            "company_accounts.json",
+            "company_categories.json",
+            "company_transactions.json",
+            "company_invoices.json"
+        ];
+        if (!companyFiles.Any(f => File.Exists(Path.Combine(dbDir, f)))) return false;
+
+        async Task<List<T>> LoadAsync<T>(string fileName)
+        {
+            var path = Path.Combine(dbDir, fileName);
+            if (!File.Exists(path)) return new List<T>();
+            var json = await File.ReadAllTextAsync(path, cancellationToken);
+            return JsonSerializer.Deserialize<List<T>>(json) ?? new List<T>();
+        }
+
+        var books = await LoadAsync<CompanyBook>("company_books.json");
+        var taxSettings = await LoadAsync<CompanyTaxSetting>("company_tax_settings.json");
+        var accounts = await LoadAsync<CompanyAccount>("company_accounts.json");
+        var categories = await LoadAsync<CompanyCategory>("company_categories.json");
+        var transactions = await LoadAsync<CompanyTransaction>("company_transactions.json");
+        var invoices = await LoadAsync<CompanyInvoice>("company_invoices.json");
+
+        if (overwrite)
+        {
+            familyDb.CompanyInvoices.RemoveRange(await familyDb.CompanyInvoices.ToListAsync(cancellationToken));
+            familyDb.CompanyTransactions.RemoveRange(await familyDb.CompanyTransactions.ToListAsync(cancellationToken));
+            familyDb.CompanyCategories.RemoveRange(await familyDb.CompanyCategories.ToListAsync(cancellationToken));
+            familyDb.CompanyAccounts.RemoveRange(await familyDb.CompanyAccounts.ToListAsync(cancellationToken));
+            familyDb.CompanyTaxSettings.RemoveRange(await familyDb.CompanyTaxSettings.ToListAsync(cancellationToken));
+            familyDb.CompanyBooks.RemoveRange(await familyDb.CompanyBooks.ToListAsync(cancellationToken));
+            await familyDb.SaveChangesAsync(cancellationToken);
+        }
+
+        var bookIds = (await familyDb.CompanyBooks.AsNoTracking().Select(x => x.Id).ToListAsync(cancellationToken)).ToHashSet();
+        foreach (var book in books)
+        {
+            if (bookIds.Add(book.Id)) familyDb.CompanyBooks.Add(book);
+        }
+        await familyDb.SaveChangesAsync(cancellationToken);
+
+        var taxBookIds = (await familyDb.CompanyTaxSettings.AsNoTracking().Select(x => x.BookId).ToListAsync(cancellationToken)).ToHashSet();
+        foreach (var setting in taxSettings)
+        {
+            if (taxBookIds.Add(setting.BookId)) familyDb.CompanyTaxSettings.Add(setting);
+        }
+        await familyDb.SaveChangesAsync(cancellationToken);
+
+        var existingAccounts = await familyDb.CompanyAccounts.AsNoTracking()
+            .Select(x => new { x.Id, x.BookId, x.Name }).ToListAsync(cancellationToken);
+        var accountIds = existingAccounts.Select(x => x.Id).ToHashSet();
+        var accountKeys = existingAccounts.Select(x => (x.BookId, x.Name)).ToHashSet();
+        foreach (var account in accounts)
+        {
+            if (accountIds.Add(account.Id) && accountKeys.Add((account.BookId, account.Name)))
+                familyDb.CompanyAccounts.Add(account);
+        }
+        await familyDb.SaveChangesAsync(cancellationToken);
+
+        var existingCategories = await familyDb.CompanyCategories.AsNoTracking()
+            .Select(x => new { x.Id, x.BookId, x.Type, x.Name }).ToListAsync(cancellationToken);
+        var categoryIds = existingCategories.Select(x => x.Id).ToHashSet();
+        var categoryKeys = existingCategories.Select(x => (x.BookId, x.Type, x.Name)).ToHashSet();
+        foreach (var category in categories)
+        {
+            if (categoryIds.Add(category.Id) && categoryKeys.Add((category.BookId, category.Type, category.Name)))
+                familyDb.CompanyCategories.Add(category);
+        }
+        await familyDb.SaveChangesAsync(cancellationToken);
+
+        var transactionIds = (await familyDb.CompanyTransactions.AsNoTracking().Select(x => x.Id).ToListAsync(cancellationToken)).ToHashSet();
+        foreach (var transaction in transactions)
+        {
+            if (transactionIds.Add(transaction.Id)) familyDb.CompanyTransactions.Add(transaction);
+        }
+        await familyDb.SaveChangesAsync(cancellationToken);
+
+        var existingInvoices = await familyDb.CompanyInvoices.AsNoTracking()
+            .Select(x => new { x.Id, x.BookId, x.Direction, x.Number }).ToListAsync(cancellationToken);
+        var invoiceIds = existingInvoices.Select(x => x.Id).ToHashSet();
+        var invoiceKeys = existingInvoices.Select(x => (x.BookId, x.Direction, x.Number)).ToHashSet();
+        foreach (var invoice in invoices)
+        {
+            if (invoiceIds.Add(invoice.Id) && invoiceKeys.Add((invoice.BookId, invoice.Direction, invoice.Number)))
+                familyDb.CompanyInvoices.Add(invoice);
+        }
+        await familyDb.SaveChangesAsync(cancellationToken);
         return true;
     }
 
@@ -261,6 +368,52 @@ public class RestoreService
             var dataDir = Path.Combine(baseDir, "data");
             if (!Directory.Exists(dataDir)) Directory.CreateDirectory(dataDir);
             File.Copy(userPrefsSrc, Path.Combine(dataDir, "user_preferences.json"), overwrite: true);
+        }
+    }
+
+    private async Task RestoreCompanyAttachmentFilesAsync(
+        string tempDir, bool overwrite, bool hasCompanyBackup, CancellationToken cancellationToken)
+    {
+        var attachmentsSrcDir = Path.Combine(tempDir, CompanyAccountingStorage.AttachmentsRelativePath);
+        if (!Directory.Exists(attachmentsSrcDir) && !hasCompanyBackup) return;
+
+        cancellationToken.ThrowIfCancellationRequested();
+        if (overwrite && Directory.Exists(_companyAttachmentRoot))
+        {
+            foreach (var subDir in Directory.GetDirectories(_companyAttachmentRoot))
+            {
+                try { Directory.Delete(subDir, recursive: true); }
+                catch (Exception ex) { _logger.LogWarning(ex, "清理旧的公司记账附件目录失败：{Dir}", subDir); }
+            }
+            foreach (var file in Directory.GetFiles(_companyAttachmentRoot))
+            {
+                try { File.Delete(file); }
+                catch (Exception ex) { _logger.LogWarning(ex, "清理旧的公司记账附件文件失败：{File}", file); }
+            }
+        }
+        if (!Directory.Exists(attachmentsSrcDir)) return;
+
+        using var familyDb = _familyDbContextFactory.CreateDbContext();
+        var attachments = await familyDb.CompanyInvoices.AsNoTracking()
+            .Where(i => i.AttachmentStoredName != null && i.AttachmentStoredName != "")
+            .Select(i => new { i.BookId, StoredName = i.AttachmentStoredName! })
+            .ToListAsync(cancellationToken);
+
+        foreach (var attachment in attachments)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var srcPath = CompanyAccountingStorage.ResolveAttachmentPath(attachmentsSrcDir, attachment.BookId, attachment.StoredName);
+            if (srcPath == null || !File.Exists(srcPath))
+            {
+                _logger.LogWarning("备份中缺少发票附件文件，跳过：{BookId}/{StoredName}", attachment.BookId, attachment.StoredName);
+                continue;
+            }
+            var destPath = CompanyAccountingStorage.ResolveAttachmentPath(_companyAttachmentRoot, attachment.BookId, attachment.StoredName);
+            if (destPath == null) continue;
+            if (!overwrite && File.Exists(destPath)) continue;
+
+            Directory.CreateDirectory(Path.GetDirectoryName(destPath)!);
+            File.Copy(srcPath, destPath, overwrite: true);
         }
     }
 

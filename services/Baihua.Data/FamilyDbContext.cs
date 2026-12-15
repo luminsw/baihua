@@ -844,6 +844,10 @@ public class FamilyDbContext : DbContext
             entity.Property(e => e.ItemName).HasMaxLength(100);
             entity.Property(e => e.Status).HasMaxLength(10).IsRequired().HasDefaultValue("valid");
             entity.Property(e => e.Note).HasMaxLength(500);
+            entity.Property(e => e.AttachmentFileName).HasMaxLength(200);
+            entity.Property(e => e.AttachmentContentType).HasMaxLength(100);
+            entity.Property(e => e.AttachmentSha256).HasMaxLength(64);
+            entity.Property(e => e.AttachmentStoredName).HasMaxLength(80);
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });

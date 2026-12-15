@@ -8517,24 +8517,159 @@ Shift+Enter 换行，Enter 发送</value>
     <value>不计入增值税</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrLabel" xml:space="preserve">
-    <value>发票图片识别（可选）</value>
+    <value>电子发票上传 / 识别（可选）</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrHint" xml:space="preserve">
-    <value>选择发票图片（JPG / PNG / WebP / GIF，≤ 8 MB，不支持 PDF），由本机视觉模型辅助填写下方表单；识别结果仅供参考，请核对后保存。</value>
+    <value>选择电子发票原件：图片（JPG / PNG / WebP / GIF）、XML、OFD 自动识别并预填下方表单，PDF 仅保存原件需手工填写；识别上限 8 MB，原件保存上限 20 MB。识别结果仅供参考，不自动保存。</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrBusy" xml:space="preserve">
     <value>识别中，请稍候…</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrDone" xml:space="preserve">
-    <value>已识别并填入表单，请核对后保存（不会自动保存）</value>
+    <value>已识别并填入表单，请核对后保存；所选原件将随发票一起保存（不会自动保存）</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrFailed" xml:space="preserve">
-    <value>发票识别失败：{0}</value>
+    <value>发票识别失败（原件已保留，可手工填写后保存）：{0}</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrFileEmpty" xml:space="preserve">
-    <value>选择的图片为空</value>
+    <value>选择的文件为空</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrFileTooLarge" xml:space="preserve">
     <value>图片过大（最多 {0} MB）</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAttachmentTooLarge" xml:space="preserve">
+    <value>发票原件过大（最多 {0} MB）</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceOcrPdfStored" xml:space="preserve">
+    <value>PDF 暂不支持自动识别，已作为发票原件保留，请手工填写后保存</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceOcrTooLargeForOcr" xml:space="preserve">
+    <value>文件超过 {0} MB，已作为发票原件保留但不会自动识别，请手工填写后保存</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceOcrUnsupported" xml:space="preserve">
+    <value>不支持的发票文件格式（支持 JPG / PNG / WebP / GIF / PDF / OFD / XML）</value>
+  </data>
+  <data name="CompanyAccounting_InvoicePendingAttachment" xml:space="preserve">
+    <value>待保存原件：{0}（{1}）</value>
+  </data>
+  <data name="CompanyAccounting_InvoicePendingAttachmentReplaceHint" xml:space="preserve">
+    <value>保存后将替换当前原件</value>
+  </data>
+  <data name="CompanyAccounting_InvoicePendingAttachmentClear" xml:space="preserve">
+    <value>移除</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceExistingAttachment" xml:space="preserve">
+    <value>当前原件：{0}（{1}）</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAttachmentReplaceHint" xml:space="preserve">
+    <value>选择新文件并保存将替换当前原件</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAttachmentPreview" xml:space="preserve">
+    <value>查看原件</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAttachmentDownload" xml:space="preserve">
+    <value>下载</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAttachmentDelete" xml:space="preserve">
+    <value>删除原件</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAttachmentDeleteConfirm" xml:space="preserve">
+    <value>确认删除原件？</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAttachmentDeleted" xml:space="preserve">
+    <value>已删除发票原件</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAttachmentDeleteFailed" xml:space="preserve">
+    <value>删除发票原件失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAttachmentUploadFailed" xml:space="preserve">
+    <value>发票已保存，但原件上传失败：{0}（待上传原件已保留，请重试保存）</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAttachmentLoadFailed" xml:space="preserve">
+    <value>加载发票原件失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAttachmentPreviewUnsupported" xml:space="preserve">
+    <value>该格式（OFD）不支持在浏览器内预览，请下载查看</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAttachmentPreviewLoading" xml:space="preserve">
+    <value>正在加载原件…</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceColAttachment" xml:space="preserve">
+    <value>原件</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAttachmentNone" xml:space="preserve">
+    <value>无</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAttachmentPreviewTitle" xml:space="preserve">
+    <value>发票原件</value>
+  </data>
+  <data name="CompanyAccounting_Close" xml:space="preserve">
+    <value>关闭</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertAction" xml:space="preserve">
+    <value>转记账</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertTitle" xml:space="preserve">
+    <value>转为记账流水</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertHint" xml:space="preserve">
+    <value>发票价税合计将作为流水金额（含税现金口径）；不会在未确认时自动记账。可关联已有流水，或新建一笔并关联。</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertToIncome" xml:space="preserve">
+    <value>将生成一笔收入流水</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertToExpense" xml:space="preserve">
+    <value>将生成一笔支出流水</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertSuggestionsTitle" xml:space="preserve">
+    <value>匹配到的已有流水</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertSuggestionLoading" xml:space="preserve">
+    <value>正在查找可匹配的流水…</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertNoSuggestions" xml:space="preserve">
+    <value>未找到同方向、同金额且未关联发票的流水</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertLinkSuggestion" xml:space="preserve">
+    <value>关联此流水</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertNewTitle" xml:space="preserve">
+    <value>新建流水并关联</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertDate" xml:space="preserve">
+    <value>记账日期</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertCategory" xml:space="preserve">
+    <value>分类</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertAccount" xml:space="preserve">
+    <value>资金账户（可选）</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertAccountNone" xml:space="preserve">
+    <value>不指定账户</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertCounterparty" xml:space="preserve">
+    <value>对方</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertNote" xml:space="preserve">
+    <value>备注</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertSubmit" xml:space="preserve">
+    <value>创建流水并关联</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertSubmitting" xml:space="preserve">
+    <value>处理中…</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertLinked" xml:space="preserve">
+    <value>已关联已有流水</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertCreated" xml:space="preserve">
+    <value>已创建流水并关联发票</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertFailed" xml:space="preserve">
+    <value>转记账失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConvertSuggestionLoadFailed" xml:space="preserve">
+    <value>加载流水建议失败：{0}</value>
   </data>
 </root>

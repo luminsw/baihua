@@ -9,6 +9,7 @@ using Baihua.Core.Localization;
 using Baihua.Data;
 using Baihua.Data.Entities;
 using Baihua.Contracts.Backup;
+using Baihua.Contracts.CompanyAccounting;
 
 namespace Baihua.Modules.Family.Services;
 
@@ -16,9 +17,10 @@ namespace Baihua.Modules.Family.Services;
 /// 全量备份恢复服务 - 备份所有配置与数据，支持跨平台恢复
 ///
 /// 备份内容：
-/// - SQLite 数据库（5 张表导出为 JSON）
+/// - SQLite 数据库（Vaults / AI 提供方 / Tasks / Devices / ServerAddress / 公司记账各表导出为 JSON）
 /// - JSON 配置文件（webui.settings.json 等，知识库根路径改为环境变量 BAIHUA_HOME/vaults 配置）
 /// - 知识库文件（notes/, cards/）
+/// - 公司记账发票原件附件（company-accounting/attachments/）
 /// - WebUI 配置（webui.settings.json, user_preferences.json）
 ///
 /// 跨平台支持：
@@ -34,10 +36,18 @@ namespace Baihua.Modules.Family.Services;
 ///   │   ├── ai_providers.json  # AiProviderSettings 表数据（API Key 用备份密码加密）
 ///   │   ├── tasks.json         # Tasks 表数据
 ///   │   ├── devices.json       # AuthorizedDevices 表数据
-///   │   └── server_address.json # ServerAddressSettings 表数据
+///   │   ├── server_address.json # ServerAddressSettings 表数据
+///   │   ├── company_books.json
+///   │   ├── company_tax_settings.json
+///   │   ├── company_accounts.json
+///   │   ├── company_categories.json
+///   │   ├── company_transactions.json
+///   │   └── company_invoices.json
 ///   ├── config/
 ///   │   ├── webui_settings.json
 ///   │   └── user_preferences.json
+///   ├── company-accounting/
+///   │   └── attachments/{bookId}/  # 公司记账发票原件附件
 ///   └── vaults/
 ///       └── {vault_name}/      # 每个知识库一个目录
 ///           ├── notes/
@@ -53,6 +63,7 @@ public class BackupService
     private readonly RestoreService _restoreService;
     private readonly ILogger<BackupService> _logger;
     private readonly IStringLocalizer<SharedResources> _loc;
+    private readonly string _companyAttachmentRoot;
 
     private static readonly JsonSerializerOptions _jsonOpts = new()
     {
@@ -67,7 +78,8 @@ public class BackupService
         IAiConfigService aiConfig,
         RestoreService restoreService,
         ILogger<BackupService> logger,
-        IStringLocalizer<SharedResources> loc)
+        IStringLocalizer<SharedResources> loc,
+        string? companyAttachmentRoot = null)
     {
         _vaultSettings = vaultSettings;
         _vaultDbContextFactory = vaultDbContextFactory;
@@ -76,6 +88,9 @@ public class BackupService
         _restoreService = restoreService;
         _logger = logger;
         _loc = loc;
+        _companyAttachmentRoot = string.IsNullOrWhiteSpace(companyAttachmentRoot)
+            ? CompanyAccountingStorage.AttachmentsRoot
+            : companyAttachmentRoot;
     }
 
     #region Create Full Backup
@@ -113,7 +128,10 @@ public class BackupService
             // 3. 导出知识库文件
             await ExportVaultFilesAsync(tempDir, cancellationToken);
 
-            // 4. 写入 manifest
+            // 4. 导出公司记账发票原件附件
+            await ExportCompanyAttachmentFilesAsync(tempDir, cancellationToken);
+
+            // 5. 写入 manifest
             var manifest = new BackupManifest
             {
                 Version = 2,
@@ -127,7 +145,7 @@ public class BackupService
             var manifestJson = JsonSerializer.Serialize(manifest, _jsonOpts);
             await File.WriteAllTextAsync(Path.Combine(tempDir, "manifest.json"), manifestJson);
 
-            // 5. 创建 ZIP
+            // 6. 创建 ZIP
             ZipFile.CreateFromDirectory(tempDir, backupFullPath, CompressionLevel.Optimal, includeBaseDirectory: false);
 
             return new FullBackupResult
@@ -211,6 +229,37 @@ public class BackupService
         var serverAddr = await familyDb.ServerAddressSettings.ToListAsync(cancellationToken);
         await File.WriteAllTextAsync(Path.Combine(dbDir, "server_address.json"),
             JsonSerializer.Serialize(serverAddr, _jsonOpts), cancellationToken);
+
+        // 公司记账（账套/税务参数/账户/自定义分类/流水/发票）
+        await WriteCompanyTableAsync(dbDir, "company_books.json",
+            await familyDb.CompanyBooks.ToListAsync(cancellationToken), cancellationToken);
+        await WriteCompanyTableAsync(dbDir, "company_tax_settings.json",
+            await familyDb.CompanyTaxSettings.ToListAsync(cancellationToken), cancellationToken);
+        await WriteCompanyTableAsync(dbDir, "company_accounts.json",
+            await familyDb.CompanyAccounts.ToListAsync(cancellationToken), cancellationToken);
+        await WriteCompanyTableAsync(dbDir, "company_categories.json",
+            await familyDb.CompanyCategories.ToListAsync(cancellationToken), cancellationToken);
+        await WriteCompanyTableAsync(dbDir, "company_transactions.json",
+            await familyDb.CompanyTransactions.ToListAsync(cancellationToken), cancellationToken);
+        await WriteCompanyTableAsync(dbDir, "company_invoices.json",
+            await familyDb.CompanyInvoices.ToListAsync(cancellationToken), cancellationToken);
+    }
+
+    private async Task WriteCompanyTableAsync<T>(string dbDir, string fileName, List<T> rows, CancellationToken cancellationToken)
+        => await File.WriteAllTextAsync(Path.Combine(dbDir, fileName),
+            JsonSerializer.Serialize(rows, _jsonOpts), cancellationToken);
+
+    /// <summary>
+    /// 导出公司记账发票原件附件
+    /// </summary>
+    private Task ExportCompanyAttachmentFilesAsync(string tempDir, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!Directory.Exists(_companyAttachmentRoot)) return Task.CompletedTask;
+
+        var targetDir = Path.Combine(tempDir, CompanyAccountingStorage.AttachmentsRelativePath);
+        BackupPathHelper.CopyDirectory(_companyAttachmentRoot, targetDir, cancellationToken: cancellationToken);
+        return Task.CompletedTask;
     }
 
     /// <summary>

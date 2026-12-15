@@ -7,8 +7,9 @@ using Microsoft.Extensions.Options;
 namespace Baihua.Modules.Family.Services.CompanyAccounting;
 
 /// <summary>
-/// 发票 OCR 辅助识别（I12）：把发票图片交给已配置的视觉模型端点抽取字段，仅返回结果用于表单预填，
-/// 不读写数据库、不自动保存。模型输出按严格 JSON 解析，字段缺失时返回 null/空值由用户补齐。
+/// 发票识别（I12 / I13）：图片交给已配置的视觉模型端点抽取字段；XML / OFD 电子发票直接解析结构化字段。
+/// 仅返回结果用于表单预填，不读写数据库、不自动保存；PDF 不自动识别（仅作为发票原件保存）。
+/// 模型输出按严格 JSON 解析，字段缺失时返回 null/空值由用户补齐。
 /// </summary>
 public sealed class CompanyInvoiceOcrService
 {
@@ -32,7 +33,26 @@ public sealed class CompanyInvoiceOcrService
         CompanyInvoiceOcrRequest req, CancellationToken ct = default)
     {
         var direction = NormalizeDirection(req.Direction);
-        var bytes = DecodeImageContent(req.ContentBase64);
+        var bytes = DecodeContent(req.ContentBase64);
+        var fileInfo = CompanyInvoiceFileTypes.TryDetect(bytes, req.FileName);
+
+        if (fileInfo?.Kind == InvoiceFileKind.Pdf)
+            throw new ArgumentException(
+                "PDF 不支持自动识别，可保存为发票原件后手工填写；仅支持 JPG / PNG / WebP / GIF 图片与 XML / OFD 电子发票（不支持 PDF 识别）");
+        if (fileInfo?.Kind == InvoiceFileKind.Xml)
+        {
+            var parsed = CompanyInvoiceDocumentParser.ParseXml(bytes, direction);
+            _logger.LogInformation("电子发票 XML 解析完成（方向 {Direction}，号码 {Number}）", direction, parsed.Number);
+            return parsed;
+        }
+        if (fileInfo?.Kind == InvoiceFileKind.Ofd)
+        {
+            var parsed = CompanyInvoiceDocumentParser.ParseOfd(bytes, direction);
+            _logger.LogInformation("电子发票 OFD 解析完成（方向 {Direction}，号码 {Number}）", direction, parsed.Number);
+            return parsed;
+        }
+        if (fileInfo?.Kind != InvoiceFileKind.Image)
+            throw new ArgumentException("仅支持 JPG / PNG / WebP / GIF 格式的发票图片、XML / OFD 电子发票（不支持 PDF）");
 
         VisionDescribeResult described;
         try
@@ -112,7 +132,7 @@ public sealed class CompanyInvoiceOcrService
         return d;
     }
 
-    private static byte[] DecodeImageContent(string? contentBase64)
+    private static byte[] DecodeContent(string? contentBase64)
     {
         if (string.IsNullOrWhiteSpace(contentBase64))
             throw new ArgumentException("请先选择要识别的发票图片");
@@ -131,8 +151,6 @@ public sealed class CompanyInvoiceOcrService
         if (bytes.Length == 0) throw new ArgumentException("发票图片为空");
         if (bytes.Length > MaxImageBytes)
             throw new ArgumentException("图片过大（最多 8 MB）");
-        if (!IsSupportedImage(bytes))
-            throw new ArgumentException("仅支持 JPG / PNG / WebP / GIF 格式的发票图片（不支持 PDF）");
         return bytes;
     }
 

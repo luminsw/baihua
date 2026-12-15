@@ -26,3 +26,16 @@ window.downloadBlob = function (fileName, base64, mimeType) {
     // 立刻释放：点击后浏览器已接管该 blob，延迟释放反而会占着内存
     URL.revokeObjectURL(url);
 };
+
+// 创建 Blob object URL（供发票原件在线预览，如 PDF iframe），用完调用 revokeBlobUrl 释放
+window.createBlobUrl = function (base64, mimeType) {
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const blob = new Blob([bytes], { type: mimeType || 'application/octet-stream' });
+    return URL.createObjectURL(blob);
+};
+
+window.revokeBlobUrl = function (url) {
+    if (url) URL.revokeObjectURL(url);
+};

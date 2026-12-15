@@ -324,6 +324,84 @@ public class CompanyAccountingSchemaTests : IDisposable
         await DatabaseInitializer.EnsureCompanyCategoryColumnsAsync(ctx, NullLogger.Instance);
     }
 
+    [Fact]
+    public async Task EnsureCompanyInvoiceColumns_AddsAttachmentColumnsToLegacyTable_Idempotently()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+        using (var cmd = conn.CreateCommand())
+        {
+            // 老库（I12 时期）的 CompanyInvoices：没有发票原件附件列
+            cmd.CommandText = """
+                CREATE TABLE "CompanyInvoices" (
+                    "Id" TEXT NOT NULL CONSTRAINT "PK_CompanyInvoices" PRIMARY KEY,
+                    "BookId" TEXT NOT NULL,
+                    "Direction" TEXT NOT NULL DEFAULT 'output',
+                    "Kind" TEXT NOT NULL DEFAULT 'general',
+                    "Number" TEXT NOT NULL,
+                    "InvoiceCode" TEXT NULL,
+                    "IssueDate" TEXT NOT NULL,
+                    "CounterpartyName" TEXT NOT NULL DEFAULT '',
+                    "CounterpartyTaxNo" TEXT NULL,
+                    "ItemName" TEXT NULL,
+                    "AmountExclTax" TEXT NOT NULL,
+                    "TaxRate" TEXT NOT NULL,
+                    "TaxAmount" TEXT NOT NULL,
+                    "TotalAmount" TEXT NOT NULL,
+                    "Deductible" INTEGER NOT NULL,
+                    "Status" TEXT NOT NULL DEFAULT 'valid',
+                    "TransactionId" TEXT NULL,
+                    "Note" TEXT NULL,
+                    "CreatedAt" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+                    "UpdatedAt" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
+                );
+                INSERT INTO "CompanyInvoices"
+                    ("Id", "BookId", "Number", "IssueDate", "CounterpartyName",
+                     "AmountExclTax", "TaxRate", "TaxAmount", "TotalAmount", "Deductible")
+                VALUES ('44444444-4444-4444-4444-444444444444', '11111111-1111-1111-1111-111111111111',
+                        'INV-OLD-1', '2026-04-05 00:00:00', '老客户',
+                        '100', '0.13', '13', '113', 1);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var options = new DbContextOptionsBuilder<FamilyDbContext>().UseSqlite(conn).Options;
+        using var ctx = new FamilyDbContext(options);
+
+        await DatabaseInitializer.EnsureCompanyInvoiceColumnsAsync(ctx, NullLogger.Instance);
+        await DatabaseInitializer.EnsureCompanyInvoiceColumnsAsync(ctx, NullLogger.Instance); // 幂等
+
+        var columns = ctx.Database
+            .SqlQueryRaw<string>(
+                "SELECT name AS \"Value\" FROM pragma_table_info('CompanyInvoices')")
+            .ToList();
+        Assert.Contains("AttachmentFileName", columns);
+        Assert.Contains("AttachmentContentType", columns);
+        Assert.Contains("AttachmentSizeBytes", columns);
+        Assert.Contains("AttachmentSha256", columns);
+        Assert.Contains("AttachmentStoredName", columns);
+        Assert.Contains("AttachmentUploadedAt", columns);
+
+        var row = ctx.CompanyInvoices.AsNoTracking()
+            .Single(i => i.Id == Guid.Parse("44444444-4444-4444-4444-444444444444"));
+        Assert.Null(row.AttachmentFileName);
+        Assert.Null(row.AttachmentStoredName);
+        Assert.Null(row.AttachmentSizeBytes);
+        Assert.Equal("老客户", row.CounterpartyName);
+        Assert.Equal(113m, row.TotalAmount);
+    }
+
+    [Fact]
+    public async Task EnsureCompanyInvoiceColumns_MissingTable_IsNoOp()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+        var options = new DbContextOptionsBuilder<FamilyDbContext>().UseSqlite(conn).Options;
+        using var ctx = new FamilyDbContext(options);
+
+        await DatabaseInitializer.EnsureCompanyInvoiceColumnsAsync(ctx, NullLogger.Instance);
+    }
+
     private static CompanyInvoice NewInvoice(Guid bookId, string direction, string number) => new()
     {
         BookId = bookId,

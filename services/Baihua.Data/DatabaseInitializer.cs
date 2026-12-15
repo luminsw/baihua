@@ -78,6 +78,7 @@ public static class DatabaseInitializer
                     await EnsureCompanyTaxColumnsAsync(context, logger, cancellationToken);
                     await EnsureCompanyTransactionColumnsAsync(context, logger, cancellationToken);
                     await EnsureCompanyCategoryColumnsAsync(context, logger, cancellationToken);
+                    await EnsureCompanyInvoiceColumnsAsync(context, logger, cancellationToken);
                 }
 
                 var tables = context.Model.GetEntityTypes()
@@ -308,6 +309,30 @@ public static class DatabaseInitializer
         [
             ("IsVatTaxable",
                 "ALTER TABLE \"CompanyCategories\" ADD COLUMN \"IsVatTaxable\" INTEGER NOT NULL DEFAULT 1;")
+        ], cancellationToken);
+
+    /// <summary>
+    /// 公司记账发票原件：为老库的 CompanyInvoices 补附件元信息列（可空、幂等）。
+    /// 表不存在时跳过（新库由 EF 按新模型直接建表）。
+    /// </summary>
+    public static Task EnsureCompanyInvoiceColumnsAsync(
+        DbContext context,
+        ILogger logger,
+        CancellationToken cancellationToken = default)
+        => EnsureCompanySqliteColumnsAsync(context, logger, "CompanyInvoices",
+        [
+            ("AttachmentFileName",
+                "ALTER TABLE \"CompanyInvoices\" ADD COLUMN \"AttachmentFileName\" TEXT NULL;"),
+            ("AttachmentContentType",
+                "ALTER TABLE \"CompanyInvoices\" ADD COLUMN \"AttachmentContentType\" TEXT NULL;"),
+            ("AttachmentSizeBytes",
+                "ALTER TABLE \"CompanyInvoices\" ADD COLUMN \"AttachmentSizeBytes\" INTEGER NULL;"),
+            ("AttachmentSha256",
+                "ALTER TABLE \"CompanyInvoices\" ADD COLUMN \"AttachmentSha256\" TEXT NULL;"),
+            ("AttachmentStoredName",
+                "ALTER TABLE \"CompanyInvoices\" ADD COLUMN \"AttachmentStoredName\" TEXT NULL;"),
+            ("AttachmentUploadedAt",
+                "ALTER TABLE \"CompanyInvoices\" ADD COLUMN \"AttachmentUploadedAt\" TEXT NULL;")
         ], cancellationToken);
 
     private static async Task EnsureCompanySqliteColumnsAsync(

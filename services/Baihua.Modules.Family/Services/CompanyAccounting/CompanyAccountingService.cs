@@ -18,14 +18,24 @@ public partial class CompanyAccountingService
 {
     private readonly IDbContextFactory<FamilyDbContext> _dbFactory;
     private readonly ILogger<CompanyAccountingService> _logger;
+    private readonly string _attachmentRoot;
     private readonly SemaphoreSlim _bookInitLock = new(1, 1);
 
     public CompanyAccountingService(
         IDbContextFactory<FamilyDbContext> dbFactory,
         ILogger<CompanyAccountingService> logger)
+        : this(dbFactory, logger, CompanyAccountingStorage.AttachmentsRoot)
+    {
+    }
+
+    internal CompanyAccountingService(
+        IDbContextFactory<FamilyDbContext> dbFactory,
+        ILogger<CompanyAccountingService> logger,
+        string attachmentRoot)
     {
         _dbFactory = dbFactory;
         _logger = logger;
+        _attachmentRoot = attachmentRoot;
     }
 
     // ---------------- 账套与税务参数 ----------------

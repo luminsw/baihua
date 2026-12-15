@@ -308,6 +308,12 @@ public class CompanyInvoiceDto
     /// <summary>关联流水的展示信息（日期 · 分类 · 对方），无关联为空</summary>
     public string? TransactionInfo { get; set; }
     public string? Note { get; set; }
+    /// <summary>发票原件（电子发票文件）元信息；未上传附件时均为空</summary>
+    public string? AttachmentFileName { get; set; }
+    public string? AttachmentContentType { get; set; }
+    public long? AttachmentSizeBytes { get; set; }
+    public string? AttachmentSha256 { get; set; }
+    public DateTime? AttachmentUploadedAt { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
 }
@@ -345,11 +351,52 @@ public class CompanyPendingInvoicesDto
     public decimal MissingExpenseInvoiceAmount { get; set; }
 }
 
-// ---------------- 发票 OCR 辅助识别（I12） ----------------
+// ---------------- 电子发票原件与半自动转记账（I13） ----------------
 
 /// <summary>
-/// 发票图片识别请求（仅辅助填表，不落库）。
-/// 图片用 Base64 传输：≤ 8 MB，支持 JPG / PNG / WebP / GIF；不支持 PDF。
+/// 上传/替换发票原件（电子发票文件）请求。内容用 Base64 传输：
+/// 支持 JPG / PNG / WebP / GIF 图片、PDF、OFD、XML，≤ 20 MB；每张发票保留一个原件。
+/// </summary>
+public class CompanyInvoiceAttachmentRequest
+{
+    public string? FileName { get; set; }
+    public string ContentBase64 { get; set; } = "";
+}
+
+/// <summary>
+/// 将发票转为记账流水的请求（半自动：用户确认后才创建并关联）。
+/// 未提供的字段使用默认值：日期=开票日期，对方=票面对方，分类=销项「主营业务收入」/ 进项「其他支出」，备注=「发票 {号码}」。
+/// </summary>
+public class CompanyInvoiceConvertRequest
+{
+    public DateTime? Date { get; set; }
+    public string? Category { get; set; }
+    public Guid? AccountId { get; set; }
+    public string? Counterparty { get; set; }
+    public string? Note { get; set; }
+}
+
+/// <summary>一键转记账结果：已关联流水的发票 + 新建流水。</summary>
+public class CompanyInvoiceConvertResultDto
+{
+    public CompanyInvoiceDto Invoice { get; set; } = new();
+    public CompanyTransactionDto Transaction { get; set; } = new();
+}
+
+/// <summary>发票可能对应的已有流水（金额一致，按日期/对方/备注相似度排序，仅建议不自动关联）。</summary>
+public class CompanyInvoiceTransactionSuggestionDto
+{
+    public CompanyTransactionDto Transaction { get; set; } = new();
+    public int Score { get; set; }
+    public string MatchReason { get; set; } = "";
+}
+
+// ---------------- 发票 OCR / 电子发票解析（I12 / I13） ----------------
+
+/// <summary>
+/// 发票识别请求（仅辅助填表，不落库）。
+/// 内容用 Base64 传输：≤ 8 MB；图片（JPG / PNG / WebP / GIF）走视觉模型，XML / OFD 直接解析结构化字段；
+/// PDF 不自动识别（可作为发票原件上传保存）。
 /// </summary>
 public class CompanyInvoiceOcrRequest
 {

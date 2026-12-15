@@ -186,8 +186,10 @@ public partial class CompanyAccountingService
         if (entity.TransactionId.HasValue)
             throw new ArgumentException("该发票已关联流水，不能删除；如不再使用请改为作废");
 
+        var storedName = entity.AttachmentStoredName;
         db.CompanyInvoices.Remove(entity);
         await db.SaveChangesAsync(ct);
+        DeleteAttachmentFile(book.Id, storedName);
     }
 
     // ---------------- 校验与映射 ----------------
@@ -402,6 +404,11 @@ public partial class CompanyAccountingService
         TransactionId = i.TransactionId,
         TransactionInfo = transactionInfo,
         Note = i.Note,
+        AttachmentFileName = i.AttachmentFileName,
+        AttachmentContentType = i.AttachmentContentType,
+        AttachmentSizeBytes = i.AttachmentSizeBytes,
+        AttachmentSha256 = i.AttachmentSha256,
+        AttachmentUploadedAt = i.AttachmentUploadedAt,
         CreatedAt = i.CreatedAt,
         UpdatedAt = i.UpdatedAt
     };

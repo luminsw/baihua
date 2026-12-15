@@ -216,6 +216,15 @@ public class CompanyInvoice
 
     public string? Note { get; set; }
 
+    /// <summary>发票原件附件：原始文件名 / MIME / 字节数 / SHA-256（均未上传时为空）</summary>
+    public string? AttachmentFileName { get; set; }
+    public string? AttachmentContentType { get; set; }
+    public long? AttachmentSizeBytes { get; set; }
+    public string? AttachmentSha256 { get; set; }
+    /// <summary>附件在 $BAIHUA_HOME/company-accounting/attachments/{bookId}/ 下的存储文件名（内部生成）</summary>
+    public string? AttachmentStoredName { get; set; }
+    public DateTime? AttachmentUploadedAt { get; set; }
+
     public DateTime CreatedAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }

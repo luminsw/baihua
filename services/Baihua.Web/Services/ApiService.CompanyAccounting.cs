@@ -142,6 +142,59 @@ public partial class ApiService
         return await ReadCompanyJsonAsync<CompanyInvoiceOcrResultDto>(response, cancellationToken);
     }
 
+    public async Task<CompanyInvoiceDto> UploadCompanyInvoiceAttachmentAsync(
+        Guid id, CompanyInvoiceAttachmentRequest request, CancellationToken cancellationToken = default)
+    {
+        // 原件最大 20 MB（Base64 传输），走长超时客户端
+        var response = await PostWithMetricsAsync(
+            $"/api/company-accounting/invoices/{id}/attachment", JsonContent.Create(request),
+            cancellationToken, _longHttpClient);
+        return await ReadCompanyJsonAsync<CompanyInvoiceDto>(response, cancellationToken);
+    }
+
+    public async Task<CompanyInvoiceAttachmentDownload> GetCompanyInvoiceAttachmentAsync(
+        Guid id, CancellationToken cancellationToken = default)
+    {
+        var response = await GetWithMetricsAsync(
+            $"/api/company-accounting/invoices/{id}/attachment", cancellationToken, _longHttpClient);
+        if (!response.IsSuccessStatusCode)
+        {
+            var error = await TryGetErrorMessageAsync(response);
+            throw new InvalidOperationException(error ?? $"读取发票原件失败（HTTP {(int)response.StatusCode}）");
+        }
+        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+        var disposition = response.Content.Headers.ContentDisposition;
+        var fileName = disposition?.FileNameStar ?? disposition?.FileName?.Trim('"');
+        if (string.IsNullOrWhiteSpace(fileName)) fileName = "invoice-attachment";
+        var contentType = response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
+        return new CompanyInvoiceAttachmentDownload(bytes, fileName, contentType);
+    }
+
+    public async Task<CompanyInvoiceDto> DeleteCompanyInvoiceAttachmentAsync(
+        Guid id, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await DeleteWithMetricsAsync($"/api/company-accounting/invoices/{id}/attachment", linked.Token);
+        return await ReadCompanyJsonAsync<CompanyInvoiceDto>(response, linked.Token);
+    }
+
+    public async Task<List<CompanyInvoiceTransactionSuggestionDto>> GetCompanyInvoiceTransactionSuggestionsAsync(
+        Guid id, CancellationToken cancellationToken = default)
+        => await GetCompanyJsonAsync<List<CompanyInvoiceTransactionSuggestionDto>>(
+            $"/api/company-accounting/invoices/{id}/transaction-suggestions", cancellationToken);
+
+    public async Task<CompanyInvoiceConvertResultDto> ConvertCompanyInvoiceToTransactionAsync(
+        Guid id, CompanyInvoiceConvertRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync(
+            $"/api/company-accounting/invoices/{id}/convert-to-transaction",
+            JsonContent.Create(request), linked.Token);
+        return await ReadCompanyJsonAsync<CompanyInvoiceConvertResultDto>(response, linked.Token);
+    }
+
     public async Task<CompanyPendingInvoicesDto> GetCompanyPendingInvoicesAsync(CancellationToken cancellationToken = default)
         => await GetCompanyJsonAsync<CompanyPendingInvoicesDto>("/api/company-accounting/pending-invoices", cancellationToken);
 
@@ -284,3 +337,6 @@ public partial class ApiService
 
 /// <summary>公司记账 CSV 下载结果（字节 + 服务端文件名）。</summary>
 public sealed record CompanyCsvDownload(byte[] Bytes, string FileName);
+
+/// <summary>公司记账发票原件下载/预览结果。</summary>
+public sealed record CompanyInvoiceAttachmentDownload(byte[] Bytes, string FileName, string ContentType);

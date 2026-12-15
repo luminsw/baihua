@@ -82,14 +82,14 @@
 ### 5.2 明确不做（Non-goals）
 
 - 不复式记账、不生成记账凭证、不做资产负债表 / 现金流量表 / 正式利润表
-- 不接税控盘、不做自动报税、不做银行直连/账单自动同步（银行流水通过 CSV 手工导入，见 §7.10）；发票 OCR 仅作为可选的表单辅助识别（本机视觉模型，见 §7.12），不保证准确率
+- 不接税控盘、不做自动报税、不做银行直连/账单自动同步（银行流水通过 CSV 手工导入，见 §7.10）；发票 OCR 仅作为可选的表单辅助识别（本机视觉模型，见 §7.12），不保证准确率；上传电子发票原件只做半自动预填与用户确认后的转记账（不自动建流水，见 §7.13）
 - 不做多币种与汇兑损益（仅 CNY）
 - 不做工资个税明细、社保公积金核算
 - 不做地方性优惠自动判定、分红个税测算（核定应税所得率征收估算已作为 P2 实现，见 I10b）
 - 不做多人协作与权限分离（沿用现有局域网单用户模型）
 - 不内置节假日日历（申报截止按 15 日提示，文案注明「以税务局通知为准」）
-- 不另做 JSON 备份（数据在 SQLite 单库，随现有备份体系；CSV 只用于给会计 / 存档）
-- 多账套切换界面（已实现，见 I10a）、核定征收估算（已实现，见 I10b）、银行流水 CSV 导入（已实现，见 I10c）、自定义分类管理（已实现，见 I11）、发票 OCR 辅助识别（已实现，见 I12）
+- 不另做 JSON 备份（数据在 SQLite 单库，随现有备份体系；全量备份/恢复已包含公司记账各表与发票原件附件；CSV 只用于给会计 / 存档）
+- 多账套切换界面（已实现，见 I10a）、核定征收估算（已实现，见 I10b）、银行流水 CSV 导入（已实现，见 I10c）、自定义分类管理（已实现，见 I11）、发票 OCR 辅助识别（已实现，见 I12）、电子发票原件存储/预览与半自动转记账（已实现，见 I13）
 
 ---
 
@@ -147,7 +147,7 @@
 
 - 方向 `Direction`：`output` 销项 / `input` 进项。
 - 票种 `Kind`：`special` 增值税专用发票（含数电专票）/ `general` 增值税普通发票（含数电普票）/ `other` 其他凭证。
-- 字段：方向、票种、发票号码 `Number`、发票代码 `InvoiceCode`（数电票可空）、开票日期 `IssueDate`、对方名称 `CounterpartyName`、对方税号（选填）、项目名称 `ItemName`（选填）、不含税金额 `AmountExclTax`、税率 `TaxRate`、税额 `TaxAmount`、价税合计 `TotalAmount`、可抵扣 `Deductible`、状态 `Status`、关联流水 `TransactionId`（选填）、备注。
+- 字段：方向、票种、发票号码 `Number`、发票代码 `InvoiceCode`（数电票可空）、开票日期 `IssueDate`、对方名称 `CounterpartyName`、对方税号（选填）、项目名称 `ItemName`（选填）、不含税金额 `AmountExclTax`、税率 `TaxRate`、税额 `TaxAmount`、价税合计 `TotalAmount`、可抵扣 `Deductible`、状态 `Status`、关联流水 `TransactionId`（选填）、备注；以及发票原件附件元信息（文件名 / MIME / 大小 / SHA-256 / 存储名 / 上传时间，见 §7.13）。
 - 金额规则：
   - 税率存小数（`0.01` = 1%，`0.13` = 13%，0 表示免税/零税率）；
   - 请求允许只填（不含税 + 税率）或（价税合计 + 税率），服务端补齐第三项（税额 = round(不含税 × 税率, 2)，价税合计 = 不含税 + 税额）；
@@ -162,7 +162,8 @@
   - **缺成本票支出**：`RequiresInvoice = true` 的 `expense` 流水，且不存在关联到它的 `valid` 进项发票；
   - 返回两组列表 + 各自笔数与金额。
 - 列表筛选：年/季度、方向、状态、关键字（号码/对方/项目/备注）。
-- 辅助识别（P2 / I12，见 §7.12）：发票表单可选上传发票图片（JPG / PNG / WebP / GIF，≤ 8 MB），由本机视觉模型识别并预填字段；不落库、不自动保存，识别结果需人工核对。
+- 辅助识别与原件（P2 / I12、I13，见 §7.12 / §7.13）：发票表单可选上传发票原件（JPG / PNG / WebP / GIF / PDF / OFD / XML，≤ 20 MB），保存后作为该发票的唯一附件落盘并可在列表在线预览/下载；图片、XML、OFD 可辅助预填字段（≤ 8 MB，不自动保存），PDF 仅存储不参与自动识别。
+- 半自动转记账（I13，见 §7.13）：有效且金额为正的未关联发票可查看同金额同方向的已有流水建议并一键关联，或经用户确认后生成一笔流水并自动关联（收付实现制，不自动建流水）。
 
 ### 7.5 税务估算
 
@@ -325,14 +326,31 @@ public class CompanyTaxEstimate
 
 ### 7.12 发票 OCR 辅助识别（P2 / I12）
 
-- 定位：仅做「上传发票图片 → 模型抽取字段 → 预填发票表单」，识别结果必须由用户核对后手动保存；不自动建票、不落库、不读写账套数据。
+- 定位：仅做「上传发票文件 → 抽取字段 → 预填发票表单」，识别结果必须由用户核对后手动保存；不自动建票、不自动保存、不读写账套数据。
 - 模型：通过百花视觉端点调用 OpenAI 兼容视觉模型（`ComfyStudio:VisionEndpoints`；留空时按平台推导默认值）。默认配置下 macOS 优先本机 MLX-VLM（`http://127.0.0.1:8011` / `mlx-community/Qwen3-VL-4B-Instruct-4bit`，`bh mlx-vlm install`），Windows/Linux 用 OVMS（`http://127.0.0.1:8000` / `qwen3-vl-4b`），失败按优先级自动回退；全部不可用时返回明确提示并列出各端点，不影响手工录票。
-- 输入限制：仅支持 JPG / PNG / WebP / GIF 图片（按文件头校验，不支持 PDF）；≤ 8 MB；Base64 传输；方向 `output` / `input` 决定「对方」取购买方还是销售方。
+- 输入限制：自动识别支持 JPG / PNG / WebP / GIF 图片（按文件头校验，≤ 8 MB，走视觉模型）以及 XML / OFD 电子发票（结构化解析，不调用视觉模型）；PDF 可上传为原件附件但不能自动识别（明确提示仅手工录入/复制字段）；Base64 传输；方向 `output` / `input` 决定「对方」取购买方还是销售方。
 - 识别字段：票种（专票/普票/其他）、发票号码、发票代码、开票日期、销售方/购买方名称与税号、项目名称、不含税金额、税率、税额、价税合计；缺失或无法识别的字段返回 null/空，由用户补齐。
-- 解析规则：提示模型只输出 JSON；服务端截取第一个完整 JSON 对象（忽略 `<think>` 块、Markdown 代码围栏与前后解释文字）；税率兼容 `13%`、`0.13`、`13`（> 1 按百分数折算，免税/不征税按 0），金额去除货币符号/千分位逗号/括号负数；日期兼容 `yyyy-MM-dd`、`yyyy/M/d`、`yyyy.MM.dd`、`yyyy年M月d日`、`yyyyMMdd`；文本超长按发票字段上限（号码/代码/税号 40、名称/项目 100）截断。
-- 接口：`POST /api/company-accounting/invoices/ocr`，请求 `{ direction, fileName?, contentBase64 }`，返回 `CompanyInvoiceOcrResultDto`（`direction/kind/number/invoiceCode/issueDate/counterpartyName/counterpartyTaxNo/seller*/buyer*/itemName/amountExclTax/taxRate/taxAmount/totalAmount/rawText`）；请求校验失败 400，模型/服务不可用 500 并返回可读错误。
-- 联动：发票页签「新增 / 编辑发票」表单顶部增加可选图片选择（识别中提示、完成/失败提示）；识别成功只覆盖识别到的字段，保留未识别字段原值（如从待办清单预填的对方、合计），不改备注与关联流水，不自动保存。
-- 说明：该功能依赖可用的视觉模型端点，属可选增强；macOS 需先执行 `bh mlx-vlm install`（或配置 OVMS / 远程 OpenAI 兼容视觉端点），Windows/Linux 需部署 OVMS。端点配置与回退规则见 `docs/COMFY_MULTIMODAL.md` §13.1 与 `docs/MACOS_NATIVE.md`。
+- 解析规则：图片走视觉模型，提示模型只输出 JSON；服务端截取第一个完整 JSON 对象（忽略 `<think>` 块、Markdown 代码围栏与前后解释文字）；XML / OFD（ZIP 内 XML）使用禁用 DTD/外部实体的安全解析并按常见字段别名与路径匹配提取字段，不调用视觉端点；税率兼容 `13%`、`0.13`、`13`（> 1 按百分数折算，免税/不征税按 0），金额去除货币符号/千分位逗号/括号负数；日期兼容 `yyyy-MM-dd`、`yyyy/M/d`、`yyyy.MM.dd`、`yyyy年M月d日`、`yyyyMMdd`；文本超长按发票字段上限（号码/代码/税号 40、名称/项目 100）截断。
+- 接口：`POST /api/company-accounting/invoices/ocr`，请求 `{ direction, fileName?, contentBase64 }`，返回 `CompanyInvoiceOcrResultDto`（`direction/kind/number/invoiceCode/issueDate/counterpartyName/counterpartyTaxNo/seller*/buyer*/itemName/amountExclTax/taxRate/taxAmount/totalAmount/rawText`）；请求校验失败/PDF 返回 400，模型或服务不可用 500 并返回可读错误。
+- 联动：发票页签「新增 / 编辑发票」表单顶部增加可选文件选择（≤ 20 MB 作为待上传原件附件；识别仅对 ≤ 8 MB 的图片/XML/OFD 执行；识别中提示、完成/失败提示）；识别成功只覆盖识别到的字段，保留未识别字段原值（如从待办清单预填的对方、合计），不改备注与关联流水，不自动保存。
+- 说明：该功能依赖可用的视觉模型端点（XML/OFD 除外），属可选增强；macOS 需先执行 `bh mlx-vlm install`（或配置 OVMS / 远程 OpenAI 兼容视觉端点），Windows/Linux 需部署 OVMS。端点配置与回退规则见 `docs/COMFY_MULTIMODAL.md` §13.1 与 `docs/MACOS_NATIVE.md`。
+
+### 7.13 电子发票原件存储、预览与半自动转记账（I13）
+
+- 附件存储：
+  - 一张发票最多一个原件附件（上传新文件即替换旧文件）；保存位置 `$BAIHUA_HOME/company-accounting/attachments/{bookId:N}/{invoiceId:N}-{guid:N}{ext}`，文件名由服务端生成并校验路径穿越；元信息（原始文件名、MIME、大小、SHA-256、上传时间、存储名）随发票存于 `CompanyInvoices`。
+  - 支持格式：JPG / JPEG / PNG / WebP / GIF / PDF / OFD / XML（按文件头/内容检测，不信任扩展名）；≤ 20 MB；Base64 传输；写入先落临时文件再原子改名，数据库保存失败会清理新文件，替换成功后删除旧文件；删除发票或删除附件时一并清理磁盘文件（文件不存在时幂等）。
+  - 删除发票/发票更新不误删附件；发票更新请求不携带附件字段（附件单独上传/删除）。上传大小/类型/空内容/非法 Base64 返回 400，发票不存在 404。
+  - 老库兼容：`DatabaseInitializer` 启动时幂等为 `CompanyInvoices` 补 6 个可空附件元信息列（`EnsureCompanyInvoiceColumnsAsync`）。
+  - 全量备份/恢复：备份 ZIP 的 `db/company_*.json` 导出公司记账 6 张表，`company-accounting/attachments/` 复制全部附件目录；恢复时按备份内发票元信息安全校验并只还原被引用的附件文件，`overwrite=true` 先清空公司记账表与目标附件目录后再导入，旧备份（无公司记账文件）不动现有公司数据。
+- 原件预览与下载（WebUI 发票页签）：
+  - 列表显示附件标记与「预览」按钮；预览弹窗中图片按 blob URL 显示、PDF 用 blob URL 的 iframe 内联预览、XML 显示文本内容、OFD 提示下载后查看；提供下载按钮与关闭按钮，关闭/切换时 revoke blob URL。
+  - 新增/编辑表单可选择原件，保存时先保存发票再上传附件；若发票已保存但附件上传失败，保留编辑态与待上传文件，再次保存走更新已有发票并重试上传，避免重复建票。
+- 半自动转记账（收付实现制，必须由用户确认，不自动建流水）：
+  - 适用：`Status = valid`、未关联 `TransactionId`、`TotalAmount > 0` 的发票；作废/红冲（负数）/已关联流水拒绝转记账。
+  - 已有流水建议：同账套、期望方向（销项→`income`，进项→`expense`）、金额完全一致的流水，排除已被有效同向发票关联的流水；评分：金额一致 60，同日或相差 ≤ 3 天 +25、≤ 31 天 +15、≤ 90 天 +8，对方完全一致 +25、包含相近 +15，流水备注含发票号码 +15；按得分、日期接近度、流水日期倒序取最多 10 条，仅作建议。
+  - 一键生成并关联：在用户确认的转记账弹窗内提交（可覆盖分类/对方/日期/账户/备注），默认分类销项 `主营业务收入`、进项 `其他支出`，日期取开票日期，对方取发票对方名称，备注 `发票 {Number}`，`RequiresInvoice = true`；复用流水校验与账户校验，在同一数据库保存中创建流水并写入发票 `TransactionId`；金额取发票价税合计，方向按发票方向。
+  - 选择建议流水则直接把该流水 ID 写入发票 `TransactionId`（走既有发票更新校验）。
 
 ---
 
@@ -438,10 +456,19 @@ public class CompanyInvoice
     public string Status { get; set; } = "valid";          // valid | void
     public Guid? TransactionId { get; set; }
     public string? Note { get; set; }
+    // 发票原件附件元信息（I13；未上传时为空）
+    public string? AttachmentFileName { get; set; }
+    public string? AttachmentContentType { get; set; }
+    public long? AttachmentSizeBytes { get; set; }
+    public string? AttachmentSha256 { get; set; }
+    public string? AttachmentStoredName { get; set; }
+    public DateTime? AttachmentUploadedAt { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
 }
 ```
+
+附件存储路径：`$BAIHUA_HOME/company-accounting/attachments/{bookId:N}/{invoiceId:N}-{guid:N}{ext}`（路径校验由 `Baihua.Contracts.CompanyAccounting.CompanyAccountingStorage` 统一提供，服务与备份/恢复共用）。老库启动时由 `EnsureCompanyInvoiceColumnsAsync` 幂等补齐上述 6 列。
 
 索引与约束：
 
@@ -484,7 +511,12 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | POST | `/invoices` | 新增发票（金额自动补齐/校验、唯一号检查） |
 | PUT | `/invoices/{id}` | 修改发票（含作废/恢复、改关联流水） |
 | DELETE | `/invoices/{id}` | 删除误录发票（仅未关联流水时允许；已开票建议作废） |
-| POST | `/invoices/ocr` | 发票图片 OCR 辅助识别（返回预填字段，不落库；需可用的视觉模型端点，默认 macOS MLX-VLM / 其它平台 OVMS） |
+| POST | `/invoices/ocr` | 发票辅助识别（图片走视觉模型；XML/OFD 结构化解析；返回预填字段，不落库；PDF 不支持） |
+| POST | `/invoices/{id}/attachment` | 上传/替换发票原件（JPG/PNG/WebP/GIF/PDF/OFD/XML，≤ 20 MB），返回发票 DTO |
+| GET | `/invoices/{id}/attachment` | 读取发票原件二进制（供预览/下载；无附件 404） |
+| DELETE | `/invoices/{id}/attachment` | 删除发票原件（发票记录保留，幂等） |
+| GET | `/invoices/{id}/transaction-suggestions` | 可匹配的已有流水建议（同方向、金额一致、未被有效发票关联；按匹配度评分） |
+| POST | `/invoices/{id}/convert-to-transaction` | 一侧确认后将有效正数未关联发票转为流水并关联（返回发票 + 流水） |
 | GET | `/pending-invoices` | 待开票收入 / 缺成本票支出清单（含笔数金额） |
 | GET | `/tax-estimate?year=&quarter=` | 季度税费估算（含参数快照与 notes） |
 | GET | `/export/transactions.csv?year=&quarter=` 或 `?from=&to=` | 导出流水 CSV（UTF-8 BOM） |
@@ -504,7 +536,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
   2. **记一笔**：收入/支出/转账切换、金额、日期、分类、对方单位、账户、转入账户（转账时）、需票勾选、备注、保存。
   3. **分类统计**：支出/收入切换，占比条。
   4. **流水明细**：筛选 + 列表（编辑/删除确认弹窗）。
-  5. **发票**：销项/进项切换、筛选、新增/编辑表单（金额联动、可选发票图片识别预填）、列表（作废/恢复、关联流水选择）、待办清单。
+  5. **发票**：销项/进项切换、筛选、新增/编辑表单（金额联动、可选原件上传与识别预填、待上传/已存附件展示与删除确认）、列表（附件列与预览/下载、作废/恢复、关联流水选择、转记账按钮）、待办清单；预览弹窗（图片/PDF/XML 在线查看、OFD 提示下载）与转记账弹窗（匹配流水建议 + 新建流水表单：日期/分类/账户/对方/备注）。
   6. **税务**：季度选择、参数编辑（可折叠）、估算结果卡（增值税/附加税/所得税/合计 + 口径说明 + 免责声明）、下次申报截止日提示。
   7. **导出**：按所选季度下载流水/发票 CSV（链接带上 year/quarter）。
   8. **导入流水**：选择账户与 CSV → 预览统计（识别/跳过/重复/错误）+ 可编辑表格（勾选、逐行分类、需票；重复行标「已导入过」不可勾选）→ 确认导入并提示结果。
@@ -548,6 +580,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | **I10c** | （P2）银行流水 CSV 导入：解析器 `BankStatementCsvParser`（银行/支付宝/微信 CSV、GB18030/UTF-8 编码识别、表头与方向/金额/日期规则、分类与需票建议、`ImportHash` 指纹）+ 预览/确认导入服务与 API（判重、勾选/逐行覆盖导入、老库启动幂等补 `ImportHash` 列）+ 「导入流水」页签 + 单测 + 文档 | `CompanyAccountingDtos.cs`、`CompanyAccountingEntities.cs`、`FamilyDbContext.cs`、`DatabaseInitializer.cs`、`BankStatementCsvParser.cs`、`CompanyAccountingService.Import.cs`、`CompanyAccountingController.Import.cs`、`ApiService.cs`、`ApiService.CompanyAccounting.cs`、`CompanyImportTab.razor`、`CompanyAccountingPage.razor`、`SharedResources.resx`、`CompanyAccountingBankImportTests.cs`、`CompanyAccountingSchemaTests.cs` | 解析口径（配对列/方向列/正负号、跳过与错误行号、GB18030 与 UTF-8 BOM、分类建议）测试全绿；预览校验与统计、覆盖导入后余额/汇总更新、重复导入判重跳过、同文件相同两笔 occurrence 判重、编辑后指纹保留、手工流水不冲突、账套/账户隔离测试全绿；老库 `CompanyTransactions` 补列幂等测试全绿；浏览器实测上传→预览→取消勾选/改分类→导入→重复预览标已导入 |
 | **I11** | （P1 补全）自定义分类管理：按账套新增/删除自定义收入/支出分类（预置合并、`CompanyCategory` 表 + 唯一索引、名称/类型/保留/重名校验、删除保留历史流水、账套隔离）+ `GET/POST/DELETE /categories` + 「分类」页签 + 流水/导入下拉同步 + 单测 + 文档 | `CompanyAccountingDtos.cs`、`CompanyAccountingEntities.cs`、`FamilyDbContext.cs`、`CompanyAccountingService.Categories.cs`、`CompanyAccountingController.Categories.cs`、`ApiService.cs`、`ApiService.CompanyAccounting.cs`、`CompanyCategoriesTab.razor`、`CompanyLedgerTab.razor`、`CompanyImportTab.razor`、`CompanyAccountingPage.razor`、`SharedResources.resx`、`CompanyAccountingCategoryTests.cs`、`CompanyAccountingSchemaTests.cs` | 预置 `Id=null`/`IsPreset=true` 与自定义合并排序、空名/超长/非法类型/保留分类/同类型重名（预置与自定义）校验、不同类型同名允许、删除分类保留历史流水与汇总统计、跨账套不可见/不可删测试全绿；`CompanyCategories` 建表与唯一索引测试全绿；浏览器实测新增分类→流水/导入下拉出现→删除分类→历史流水仍在 |
 | **I12** | （P2）发票 OCR 辅助识别：`CompanyInvoiceOcrService`（图片类型/大小/方向校验、只输出 JSON 的提示词、截取 JSON/容错解析/错误转换）+ `POST /invoices/ocr` + 发票表单上传图片预填（不自动保存）+ 单测 + 文档 | `CompanyAccountingDtos.cs`、`CompanyInvoiceOcrService.cs`、`CompanyAccountingController.cs`、`CompanyAccountingController.Ocr.cs`、`FamilyModule.cs`、`ApiService.cs`、`ApiService.CompanyAccounting.cs`、`CompanyInvoicesTab.razor`、`SharedResources.resx`、`CompanyAccountingInvoiceOcrTests.cs` | 图片头/大小/方向/非 PDF 校验、模型输出提取（think 块、Markdown 围栏、嵌套花括号、非 JSON）、金额/税率/日期解析、销项/进项对方映射、超长截断、OVMS 成功/HTTP 错误/不可达/超时/空返回测试全绿；浏览器实测选择图片失败提示友好且不产生数据；颜色校验通过 |
+| **I13** | 电子发票原件存储/预览与半自动转记账：发票附件元信息列（老库幂等补列）、附件上传/读取/删除、XML/OFD 结构化解析（PDF 明确不支持自动识别）、匹配流水建议与一键转记账、发票页签附件与转记账 UI、全量备份/恢复纳入公司记账表与附件 + 单测 + 文档 | `CompanyAccountingStorage.cs`、`CompanyAccountingDtos.cs`、`CompanyAccountingEntities.cs`、`FamilyDbContext.cs`、`DatabaseInitializer.cs`、`CompanyInvoiceFileTypes.cs`、`CompanyInvoiceOcrService.cs`、`CompanyAccountingService.Attachments.cs`、`CompanyAccountingService.Conversion.cs`、`CompanyAccountingController.Attachments.cs`、`BackupService.cs`、`RestoreService.cs`、`ApiService.cs`、`ApiService.CompanyAccounting.cs`、`CompanyInvoicesTab.razor`、`download-file.js`、`SharedResources.resx`、`CompanyAccountingInvoiceAttachmentTests.cs`、`CompanyAccountingInvoiceConversionTests.cs`、`CompanyAccountingInvoiceStructuredOcrTests.cs`、`CompanyAccountingBackupTests.cs` | 上传/替换/读取/删除附件与路径穿越、大小/类型/Base64 校验、删除发票清理文件、老库补列幂等、XML/OFD 解析不调用视觉端点与 PDF 拒绝、建议评分/排除已关联、转记账默认值与作废/红冲/已关联拒绝、全量备份恢复附件与旧备份兼容测试全绿；颜色校验通过；浏览器实测附件选择/保存/预览/下载/删除与转记账流程 |
 
 ---
 
@@ -570,7 +603,8 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
   - CSV：UTF-8 BOM、逗号/引号/换行转义、空值处理；
   - 银行流水 CSV 导入：银行/支付宝（GB18030）/微信（UTF-8 BOM）格式解析、表头定位、配对列/方向列/正负号规则、跳过行与错误行行号、分类与需票建议；预览统计与校验、勾选与覆盖导入后余额/汇总更新、重复导入跳过、同文件完全相同两笔按 occurrence 判重、编辑后指纹保留、手工流水不冲突、账套/账户隔离；老库 `CompanyTransactions` 补 `ImportHash` 列幂等；
   - 自定义分类：预置 `Id=null`/`IsPreset=true`、自定义合并顺序、空名/超长/非法类型/保留分类/同类型重名校验、不同类型同名允许、删除后历史流水与汇总保留原分类、跨账套隔离；`CompanyCategories` 建表与 `(BookId, Type, Name)` 唯一索引；
-  - 发票 OCR：图片头/大小/方向/非 PDF 校验，模型 JSON 提取（think 块、Markdown 围栏、嵌套花括号、非 JSON），金额/税率/日期解析，销项/进项对方映射，超长截断，视觉端点成功/HTTP 错误/不可达/超时/空返回，以及多端点按优先级回退、全部失败汇总报错；
+  - 发票 OCR 与结构化解析：图片头/大小/方向/非 PDF 校验，模型 JSON 提取（think 块、Markdown 围栏、嵌套花括号、非 JSON），金额/税率/日期解析，销项/进项对方映射，超长截断，视觉端点成功/HTTP 错误/不可达/超时/空返回，以及多端点按优先级回退、全部失败汇总报错；XML/OFD 结构化解析（不调用视觉端点）、损坏 XML/OFD 报错、PDF 拒绝；
+  - 发票附件与转记账：附件上传/替换/读取/删除与元信息/SHA-256、文件名清洗、空/非法 Base64/不支持类型/超 20 MB/不存在发票校验、路径穿越与缺失文件、发票更新保留附件、删除发票清理文件；老库 `CompanyInvoices` 补 6 列幂等；匹配流水建议评分/排序/排除已关联；转记账默认值与覆盖、作废/红冲负数/已关联/非法账户拒绝；全量备份/恢复公司记账表与附件往返、旧备份不动现有数据；
   - 账套隔离：不同 `BookId` 的数据互不可见。
 - 每项交付前：`dotnet build services/BaiHua.slnx -c Release` + `dotnet test tests/Baihua.Family.Tests`（涉及 WebUI 再加颜色校验）。
 
@@ -586,7 +620,8 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | 预置分类不够用 | 已支持按账套自定义分类（I11，见 §7.11），流水/导入下拉同步；历史流水按原分类文字保留 |
 | 是否需要多账套 | 数据模型从第一天带 `BookId` 并做隔离测试；切换界面放 P2 |
 | 默认税参数字段较多 | 税务页签提供「恢复默认」按钮，恢复上表默认值 |
-| 发票 OCR 识别不准或视觉服务未启动 | 仅作可选预填辅助、绝不自动保存；视觉端点不可用时给出明确提示（列出已尝试端点），不影响手工录票；不支持 PDF |
+| 发票 OCR 识别不准或视觉服务未启动 | 仅作可选预填辅助、绝不自动保存；视觉端点不可用时给出明确提示（列出已尝试端点），不影响手工录票；PDF 可存原件但不支持自动识别，XML/OFD 走结构化解析 |
+| 发票原件附件占用磁盘或备份体积 | 单文件 ≤ 20 MB，仅存一份、替换即删旧文件、删除发票清理；全量备份随 ZIP 导出并仅恢复被备份内发票引用的附件；恢复路径通过 `CompanyAccountingStorage` 校验避免穿越 |
 
 ### 2026-12-15 代码评审问题的处理决定（已实现）
 

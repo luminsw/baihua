@@ -18,13 +18,16 @@ internal sealed class CompanyAccountingTestHost : IDisposable
     }
 
     private readonly string _dbPath;
+    private readonly string _attachmentRoot;
     private readonly TestDbFactory _factory;
 
     public CompanyAccountingService Service { get; }
+    public string AttachmentRoot => _attachmentRoot;
 
     public CompanyAccountingTestHost()
     {
         _dbPath = Path.Combine(Path.GetTempPath(), $"baihua-company-test-{Guid.NewGuid():N}.db");
+        _attachmentRoot = Path.Combine(Path.GetTempPath(), $"baihua-company-attachments-test-{Guid.NewGuid():N}");
         var options = new DbContextOptionsBuilder<FamilyDbContext>()
             .UseSqlite($"Data Source={_dbPath}")
             .Options;
@@ -33,7 +36,8 @@ internal sealed class CompanyAccountingTestHost : IDisposable
         {
             db.Database.EnsureCreated();
         }
-        Service = new CompanyAccountingService(_factory, NullLogger<CompanyAccountingService>.Instance);
+        Service = new CompanyAccountingService(
+            _factory, NullLogger<CompanyAccountingService>.Instance, _attachmentRoot);
     }
 
     /// <summary>直接拿一个 DbContext 读写数据库（用于构造前置数据/核对落库结果）。</summary>
@@ -46,5 +50,6 @@ internal sealed class CompanyAccountingTestHost : IDisposable
         {
             try { File.Delete(_dbPath + suffix); } catch { /* 临时文件清理失败不影响测试 */ }
         }
+        try { if (Directory.Exists(_attachmentRoot)) Directory.Delete(_attachmentRoot, recursive: true); } catch { }
     }
 }

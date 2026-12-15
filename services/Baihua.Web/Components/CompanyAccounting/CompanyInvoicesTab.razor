@@ -1,6 +1,9 @@
 @using Baihua.Contracts.CompanyAccounting
 @using Microsoft.AspNetCore.Components.Forms
+@using System.Text
+@using Baihua.Web.Services
 @inject Baihua.Web.Services.IApiService ApiService
+@inject IJSRuntime JSRuntime
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 
 @if (_loading)
@@ -134,7 +137,7 @@ else
             <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
                 <label class="form-label small mb-0" for="ca-inv-ocr-file">@L["CompanyAccounting_InvoiceOcrLabel"]</label>
                 <InputFile id="ca-inv-ocr-file" @key="_ocrFileVersion" OnChange="OnOcrFileSelectedAsync"
-                           accept="image/jpeg,image/png,image/webp,image/gif"
+                           accept=".jpg,.jpeg,.png,.webp,.gif,.pdf,.ofd,.xml,image/jpeg,image/png,image/webp,image/gif,application/pdf,application/ofd,application/xml,text/xml"
                            class="form-control form-control-sm ca-inv-ocr-input"
                            disabled="@(_ocrBusy || _saving)" />
                 @if (_ocrBusy)
@@ -143,6 +146,56 @@ else
                 }
             </div>
             <div class="form-text small mb-2">@L["CompanyAccounting_InvoiceOcrHint"]</div>
+            @if (_pendingAttachment != null)
+            {
+                <div class="ca-inv-attachment-box mb-2">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <span class="small fw-semibold">@L["CompanyAccounting_InvoicePendingAttachment", _pendingAttachment.FileName, FormatSize(_pendingAttachment.Size)]</span>
+                        @if (_editingId.HasValue && !string.IsNullOrEmpty(_existingAttachmentFileName))
+                        {
+                            <span class="small text-muted">@L["CompanyAccounting_InvoicePendingAttachmentReplaceHint"]</span>
+                        }
+                        <button type="button" class="btn btn-sm btn-link p-0 ms-auto" disabled="@(_ocrBusy || _saving)"
+                                @onclick="ClearPendingAttachment">@L["CompanyAccounting_InvoicePendingAttachmentClear"]</button>
+                    </div>
+                    @if (_pendingAttachment.IsImage)
+                    {
+                        <img class="ca-inv-attachment-thumb" src="data:@_pendingAttachment.ContentType;base64,@_pendingAttachment.ContentBase64" alt="@_pendingAttachment.FileName" />
+                    }
+                </div>
+            }
+            @if (_editingId.HasValue && !string.IsNullOrEmpty(_existingAttachmentFileName))
+            {
+                <div class="ca-inv-attachment-box mb-2">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <span class="small fw-semibold">@L["CompanyAccounting_InvoiceExistingAttachment", _existingAttachmentFileName, FormatSize(_existingAttachmentSize)]</span>
+                        @if (_existingAttachmentUploadedAt.HasValue)
+                        {
+                            <span class="small text-muted">@_existingAttachmentUploadedAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</span>
+                        }
+                        <div class="ms-auto d-flex flex-wrap align-items-center gap-2">
+                            <button type="button" class="btn btn-sm btn-link p-0" disabled="@_saving"
+                                    @onclick="() => PreviewAttachmentAsync(_editingId!.Value, _existingAttachmentFileName, _existingAttachmentContentType, _existingAttachmentSize)">@L["CompanyAccounting_InvoiceAttachmentPreview"]</button>
+                            <button type="button" class="btn btn-sm btn-link p-0" disabled="@_saving"
+                                    @onclick="() => DownloadAttachmentAsync(_editingId!.Value, _existingAttachmentFileName)">@L["CompanyAccounting_InvoiceAttachmentDownload"]</button>
+                            @if (!_confirmRemoveAttachment)
+                            {
+                                <button type="button" class="btn btn-sm btn-link p-0 ca-error" disabled="@_saving"
+                                        @onclick="() => _confirmRemoveAttachment = true">@L["CompanyAccounting_InvoiceAttachmentDelete"]</button>
+                            }
+                            else
+                            {
+                                <span class="small ca-error">@L["CompanyAccounting_InvoiceAttachmentDeleteConfirm"]</span>
+                                <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1" disabled="@_saving"
+                                        @onclick="ConfirmRemoveExistingAttachmentAsync">@L["CompanyAccounting_ConfirmDelete"]</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" disabled="@_saving"
+                                        @onclick="() => _confirmRemoveAttachment = false">@L["CompanyAccounting_Cancel"]</button>
+                            }
+                        </div>
+                    </div>
+                    <div class="form-text small">@L["CompanyAccounting_InvoiceAttachmentReplaceHint"]</div>
+                </div>
+            }
             @if (_ocrMessage != null)
             {
                 <div id="ca-inv-ocr-message" class="small mb-2 @(_ocrOk ? "text-muted" : "ca-error")">@_ocrMessage</div>
@@ -338,6 +391,7 @@ else
                                 <th class="text-end">@L["CompanyAccounting_InvoiceColTaxRate"]</th>
                                 <th class="text-end">@L["CompanyAccounting_InvoiceColTax"]</th>
                                 <th class="text-end">@L["CompanyAccounting_InvoiceColTotal"]</th>
+                                <th>@L["CompanyAccounting_InvoiceColAttachment"]</th>
                                 <th>@L["CompanyAccounting_InvoiceColStatus"]</th>
                                 <th>@L["CompanyAccounting_InvoiceColLink"]</th>
                                 <th class="text-end">@L["CompanyAccounting_ColActions"]</th>
@@ -374,6 +428,18 @@ else
                                     <td class="text-end text-nowrap">@TaxRateLabel(i.TaxRate)</td>
                                     <td class="text-end text-nowrap">@i.TaxAmount.ToString("N2")</td>
                                     <td class="text-end text-nowrap fw-semibold">@i.TotalAmount.ToString("N2")</td>
+                                    <td class="small">
+                                        @if (!string.IsNullOrEmpty(i.AttachmentFileName))
+                                        {
+                                            <button type="button" class="btn btn-sm btn-link p-0 text-nowrap"
+                                                    @onclick="() => PreviewAttachmentAsync(i.Id, i.AttachmentFileName, i.AttachmentContentType, i.AttachmentSizeBytes)">@L["CompanyAccounting_InvoiceAttachmentPreview"]</button>
+                                            <div class="text-muted ca-inv-attach-name">@i.AttachmentFileName</div>
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted">@L["CompanyAccounting_InvoiceAttachmentNone"]</span>
+                                        }
+                                    </td>
                                     <td>
                                         @if (isVoid)
                                         {
@@ -400,6 +466,10 @@ else
                                     </td>
                                     <td class="text-end text-nowrap">
                                         <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1" @onclick="() => StartEdit(i)">@L["CompanyAccounting_Edit"]</button>
+                                        @if (!isVoid && !i.TransactionId.HasValue && i.TotalAmount > 0)
+                                        {
+                                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1 ms-1" @onclick="() => OpenConvertAsync(i)">@L["CompanyAccounting_InvoiceConvertAction"]</button>
+                                        }
                                         <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 ms-1" @onclick="() => ToggleVoidAsync(i)">
                                             @(isVoid ? L["CompanyAccounting_InvoiceRestoreAction"] : L["CompanyAccounting_InvoiceVoidAction"])
                                         </button>
@@ -427,6 +497,160 @@ else
                 <div class="ca-modal-actions">
                     <button type="button" class="btn btn-secondary btn-sm" @onclick="CancelDelete">@L["CompanyAccounting_Cancel"]</button>
                     <button type="button" class="btn btn-danger btn-sm" @onclick="ConfirmDeleteAsync">@L["CompanyAccounting_ConfirmDelete"]</button>
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (_previewRequest != null)
+    {
+        <div class="ca-modal-overlay" @onclick="ClosePreviewAsync">
+            <div class="ca-modal ca-inv-modal-wide" @onclick:stopPropagation="true" role="dialog" aria-modal="true">
+                <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+                    <div>
+                        <h3 class="mb-1">@L["CompanyAccounting_InvoiceAttachmentPreviewTitle"]</h3>
+                        <div class="small text-muted">@_previewRequest.FileName @(_previewRequest.SizeBytes.HasValue ? $"（{FormatSize(_previewRequest.SizeBytes)}）" : "")</div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="ClosePreviewAsync">@L["CompanyAccounting_Close"]</button>
+                </div>
+                @if (_previewLoading)
+                {
+                    <div class="loading-spinner">@L["CompanyAccounting_InvoiceAttachmentPreviewLoading"]</div>
+                }
+                else if (_previewError != null)
+                {
+                    <div class="ca-error small">@_previewError</div>
+                }
+                else if (_preview != null)
+                {
+                    @if (_previewIsImage && !string.IsNullOrEmpty(_previewUrl))
+                    {
+                        <div class="ca-inv-preview-wrap"><img src="@_previewUrl" alt="@_preview.FileName" /></div>
+                    }
+                    else if (_previewIsPdf && !string.IsNullOrEmpty(_previewUrl))
+                    {
+                        <iframe class="ca-inv-preview-frame" src="@_previewUrl" title="@_preview.FileName"></iframe>
+                    }
+                    else if (_previewText != null)
+                    {
+                        <pre class="ca-inv-preview-text">@_previewText</pre>
+                    }
+                    else
+                    {
+                        <div class="small text-muted">@L["CompanyAccounting_InvoiceAttachmentPreviewUnsupported"]</div>
+                    }
+                }
+                <div class="ca-modal-actions">
+                    @if (_preview != null)
+                    {
+                        <button type="button" class="btn btn-outline-primary btn-sm" @onclick="DownloadPreviewAttachmentAsync">@L["CompanyAccounting_InvoiceAttachmentDownload"]</button>
+                    }
+                    <button type="button" class="btn btn-secondary btn-sm" @onclick="ClosePreviewAsync">@L["CompanyAccounting_Close"]</button>
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (_convertInvoice != null)
+    {
+        <div class="ca-modal-overlay" @onclick="CloseConvert">
+            <div class="ca-modal ca-inv-modal-wide" @onclick:stopPropagation="true" role="dialog" aria-modal="true">
+                <h3>@L["CompanyAccounting_InvoiceConvertTitle"]</h3>
+                <p class="small text-muted mb-2">
+                    @_convertInvoice.IssueDate.ToString("yyyy-MM-dd") · @KindLabel(_convertInvoice.Kind) · @_convertInvoice.Number · @_convertInvoice.CounterpartyName · @_convertInvoice.TotalAmount.ToString("N2")
+                </p>
+                <p class="small mb-2">@L["CompanyAccounting_InvoiceConvertHint"]</p>
+                <div class="mb-2">
+                    <span class="ca-pill @(_convertInvoice.Direction == CompanyInvoiceDirections.Output ? "ca-pill-income" : "ca-pill-expense")">
+                        @(_convertInvoice.Direction == CompanyInvoiceDirections.Output ? L["CompanyAccounting_InvoiceConvertToIncome"] : L["CompanyAccounting_InvoiceConvertToExpense"]) · @_convertInvoice.TotalAmount.ToString("N2")
+                    </span>
+                </div>
+
+                <h4 class="ca-inv-modal-subtitle">@L["CompanyAccounting_InvoiceConvertSuggestionsTitle"]</h4>
+                @if (_convertSuggestionsLoading)
+                {
+                    <div class="small text-muted mb-2">@L["CompanyAccounting_InvoiceConvertSuggestionLoading"]</div>
+                }
+                else if (_convertSuggestionError != null)
+                {
+                    <div class="ca-error small mb-2">@_convertSuggestionError</div>
+                }
+                else if (_convertSuggestions.Count == 0)
+                {
+                    <div class="small text-muted mb-2">@L["CompanyAccounting_InvoiceConvertNoSuggestions"]</div>
+                }
+                else
+                {
+                    <div class="table-responsive mb-2">
+                        <table class="table table-sm align-middle mb-0">
+                            <tbody>
+                                @foreach (var s in _convertSuggestions)
+                                {
+                                    <tr>
+                                        <td class="text-nowrap">@s.Transaction.Date.ToString("yyyy-MM-dd")</td>
+                                        <td>
+                                            <div>@s.Transaction.Category</div>
+                                            @if (!string.IsNullOrEmpty(s.Transaction.Counterparty))
+                                            {
+                                                <div class="small text-muted">@s.Transaction.Counterparty</div>
+                                            }
+                                        </td>
+                                        <td class="text-end text-nowrap fw-semibold">@s.Transaction.Amount.ToString("N2")</td>
+                                        <td class="small text-muted">@s.MatchReason</td>
+                                        <td class="text-end text-nowrap">
+                                            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1" disabled="@_convertBusy"
+                                                    @onclick="() => LinkSuggestionAsync(s)">@L["CompanyAccounting_InvoiceConvertLinkSuggestion"]</button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+
+                <h4 class="ca-inv-modal-subtitle">@L["CompanyAccounting_InvoiceConvertNewTitle"]</h4>
+                <div class="row g-2">
+                    <div class="col-6 col-md-3">
+                        <label class="form-label small mb-1" for="ca-inv-conv-date">@L["CompanyAccounting_InvoiceConvertDate"]</label>
+                        <input id="ca-inv-conv-date" type="date" class="form-control form-control-sm" @bind="_convertDate" />
+                    </div>
+                    <div class="col-6 col-md-3">
+                        <label class="form-label small mb-1" for="ca-inv-conv-category">@L["CompanyAccounting_InvoiceConvertCategory"]</label>
+                        <select id="ca-inv-conv-category" class="form-select form-select-sm" @bind="_convertCategory">
+                            @foreach (var c in ConvertCategories)
+                            {
+                                <option value="@c.Name">@c.Name</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-3">
+                        <label class="form-label small mb-1" for="ca-inv-conv-account">@L["CompanyAccounting_InvoiceConvertAccount"]</label>
+                        <select id="ca-inv-conv-account" class="form-select form-select-sm" @bind="_convertAccountId">
+                            <option value="">@L["CompanyAccounting_InvoiceConvertAccountNone"]</option>
+                            @foreach (var a in _accounts.Where(a => !a.IsArchived))
+                            {
+                                <option value="@a.Id">@a.Name</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-3">
+                        <label class="form-label small mb-1" for="ca-inv-conv-counterparty">@L["CompanyAccounting_InvoiceConvertCounterparty"]</label>
+                        <input id="ca-inv-conv-counterparty" class="form-control form-control-sm" maxlength="100" @bind="_convertCounterparty" />
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label small mb-1" for="ca-inv-conv-note">@L["CompanyAccounting_InvoiceConvertNote"]</label>
+                        <input id="ca-inv-conv-note" class="form-control form-control-sm" maxlength="500" @bind="_convertNote" />
+                    </div>
+                </div>
+                @if (_convertError != null)
+                {
+                    <div class="ca-error small mt-2">@_convertError</div>
+                }
+                <div class="ca-modal-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" disabled="@_convertBusy" @onclick="CloseConvert">@L["CompanyAccounting_Cancel"]</button>
+                    <button type="button" class="btn btn-primary btn-sm" disabled="@(_convertBusy || _ocrBusy)" @onclick="ConvertAndCreateTransactionAsync">
+                        @(_convertBusy ? L["CompanyAccounting_InvoiceConvertSubmitting"] : L["CompanyAccounting_InvoiceConvertSubmit"])
+                    </button>
                 </div>
             </div>
         </div>
@@ -497,6 +721,58 @@ else
     .ca-page .ca-pending-item b { color: inherit; font-weight: 650; }
 
     .ca-page .ca-void-row td { opacity: 0.62; }
+    .ca-page .ca-inv-attachment-box {
+        padding: 0.5rem 0.65rem;
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+        background: var(--bh-surface-2);
+    }
+    .ca-page .ca-inv-attachment-thumb {
+        display: block;
+        max-height: 120px;
+        max-width: 100%;
+        margin-top: 0.4rem;
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+    }
+    .ca-page .ca-inv-attach-name { overflow-wrap: anywhere; }
+    .ca-page .ca-inv-modal-wide {
+        max-width: 760px;
+        max-height: calc(100vh - 2rem);
+        overflow-y: auto;
+    }
+    .ca-page .ca-inv-modal-subtitle {
+        margin: 0.75rem 0 0.4rem;
+        font-size: 0.92rem;
+        font-weight: 650;
+        color: var(--bh-ink-900);
+    }
+    .ca-page .ca-inv-preview-wrap { text-align: center; }
+    .ca-page .ca-inv-preview-wrap img {
+        max-width: 100%;
+        max-height: 65vh;
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+    }
+    .ca-page .ca-inv-preview-frame {
+        width: 100%;
+        height: 65vh;
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+        background: var(--bh-surface);
+    }
+    .ca-page .ca-inv-preview-text {
+        max-height: 55vh;
+        overflow: auto;
+        padding: 0.75rem;
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+        background: var(--bh-surface-2);
+        color: var(--bh-ink-700);
+        font-size: 0.78rem;
+        white-space: pre-wrap;
+        word-break: break-word;
+    }
 </style>
 
 @code {
@@ -512,6 +788,8 @@ else
     private List<CompanyInvoiceDto> _invoices = new();
     private CompanyPendingInvoicesDto _pending = new();
     private List<CompanyTransactionDto> _transactions = new();
+    private CompanyCategoryListDto _categories = new();
+    private List<CompanyAccountDto> _accounts = new();
 
     private int? _year = DateTime.Today.Year;
     private int _quarter;
@@ -547,9 +825,64 @@ else
     private string? _ocrMessage;
     private bool _ocrOk;
     private const long MaxOcrBytes = 8 * 1024 * 1024;
+    private const long MaxAttachmentBytes = 20 * 1024 * 1024;
     private const int TransactionLinkOptionLimit = 200;
 
+    private sealed record PendingAttachment(
+        string FileName, string ContentType, long Size, string ContentBase64, bool IsImage, bool IsPdf);
+
+    private PendingAttachment? _pendingAttachment;
+    private string? _existingAttachmentFileName;
+    private string? _existingAttachmentContentType;
+    private long? _existingAttachmentSize;
+    private DateTime? _existingAttachmentUploadedAt;
+    private bool _confirmRemoveAttachment;
+
+    private sealed record AttachmentPreviewRequest(Guid InvoiceId, string FileName, string? ContentType, long? SizeBytes);
+    private AttachmentPreviewRequest? _previewRequest;
+    private CompanyInvoiceAttachmentDownload? _preview;
+    private string? _previewUrl;
+    private string? _previewText;
+    private string? _previewError;
+    private bool _previewLoading;
+    private bool _previewIsImage;
+    private bool _previewIsPdf;
+
+    private CompanyInvoiceDto? _convertInvoice;
+    private List<CompanyInvoiceTransactionSuggestionDto> _convertSuggestions = new();
+    private bool _convertSuggestionsLoading;
+    private string? _convertSuggestionError;
+    private bool _convertBusy;
+    private string? _convertError;
+    private DateTime _convertDate = DateTime.Today;
+    private string _convertCategory = "";
+    private string _convertAccountId = "";
+    private string _convertCounterparty = "";
+    private string _convertNote = "";
+
     private CompanyInvoiceDto? _pendingDelete;
+
+    private IEnumerable<CompanyCategoryDto> ConvertCategories
+    {
+        get
+        {
+            var type = _convertInvoice?.Direction == CompanyInvoiceDirections.Output
+                ? CompanyTransactionTypes.Income
+                : CompanyTransactionTypes.Expense;
+            var source = type == CompanyTransactionTypes.Income ? _categories.Income : _categories.Expense;
+            var list = source.Count > 0
+                ? source.ToList()
+                : (type == CompanyTransactionTypes.Income
+                        ? CompanyAccountingCategories.Income
+                        : CompanyAccountingCategories.Expense)
+                    .Select(n => new CompanyCategoryDto { Name = n, Type = type })
+                    .ToList();
+            if (!string.IsNullOrWhiteSpace(_convertCategory)
+                && list.All(c => !string.Equals(c.Name, _convertCategory, StringComparison.Ordinal)))
+                list.Insert(0, new CompanyCategoryDto { Name = _convertCategory, Type = type });
+            return list;
+        }
+    }
 
     private IEnumerable<CompanyTransactionDto> LinkableTransactions => _transactions.Where(t =>
         _formDirection == CompanyInvoiceDirections.Output
@@ -594,10 +927,14 @@ else
         var invoicesTask = LoadInvoicesCoreAsync();
         var pendingTask = ApiService.GetCompanyPendingInvoicesAsync();
         var transactionsTask = ApiService.GetCompanyTransactionsAsync(limit: TransactionLinkOptionLimit);
-        await Task.WhenAll(invoicesTask, pendingTask, transactionsTask);
+        var categoriesTask = ApiService.GetCompanyCategoriesAsync();
+        var accountsTask = ApiService.GetCompanyAccountsAsync(includeArchived: true);
+        await Task.WhenAll(invoicesTask, pendingTask, transactionsTask, categoriesTask, accountsTask);
         _invoices = await invoicesTask;
         _pending = await pendingTask;
         _transactions = await transactionsTask;
+        _categories = await categoriesTask;
+        _accounts = await accountsTask;
     }
 
     private Task<List<CompanyInvoiceDto>> LoadInvoicesCoreAsync()
@@ -685,6 +1022,7 @@ else
         if (_ocrBusy || _saving) return;
         _ocrMessage = null;
         _ocrOk = false;
+        _formError = null;
         try
         {
             var file = e.File;
@@ -693,18 +1031,51 @@ else
                 _ocrMessage = L["CompanyAccounting_InvoiceOcrFileEmpty"];
                 return;
             }
-            if (file.Size > MaxOcrBytes)
+            if (file.Size > MaxAttachmentBytes)
             {
-                _ocrMessage = L["CompanyAccounting_InvoiceOcrFileTooLarge", MaxOcrBytes / 1024 / 1024];
+                _ocrMessage = L["CompanyAccounting_InvoiceAttachmentTooLarge", MaxAttachmentBytes / 1024 / 1024];
                 return;
             }
-            using var stream = file.OpenReadStream(MaxOcrBytes);
+            using var stream = file.OpenReadStream(MaxAttachmentBytes);
             using var ms = new MemoryStream();
             await stream.CopyToAsync(ms);
-            var base64 = Convert.ToBase64String(ms.ToArray());
+            var bytes = ms.ToArray();
+            if (bytes.Length == 0)
+            {
+                _ocrMessage = L["CompanyAccounting_InvoiceOcrFileEmpty"];
+                return;
+            }
+            if (bytes.Length > MaxAttachmentBytes)
+            {
+                _ocrMessage = L["CompanyAccounting_InvoiceAttachmentTooLarge", MaxAttachmentBytes / 1024 / 1024];
+                return;
+            }
+
+            var detected = DetectClientFile(bytes, file.Name);
+            if (detected == null)
+            {
+                _ocrMessage = L["CompanyAccounting_InvoiceOcrUnsupported"];
+                return;
+            }
+
+            var base64 = Convert.ToBase64String(bytes);
+            _pendingAttachment = new PendingAttachment(
+                file.Name, detected.Value.ContentType, bytes.Length, base64,
+                detected.Value.IsImage, detected.Value.IsPdf);
+            _confirmRemoveAttachment = false;
+
+            if (detected.Value.IsPdf)
+            {
+                _ocrMessage = L["CompanyAccounting_InvoiceOcrPdfStored"];
+                return;
+            }
+            if (bytes.Length > MaxOcrBytes)
+            {
+                _ocrMessage = L["CompanyAccounting_InvoiceOcrTooLargeForOcr", MaxOcrBytes / 1024 / 1024];
+                return;
+            }
 
             _ocrBusy = true;
-            _formError = null;
             StateHasChanged();
             var result = await ApiService.RecognizeCompanyInvoiceAsync(new CompanyInvoiceOcrRequest
             {
@@ -726,6 +1097,63 @@ else
             _ocrFileVersion++;
             StateHasChanged();
         }
+    }
+
+    private void ClearPendingAttachment()
+    {
+        _pendingAttachment = null;
+        _ocrMessage = null;
+        _ocrOk = false;
+        _ocrFileVersion++;
+    }
+
+    private static (string ContentType, bool IsImage, bool IsPdf)? DetectClientFile(byte[] bytes, string fileName)
+    {
+        if (bytes.Length >= 5 && bytes[0] == (byte)'%' && bytes[1] == (byte)'P' && bytes[2] == (byte)'D'
+            && bytes[3] == (byte)'F' && bytes[4] == (byte)'-')
+            return ("application/pdf", false, true);
+
+        if (bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+            return ("image/jpeg", true, false);
+        if (bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
+            && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A)
+            return ("image/png", true, false);
+        if (bytes.Length >= 12 && bytes[0] == (byte)'R' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F'
+            && bytes[3] == (byte)'F' && bytes[8] == (byte)'W' && bytes[9] == (byte)'E' && bytes[10] == (byte)'B'
+            && bytes[11] == (byte)'P')
+            return ("image/webp", true, false);
+        if (bytes.Length >= 6 && bytes[0] == (byte)'G' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F'
+            && bytes[3] == (byte)'8')
+            return ("image/gif", true, false);
+
+        var baseName = fileName.Replace('\\', '/');
+        var slash = baseName.LastIndexOf('/');
+        if (slash >= 0) baseName = baseName[(slash + 1)..];
+
+        if (bytes.Length >= 4 && bytes[0] == 0x50 && bytes[1] == 0x4B
+            && (bytes[2] == 0x03 || bytes[2] == 0x05) && (bytes[3] == 0x04 || bytes[3] == 0x06)
+            && baseName.EndsWith(".ofd", StringComparison.OrdinalIgnoreCase))
+            return ("application/ofd", false, false);
+
+        var start = 0;
+        if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) start = 3;
+        while (start < bytes.Length && (bytes[start] == (byte)' ' || bytes[start] == (byte)'\t'
+                                        || bytes[start] == (byte)'\r' || bytes[start] == (byte)'\n'))
+            start++;
+        if (start < bytes.Length && bytes[start] == (byte)'<')
+        {
+            var isXmlExt = baseName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase);
+            if (isXmlExt)
+                return ("application/xml", false, false);
+            var headLen = Math.Min(bytes.Length - start, 16);
+            var head = Encoding.ASCII.GetString(bytes, start, headLen);
+            if (head.StartsWith("<?xml", StringComparison.OrdinalIgnoreCase)
+                || head.StartsWith("<e", StringComparison.OrdinalIgnoreCase)
+                || head.StartsWith("<E", StringComparison.OrdinalIgnoreCase)
+                || head.StartsWith("<发票", StringComparison.Ordinal))
+                return ("application/xml", false, false);
+        }
+        return null;
     }
 
     private void ApplyOcrResult(CompanyInvoiceOcrResultDto r)
@@ -787,6 +1215,13 @@ else
         _formError = null;
         _ocrMessage = null;
         _ocrOk = false;
+        _pendingAttachment = null;
+        _confirmRemoveAttachment = false;
+        _existingAttachmentFileName = i.AttachmentFileName;
+        _existingAttachmentContentType = i.AttachmentContentType;
+        _existingAttachmentSize = i.AttachmentSizeBytes;
+        _existingAttachmentUploadedAt = i.AttachmentUploadedAt;
+        _ocrFileVersion++;
     }
 
     private void CancelEdit() => ResetForm();
@@ -814,6 +1249,18 @@ else
         _formError = null;
         _ocrMessage = null;
         _ocrOk = false;
+        _pendingAttachment = null;
+        _confirmRemoveAttachment = false;
+        ClearExistingAttachmentFields();
+        _ocrFileVersion++;
+    }
+
+    private void ClearExistingAttachmentFields()
+    {
+        _existingAttachmentFileName = null;
+        _existingAttachmentContentType = null;
+        _existingAttachmentSize = null;
+        _existingAttachmentUploadedAt = null;
     }
 
     private async Task SaveAsync()
@@ -869,16 +1316,33 @@ else
         StateHasChanged();
         try
         {
-            if (_editingId.HasValue)
+            var saved = _editingId.HasValue
+                ? await ApiService.UpdateCompanyInvoiceAsync(_editingId.Value, request)
+                : await ApiService.CreateCompanyInvoiceAsync(request);
+            var attachmentUploadFailed = false;
+            if (_pendingAttachment != null)
             {
-                await ApiService.UpdateCompanyInvoiceAsync(_editingId.Value, request);
+                try
+                {
+                    await ApiService.UploadCompanyInvoiceAttachmentAsync(saved.Id, new CompanyInvoiceAttachmentRequest
+                    {
+                        FileName = _pendingAttachment.FileName,
+                        ContentBase64 = _pendingAttachment.ContentBase64
+                    });
+                }
+                catch (Exception ex)
+                {
+                    // 发票本身已保存：停在该发票的编辑态并保留待上传原件，重试保存即可，避免重复新建
+                    _editingId = saved.Id;
+                    _formError = L["CompanyAccounting_InvoiceAttachmentUploadFailed", ex.Message];
+                    attachmentUploadFailed = true;
+                }
             }
-            else
+            if (!attachmentUploadFailed)
             {
-                await ApiService.CreateCompanyInvoiceAsync(request);
+                ResetForm();
+                _flash = L["CompanyAccounting_InvoiceSaved"];
             }
-            ResetForm();
-            _flash = L["CompanyAccounting_InvoiceSaved"];
         }
         catch (Exception ex)
         {
@@ -948,7 +1412,283 @@ else
         StateHasChanged();
     }
 
-    private static CompanyInvoiceRequest RequestFromInvoice(CompanyInvoiceDto i, string status) => new()
+    private async Task ConfirmRemoveExistingAttachmentAsync()
+    {
+        if (!_editingId.HasValue || _saving) return;
+        var id = _editingId.Value;
+        _saving = true;
+        _formError = null;
+        _actionError = null;
+        StateHasChanged();
+        try
+        {
+            await ApiService.DeleteCompanyInvoiceAttachmentAsync(id);
+            ClearExistingAttachmentFields();
+            _confirmRemoveAttachment = false;
+            _flash = L["CompanyAccounting_InvoiceAttachmentDeleted"];
+            try
+            {
+                await LoadAllAsync();
+            }
+            catch (Exception ex)
+            {
+                _actionError = L["CompanyAccounting_LoadFailed", ex.Message];
+            }
+        }
+        catch (Exception ex)
+        {
+            _formError = L["CompanyAccounting_InvoiceAttachmentDeleteFailed", ex.Message];
+        }
+        finally
+        {
+            _saving = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task PreviewAttachmentAsync(Guid invoiceId, string? fileName, string? contentType, long? sizeBytes)
+    {
+        await RevokePreviewUrlAsync();
+        _previewRequest = new AttachmentPreviewRequest(
+            invoiceId, string.IsNullOrWhiteSpace(fileName) ? "invoice-attachment" : fileName!, contentType, sizeBytes);
+        _preview = null;
+        _previewText = null;
+        _previewError = null;
+        _previewLoading = true;
+        _previewIsImage = false;
+        _previewIsPdf = false;
+        StateHasChanged();
+        try
+        {
+            var download = await ApiService.GetCompanyInvoiceAttachmentAsync(invoiceId);
+            _preview = download;
+            var mime = download.ContentType ?? "";
+            if (mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+            {
+                _previewIsImage = true;
+                _previewUrl = await CreateBlobUrlAsync(download.Bytes, mime);
+            }
+            else if (mime.Equals("application/pdf", StringComparison.OrdinalIgnoreCase))
+            {
+                _previewIsPdf = true;
+                _previewUrl = await CreateBlobUrlAsync(download.Bytes, mime);
+            }
+            else if (mime.Contains("xml", StringComparison.OrdinalIgnoreCase)
+                     || download.FileName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+            {
+                var text = Encoding.UTF8.GetString(download.Bytes);
+                _previewText = text.Length > 60000 ? text[..60000] + "\n…" : text;
+            }
+        }
+        catch (Exception ex)
+        {
+            _previewError = L["CompanyAccounting_InvoiceAttachmentLoadFailed", ex.Message];
+        }
+        finally
+        {
+            _previewLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task<string?> CreateBlobUrlAsync(byte[] bytes, string mime)
+    {
+        try
+        {
+            return await JSRuntime.InvokeAsync<string?>("createBlobUrl", Convert.ToBase64String(bytes), mime);
+        }
+        catch (Exception ex)
+        {
+            _previewError = L["CompanyAccounting_InvoiceAttachmentLoadFailed", ex.Message];
+            return null;
+        }
+    }
+
+    private async Task DownloadPreviewAttachmentAsync()
+    {
+        if (_preview == null) return;
+        try
+        {
+            await DownloadBytesAsync(_preview.Bytes, _preview.FileName, _preview.ContentType);
+        }
+        catch (Exception ex)
+        {
+            _previewError = L["CompanyAccounting_InvoiceAttachmentLoadFailed", ex.Message];
+            StateHasChanged();
+        }
+    }
+
+    private async Task DownloadAttachmentAsync(Guid invoiceId, string? fileName)
+    {
+        _actionError = null;
+        try
+        {
+            var download = await ApiService.GetCompanyInvoiceAttachmentAsync(invoiceId);
+            var name = string.IsNullOrWhiteSpace(download.FileName) ? fileName ?? "invoice-attachment" : download.FileName;
+            await DownloadBytesAsync(download.Bytes, name, download.ContentType);
+        }
+        catch (Exception ex)
+        {
+            _actionError = L["CompanyAccounting_InvoiceAttachmentLoadFailed", ex.Message];
+            StateHasChanged();
+        }
+    }
+
+    private async Task DownloadBytesAsync(byte[] bytes, string fileName, string? contentType)
+    {
+        await JSRuntime.InvokeVoidAsync(
+            "downloadBlob", fileName, Convert.ToBase64String(bytes), contentType ?? "application/octet-stream");
+    }
+
+    private async Task ClosePreviewAsync()
+    {
+        await RevokePreviewUrlAsync();
+        _previewRequest = null;
+        _preview = null;
+        _previewText = null;
+        _previewError = null;
+        _previewLoading = false;
+        _previewIsImage = false;
+        _previewIsPdf = false;
+    }
+
+    private async Task RevokePreviewUrlAsync()
+    {
+        if (string.IsNullOrEmpty(_previewUrl)) return;
+        var url = _previewUrl;
+        _previewUrl = null;
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("revokeBlobUrl", url);
+        }
+        catch
+        {
+            // 页面卸载/JS 不可用时释放失败不影响后续操作
+        }
+    }
+
+    private async Task OpenConvertAsync(CompanyInvoiceDto invoice)
+    {
+        _flash = null;
+        _actionError = null;
+        if (_convertInvoice != null && _convertBusy) return;
+        _convertInvoice = invoice;
+        _convertSuggestions = new();
+        _convertSuggestionError = null;
+        _convertError = null;
+        _convertBusy = false;
+        _convertSuggestionsLoading = true;
+        _convertDate = invoice.IssueDate.Date;
+        _convertCategory = invoice.Direction == CompanyInvoiceDirections.Output ? "主营业务收入" : "其他支出";
+        _convertAccountId = "";
+        _convertCounterparty = invoice.CounterpartyName ?? "";
+        _convertNote = $"发票 {invoice.Number}";
+        StateHasChanged();
+        try
+        {
+            var suggestions = await ApiService.GetCompanyInvoiceTransactionSuggestionsAsync(invoice.Id);
+            if (_convertInvoice?.Id == invoice.Id) _convertSuggestions = suggestions;
+        }
+        catch (Exception ex)
+        {
+            if (_convertInvoice?.Id == invoice.Id)
+                _convertSuggestionError = L["CompanyAccounting_InvoiceConvertSuggestionLoadFailed", ex.Message];
+        }
+        finally
+        {
+            if (_convertInvoice?.Id == invoice.Id) _convertSuggestionsLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void CloseConvert()
+    {
+        if (_convertBusy) return;
+        _convertInvoice = null;
+        _convertSuggestions = new();
+        _convertSuggestionError = null;
+        _convertError = null;
+        _convertSuggestionsLoading = false;
+    }
+
+    private async Task LinkSuggestionAsync(CompanyInvoiceTransactionSuggestionDto suggestion)
+    {
+        if (_convertInvoice == null || _convertBusy) return;
+        var invoice = _convertInvoice;
+        _convertBusy = true;
+        _convertError = null;
+        StateHasChanged();
+        try
+        {
+            await ApiService.UpdateCompanyInvoiceAsync(
+                invoice.Id, RequestFromInvoice(invoice, CompanyInvoiceStatuses.Valid, suggestion.Transaction.Id));
+            if (_convertInvoice?.Id == invoice.Id) _convertInvoice = null;
+            _flash = L["CompanyAccounting_InvoiceConvertLinked"];
+        }
+        catch (Exception ex)
+        {
+            _convertError = L["CompanyAccounting_InvoiceConvertFailed", ex.Message];
+            return;
+        }
+        finally
+        {
+            _convertBusy = false;
+            StateHasChanged();
+        }
+        try
+        {
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _actionError = L["CompanyAccounting_LoadFailed", ex.Message];
+        }
+        StateHasChanged();
+    }
+
+    private async Task ConvertAndCreateTransactionAsync()
+    {
+        if (_convertInvoice == null || _convertBusy) return;
+        var invoice = _convertInvoice;
+        _convertBusy = true;
+        _convertError = null;
+        StateHasChanged();
+        try
+        {
+            await ApiService.ConvertCompanyInvoiceToTransactionAsync(invoice.Id, new CompanyInvoiceConvertRequest
+            {
+                Date = _convertDate == default ? null : _convertDate,
+                Category = NullIfEmpty(_convertCategory),
+                AccountId = ParseGuid(_convertAccountId),
+                Counterparty = NullIfEmpty(_convertCounterparty),
+                Note = NullIfEmpty(_convertNote)
+            });
+            if (_convertInvoice?.Id == invoice.Id) _convertInvoice = null;
+            _flash = L["CompanyAccounting_InvoiceConvertCreated"];
+        }
+        catch (Exception ex)
+        {
+            _convertError = L["CompanyAccounting_InvoiceConvertFailed", ex.Message];
+            return;
+        }
+        finally
+        {
+            _convertBusy = false;
+            StateHasChanged();
+        }
+        try
+        {
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _actionError = L["CompanyAccounting_LoadFailed", ex.Message];
+        }
+        StateHasChanged();
+    }
+
+    private static CompanyInvoiceRequest RequestFromInvoice(
+        CompanyInvoiceDto i, string status, Guid? transactionId = null) => new()
     {
         Direction = i.Direction,
         Kind = i.Kind,
@@ -964,7 +1704,7 @@ else
         TotalAmount = i.TotalAmount,
         Deductible = i.Deductible,
         Status = status,
-        TransactionId = i.TransactionId,
+        TransactionId = transactionId ?? i.TransactionId,
         Note = i.Note
     };
 
@@ -1002,6 +1742,15 @@ else
         var text = $"{t.Date:yyyy-MM-dd} · {t.Category} · {t.Amount:N2}";
         if (!string.IsNullOrWhiteSpace(t.Counterparty)) text += $" · {t.Counterparty}";
         return text;
+    }
+
+    private static string FormatSize(long? bytes)
+    {
+        if (!bytes.HasValue) return "";
+        var b = bytes.Value;
+        if (b < 1024) return $"{b} B";
+        if (b < 1024 * 1024) return $"{b / 1024m:0.#} KB";
+        return $"{b / 1024m / 1024m:0.##} MB";
     }
 
     private static string? NullIfEmpty(string? value)
