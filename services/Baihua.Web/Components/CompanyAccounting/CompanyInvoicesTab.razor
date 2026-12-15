@@ -1,4 +1,5 @@
 @using Baihua.Contracts.CompanyAccounting
+@using Microsoft.AspNetCore.Components.Forms
 @inject Baihua.Web.Services.IApiService ApiService
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 
@@ -130,6 +131,22 @@ else
             }
         </div>
         <div class="card-body">
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                <label class="form-label small mb-0" for="ca-inv-ocr-file">@L["CompanyAccounting_InvoiceOcrLabel"]</label>
+                <InputFile id="ca-inv-ocr-file" @key="_ocrFileVersion" OnChange="OnOcrFileSelectedAsync"
+                           accept="image/jpeg,image/png,image/webp,image/gif"
+                           class="form-control form-control-sm ca-inv-ocr-input"
+                           disabled="@(_ocrBusy || _saving)" />
+                @if (_ocrBusy)
+                {
+                    <span id="ca-inv-ocr-busy" class="small text-muted">@L["CompanyAccounting_InvoiceOcrBusy"]</span>
+                }
+            </div>
+            <div class="form-text small mb-2">@L["CompanyAccounting_InvoiceOcrHint"]</div>
+            @if (_ocrMessage != null)
+            {
+                <div id="ca-inv-ocr-message" class="small mb-2 @(_ocrOk ? "text-muted" : "ca-error")">@_ocrMessage</div>
+            }
             <div class="row g-2">
                 <div class="col-12 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-dir-output">@L["CompanyAccounting_InvoiceDirection"]</label>
@@ -240,7 +257,7 @@ else
             }
 
             <div class="d-flex gap-2 align-items-center mt-3">
-                <button type="button" class="btn btn-primary btn-sm" disabled="@_saving" @onclick="SaveAsync">
+                <button type="button" class="btn btn-primary btn-sm" disabled="@(_saving || _ocrBusy)" @onclick="SaveAsync">
                     @(_saving ? L["CompanyAccounting_Saving"] : L["CompanyAccounting_Save"])
                 </button>
             </div>
@@ -409,6 +426,7 @@ else
 <style>
     .ca-page .ca-inv-bar { margin-bottom: 0.75rem; }
     .ca-page .ca-flash { border-radius: var(--bh-radius); }
+    .ca-page .ca-inv-ocr-input { max-width: 280px; }
 
     .ca-page .ca-inv-dir-group .btn,
     .ca-page .ca-inv-form-dir .btn {
@@ -512,6 +530,11 @@ else
     private string _formNote = "";
     private bool _saving;
     private string? _formError;
+    private bool _ocrBusy;
+    private int _ocrFileVersion;
+    private string? _ocrMessage;
+    private bool _ocrOk;
+    private const long MaxOcrBytes = 8 * 1024 * 1024;
 
     private CompanyInvoiceDto? _pendingDelete;
 
@@ -631,6 +654,77 @@ else
         _formDirection = direction;
         _formTransactionId = "";
         _formError = null;
+        _ocrMessage = null;
+        _ocrOk = false;
+    }
+
+    private async Task OnOcrFileSelectedAsync(InputFileChangeEventArgs e)
+    {
+        if (_ocrBusy || _saving) return;
+        _ocrMessage = null;
+        _ocrOk = false;
+        try
+        {
+            var file = e.File;
+            if (file.Size == 0)
+            {
+                _ocrMessage = L["CompanyAccounting_InvoiceOcrFileEmpty"];
+                return;
+            }
+            if (file.Size > MaxOcrBytes)
+            {
+                _ocrMessage = L["CompanyAccounting_InvoiceOcrFileTooLarge", MaxOcrBytes / 1024 / 1024];
+                return;
+            }
+            using var stream = file.OpenReadStream(MaxOcrBytes);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            var base64 = Convert.ToBase64String(ms.ToArray());
+
+            _ocrBusy = true;
+            _formError = null;
+            StateHasChanged();
+            var result = await ApiService.RecognizeCompanyInvoiceAsync(new CompanyInvoiceOcrRequest
+            {
+                Direction = _formDirection,
+                FileName = file.Name,
+                ContentBase64 = base64
+            });
+            ApplyOcrResult(result);
+            _ocrOk = true;
+            _ocrMessage = L["CompanyAccounting_InvoiceOcrDone"];
+        }
+        catch (Exception ex)
+        {
+            _ocrMessage = L["CompanyAccounting_InvoiceOcrFailed", ex.Message];
+        }
+        finally
+        {
+            _ocrBusy = false;
+            _ocrFileVersion++;
+            StateHasChanged();
+        }
+    }
+
+    private void ApplyOcrResult(CompanyInvoiceOcrResultDto r)
+    {
+        _formKind = r.Kind is CompanyInvoiceKinds.Special or CompanyInvoiceKinds.General or CompanyInvoiceKinds.Other
+            ? r.Kind
+            : CompanyInvoiceKinds.General;
+        // 未识别出的文字字段保留原值（如从待办清单预填的对方与金额），识别到的才覆盖
+        if (!string.IsNullOrWhiteSpace(r.Number)) _formNumber = r.Number.Trim();
+        if (!string.IsNullOrWhiteSpace(r.InvoiceCode)) _formCode = r.InvoiceCode.Trim();
+        if (r.IssueDate.HasValue) _formDate = r.IssueDate.Value.Date;
+        if (!string.IsNullOrWhiteSpace(r.CounterpartyName)) _formCounterparty = r.CounterpartyName.Trim();
+        if (!string.IsNullOrWhiteSpace(r.CounterpartyTaxNo)) _formTaxNo = r.CounterpartyTaxNo.Trim();
+        if (!string.IsNullOrWhiteSpace(r.ItemName)) _formItemName = r.ItemName.Trim();
+        if (r.TaxRate.HasValue) _formTaxRate = r.TaxRate.Value;
+        if (r.AmountExclTax.HasValue || r.TaxAmount.HasValue || r.TotalAmount.HasValue)
+        {
+            _formExcl = r.AmountExclTax;
+            _formTax = r.TaxAmount;
+            _formTotal = r.TotalAmount;
+        }
     }
 
     private void PrefillFromPending(CompanyTransactionDto t, string direction)
@@ -667,6 +761,8 @@ else
         _formTransactionId = i.TransactionId?.ToString() ?? "";
         _formNote = i.Note ?? "";
         _formError = null;
+        _ocrMessage = null;
+        _ocrOk = false;
     }
 
     private void CancelEdit() => ResetForm();
@@ -691,6 +787,8 @@ else
         _formTransactionId = "";
         _formNote = "";
         _formError = null;
+        _ocrMessage = null;
+        _ocrOk = false;
     }
 
     private async Task SaveAsync()

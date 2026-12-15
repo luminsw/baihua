@@ -1,0 +1,336 @@
+using System.Globalization;
+using System.Text.Json;
+using Baihua.Contracts.CompanyAccounting;
+using Baihua.Core.Services;
+using Microsoft.Extensions.Options;
+
+namespace Baihua.Modules.Family.Services.CompanyAccounting;
+
+/// <summary>
+/// 发票 OCR 辅助识别（I12）：把发票图片交给本机 OVMS 视觉模型抽取字段，仅返回结果用于表单预填，
+/// 不读写数据库、不自动保存。模型输出按严格 JSON 解析，字段缺失时返回 null/空值由用户补齐。
+/// </summary>
+public sealed class CompanyInvoiceOcrService
+{
+    public const int MaxImageBytes = 8 * 1024 * 1024;
+
+    private readonly ComfyStudioVisionClient _vision;
+    private readonly ILogger<CompanyInvoiceOcrService> _logger;
+    private readonly ComfyStudioOptions _options;
+
+    public CompanyInvoiceOcrService(
+        ComfyStudioVisionClient vision,
+        ILogger<CompanyInvoiceOcrService> logger,
+        IOptions<ComfyStudioOptions> options)
+    {
+        _vision = vision;
+        _logger = logger;
+        _options = options.Value;
+    }
+
+    public async Task<CompanyInvoiceOcrResultDto> RecognizeAsync(
+        CompanyInvoiceOcrRequest req, CancellationToken ct = default)
+    {
+        var direction = NormalizeDirection(req.Direction);
+        var bytes = DecodeImageContent(req.ContentBase64);
+
+        string text;
+        try
+        {
+            text = await _vision.DescribeAsync(InvoicePrompt, [bytes], ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (TaskCanceledException ex)
+        {
+            throw new InvalidOperationException(
+                $"识别超时：本地视觉模型（{_options.VisionModel}）长时间未返回结果", ex);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new InvalidOperationException(
+                $"无法连接本地视觉模型服务（OVMS {_options.OvmsUrl}，模型 {_options.VisionModel}），请确认服务已启动", ex);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new InvalidOperationException($"视觉模型调用失败：{ex.Message}", ex);
+        }
+
+        if (string.IsNullOrWhiteSpace(text))
+            throw new InvalidOperationException("视觉模型未返回识别结果，请换一张更清晰的发票图片重试");
+
+        _logger.LogInformation(
+            "发票 OCR 识别完成（方向 {Direction}，模型 {Model}，文本长度 {Length}）",
+            direction, _options.VisionModel, text.Length);
+
+        return ParseModelOutput(text, direction);
+    }
+
+    internal const string InvoicePrompt = """
+        你是发票识别助手。请仔细读取图片中的发票，只输出一个 JSON 对象，不要输出解释文字、Markdown 代码块或思考过程。
+        JSON 字段必须使用下列英文键名（无法确认的字段用空字符串或 null，不要猜测）：
+        {
+          "kind": "special（增值税专用发票/数电专票）或 general（增值税普通发票/数电普票）或 other（其他凭证）",
+          "number": "发票号码",
+          "invoiceCode": "发票代码（没有则为空字符串）",
+          "issueDate": "开票日期，格式 yyyy-MM-dd",
+          "sellerName": "销售方名称",
+          "sellerTaxNo": "销售方纳税人识别号",
+          "buyerName": "购买方名称",
+          "buyerTaxNo": "购买方纳税人识别号",
+          "itemName": "货物或应税劳务、服务名称",
+          "amountExclTax": "不含税金额（数字，不带货币符号）",
+          "taxRate": "税率，如 0.13 或 13%",
+          "taxAmount": "税额（数字，不带货币符号）",
+          "totalAmount": "价税合计（数字，不带货币符号）"
+        }
+        """;
+
+    // ---------------- 校验与解码 ----------------
+
+    private static string NormalizeDirection(string? direction)
+    {
+        var d = (direction ?? "").Trim().ToLowerInvariant();
+        if (d.Length == 0) return CompanyInvoiceDirections.Output;
+        if (d is not (CompanyInvoiceDirections.Output or CompanyInvoiceDirections.Input))
+            throw new ArgumentException("发票方向只能是 output / input");
+        return d;
+    }
+
+    private static byte[] DecodeImageContent(string? contentBase64)
+    {
+        if (string.IsNullOrWhiteSpace(contentBase64))
+            throw new ArgumentException("请先选择要识别的发票图片");
+        var trimmed = contentBase64.Trim();
+        if (trimmed.Length > (MaxImageBytes * 4 / 3) + 64)
+            throw new ArgumentException("图片过大（最多 8 MB）");
+        byte[] bytes;
+        try
+        {
+            bytes = Convert.FromBase64String(trimmed);
+        }
+        catch (FormatException)
+        {
+            throw new ArgumentException("文件内容不是有效的 Base64 编码");
+        }
+        if (bytes.Length == 0) throw new ArgumentException("发票图片为空");
+        if (bytes.Length > MaxImageBytes)
+            throw new ArgumentException("图片过大（最多 8 MB）");
+        if (!IsSupportedImage(bytes))
+            throw new ArgumentException("仅支持 JPG / PNG / WebP / GIF 格式的发票图片（不支持 PDF）");
+        return bytes;
+    }
+
+    internal static bool IsSupportedImage(byte[] bytes)
+    {
+        if (bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) return true;
+        if (bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
+            && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A) return true;
+        if (bytes.Length >= 12 && bytes[0] == (byte)'R' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F' && bytes[3] == (byte)'F'
+            && bytes[8] == (byte)'W' && bytes[9] == (byte)'E' && bytes[10] == (byte)'B' && bytes[11] == (byte)'P') return true;
+        if (bytes.Length >= 6 && bytes[0] == (byte)'G' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F' && bytes[3] == (byte)'8') return true;
+        return false;
+    }
+
+    // ---------------- 模型输出解析 ----------------
+
+    internal static CompanyInvoiceOcrResultDto ParseModelOutput(string modelText, string direction)
+    {
+        var json = ExtractJsonObject(modelText)
+            ?? throw new InvalidOperationException("未能从模型输出中解析出发票信息，请换一张更清晰的图片重试");
+
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(json);
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException("模型返回的发票信息不是有效 JSON，请重试");
+        }
+
+        using (doc)
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidOperationException("模型返回的发票信息格式不正确，请重试");
+
+            var props = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in doc.RootElement.EnumerateObject())
+                props[p.Name.Trim()] = p.Value;
+
+            var sellerName = NullIfEmpty(Truncate(ReadText(props, "sellerName", "seller", "销售方名称"), 100));
+            var sellerTaxNo = NullIfEmpty(Truncate(ReadText(props, "sellerTaxNo", "sellerTaxId", "销售方税号", "销售方纳税人识别号"), 40));
+            var buyerName = NullIfEmpty(Truncate(ReadText(props, "buyerName", "buyer", "购买方名称"), 100));
+            var buyerTaxNo = NullIfEmpty(Truncate(ReadText(props, "buyerTaxNo", "buyerTaxId", "购买方税号", "购买方纳税人识别号"), 40));
+
+            var isInput = direction == CompanyInvoiceDirections.Input;
+            var counterpartyName = (isInput ? sellerName : buyerName) ?? "";
+            var counterpartyTaxNo = isInput ? sellerTaxNo : buyerTaxNo;
+
+            return new CompanyInvoiceOcrResultDto
+            {
+                Direction = direction,
+                Kind = NormalizeKind(ReadText(props, "kind", "invoiceKind", "type", "invoiceType")),
+                Number = Truncate(ReadText(props, "number", "invoiceNumber", "invoiceNo", "发票号码"), 40) ?? "",
+                InvoiceCode = NullIfEmpty(Truncate(ReadText(props, "invoiceCode", "code", "发票代码"), 40)),
+                IssueDate = ParseDate(ReadText(props, "issueDate", "date", "billingDate", "开票日期")),
+                CounterpartyName = counterpartyName,
+                CounterpartyTaxNo = counterpartyTaxNo,
+                SellerName = sellerName,
+                SellerTaxNo = sellerTaxNo,
+                BuyerName = buyerName,
+                BuyerTaxNo = buyerTaxNo,
+                ItemName = NullIfEmpty(Truncate(ReadText(props, "itemName", "item", "goodsName", "项目名称"), 100)),
+                AmountExclTax = ParseAmount(ReadText(props, "amountExclTax", "amountExcludingTax", "amountWithoutTax", "exclTax", "amount", "不含税金额")),
+                TaxRate = ParseTaxRate(ReadText(props, "taxRate", "rate", "税率")),
+                TaxAmount = ParseAmount(ReadText(props, "taxAmount", "tax", "税额")),
+                TotalAmount = ParseAmount(ReadText(props, "totalAmount", "total", "amountWithTax", "价税合计")),
+                RawText = Truncate(modelText, 2000)
+            };
+        }
+    }
+
+    /// <summary>从模型输出中截取第一个完整的 JSON 对象（忽略 think 块、Markdown 代码围栏与前后解释文字）。</summary>
+    internal static string? ExtractJsonObject(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var text = StripThinkBlocks(raw);
+        var start = text.IndexOf('{');
+        if (start < 0) return null;
+        var depth = 0;
+        var inString = false;
+        var escaped = false;
+        for (var i = start; i < text.Length; i++)
+        {
+            var ch = text[i];
+            if (inString)
+            {
+                if (escaped) { escaped = false; continue; }
+                if (ch == '\\') { escaped = true; continue; }
+                if (ch == '"') inString = false;
+                continue;
+            }
+            if (ch == '"') { inString = true; continue; }
+            if (ch == '{')
+            {
+                depth++;
+            }
+            else if (ch == '}')
+            {
+                depth--;
+                if (depth == 0) return text[start..(i + 1)];
+            }
+        }
+        return null;
+    }
+
+    private static string StripThinkBlocks(string raw)
+    {
+        var text = raw;
+        while (true)
+        {
+            var start = text.IndexOf("<think>", StringComparison.OrdinalIgnoreCase);
+            if (start < 0) break;
+            var end = text.IndexOf("</think>", start + 7, StringComparison.OrdinalIgnoreCase);
+            if (end < 0)
+            {
+                text = text[..start];
+                break;
+            }
+            text = text.Remove(start, end + 8 - start);
+        }
+        return text;
+    }
+
+    private static string? ReadText(Dictionary<string, JsonElement> props, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (!props.TryGetValue(name, out var el)) continue;
+            var text = el.ValueKind switch
+            {
+                JsonValueKind.String => el.GetString(),
+                JsonValueKind.Number => el.GetRawText(),
+                JsonValueKind.True => "true",
+                JsonValueKind.False => "false",
+                _ => null
+            };
+            text = text?.Trim();
+            if (!string.IsNullOrEmpty(text)) return text;
+        }
+        return null;
+    }
+
+    internal static string NormalizeKind(string? raw)
+    {
+        var text = (raw ?? "").Trim().ToLowerInvariant();
+        if (text.Length == 0) return CompanyInvoiceKinds.General;
+        if (text.Contains("专用") || text.Contains("专票") || text.Contains("special") || text == "1")
+            return CompanyInvoiceKinds.Special;
+        if (text.Contains("普通") || text.Contains("普票") || text.Contains("general") || text == "2")
+            return CompanyInvoiceKinds.General;
+        return CompanyInvoiceKinds.Other;
+    }
+
+    internal static DateTime? ParseDate(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var text = raw.Trim();
+        string[] formats =
+        [
+            "yyyy-MM-dd", "yyyy-M-d", "yyyy/MM/dd", "yyyy/M/d", "yyyy.MM.dd", "yyyy.M.d",
+            "yyyy年MM月dd日", "yyyy年M月d日", "yyyyMMdd"
+        ];
+        if (DateTime.TryParseExact(text, formats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt)
+            && IsReasonableDate(dt))
+            return dt.Date;
+        if (DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out dt)
+            && IsReasonableDate(dt))
+            return dt.Date;
+        return null;
+    }
+
+    private static bool IsReasonableDate(DateTime dt) => dt.Year >= 2000 && dt.Year <= 2100;
+
+    internal static decimal? ParseAmount(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var text = raw.Trim();
+        var negative = (text.StartsWith('(') && text.EndsWith(')'))
+                       || (text.StartsWith('（') && text.EndsWith('）'));
+        if (negative) text = text[1..^1];
+        foreach (var token in new[] { "¥", "￥", "$", ",", "，", " ", "\u00A0", "元", "CNY", "RMB", "cny", "rmb" })
+            text = text.Replace(token, "", StringComparison.Ordinal);
+        text = text.TrimStart('：', ':');
+        if (!decimal.TryParse(text, NumberStyles.Number | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value))
+            return null;
+        if (negative) value = -value;
+        if (Math.Abs(value) > 1_000_000_000_000m) return null;
+        return Math.Round(value, 2, MidpointRounding.AwayFromZero);
+    }
+
+    internal static decimal? ParseTaxRate(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var text = raw.Trim();
+        if (text.Contains("免税") || text.Contains("不征税")) return 0m;
+        var isPercent = text.Contains('%') || text.Contains('％');
+        foreach (var token in new[] { "%", "％", " ", "\u00A0", "税率", ":", "：" })
+            text = text.Replace(token, "", StringComparison.Ordinal);
+        if (!decimal.TryParse(text, NumberStyles.Number, CultureInfo.InvariantCulture, out var value)) return null;
+        if (isPercent || value > 1m) value /= 100m;
+        if (value < 0m || value > 1m) return null;
+        return Math.Round(value, 4, MidpointRounding.AwayFromZero);
+    }
+
+    private static string? Truncate(string? text, int max)
+    {
+        if (string.IsNullOrEmpty(text)) return null;
+        return text.Length <= max ? text : text[..max];
+    }
+
+    private static string? NullIfEmpty(string? text)
+        => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+}

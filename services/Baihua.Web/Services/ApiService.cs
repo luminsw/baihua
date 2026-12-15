@@ -353,6 +353,7 @@ namespace Baihua.Web.Services
         Task<CompanyInvoiceDto> CreateCompanyInvoiceAsync(CompanyInvoiceRequest request, CancellationToken cancellationToken = default);
         Task<CompanyInvoiceDto> UpdateCompanyInvoiceAsync(Guid id, CompanyInvoiceRequest request, CancellationToken cancellationToken = default);
         Task DeleteCompanyInvoiceAsync(Guid id, CancellationToken cancellationToken = default);
+        Task<CompanyInvoiceOcrResultDto> RecognizeCompanyInvoiceAsync(CompanyInvoiceOcrRequest request, CancellationToken cancellationToken = default);
         Task<CompanyPendingInvoicesDto> GetCompanyPendingInvoicesAsync(CancellationToken cancellationToken = default);
         Task<CompanyTaxEstimateDto> GetCompanyTaxEstimateAsync(int? year = null, int? quarter = null, CancellationToken cancellationToken = default);
         Task<CompanyTaxSettingDto> UpdateCompanyTaxSettingsAsync(CompanyTaxSettingUpdateRequest request, CancellationToken cancellationToken = default);

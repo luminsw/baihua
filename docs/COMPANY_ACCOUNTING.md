@@ -82,14 +82,14 @@
 ### 5.2 明确不做（Non-goals）
 
 - 不复式记账、不生成记账凭证、不做资产负债表 / 现金流量表 / 正式利润表
-- 不接税控盘、不做发票 OCR、不做自动报税、不做银行直连/账单自动同步（银行流水通过 CSV 手工导入，见 §5.2 / §7.10）
+- 不接税控盘、不做自动报税、不做银行直连/账单自动同步（银行流水通过 CSV 手工导入，见 §7.10）；发票 OCR 仅作为可选的表单辅助识别（本机视觉模型，见 §7.12），不保证准确率
 - 不做多币种与汇兑损益（仅 CNY）
 - 不做工资个税明细、社保公积金核算
 - 不做地方性优惠自动判定、分红个税测算（核定应税所得率征收估算已作为 P2 实现，见 I10b）
 - 不做多人协作与权限分离（沿用现有局域网单用户模型）
 - 不内置节假日日历（申报截止按 15 日提示，文案注明「以税务局通知为准」）
 - 不另做 JSON 备份（数据在 SQLite 单库，随现有备份体系；CSV 只用于给会计 / 存档）
-- 多账套切换界面（已实现，见 I10a）、核定征收估算（已实现，见 I10b）、银行流水 CSV 导入（已实现，见 I10c）、自定义分类管理（已实现，见 I11）、发票 OCR → P2
+- 多账套切换界面（已实现，见 I10a）、核定征收估算（已实现，见 I10b）、银行流水 CSV 导入（已实现，见 I10c）、自定义分类管理（已实现，见 I11）、发票 OCR 辅助识别（已实现，见 I12）
 
 ---
 
@@ -162,6 +162,7 @@
   - **缺成本票支出**：`RequiresInvoice = true` 的 `expense` 流水，且不存在关联到它的 `valid` 进项发票；
   - 返回两组列表 + 各自笔数与金额。
 - 列表筛选：年/季度、方向、状态、关键字（号码/对方/项目/备注）。
+- 辅助识别（P2 / I12，见 §7.12）：发票表单可选上传发票图片（JPG / PNG / WebP / GIF，≤ 8 MB），由本机视觉模型识别并预填字段；不落库、不自动保存，识别结果需人工核对。
 
 ### 7.5 税务估算
 
@@ -318,6 +319,17 @@ public class CompanyTaxEstimate
 - 联动：公司记账「分类」页签管理；流水页签「记一笔 / 编辑」的分类下拉与导入流水预览的逐行分类下拉均读取合并列表（导入页分类接口失败时回退到预置分类，不阻塞导入主流程）。
 - 旧账套/老库：`DatabaseInitializer` 启动自动补建 `CompanyCategories` 表，无需迁移脚本。
 
+### 7.12 发票 OCR 辅助识别（P2 / I12）
+
+- 定位：仅做「上传发票图片 → 模型抽取字段 → 预填发票表单」，识别结果必须由用户核对后手动保存；不自动建票、不落库、不读写账套数据。
+- 模型：复用本机 OVMS 视觉模型（`ComfyStudioOptions.OvmsUrl` / `VisionModel`，默认 `http://127.0.0.1:8000` / `qwen3-vl-4b`）；OVMS 不可用时返回明确提示，不影响手工录票。
+- 输入限制：仅支持 JPG / PNG / WebP / GIF 图片（按文件头校验，不支持 PDF）；≤ 8 MB；Base64 传输；方向 `output` / `input` 决定「对方」取购买方还是销售方。
+- 识别字段：票种（专票/普票/其他）、发票号码、发票代码、开票日期、销售方/购买方名称与税号、项目名称、不含税金额、税率、税额、价税合计；缺失或无法识别的字段返回 null/空，由用户补齐。
+- 解析规则：提示模型只输出 JSON；服务端截取第一个完整 JSON 对象（忽略 `<think>` 块、Markdown 代码围栏与前后解释文字）；税率兼容 `13%`、`0.13`、`13`（> 1 按百分数折算，免税/不征税按 0），金额去除货币符号/千分位逗号/括号负数；日期兼容 `yyyy-MM-dd`、`yyyy/M/d`、`yyyy.MM.dd`、`yyyy年M月d日`、`yyyyMMdd`；文本超长按发票字段上限（号码/代码/税号 40、名称/项目 100）截断。
+- 接口：`POST /api/company-accounting/invoices/ocr`，请求 `{ direction, fileName?, contentBase64 }`，返回 `CompanyInvoiceOcrResultDto`（`direction/kind/number/invoiceCode/issueDate/counterpartyName/counterpartyTaxNo/seller*/buyer*/itemName/amountExclTax/taxRate/taxAmount/totalAmount/rawText`）；请求校验失败 400，模型/服务不可用 500 并返回可读错误。
+- 联动：发票页签「新增 / 编辑发票」表单顶部增加可选图片选择（识别中提示、完成/失败提示）；识别成功只覆盖识别到的字段，保留未识别字段原值（如从待办清单预填的对方、合计），不改备注与关联流水，不自动保存。
+- 说明：仅 macOS 且只部署 MLX 文本模型时无视觉模型，该功能不可用，属可选增强；启用 OVMS 视觉模型后可用。
+
 ---
 
 ## 八、数据模型（SQLite，`FamilyDbContext` 自动建表）
@@ -467,6 +479,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | POST | `/invoices` | 新增发票（金额自动补齐/校验、唯一号检查） |
 | PUT | `/invoices/{id}` | 修改发票（含作废/恢复、改关联流水） |
 | DELETE | `/invoices/{id}` | 删除误录发票（仅未关联流水时允许；已开票建议作废） |
+| POST | `/invoices/ocr` | 发票图片 OCR 辅助识别（返回预填字段，不落库；需本机 OVMS 视觉模型） |
 | GET | `/pending-invoices` | 待开票收入 / 缺成本票支出清单（含笔数金额） |
 | GET | `/tax-estimate?year=&quarter=` | 季度税费估算（含参数快照与 notes） |
 | GET | `/export/transactions.csv?year=&quarter=` 或 `?from=&to=` | 导出流水 CSV（UTF-8 BOM） |
@@ -486,7 +499,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
   2. **记一笔**：收入/支出/转账切换、金额、日期、分类、对方单位、账户、转入账户（转账时）、需票勾选、备注、保存。
   3. **分类统计**：支出/收入切换，占比条。
   4. **流水明细**：筛选 + 列表（编辑/删除确认弹窗）。
-  5. **发票**：销项/进项切换、筛选、新增/编辑表单（金额联动）、列表（作废/恢复、关联流水选择）、待办清单。
+  5. **发票**：销项/进项切换、筛选、新增/编辑表单（金额联动、可选发票图片识别预填）、列表（作废/恢复、关联流水选择）、待办清单。
   6. **税务**：季度选择、参数编辑（可折叠）、估算结果卡（增值税/附加税/所得税/合计 + 口径说明 + 免责声明）、下次申报截止日提示。
   7. **导出**：按所选季度下载流水/发票 CSV（链接带上 year/quarter）。
   8. **导入流水**：选择账户与 CSV → 预览统计（识别/跳过/重复/错误）+ 可编辑表格（勾选、逐行分类、需票；重复行标「已导入过」不可勾选）→ 确认导入并提示结果。
@@ -524,11 +537,12 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | **I7** | 税务估算：`CompanyTaxCalculator` 纯函数 + 设置/估算 API + 税务页签 | `Services/CompanyAccounting/CompanyTaxCalculator.cs`、服务 / 控制器 / 页面 | 附录公式表驱动单测全绿；UI 显示参数与免责声明 |
 | **I8** | 导出：流水/发票 CSV + UI 下载按钮 + 单测 | 控制器导出端点、页面按钮 | BOM、转义、季度/日期范围正确；浏览器可下载并用 Excel 打开 |
 | **I9** | MCP 与收尾：`BaihuaCompanyTools` 5 个工具 + 注册 + 测试；更新 `AGENTS.md`、`docs/DSH_INTEGRATION.md` 工具清单 | `Services/Mcp/BaihuaCompanyTools.cs`、`Baihua.Server/Program.cs`、文档 | MCP 工具单测/冒烟通过；文档同步 |
-| **I10** | （P2，可选）多账套切换、发票 OCR、银行流水导入、核定征收估算 | — | 另行立项 |
+| **I10** | （P2，可选）多账套切换、发票 OCR、银行流水导入、核定征收估算 | — | 已拆分为 I10a / I10b / I10c / I12 逐项实现 |
 | **I10a** | （P2）多账套切换：`GET/POST /books`、`POST /books/{id}/activate` + 页面账套选择器/新建 + 单测 | `CompanyAccountingService.cs`、`CompanyAccountingController.cs`、`ApiService.CompanyAccounting.cs`、`CompanyAccountingPage.razor`、`CompanyAccountingMultiBookTests.cs` | 默认账套幂等；列表/新建/重名 409/切换只留一个默认；切换后各账套资料、税务参数、账户、流水、发票、导出隔离测试全绿；浏览器实测切换与新建 |
 | **I10b** | （P2）核定应税所得率征收估算：`IncomeTaxCollectionMode`（`audit`/`deemed`）+ `DeemedProfitRate`（默认 0.10），应纳税所得额 = 收入流水累计 × 应税所得率（不扣成本费用与投资者减除费用），老库启动幂等补列；税务页签快照/表单增加征收方式与应税所得率；单测 + 文档 | `CompanyAccountingDtos.cs`、`CompanyAccountingEntities.cs`、`FamilyDbContext.cs`、`DatabaseInitializer.cs`、`CompanyAccountingService.cs`、`CompanyTaxCalculator.cs`、`CompanyTaxTab.razor`、`SharedResources.resx`、`CompanyAccountingDeemedTaxTests.cs`、`CompanyAccountingSchemaTests.cs` | 默认查账；核定下公司/经营所得口径、小微全额切换、四舍五入、零收入测试全绿；参数校验拒绝非法征收方式与越界应税所得率；老库 `CompanyTaxSettings` 补列幂等测试全绿；浏览器实测切换征收方式保存后估算/快照更新 |
 | **I10c** | （P2）银行流水 CSV 导入：解析器 `BankStatementCsvParser`（银行/支付宝/微信 CSV、GB18030/UTF-8 编码识别、表头与方向/金额/日期规则、分类与需票建议、`ImportHash` 指纹）+ 预览/确认导入服务与 API（判重、勾选/逐行覆盖导入、老库启动幂等补 `ImportHash` 列）+ 「导入流水」页签 + 单测 + 文档 | `CompanyAccountingDtos.cs`、`CompanyAccountingEntities.cs`、`FamilyDbContext.cs`、`DatabaseInitializer.cs`、`BankStatementCsvParser.cs`、`CompanyAccountingService.Import.cs`、`CompanyAccountingController.Import.cs`、`ApiService.cs`、`ApiService.CompanyAccounting.cs`、`CompanyImportTab.razor`、`CompanyAccountingPage.razor`、`SharedResources.resx`、`CompanyAccountingBankImportTests.cs`、`CompanyAccountingSchemaTests.cs` | 解析口径（配对列/方向列/正负号、跳过与错误行号、GB18030 与 UTF-8 BOM、分类建议）测试全绿；预览校验与统计、覆盖导入后余额/汇总更新、重复导入判重跳过、同文件相同两笔 occurrence 判重、编辑后指纹保留、手工流水不冲突、账套/账户隔离测试全绿；老库 `CompanyTransactions` 补列幂等测试全绿；浏览器实测上传→预览→取消勾选/改分类→导入→重复预览标已导入 |
 | **I11** | （P1 补全）自定义分类管理：按账套新增/删除自定义收入/支出分类（预置合并、`CompanyCategory` 表 + 唯一索引、名称/类型/保留/重名校验、删除保留历史流水、账套隔离）+ `GET/POST/DELETE /categories` + 「分类」页签 + 流水/导入下拉同步 + 单测 + 文档 | `CompanyAccountingDtos.cs`、`CompanyAccountingEntities.cs`、`FamilyDbContext.cs`、`CompanyAccountingService.Categories.cs`、`CompanyAccountingController.Categories.cs`、`ApiService.cs`、`ApiService.CompanyAccounting.cs`、`CompanyCategoriesTab.razor`、`CompanyLedgerTab.razor`、`CompanyImportTab.razor`、`CompanyAccountingPage.razor`、`SharedResources.resx`、`CompanyAccountingCategoryTests.cs`、`CompanyAccountingSchemaTests.cs` | 预置 `Id=null`/`IsPreset=true` 与自定义合并排序、空名/超长/非法类型/保留分类/同类型重名（预置与自定义）校验、不同类型同名允许、删除分类保留历史流水与汇总统计、跨账套不可见/不可删测试全绿；`CompanyCategories` 建表与唯一索引测试全绿；浏览器实测新增分类→流水/导入下拉出现→删除分类→历史流水仍在 |
+| **I12** | （P2）发票 OCR 辅助识别：`CompanyInvoiceOcrService`（图片类型/大小/方向校验、只输出 JSON 的提示词、截取 JSON/容错解析/错误转换）+ `POST /invoices/ocr` + 发票表单上传图片预填（不自动保存）+ 单测 + 文档 | `CompanyAccountingDtos.cs`、`CompanyInvoiceOcrService.cs`、`CompanyAccountingController.cs`、`CompanyAccountingController.Ocr.cs`、`FamilyModule.cs`、`ApiService.cs`、`ApiService.CompanyAccounting.cs`、`CompanyInvoicesTab.razor`、`SharedResources.resx`、`CompanyAccountingInvoiceOcrTests.cs` | 图片头/大小/方向/非 PDF 校验、模型输出提取（think 块、Markdown 围栏、嵌套花括号、非 JSON）、金额/税率/日期解析、销项/进项对方映射、超长截断、OVMS 成功/HTTP 错误/不可达/超时/空返回测试全绿；浏览器实测选择图片失败提示友好且不产生数据；颜色校验通过 |
 
 ---
 
@@ -551,6 +565,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
   - CSV：UTF-8 BOM、逗号/引号/换行转义、空值处理；
   - 银行流水 CSV 导入：银行/支付宝（GB18030）/微信（UTF-8 BOM）格式解析、表头定位、配对列/方向列/正负号规则、跳过行与错误行行号、分类与需票建议；预览统计与校验、勾选与覆盖导入后余额/汇总更新、重复导入跳过、同文件完全相同两笔按 occurrence 判重、编辑后指纹保留、手工流水不冲突、账套/账户隔离；老库 `CompanyTransactions` 补 `ImportHash` 列幂等；
   - 自定义分类：预置 `Id=null`/`IsPreset=true`、自定义合并顺序、空名/超长/非法类型/保留分类/同类型重名校验、不同类型同名允许、删除后历史流水与汇总保留原分类、跨账套隔离；`CompanyCategories` 建表与 `(BookId, Type, Name)` 唯一索引；
+  - 发票 OCR：图片头/大小/方向/非 PDF 校验，模型 JSON 提取（think 块、Markdown 围栏、嵌套花括号、非 JSON），金额/税率/日期解析，销项/进项对方映射，超长截断，OVMS 成功/HTTP 错误/不可达/超时/空返回；
   - 账套隔离：不同 `BookId` 的数据互不可见。
 - 每项交付前：`dotnet build services/BaiHua.slnx -c Release` + `dotnet test tests/Baihua.Family.Tests`（涉及 WebUI 再加颜色校验）。
 
@@ -566,6 +581,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | 预置分类不够用 | 已支持按账套自定义分类（I11，见 §7.11），流水/导入下拉同步；历史流水按原分类文字保留 |
 | 是否需要多账套 | 数据模型从第一天带 `BookId` 并做隔离测试；切换界面放 P2 |
 | 默认税参数字段较多 | 税务页签提供「恢复默认」按钮，恢复上表默认值 |
+| 发票 OCR 识别不准或视觉服务未启动 | 仅作可选预填辅助、绝不自动保存；OVMS 不可用时给出明确提示，不影响手工录票；不支持 PDF |
 
 ---
 

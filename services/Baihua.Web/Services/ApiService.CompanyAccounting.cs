@@ -132,6 +132,15 @@ public partial class ApiService
         await EnsureCompanySuccessAsync(response);
     }
 
+    public async Task<CompanyInvoiceOcrResultDto> RecognizeCompanyInvoiceAsync(
+        CompanyInvoiceOcrRequest request, CancellationToken cancellationToken = default)
+    {
+        // 本机视觉模型识别可能要几十秒到几分钟，走长超时客户端（5 分钟），不用 QuickCallTimeout
+        var response = await PostWithMetricsAsync(
+            "/api/company-accounting/invoices/ocr", JsonContent.Create(request), cancellationToken, _longHttpClient);
+        return await ReadCompanyJsonAsync<CompanyInvoiceOcrResultDto>(response, cancellationToken);
+    }
+
     public async Task<CompanyPendingInvoicesDto> GetCompanyPendingInvoicesAsync(CancellationToken cancellationToken = default)
         => await GetCompanyJsonAsync<CompanyPendingInvoicesDto>("/api/company-accounting/pending-invoices", cancellationToken);
 

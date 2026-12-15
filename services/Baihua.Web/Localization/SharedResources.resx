@@ -8501,4 +8501,25 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="CompanyAccounting_CategoryDeleteFailed" xml:space="preserve">
     <value>删除分类失败：{0}</value>
   </data>
+  <data name="CompanyAccounting_InvoiceOcrLabel" xml:space="preserve">
+    <value>发票图片识别（可选）</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceOcrHint" xml:space="preserve">
+    <value>选择发票图片（JPG / PNG / WebP / GIF，≤ 8 MB，不支持 PDF），由本机视觉模型辅助填写下方表单；识别结果仅供参考，请核对后保存。</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceOcrBusy" xml:space="preserve">
+    <value>识别中，请稍候…</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceOcrDone" xml:space="preserve">
+    <value>已识别并填入表单，请核对后保存（不会自动保存）</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceOcrFailed" xml:space="preserve">
+    <value>发票识别失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceOcrFileEmpty" xml:space="preserve">
+    <value>选择的图片为空</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceOcrFileTooLarge" xml:space="preserve">
+    <value>图片过大（最多 {0} MB）</value>
+  </data>
 </root>

@@ -13,11 +13,16 @@ namespace Baihua.Modules.Family.Controllers.CompanyAccounting;
 public partial class CompanyAccountingController : ControllerBase
 {
     private readonly CompanyAccountingService _service;
+    private readonly CompanyInvoiceOcrService _ocrService;
     private readonly ILogger<CompanyAccountingController> _logger;
 
-    public CompanyAccountingController(CompanyAccountingService service, ILogger<CompanyAccountingController> logger)
+    public CompanyAccountingController(
+        CompanyAccountingService service,
+        CompanyInvoiceOcrService ocrService,
+        ILogger<CompanyAccountingController> logger)
     {
         _service = service;
+        _ocrService = ocrService;
         _logger = logger;
     }
 

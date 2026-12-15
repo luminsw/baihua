@@ -334,6 +334,44 @@ public class CompanyPendingInvoicesDto
     public decimal MissingExpenseInvoiceAmount { get; set; }
 }
 
+// ---------------- 发票 OCR 辅助识别（I12） ----------------
+
+/// <summary>
+/// 发票图片识别请求（仅辅助填表，不落库）。
+/// 图片用 Base64 传输：≤ 8 MB，支持 JPG / PNG / WebP / GIF；不支持 PDF。
+/// </summary>
+public class CompanyInvoiceOcrRequest
+{
+    /// <summary>销项 output / 进项 input，决定返回的 Counterparty 取购买方还是销售方</summary>
+    public string Direction { get; set; } = CompanyInvoiceDirections.Output;
+    public string? FileName { get; set; }
+    public string ContentBase64 { get; set; } = "";
+}
+
+/// <summary>识别结果：仅包含识别到的字段，缺失的金额/日期/税率为 null，由用户核对后再保存。</summary>
+public class CompanyInvoiceOcrResultDto
+{
+    public string Direction { get; set; } = CompanyInvoiceDirections.Output;
+    public string Kind { get; set; } = CompanyInvoiceKinds.General;
+    public string Number { get; set; } = "";
+    public string? InvoiceCode { get; set; }
+    public DateTime? IssueDate { get; set; }
+    /// <summary>按方向解析后的对方：销项取购买方，进项取销售方</summary>
+    public string CounterpartyName { get; set; } = "";
+    public string? CounterpartyTaxNo { get; set; }
+    public string? SellerName { get; set; }
+    public string? SellerTaxNo { get; set; }
+    public string? BuyerName { get; set; }
+    public string? BuyerTaxNo { get; set; }
+    public string? ItemName { get; set; }
+    public decimal? AmountExclTax { get; set; }
+    public decimal? TaxRate { get; set; }
+    public decimal? TaxAmount { get; set; }
+    public decimal? TotalAmount { get; set; }
+    /// <summary>模型原始输出（截断），便于核对识别异常</summary>
+    public string? RawText { get; set; }
+}
+
 // ---------------- 银行流水 CSV 导入 ----------------
 
 /// <summary>银行流水 CSV 预览请求（内容用 Base64 传输，服务端限制 2MB）</summary>

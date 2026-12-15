@@ -65,6 +65,7 @@ public sealed class FamilyModule : IBaihuaModule
         services.AddSingleton<TopicSuggestionService>();
         services.AddSingleton<FamilyBudgetService>();
         services.AddSingleton<CompanyAccountingService>();
+        services.AddSingleton<CompanyInvoiceOcrService>();
         services.Configure<LocalAiOptions>(configuration.GetSection("LocalAI"));
         services.AddSingleton<UserActivityService>();
         services.AddSingleton<AiDetailSettingsService>();

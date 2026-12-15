@@ -1,0 +1,395 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Baihua.Contracts.CompanyAccounting;
+using Baihua.Core.Services;
+using Baihua.Family.Tests.Services.Studio;
+using Baihua.Modules.Family.Services.CompanyAccounting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Xunit;
+
+namespace Baihua.Family.Tests.Services;
+
+/// <summary>I12：发票 OCR 辅助识别（图片校验、模型 JSON 解析、方向映射、OVMS 调用错误处理）。</summary>
+public class CompanyAccountingInvoiceOcrTests
+{
+    // ---------------- 图片与请求校验 ----------------
+
+    [Fact]
+    public async Task Recognize_ValidatesDirectionAndImageContent()
+    {
+        var (svc, handler) = CreateService();
+
+        var empty = await Assert.ThrowsAsync<ArgumentException>(() =>
+            svc.RecognizeAsync(new CompanyInvoiceOcrRequest { ContentBase64 = "  " }));
+        Assert.Contains("请先选择", empty.Message);
+
+        var badBase64 = await Assert.ThrowsAsync<ArgumentException>(() =>
+            svc.RecognizeAsync(new CompanyInvoiceOcrRequest { ContentBase64 = "not-base64!!!" }));
+        Assert.Contains("Base64", badBase64.Message);
+
+        var badDirection = await Assert.ThrowsAsync<ArgumentException>(() =>
+            svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+            {
+                Direction = "transfer",
+                ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng())
+            }));
+        Assert.Contains("方向", badDirection.Message);
+
+        var pdf = Encoding.ASCII.GetBytes("%PDF-1.4 fake invoice").Concat(new byte[16]).ToArray();
+        var notImage = await Assert.ThrowsAsync<ArgumentException>(() =>
+            svc.RecognizeAsync(new CompanyInvoiceOcrRequest { ContentBase64 = Convert.ToBase64String(pdf) }));
+        Assert.Contains("仅支持 JPG / PNG / WebP / GIF", notImage.Message);
+        Assert.Contains("不支持 PDF", notImage.Message);
+
+        var tooLarge = new string('A', (CompanyInvoiceOcrService.MaxImageBytes * 4 / 3) + 65);
+        var large = await Assert.ThrowsAsync<ArgumentException>(() =>
+            svc.RecognizeAsync(new CompanyInvoiceOcrRequest { ContentBase64 = tooLarge }));
+        Assert.Contains("最多 8 MB", large.Message);
+
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public void IsSupportedImage_RecognisesJpegPngWebpGif()
+    {
+        Assert.True(CompanyInvoiceOcrService.IsSupportedImage(StudioHost.TinyPng()));
+        Assert.True(CompanyInvoiceOcrService.IsSupportedImage(StudioHost.TinyJpeg()));
+        Assert.True(CompanyInvoiceOcrService.IsSupportedImage(StudioHost.TinyGif()));
+        byte[] webp = [.. "RIFF"u8, 0, 0, 0, 0, .. "WEBP"u8, 0, 0, 0, 0];
+        Assert.True(CompanyInvoiceOcrService.IsSupportedImage(webp));
+        Assert.False(CompanyInvoiceOcrService.IsSupportedImage([1, 2, 3, 4]));
+        Assert.False(CompanyInvoiceOcrService.IsSupportedImage(Encoding.ASCII.GetBytes("GIF7")));
+    }
+
+    // ---------------- 解析与映射 ----------------
+
+    [Fact]
+    public void ParseModelOutput_FullJson_WithThinkAndCodeFence_MapsFieldsByDirection()
+    {
+        var modelText = """
+            <think>先看发票抬头再看金额 {"fake":1}</think>
+            这是识别结果：
+            ```json
+            {
+              "kind": "增值税专用发票",
+              "number": "26000000012345678901",
+              "invoiceCode": "011002600111",
+              "issueDate": "2026年12月15日",
+              "sellerName": "某某科技有限公司",
+              "sellerTaxNo": "91110000MA01ABCDEF",
+              "buyerName": "另一家客户有限公司",
+              "buyerTaxNo": "91310000MA02XYZ123",
+              "itemName": "技术服务费",
+              "amountExclTax": "¥1,000.00",
+              "taxRate": "6%",
+              "taxAmount": "¥60.00",
+              "totalAmount": "1,060.00"
+            }
+            ```
+            以上仅供参考。
+            """;
+
+        var output = CompanyInvoiceOcrService.ParseModelOutput(modelText, CompanyInvoiceDirections.Output);
+        Assert.Equal(CompanyInvoiceDirections.Output, output.Direction);
+        Assert.Equal(CompanyInvoiceKinds.Special, output.Kind);
+        Assert.Equal("26000000012345678901", output.Number);
+        Assert.Equal("011002600111", output.InvoiceCode);
+        Assert.Equal(new DateTime(2026, 12, 15), output.IssueDate);
+        Assert.Equal("另一家客户有限公司", output.CounterpartyName);
+        Assert.Equal("91310000MA02XYZ123", output.CounterpartyTaxNo);
+        Assert.Equal("某某科技有限公司", output.SellerName);
+        Assert.Equal("91110000MA01ABCDEF", output.SellerTaxNo);
+        Assert.Equal("另一家客户有限公司", output.BuyerName);
+        Assert.Equal("91310000MA02XYZ123", output.BuyerTaxNo);
+        Assert.Equal("技术服务费", output.ItemName);
+        Assert.Equal(1000.00m, output.AmountExclTax);
+        Assert.Equal(0.06m, output.TaxRate);
+        Assert.Equal(60.00m, output.TaxAmount);
+        Assert.Equal(1060.00m, output.TotalAmount);
+        Assert.Contains("增值税专用发票", output.RawText);
+
+        var input = CompanyInvoiceOcrService.ParseModelOutput(modelText, CompanyInvoiceDirections.Input);
+        Assert.Equal("某某科技有限公司", input.CounterpartyName);
+        Assert.Equal("91110000MA01ABCDEF", input.CounterpartyTaxNo);
+        Assert.Equal("另一家客户有限公司", input.BuyerName);
+    }
+
+    [Fact]
+    public void ParseModelOutput_MissingOrMalformedFields_DegradeToNullsAndDefaults()
+    {
+        var result = CompanyInvoiceOcrService.ParseModelOutput("""
+            {
+              "kind": "",
+              "number": 12345678,
+              "issueDate": "2026-99-99",
+              "sellerName": "  销售方  ",
+              "amountExclTax": "abc",
+              "taxRate": "150%",
+              "totalAmount": "￥ 1,234.5",
+              "invoiceCode": null,
+              "buyerName": null
+            }
+            """, CompanyInvoiceDirections.Output);
+
+        Assert.Equal(CompanyInvoiceKinds.General, result.Kind);
+        Assert.Equal("12345678", result.Number);
+        Assert.Null(result.IssueDate);
+        Assert.Null(result.InvoiceCode);
+        Assert.Equal("销售方", result.SellerName);
+        Assert.Equal("", result.CounterpartyName);
+        Assert.Null(result.CounterpartyTaxNo);
+        Assert.Null(result.AmountExclTax);
+        Assert.Null(result.TaxRate);
+        Assert.Null(result.TaxAmount);
+        Assert.Equal(1234.50m, result.TotalAmount);
+    }
+
+    [Fact]
+    public void ParseModelOutput_TruncatesLongTextFields()
+    {
+        var result = CompanyInvoiceOcrService.ParseModelOutput(
+            JsonSerializer.Serialize(new
+            {
+                number = new string('9', 80),
+                invoiceCode = new string('8', 80),
+                buyerName = new string('买', 150),
+                buyerTaxNo = new string('T', 80),
+                itemName = new string('项', 150)
+            }),
+            CompanyInvoiceDirections.Output);
+
+        Assert.Equal(40, result.Number.Length);
+        Assert.Equal(40, result.InvoiceCode!.Length);
+        Assert.Equal(100, result.CounterpartyName.Length);
+        Assert.Equal(40, result.CounterpartyTaxNo!.Length);
+        Assert.Equal(100, result.ItemName!.Length);
+    }
+
+    [Theory]
+    [InlineData("{", null)]
+    [InlineData("没有 JSON", null)]
+    [InlineData("<think>{\"a\":1}</think>{\"number\":\"1\"}", "{\"number\":\"1\"}")]
+    [InlineData("{\"itemName\":\"服务 {A} \\\"带引号\\\"\"}", "{\"itemName\":\"服务 {A} \\\"带引号\\\"\"}")]
+    [InlineData("前文 {\"a\":{\"b\":1}} 后文 {x}", "{\"a\":{\"b\":1}}")]
+    public void ExtractJsonObject_HandlesFencesThinkAndNestedBraces(string input, string? expected)
+    {
+        Assert.Equal(expected, CompanyInvoiceOcrService.ExtractJsonObject(input));
+    }
+
+    [Fact]
+    public void ParseModelOutput_InvalidOrNonJsonModelText_ThrowsReadableError()
+    {
+        var noJson = Assert.Throws<InvalidOperationException>(() =>
+            CompanyInvoiceOcrService.ParseModelOutput("抱歉，我看不清这张图片。", CompanyInvoiceDirections.Output));
+        Assert.Contains("未能从模型输出中解析", noJson.Message);
+
+        var broken = Assert.Throws<InvalidOperationException>(() =>
+            CompanyInvoiceOcrService.ParseModelOutput("{\"number\": }", CompanyInvoiceDirections.Output));
+        Assert.Contains("不是有效 JSON", broken.Message);
+    }
+
+    [Theory]
+    [InlineData("增值税专用发票", CompanyInvoiceKinds.Special)]
+    [InlineData("数电专票", CompanyInvoiceKinds.Special)]
+    [InlineData("special", CompanyInvoiceKinds.Special)]
+    [InlineData("增值税普通发票", CompanyInvoiceKinds.General)]
+    [InlineData("电子普票", CompanyInvoiceKinds.General)]
+    [InlineData("general", CompanyInvoiceKinds.General)]
+    [InlineData("", CompanyInvoiceKinds.General)]
+    [InlineData("定额发票", CompanyInvoiceKinds.Other)]
+    [InlineData("other", CompanyInvoiceKinds.Other)]
+    public void NormalizeKind_RecognisesChineseAndEnglish(string raw, string expected)
+    {
+        Assert.Equal(expected, CompanyInvoiceOcrService.NormalizeKind(raw));
+    }
+
+    [Theory]
+    [InlineData("2026-12-15", true, 2026, 12, 15)]
+    [InlineData("2026/12/5", true, 2026, 12, 5)]
+    [InlineData("2026.12.15", true, 2026, 12, 15)]
+    [InlineData("2026年12月15日", true, 2026, 12, 15)]
+    [InlineData("20261215", true, 2026, 12, 15)]
+    [InlineData("2026-12-15 10:30:00", true, 2026, 12, 15)]
+    [InlineData("2026-99-99", false, 0, 0, 0)]
+    [InlineData("1999-01-01", false, 0, 0, 0)]
+    [InlineData("", false, 0, 0, 0)]
+    public void ParseDate_HandlesCommonFormatsAndRejectsOutOfRange(
+        string raw, bool ok, int year, int month, int day)
+    {
+        var result = CompanyInvoiceOcrService.ParseDate(raw);
+        if (ok)
+        {
+            Assert.NotNull(result);
+            Assert.Equal(new DateTime(year, month, day), result.Value);
+        }
+        else
+        {
+            Assert.Null(result);
+        }
+    }
+
+    [Theory]
+    [InlineData("¥1,234.56", "1234.56")]
+    [InlineData("￥ 1,000", "1000")]
+    [InlineData("-100.5", "-100.5")]
+    [InlineData("(88.8)", "-88.8")]
+    [InlineData("（88.8）", "-88.8")]
+    [InlineData("10.005", "10.01")]
+    [InlineData("abc", null)]
+    [InlineData("", null)]
+    public void ParseAmount_HandlesCurrencyCommasAndNegatives(string raw, string? expected)
+    {
+        var expectedValue = expected == null ? (decimal?)null : decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(expectedValue, CompanyInvoiceOcrService.ParseAmount(raw));
+    }
+
+    [Theory]
+    [InlineData("13%", "0.13")]
+    [InlineData("0.13", "0.13")]
+    [InlineData("13", "0.13")]
+    [InlineData("6％", "0.06")]
+    [InlineData("1%", "0.01")]
+    [InlineData("0", "0")]
+    [InlineData("免税", "0")]
+    [InlineData("不征税", "0")]
+    [InlineData("150%", null)]
+    [InlineData("-1%", null)]
+    [InlineData("abc", null)]
+    [InlineData("", null)]
+    public void ParseTaxRate_NormalisesPercentAndDecimals(string raw, string? expected)
+    {
+        var expectedValue = expected == null ? (decimal?)null : decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(expectedValue, CompanyInvoiceOcrService.ParseTaxRate(raw));
+    }
+
+    // ---------------- OVMS 调用 ----------------
+
+    [Fact]
+    public async Task RecognizeAsync_CallsVisionClient_WithImageDataUrlAndAcceptsFencedJson()
+    {
+        var (svc, handler) = CreateService();
+        const string content = """
+            ```json
+            {"kind":"general","number":"0001","issueDate":"2026-12-15","sellerName":"销售方","sellerTaxNo":"TAX-S","buyerName":"购买方","buyerTaxNo":"TAX-B","itemName":"咨询服务","amountExclTax":"100.00","taxRate":"0.01","taxAmount":"1.00","totalAmount":"101.00"}
+            ```
+            """;
+        handler.Handler = (_, _) => Json(HttpStatusCode.OK, Completion(content));
+
+        var result = await svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+        {
+            Direction = CompanyInvoiceDirections.Input,
+            FileName = "invoice.png",
+            ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng())
+        });
+
+        Assert.Equal(CompanyInvoiceKinds.General, result.Kind);
+        Assert.Equal("0001", result.Number);
+        Assert.Equal(new DateTime(2026, 12, 15), result.IssueDate);
+        Assert.Equal("销售方", result.CounterpartyName);
+        Assert.Equal("TAX-S", result.CounterpartyTaxNo);
+        Assert.Equal("购买方", result.BuyerName);
+        Assert.Equal("咨询服务", result.ItemName);
+        Assert.Equal(100m, result.AmountExclTax);
+        Assert.Equal(0.01m, result.TaxRate);
+        Assert.Equal(1m, result.TaxAmount);
+        Assert.Equal(101m, result.TotalAmount);
+
+        var req = Assert.Single(handler.Requests);
+        Assert.Equal("/v1/chat/completions", req.RequestUri!.AbsolutePath);
+        using var doc = JsonDocument.Parse(handler.RequestBodies[0]!);
+        Assert.Equal("qwen3-vl-4b", doc.RootElement.GetProperty("model").GetString());
+        var contentArr = doc.RootElement.GetProperty("messages")[0].GetProperty("content").EnumerateArray().ToList();
+        Assert.Contains(contentArr, c =>
+            c.GetProperty("type").GetString() == "text" &&
+            c.GetProperty("text").GetString()!.Contains("amountExclTax"));
+        Assert.Contains(contentArr, c =>
+            c.GetProperty("type").GetString() == "image_url" &&
+            c.GetProperty("image_url").GetProperty("url").GetString()!.StartsWith("data:image/png;base64,"));
+    }
+
+    [Fact]
+    public async Task RecognizeAsync_OvmsHttpError_ReportsVisionCallFailure()
+    {
+        var (svc, handler) = CreateService();
+        handler.Handler = (_, _) => Json(HttpStatusCode.InternalServerError, "{\"error\":\"model not loaded\"}");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+            {
+                ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng())
+            }));
+        Assert.Contains("视觉模型调用失败", ex.Message);
+        Assert.Contains("OVMS 返回 500", ex.Message);
+    }
+
+    [Fact]
+    public async Task RecognizeAsync_OvmsUnreachable_ReportsServiceHint()
+    {
+        var (svc, handler) = CreateService(o => o.VisionModel = "qwen3-vl-4b-test");
+        handler.Handler = (_, _) => throw new HttpRequestException("Connection refused");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+            {
+                ContentBase64 = Convert.ToBase64String(StudioHost.TinyJpeg())
+            }));
+        Assert.Contains("无法连接本地视觉模型服务", ex.Message);
+        Assert.Contains("OVMS", ex.Message);
+        Assert.Contains("qwen3-vl-4b-test", ex.Message);
+    }
+
+    [Fact]
+    public async Task RecognizeAsync_TimeoutAndEmptyOrNonJsonContent_ThrowReadableErrors()
+    {
+        var (svc, handler) = CreateService();
+        var request = new CompanyInvoiceOcrRequest { ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng()) };
+
+        handler.Handler = (_, _) => throw new TaskCanceledException("timeout");
+        var timeout = await Assert.ThrowsAsync<InvalidOperationException>(() => svc.RecognizeAsync(request));
+        Assert.Contains("识别超时", timeout.Message);
+
+        handler.Handler = (_, _) => Json(HttpStatusCode.OK, "{\"choices\":[{\"message\":{\"content\":null}}]}");
+        var empty = await Assert.ThrowsAsync<InvalidOperationException>(() => svc.RecognizeAsync(request));
+        Assert.Contains("未返回识别结果", empty.Message);
+
+        handler.Handler = (_, _) => Json(HttpStatusCode.OK, Completion("我无法识别这张图片"));
+        var nonJson = await Assert.ThrowsAsync<InvalidOperationException>(() => svc.RecognizeAsync(request));
+        Assert.Contains("未能从模型输出中解析", nonJson.Message);
+    }
+
+    // ---------------- 辅助 ----------------
+
+    private static (CompanyInvoiceOcrService Service, StubHttpHandler Handler) CreateService(
+        Action<ComfyStudioOptions>? configure = null)
+    {
+        var options = new ComfyStudioOptions();
+        configure?.Invoke(options);
+        var handler = new StubHttpHandler();
+        var vision = new ComfyStudioVisionClient(
+            new StubHttpClientFactory(handler),
+            NullLogger<ComfyStudioVisionClient>.Instance,
+            Options.Create(options));
+        var service = new CompanyInvoiceOcrService(
+            vision,
+            NullLogger<CompanyInvoiceOcrService>.Instance,
+            Options.Create(options));
+        return (service, handler);
+    }
+
+    private static string Completion(string content)
+        => JsonSerializer.Serialize(new
+        {
+            choices = new[]
+            {
+                new { message = new { role = "assistant", content } }
+            }
+        });
+
+    private static Task<HttpResponseMessage> Json(HttpStatusCode status, string body)
+        => Task.FromResult(new HttpResponseMessage(status)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json")
+        });
+}
