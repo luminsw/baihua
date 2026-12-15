@@ -63,6 +63,13 @@ public class FamilyDbContext : DbContext
     public DbSet<StockShadowTrade> StockShadowTrades => Set<StockShadowTrade>();
     public DbSet<StockShadowSnapshot> StockShadowSnapshots => Set<StockShadowSnapshot>();
 
+    // 公司记账：账套 / 税务参数 / 资金账户 / 流水 / 发票（与家庭记账 JSON 文件独立）
+    public DbSet<CompanyBook> CompanyBooks => Set<CompanyBook>();
+    public DbSet<CompanyTaxSetting> CompanyTaxSettings => Set<CompanyTaxSetting>();
+    public DbSet<CompanyAccount> CompanyAccounts => Set<CompanyAccount>();
+    public DbSet<CompanyTransaction> CompanyTransactions => Set<CompanyTransaction>();
+    public DbSet<CompanyInvoice> CompanyInvoices => Set<CompanyInvoice>();
+
     // 家庭病历本：成员档案 + 病历记录 + AI 诊断
     public DbSet<MedicalMember> MedicalMembers => Set<MedicalMember>();
     public DbSet<MedicalRecord> MedicalRecords => Set<MedicalRecord>();
@@ -751,6 +758,79 @@ public class FamilyDbContext : DbContext
             entity.Property(e => e.ModelId).HasMaxLength(100).IsRequired();
             entity.Property(e => e.ResultsJson).IsRequired().HasDefaultValue("[]");
             entity.Property(e => e.TestedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        // 公司记账：与家庭记账（JSON 文件）完全独立，所有表按 BookId 隔离
+        modelBuilder.Entity<CompanyBook>(entity =>
+        {
+            entity.ToTable("CompanyBooks");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.IsDefault);
+            entity.Property(e => e.Name).HasMaxLength(100).IsRequired();
+            entity.Property(e => e.CompanyName).HasMaxLength(100).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.TaxNo).HasMaxLength(40).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.Note).HasMaxLength(500).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        modelBuilder.Entity<CompanyTaxSetting>(entity =>
+        {
+            entity.ToTable("CompanyTaxSettings");
+            entity.HasKey(e => e.BookId);
+            entity.Property(e => e.BookId).ValueGeneratedNever();
+            entity.Property(e => e.TaxpayerType).HasMaxLength(20).IsRequired().HasDefaultValue("small_scale");
+            entity.Property(e => e.IncomeTaxKind).HasMaxLength(20).IsRequired().HasDefaultValue("corporate");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        modelBuilder.Entity<CompanyAccount>(entity =>
+        {
+            entity.ToTable("CompanyAccounts");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.BookId, e.Name }).IsUnique();
+            entity.HasIndex(e => new { e.BookId, e.SortOrder });
+            entity.Property(e => e.Name).HasMaxLength(100).IsRequired();
+            entity.Property(e => e.Kind).HasMaxLength(20).IsRequired().HasDefaultValue("bank");
+            entity.Property(e => e.Note).HasMaxLength(500).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        modelBuilder.Entity<CompanyTransaction>(entity =>
+        {
+            entity.ToTable("CompanyTransactions");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.BookId, e.Date });
+            entity.HasIndex(e => new { e.BookId, e.Type });
+            entity.HasIndex(e => new { e.BookId, e.AccountId });
+            entity.Property(e => e.Type).HasMaxLength(20).IsRequired().HasDefaultValue("expense");
+            entity.Property(e => e.Category).HasMaxLength(50).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.Counterparty).HasMaxLength(100);
+            entity.Property(e => e.Note).HasMaxLength(500);
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        modelBuilder.Entity<CompanyInvoice>(entity =>
+        {
+            entity.ToTable("CompanyInvoices");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.BookId, e.IssueDate });
+            entity.HasIndex(e => new { e.BookId, e.Direction });
+            entity.HasIndex(e => new { e.BookId, e.Direction, e.Number }).IsUnique();
+            entity.HasIndex(e => e.TransactionId);
+            entity.Property(e => e.Direction).HasMaxLength(20).IsRequired().HasDefaultValue("output");
+            entity.Property(e => e.Kind).HasMaxLength(20).IsRequired().HasDefaultValue("general");
+            entity.Property(e => e.Number).HasMaxLength(40).IsRequired();
+            entity.Property(e => e.InvoiceCode).HasMaxLength(40);
+            entity.Property(e => e.CounterpartyName).HasMaxLength(100).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.CounterpartyTaxNo).HasMaxLength(40);
+            entity.Property(e => e.ItemName).HasMaxLength(100);
+            entity.Property(e => e.Status).HasMaxLength(10).IsRequired().HasDefaultValue("valid");
+            entity.Property(e => e.Note).HasMaxLength(500);
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+            entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });
     }
 

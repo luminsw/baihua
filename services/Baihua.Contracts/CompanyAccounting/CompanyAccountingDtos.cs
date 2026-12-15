@@ -1,0 +1,342 @@
+namespace Baihua.Contracts.CompanyAccounting;
+
+/// <summary>流水类型（字符串常量，避免 JSON 出现数字枚举）</summary>
+public static class CompanyTransactionTypes
+{
+    public const string Income = "income";
+    public const string Expense = "expense";
+    public const string Transfer = "transfer";
+}
+
+public static class CompanyAccountKinds
+{
+    public const string Bank = "bank";
+    public const string Alipay = "alipay";
+    public const string Wechat = "wechat";
+    public const string Cash = "cash";
+    public const string PersonalAdvance = "personal_advance";
+}
+
+public static class CompanyInvoiceDirections
+{
+    public const string Output = "output";
+    public const string Input = "input";
+}
+
+public static class CompanyInvoiceKinds
+{
+    public const string Special = "special";
+    public const string General = "general";
+    public const string Other = "other";
+}
+
+public static class CompanyInvoiceStatuses
+{
+    public const string Valid = "valid";
+    public const string Void = "void";
+}
+
+public static class CompanyTaxpayerTypes
+{
+    public const string SmallScale = "small_scale";
+    public const string General = "general";
+}
+
+public static class CompanyIncomeTaxKinds
+{
+    public const string Corporate = "corporate";
+    public const string Operating = "operating";
+}
+
+/// <summary>公司记账预置分类（服务端不锁死分类，仅在前端提供下拉）</summary>
+public static class CompanyAccountingCategories
+{
+    public const string Transfer = "内部转账";
+
+    public static readonly string[] Income =
+        ["主营业务收入", "其他业务收入", "利息收入", "政府补贴", "营业外收入", "其他收入"];
+
+    public static readonly string[] Expense =
+    [
+        "营业成本", "外包服务", "云服务与软件", "办公费", "差旅费", "市场推广", "房租物业",
+        "水电网络", "工资社保", "银行手续费", "税费", "咨询服务", "业务招待", "其他支出"
+    ];
+}
+
+/// <summary>税务参数默认值（与 docs/COMPANY_ACCOUNTING.md 附录 C 一致）</summary>
+public static class CompanyTaxDefaults
+{
+    public const string TaxpayerType = CompanyTaxpayerTypes.SmallScale;
+    public const string IncomeTaxKind = CompanyIncomeTaxKinds.Corporate;
+    public const decimal VatRate = 0.01m;
+    public const decimal VatQuarterExempt = 300000m;
+    public const decimal SurtaxRate = 0.12m;
+    public const bool SurtaxHalved = true;
+    public const decimal CorpSmallProfitThreshold = 3000000m;
+    public const decimal CorpSmallProfitRate = 0.05m;
+    public const decimal CorpStandardRate = 0.25m;
+    public const decimal OwnerDeductionMonthly = 5000m;
+}
+
+// ---------------- 账套与税务参数 ----------------
+
+public class CompanyBookDto
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string CompanyName { get; set; } = "";
+    public string TaxNo { get; set; } = "";
+    public string Note { get; set; } = "";
+    public bool IsDefault { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+public class CompanyBookUpdateRequest
+{
+    public string Name { get; set; } = "";
+    public string CompanyName { get; set; } = "";
+    public string? TaxNo { get; set; }
+    public string? Note { get; set; }
+}
+
+public class CompanyTaxSettingDto
+{
+    public string TaxpayerType { get; set; } = CompanyTaxDefaults.TaxpayerType;
+    public string IncomeTaxKind { get; set; } = CompanyTaxDefaults.IncomeTaxKind;
+    public decimal VatRate { get; set; } = CompanyTaxDefaults.VatRate;
+    public decimal VatQuarterExempt { get; set; } = CompanyTaxDefaults.VatQuarterExempt;
+    public decimal SurtaxRate { get; set; } = CompanyTaxDefaults.SurtaxRate;
+    public bool SurtaxHalved { get; set; } = CompanyTaxDefaults.SurtaxHalved;
+    public decimal CorpSmallProfitThreshold { get; set; } = CompanyTaxDefaults.CorpSmallProfitThreshold;
+    public decimal CorpSmallProfitRate { get; set; } = CompanyTaxDefaults.CorpSmallProfitRate;
+    public decimal CorpStandardRate { get; set; } = CompanyTaxDefaults.CorpStandardRate;
+    public decimal OwnerDeductionMonthly { get; set; } = CompanyTaxDefaults.OwnerDeductionMonthly;
+    public DateTime UpdatedAt { get; set; }
+}
+
+public class CompanyTaxSettingUpdateRequest
+{
+    public string TaxpayerType { get; set; } = CompanyTaxDefaults.TaxpayerType;
+    public string IncomeTaxKind { get; set; } = CompanyTaxDefaults.IncomeTaxKind;
+    public decimal VatRate { get; set; } = CompanyTaxDefaults.VatRate;
+    public decimal VatQuarterExempt { get; set; } = CompanyTaxDefaults.VatQuarterExempt;
+    public decimal SurtaxRate { get; set; } = CompanyTaxDefaults.SurtaxRate;
+    public bool SurtaxHalved { get; set; } = CompanyTaxDefaults.SurtaxHalved;
+    public decimal CorpSmallProfitThreshold { get; set; } = CompanyTaxDefaults.CorpSmallProfitThreshold;
+    public decimal CorpSmallProfitRate { get; set; } = CompanyTaxDefaults.CorpSmallProfitRate;
+    public decimal CorpStandardRate { get; set; } = CompanyTaxDefaults.CorpStandardRate;
+    public decimal OwnerDeductionMonthly { get; set; } = CompanyTaxDefaults.OwnerDeductionMonthly;
+}
+
+/// <summary>GET /book 的返回：账套资料 + 税务参数</summary>
+public class CompanyBookResponse
+{
+    public CompanyBookDto Book { get; set; } = new();
+    public CompanyTaxSettingDto TaxSettings { get; set; } = new();
+}
+
+// ---------------- 资金账户 ----------------
+
+public class CompanyAccountDto
+{
+    public Guid Id { get; set; }
+    public Guid BookId { get; set; }
+    public string Name { get; set; } = "";
+    public string Kind { get; set; } = CompanyAccountKinds.Bank;
+    public decimal OpeningBalance { get; set; }
+    /// <summary>期初余额 + 收入 − 支出 + 转入 − 转出</summary>
+    public decimal Balance { get; set; }
+    public int SortOrder { get; set; }
+    public bool IsArchived { get; set; }
+    public string Note { get; set; } = "";
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+public class CompanyAccountRequest
+{
+    public string Name { get; set; } = "";
+    public string Kind { get; set; } = CompanyAccountKinds.Bank;
+    public decimal OpeningBalance { get; set; }
+    public int SortOrder { get; set; }
+    public bool IsArchived { get; set; }
+    public string? Note { get; set; }
+}
+
+// ---------------- 收支流水 ----------------
+
+public class CompanyTransactionDto
+{
+    public Guid Id { get; set; }
+    public Guid BookId { get; set; }
+    public string Type { get; set; } = CompanyTransactionTypes.Expense;
+    public decimal Amount { get; set; }
+    public DateTime Date { get; set; }
+    public string Category { get; set; } = "";
+    public string? Counterparty { get; set; }
+    public Guid? AccountId { get; set; }
+    public Guid? ToAccountId { get; set; }
+    public string? AccountName { get; set; }
+    public string? ToAccountName { get; set; }
+    public bool RequiresInvoice { get; set; }
+    /// <summary>是否已有有效的关联发票（销项对收入、进项对支出）</summary>
+    public bool HasLinkedInvoice { get; set; }
+    public string? Note { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+public class CompanyTransactionRequest
+{
+    public string Type { get; set; } = CompanyTransactionTypes.Expense;
+    public decimal Amount { get; set; }
+    public DateTime? Date { get; set; }
+    public string Category { get; set; } = "";
+    public string? Counterparty { get; set; }
+    public Guid? AccountId { get; set; }
+    public Guid? ToAccountId { get; set; }
+    public bool RequiresInvoice { get; set; } = true;
+    public string? Note { get; set; }
+}
+
+// ---------------- 汇总 ----------------
+
+public class CompanyCategoryStat
+{
+    public string Category { get; set; } = "";
+    public decimal Amount { get; set; }
+    public int Count { get; set; }
+}
+
+public class CompanyMonthlyPoint
+{
+    public int Month { get; set; }
+    public decimal Income { get; set; }
+    public decimal Expense { get; set; }
+    public decimal Balance { get; set; }
+}
+
+public class CompanyPendingInvoiceSummary
+{
+    public int UninvoicedIncomeCount { get; set; }
+    public decimal UninvoicedIncomeAmount { get; set; }
+    public int MissingExpenseInvoiceCount { get; set; }
+    public decimal MissingExpenseInvoiceAmount { get; set; }
+}
+
+public class CompanySummaryDto
+{
+    public int Year { get; set; }
+    /// <summary>按月份查询时非空</summary>
+    public int? Month { get; set; }
+    /// <summary>按季度查询时非空</summary>
+    public int? Quarter { get; set; }
+
+    public decimal PeriodIncome { get; set; }
+    public decimal PeriodExpense { get; set; }
+    public decimal PeriodBalance { get; set; }
+
+    public decimal YtdIncome { get; set; }
+    public decimal YtdExpense { get; set; }
+    public decimal YtdBalance { get; set; }
+
+    public List<CompanyCategoryStat> ExpenseCategoryStats { get; set; } = new();
+    public List<CompanyCategoryStat> IncomeCategoryStats { get; set; } = new();
+    public List<CompanyAccountDto> AccountBalances { get; set; } = new();
+    public CompanyPendingInvoiceSummary PendingInvoices { get; set; } = new();
+    /// <summary>当年 1-12 月趋势（无数据的月份为 0）</summary>
+    public List<CompanyMonthlyPoint> MonthlyTrend { get; set; } = new();
+}
+
+// ---------------- 发票 ----------------
+
+public class CompanyInvoiceDto
+{
+    public Guid Id { get; set; }
+    public Guid BookId { get; set; }
+    public string Direction { get; set; } = CompanyInvoiceDirections.Output;
+    public string Kind { get; set; } = CompanyInvoiceKinds.General;
+    public string Number { get; set; } = "";
+    public string? InvoiceCode { get; set; }
+    public DateTime IssueDate { get; set; }
+    public string CounterpartyName { get; set; } = "";
+    public string? CounterpartyTaxNo { get; set; }
+    public string? ItemName { get; set; }
+    public decimal AmountExclTax { get; set; }
+    public decimal TaxRate { get; set; }
+    public decimal TaxAmount { get; set; }
+    public decimal TotalAmount { get; set; }
+    public bool Deductible { get; set; }
+    public string Status { get; set; } = CompanyInvoiceStatuses.Valid;
+    public Guid? TransactionId { get; set; }
+    /// <summary>关联流水的展示信息（日期 · 分类 · 对方），无关联为空</summary>
+    public string? TransactionInfo { get; set; }
+    public string? Note { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+/// <summary>
+/// 发票新增/修改请求。
+/// 三个金额（不含税 / 税额 / 价税合计）至少填一个：填一个按税率补齐其余，填两个推第三个，
+/// 填三个则校验 |不含税 + 税额 − 价税合计| ≤ 0.01。红冲用负数金额。
+/// </summary>
+public class CompanyInvoiceRequest
+{
+    public string Direction { get; set; } = CompanyInvoiceDirections.Output;
+    public string Kind { get; set; } = CompanyInvoiceKinds.General;
+    public string Number { get; set; } = "";
+    public string? InvoiceCode { get; set; }
+    public DateTime? IssueDate { get; set; }
+    public string CounterpartyName { get; set; } = "";
+    public string? CounterpartyTaxNo { get; set; }
+    public string? ItemName { get; set; }
+    public decimal? AmountExclTax { get; set; }
+    public decimal TaxRate { get; set; }
+    public decimal? TaxAmount { get; set; }
+    public decimal? TotalAmount { get; set; }
+    public bool Deductible { get; set; }
+    public string Status { get; set; } = CompanyInvoiceStatuses.Valid;
+    public Guid? TransactionId { get; set; }
+    public string? Note { get; set; }
+}
+
+public class CompanyPendingInvoicesDto
+{
+    public List<CompanyTransactionDto> UninvoicedIncomes { get; set; } = new();
+    public List<CompanyTransactionDto> MissingExpenseInvoices { get; set; } = new();
+    public decimal UninvoicedIncomeAmount { get; set; }
+    public decimal MissingExpenseInvoiceAmount { get; set; }
+}
+
+// ---------------- 税务估算 ----------------
+
+public class CompanyTaxEstimateDto
+{
+    public int Year { get; set; }
+    public int Quarter { get; set; }
+    /// <summary>本次估算使用的参数快照</summary>
+    public CompanyTaxSettingDto Parameters { get; set; } = new();
+
+    // 增值税输入
+    public decimal SpecialSales { get; set; }
+    public decimal OtherSales { get; set; }
+    /// <summary>未开票收入（含税）</summary>
+    public decimal UninvoicedIncome { get; set; }
+    /// <summary>未开票收入换算的不含税销售额</summary>
+    public decimal UninvoicedSalesExTax { get; set; }
+    public decimal OutputTax { get; set; }
+    public decimal DeductibleInputTax { get; set; }
+    public decimal VatPayable { get; set; }
+    public decimal SurtaxPayable { get; set; }
+
+    // 所得税输入
+    public decimal YtdIncome { get; set; }
+    public decimal YtdExpense { get; set; }
+    public decimal TaxableIncome { get; set; }
+    public decimal IncomeTaxPayable { get; set; }
+
+    public decimal TotalPayable { get; set; }
+    public List<string> Notes { get; set; } = new();
+}
