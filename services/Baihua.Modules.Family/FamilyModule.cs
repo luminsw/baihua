@@ -15,6 +15,7 @@ using Baihua.Modules.Family.Services.ComputePool;
 using Baihua.Modules.Family.Services.Medical;
 using Baihua.Modules.Family.Services.ServerMessaging;
 using Baihua.Modules.Family.Services.Stock;
+using Baihua.Modules.Family.Services.CompanyAccounting;
 using Baihua.Modules.Family.Services.Todo;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
@@ -63,6 +64,7 @@ public sealed class FamilyModule : IBaihuaModule
         services.AddHostedService<StockSnapshotScheduler>();
         services.AddSingleton<TopicSuggestionService>();
         services.AddSingleton<FamilyBudgetService>();
+        services.AddSingleton<CompanyAccountingService>();
         services.Configure<LocalAiOptions>(configuration.GetSection("LocalAI"));
         services.AddSingleton<UserActivityService>();
         services.AddSingleton<AiDetailSettingsService>();
