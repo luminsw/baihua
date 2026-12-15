@@ -231,6 +231,7 @@ else
     private bool _loadingAccounts = true;
     private string? _loadError;
     private List<CompanyAccountDto> _accounts = new();
+    private CompanyCategoryListDto _categories = new();
     private string _accountId = "";
 
     private string _fileName = "";
@@ -255,7 +256,9 @@ else
         _loadError = null;
         try
         {
+            var categoriesTask = LoadCategoriesBestEffortAsync();
             _accounts = await ApiService.GetCompanyAccountsAsync();
+            _categories = await categoriesTask;
             if (_accounts.Count > 0)
             {
                 var preferred = _accounts.FirstOrDefault(a => a.Kind == CompanyAccountKinds.Bank) ?? _accounts[0];
@@ -465,8 +468,25 @@ else
         }
     }
 
-    private static string[] RowCategories(string type)
-        => type == CompanyTransactionTypes.Income ? IncomeCategories : ExpenseCategories;
+    private async Task<CompanyCategoryListDto> LoadCategoriesBestEffortAsync()
+    {
+        try
+        {
+            return await ApiService.GetCompanyCategoriesAsync();
+        }
+        catch
+        {
+            // 分类接口失败不影响导入主流程，退回预置分类
+            return new CompanyCategoryListDto();
+        }
+    }
+
+    private string[] RowCategories(string type)
+    {
+        var list = type == CompanyTransactionTypes.Income ? _categories.Income : _categories.Expense;
+        if (list.Count > 0) return list.Select(c => c.Name).ToArray();
+        return type == CompanyTransactionTypes.Income ? IncomeCategories : ExpenseCategories;
+    }
 
     private bool AllSelectableSelected
         => _rows.Any(r => !r.Source.IsDuplicate) && _rows.Where(r => !r.Source.IsDuplicate).All(r => r.Selected);

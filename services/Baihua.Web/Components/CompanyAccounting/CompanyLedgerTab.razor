@@ -612,6 +612,7 @@ else
 
     private CompanyBookResponse? _book;
     private List<CompanyAccountDto> _accounts = new();
+    private CompanyCategoryListDto _categories = new();
     private CompanySummaryDto _summary = new();
     private List<CompanyTransactionDto> _transactions = new();
 
@@ -647,9 +648,17 @@ else
     private string _statsType = CompanyTransactionTypes.Expense;
     private CompanyTransactionDto? _pendingDelete;
 
-    private string[] FormCategories => _formType == CompanyTransactionTypes.Income
-        ? CompanyAccountingCategories.Income
-        : CompanyAccountingCategories.Expense;
+    private string[] FormCategories
+    {
+        get
+        {
+            var list = _formType == CompanyTransactionTypes.Income ? _categories.Income : _categories.Expense;
+            if (list.Count > 0) return list.Select(c => c.Name).ToArray();
+            return _formType == CompanyTransactionTypes.Income
+                ? CompanyAccountingCategories.Income
+                : CompanyAccountingCategories.Expense;
+        }
+    }
 
     private IEnumerable<CompanyAccountDto> FormAccounts => _accounts.Where(a =>
         !a.IsArchived || a.Id.ToString() == _formAccountId || a.Id.ToString() == _formToAccountId);
@@ -687,12 +696,14 @@ else
     {
         var bookTask = ApiService.GetCompanyBookAsync();
         var accountsTask = ApiService.GetCompanyAccountsAsync(includeArchived: true);
+        var categoriesTask = ApiService.GetCompanyCategoriesAsync();
         var summaryTask = ApiService.GetCompanySummaryAsync(_year, _month);
         var transactionsTask = ApiService.GetCompanyTransactionsAsync(
             _year, _month, NullIfEmpty(_filterType), ParseGuid(_filterAccountValue), NullIfEmpty(_filterKeyword));
-        await Task.WhenAll(bookTask, accountsTask, summaryTask, transactionsTask);
+        await Task.WhenAll(bookTask, accountsTask, categoriesTask, summaryTask, transactionsTask);
         _book = await bookTask;
         _accounts = await accountsTask;
+        _categories = await categoriesTask;
         _summary = await summaryTask;
         _transactions = await transactionsTask;
     }

@@ -1,0 +1,177 @@
+@inject Baihua.Web.Services.IApiService ApiService
+@inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
+
+<div class="card mb-3">
+    <div class="card-header">@L["CompanyAccounting_CategoriesHeader"]</div>
+    <div class="card-body">
+        <div class="small text-muted mb-2">@L["CompanyAccounting_CategoriesHint"]</div>
+        <div class="row g-2 align-items-end">
+            <div class="col-12 col-md-3">
+                <label class="form-label small mb-1" for="ca-cat-type">@L["CompanyAccounting_CategoryType"]</label>
+                <select id="ca-cat-type" class="form-select form-select-sm" @bind="_newType" disabled="@_busy">
+                    <option value="@CompanyTransactionTypes.Income">@L["CompanyAccounting_TypeIncome"]</option>
+                    <option value="@CompanyTransactionTypes.Expense">@L["CompanyAccounting_TypeExpense"]</option>
+                </select>
+            </div>
+            <div class="col-12 col-md-5">
+                <label class="form-label small mb-1" for="ca-cat-name">@L["CompanyAccounting_CategoryName"]</label>
+                <input id="ca-cat-name" type="text" class="form-control form-control-sm" maxlength="50"
+                       placeholder="@L["CompanyAccounting_CategoryNamePlaceholder"]" @bind="_newName" disabled="@_busy" />
+            </div>
+            <div class="col-12 col-md-4">
+                <button id="ca-cat-add" type="button" class="btn btn-sm btn-primary" disabled="@_busy" @onclick="CreateAsync">
+                    @L["CompanyAccounting_CategoryAdd"]
+                </button>
+            </div>
+        </div>
+        @if (_message != null)
+        {
+            <div id="ca-cat-message" class="small mt-2 @(_ok ? "text-muted" : "ca-error")">@_message</div>
+        }
+    </div>
+</div>
+
+@if (_loading)
+{
+    <div class="loading-spinner">@L["CompanyAccounting_Loading"]</div>
+}
+else if (_loadError != null)
+{
+    <div class="alert alert-warning d-flex align-items-center justify-content-between gap-2">
+        <span>@L["CompanyAccounting_LoadFailed", _loadError]</span>
+        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="LoadAsync">@L["CompanyAccounting_Retry"]</button>
+    </div>
+}
+else
+{
+    <div class="row g-3">
+        @foreach (var group in CategoryGroups)
+        {
+            <div class="col-12 col-md-6">
+                <div class="card h-100">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <span>@group.Title</span>
+                        <span class="small text-muted">@L["CompanyAccounting_CategoryCount", group.Items.Count]</span>
+                    </div>
+                    <div class="card-body p-0">
+                        <ul id="@group.ListId" class="list-group list-group-flush">
+                            @foreach (var c in group.Items)
+                            {
+                                <li class="list-group-item d-flex justify-content-between align-items-center gap-2 py-2">
+                                    <span class="small">@c.Name</span>
+                                    @if (c.IsPreset)
+                                    {
+                                        <span class="ca-pill">@L["CompanyAccounting_CategoryPreset"]</span>
+                                    }
+                                    else
+                                    {
+                                        <button type="button" class="btn btn-sm btn-outline-danger" disabled="@_busy"
+                                                @onclick="() => DeleteAsync(c)">@L["CompanyAccounting_CategoryDelete"]</button>
+                                    }
+                                </li>
+                            }
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private bool _loading = true;
+    private string? _loadError;
+    private CompanyCategoryListDto _categories = new();
+    private string _newType = CompanyTransactionTypes.Expense;
+    private string _newName = "";
+    private bool _busy;
+    private bool _ok;
+    private string? _message;
+
+    private sealed record CategoryGroup(string Title, string ListId, List<CompanyCategoryDto> Items);
+
+    private CategoryGroup[] CategoryGroups =>
+    [
+        new(L["CompanyAccounting_CategoryIncomeHeader"].Value, "ca-cat-income-list", _categories.Income),
+        new(L["CompanyAccounting_CategoryExpenseHeader"].Value, "ca-cat-expense-list", _categories.Expense)
+    ];
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _loadError = null;
+        try
+        {
+            _categories = await ApiService.GetCompanyCategoriesAsync();
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        if (_busy) return;
+        var name = (_newName ?? "").Trim();
+        if (name.Length == 0)
+        {
+            _ok = false;
+            _message = L["CompanyAccounting_CategoryNameRequired"];
+            return;
+        }
+
+        _busy = true;
+        _message = null;
+        StateHasChanged();
+        try
+        {
+            await ApiService.CreateCompanyCategoryAsync(new CompanyCategoryRequest { Name = name, Type = _newType });
+            await LoadAsync();
+            _newName = "";
+            _ok = true;
+            _message = L["CompanyAccounting_CategoryCreated", name];
+        }
+        catch (Exception ex)
+        {
+            _ok = false;
+            _message = L["CompanyAccounting_CategoryCreateFailed", ex.Message];
+        }
+        finally
+        {
+            _busy = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task DeleteAsync(CompanyCategoryDto category)
+    {
+        if (_busy || category.Id == null) return;
+        _busy = true;
+        _message = null;
+        StateHasChanged();
+        try
+        {
+            await ApiService.DeleteCompanyCategoryAsync(category.Id.Value);
+            await LoadAsync();
+            _ok = true;
+            _message = L["CompanyAccounting_CategoryDeleted", category.Name];
+        }
+        catch (Exception ex)
+        {
+            _ok = false;
+            _message = L["CompanyAccounting_CategoryDeleteFailed", ex.Message];
+        }
+        finally
+        {
+            _busy = false;
+            StateHasChanged();
+        }
+    }
+}

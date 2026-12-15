@@ -57,6 +57,10 @@
                 class="ca-tab @(_tab == "accounts" ? "active" : "")" @onclick='() => _tab = "accounts"'>
             @L["CompanyAccounting_TabAccounts"]
         </button>
+        <button type="button" role="tab" aria-selected="@(_tab == "categories")"
+                class="ca-tab @(_tab == "categories" ? "active" : "")" @onclick='() => _tab = "categories"'>
+            @L["CompanyAccounting_TabCategories"]
+        </button>
         <button type="button" role="tab" aria-selected="@(_tab == "invoices")"
                 class="ca-tab @(_tab == "invoices" ? "active" : "")" @onclick='() => _tab = "invoices"'>
             @L["CompanyAccounting_TabInvoices"]
@@ -74,6 +78,10 @@
     @if (_tab == "accounts")
     {
         <CompanyAccountsTab @key="_activeBookId" OnBookUpdated="HandleBookUpdated" />
+    }
+    else if (_tab == "categories")
+    {
+        <CompanyCategoriesTab @key="_activeBookId" />
     }
     else if (_tab == "invoices")
     {

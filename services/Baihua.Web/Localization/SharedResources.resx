@@ -8450,4 +8450,55 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="CompanyAccounting_ImportNoRows" xml:space="preserve">
     <value>文件里没有可导入的流水（可能全部被跳过或无法识别）。</value>
   </data>
+  <data name="CompanyAccounting_TabCategories" xml:space="preserve">
+    <value>分类</value>
+  </data>
+  <data name="CompanyAccounting_CategoriesHeader" xml:space="preserve">
+    <value>自定义分类</value>
+  </data>
+  <data name="CompanyAccounting_CategoriesHint" xml:space="preserve">
+    <value>预置分类固定提供；可按账套添加自定义的收入/支出分类，记账与流水导入下拉同步出现；删除自定义分类不影响已记账的历史流水。</value>
+  </data>
+  <data name="CompanyAccounting_CategoryType" xml:space="preserve">
+    <value>分类类型</value>
+  </data>
+  <data name="CompanyAccounting_CategoryName" xml:space="preserve">
+    <value>分类名称</value>
+  </data>
+  <data name="CompanyAccounting_CategoryNamePlaceholder" xml:space="preserve">
+    <value>例如：技术服务费</value>
+  </data>
+  <data name="CompanyAccounting_CategoryAdd" xml:space="preserve">
+    <value>添加分类</value>
+  </data>
+  <data name="CompanyAccounting_CategoryIncomeHeader" xml:space="preserve">
+    <value>收入分类</value>
+  </data>
+  <data name="CompanyAccounting_CategoryExpenseHeader" xml:space="preserve">
+    <value>支出分类</value>
+  </data>
+  <data name="CompanyAccounting_CategoryCount" xml:space="preserve">
+    <value>共 {0} 个</value>
+  </data>
+  <data name="CompanyAccounting_CategoryPreset" xml:space="preserve">
+    <value>预置</value>
+  </data>
+  <data name="CompanyAccounting_CategoryDelete" xml:space="preserve">
+    <value>删除</value>
+  </data>
+  <data name="CompanyAccounting_CategoryNameRequired" xml:space="preserve">
+    <value>请输入分类名称</value>
+  </data>
+  <data name="CompanyAccounting_CategoryCreated" xml:space="preserve">
+    <value>已添加分类「{0}」</value>
+  </data>
+  <data name="CompanyAccounting_CategoryCreateFailed" xml:space="preserve">
+    <value>添加分类失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_CategoryDeleted" xml:space="preserve">
+    <value>已删除分类「{0}」（历史流水保留原分类）</value>
+  </data>
+  <data name="CompanyAccounting_CategoryDeleteFailed" xml:space="preserve">
+    <value>删除分类失败：{0}</value>
+  </data>
 </root>

@@ -67,6 +67,7 @@ public class FamilyDbContext : DbContext
     public DbSet<CompanyBook> CompanyBooks => Set<CompanyBook>();
     public DbSet<CompanyTaxSetting> CompanyTaxSettings => Set<CompanyTaxSetting>();
     public DbSet<CompanyAccount> CompanyAccounts => Set<CompanyAccount>();
+    public DbSet<CompanyCategory> CompanyCategories => Set<CompanyCategory>();
     public DbSet<CompanyTransaction> CompanyTransactions => Set<CompanyTransaction>();
     public DbSet<CompanyInvoice> CompanyInvoices => Set<CompanyInvoice>();
 
@@ -796,6 +797,17 @@ public class FamilyDbContext : DbContext
             entity.Property(e => e.Note).HasMaxLength(500).IsRequired().HasDefaultValue("");
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        modelBuilder.Entity<CompanyCategory>(entity =>
+        {
+            entity.ToTable("CompanyCategories");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.BookId, e.Type, e.Name }).IsUnique();
+            entity.HasIndex(e => new { e.BookId, e.Type, e.SortOrder });
+            entity.Property(e => e.Name).HasMaxLength(50).IsRequired();
+            entity.Property(e => e.Type).HasMaxLength(20).IsRequired().HasDefaultValue("expense");
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });
 
         modelBuilder.Entity<CompanyTransaction>(entity =>

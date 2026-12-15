@@ -145,6 +145,26 @@ public class CompanyTransaction
 }
 
 /// <summary>
+/// 公司记账自定义分类：预置分类在代码中固定提供，这里只存账套自定义追加的条目。
+/// 流水本身仍按分类文字存储；删除自定义分类不影响历史流水。
+/// </summary>
+public class CompanyCategory
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+
+    public Guid BookId { get; set; }
+
+    public string Name { get; set; } = "";
+
+    /// <summary>income / expense</summary>
+    public string Type { get; set; } = "expense";
+
+    public int SortOrder { get; set; }
+
+    public DateTime CreatedAt { get; set; }
+}
+
+/// <summary>
 /// 公司发票：销项 / 进项，专票 / 普票 / 其他凭证。
 /// 作废 = Status void（保留记录、不参与统计）；红冲 = 负数金额的 valid 发票。
 /// </summary>

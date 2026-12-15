@@ -36,8 +36,33 @@ public class CompanyAccountingSchemaTests : IDisposable
         Assert.Contains("CompanyBooks", tables);
         Assert.Contains("CompanyTaxSettings", tables);
         Assert.Contains("CompanyAccounts", tables);
+        Assert.Contains("CompanyCategories", tables);
         Assert.Contains("CompanyTransactions", tables);
         Assert.Contains("CompanyInvoices", tables);
+    }
+
+    [Fact]
+    public void CategoryName_UniqueWithinBookAndType()
+    {
+        var bookId = Guid.NewGuid();
+        using (var ctx = new FamilyDbContext(_options))
+        {
+            ctx.CompanyCategories.Add(new CompanyCategory { BookId = bookId, Name = "技术服务费", Type = "expense" });
+            ctx.SaveChanges();
+        }
+
+        using (var ctx = new FamilyDbContext(_options))
+        {
+            ctx.CompanyCategories.Add(new CompanyCategory { BookId = bookId, Name = "技术服务费", Type = "expense" });
+            Assert.Throws<DbUpdateException>(() => ctx.SaveChanges());
+        }
+
+        using var ok = new FamilyDbContext(_options);
+        ok.CompanyCategories.AddRange(
+            new CompanyCategory { BookId = bookId, Name = "技术服务费", Type = "income" },
+            new CompanyCategory { BookId = Guid.NewGuid(), Name = "技术服务费", Type = "expense" });
+        ok.SaveChanges();
+        Assert.Equal(3, ok.CompanyCategories.Count());
     }
 
     [Fact]

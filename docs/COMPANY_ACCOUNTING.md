@@ -89,7 +89,7 @@
 - 不做多人协作与权限分离（沿用现有局域网单用户模型）
 - 不内置节假日日历（申报截止按 15 日提示，文案注明「以税务局通知为准」）
 - 不另做 JSON 备份（数据在 SQLite 单库，随现有备份体系；CSV 只用于给会计 / 存档）
-- 多账套切换界面（已实现，见 I10a）、核定征收估算（已实现，见 I10b）、银行流水 CSV 导入（已实现，见 I10c）、发票 OCR → P2
+- 多账套切换界面（已实现，见 I10a）、核定征收估算（已实现，见 I10b）、银行流水 CSV 导入（已实现，见 I10c）、自定义分类管理（已实现，见 I11）、发票 OCR → P2
 
 ---
 
@@ -133,7 +133,7 @@
 
 - 类型 `Type`：`income` 收入 / `expense` 支出 / `transfer` 内部转账。
 - 字段：类型、金额、日期、分类、对方单位（选填）、资金账户 `AccountId`（选填）、转入账户 `ToAccountId`（仅 transfer）、需票标记 `RequiresInvoice`、备注。
-- 分类：预置企业科目（见附录 A）；服务端只校验非空并 Trim（不锁死，兼容自定义与历史数据）。
+- 分类：预置企业科目（见附录 A）+ 按账套自定义分类（I11，见 §7.11）；服务端只校验非空并 Trim（不锁死，兼容自定义与历史数据）。
 - 校验：
   - 金额 > 0 且 ≤ 1e12；日期必填；
   - `transfer`：`AccountId` 与 `ToAccountId` 都必填、都存在、且不能相同；`Category` 强制为空或「内部转账」；
@@ -309,6 +309,15 @@ public class CompanyTaxEstimate
   - `POST /api/company-accounting/import/bank-csv/preview`：请求 `{ fileName?, contentBase64, accountId }`，返回 `{ fileName, rows[], errors[], totalRows, skippedCount, duplicateCount, incomeAmount, expenseAmount }`；`rows[]` 每行含 `lineNumber/date/type/amount/counterparty/note/suggestedCategory/suggestedRequiresInvoice/isDuplicate`。
   - `POST /api/company-accounting/import/bank-csv/commit`：请求 `{ fileName?, contentBase64, accountId, incomeCategory, expenseCategory, requiresInvoice, selectedLineNumbers[], overrides[{ lineNumber, category?, requiresInvoice? }] }`，返回 `{ importedCount, skippedDuplicateCount, incomeAmount, expenseAmount }`。
 
+### 7.11 自定义分类管理（I11）
+
+- 预置分类（附录 A）由代码固定提供，不落库、不可删除；自定义分类按账套存储在 `CompanyCategories` 表（`BookId` 隔离，同一账套同类型内名称唯一）。
+- 分类类型只支持 `income` / `expense`；`内部转账` 为系统保留分类，不允许自定义；与同类型预置分类或已存在自定义分类重名返回 409；不同类型允许同名（如收入/支出各有「咨询服务」）。
+- 新建：名称 Trim、非空、最长 50 字符；`SortOrder` 按账套 + 类型自增；支持 `GET /categories` 返回预置 + 自定义合并列表（预置在前，`IsPreset = true` 且 `Id = null`；自定义 `Id` 非空，追加排序）。
+- 删除：仅能删当前账套的自定义分类（不存在/跨账套 404）；流水本身按分类文字存储，删除分类不影响历史流水与分类统计。
+- 联动：公司记账「分类」页签管理；流水页签「记一笔 / 编辑」的分类下拉与导入流水预览的逐行分类下拉均读取合并列表（导入页分类接口失败时回退到预置分类，不阻塞导入主流程）。
+- 旧账套/老库：`DatabaseInitializer` 启动自动补建 `CompanyCategories` 表，无需迁移脚本。
+
 ---
 
 ## 八、数据模型（SQLite，`FamilyDbContext` 自动建表）
@@ -363,6 +372,17 @@ public class CompanyAccount
     public DateTime UpdatedAt { get; set; }
 }
 
+/// 自定义分类（I11）：预置分类在代码中固定提供，这里只存账套追加的条目；流水仍按分类文字存储
+public class CompanyCategory
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BookId { get; set; }
+    public string Name { get; set; } = "";
+    public string Type { get; set; } = "expense";          // income | expense
+    public int SortOrder { get; set; }
+    public DateTime CreatedAt { get; set; }
+}
+
 public class CompanyTransaction
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -409,6 +429,7 @@ public class CompanyInvoice
 索引与约束：
 
 - `CompanyBook(IsDefault)`；`CompanyAccount(BookId, SortOrder)`；`CompanyAccount(BookId, Name)` 唯一；
+- `CompanyCategory(BookId, Type, SortOrder)`；`CompanyCategory(BookId, Type, Name)` 唯一；
 - `CompanyTransaction(BookId, Date)`、`CompanyTransaction(BookId, Type)`；
 - `CompanyInvoice(BookId, IssueDate)`、`CompanyInvoice(BookId, Direction)`、`CompanyInvoice(TransactionId)`；
 - `CompanyInvoice(BookId, Direction, Number)` 唯一；
@@ -434,6 +455,9 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | POST | `/accounts` | 新建账户 |
 | PUT | `/accounts/{id}` | 修改账户（名称/类型/期初余额/排序/归档/备注） |
 | DELETE | `/accounts/{id}` | 删除账户（有流水引用时 400） |
+| GET | `/categories` | 分类列表：预置 + 当前账套自定义（`income[]` / `expense[]`） |
+| POST | `/categories` | 新建自定义分类（`name` / `type`；同类型重名 409、保留分类 400） |
+| DELETE | `/categories/{id}` | 删除自定义分类（历史流水保留原分类文字；跨账套/不存在 404） |
 | GET | `/transactions?year=&month=&type=&accountId=&keyword=` | 流水列表（日期倒序） |
 | POST | `/transactions` | 新增流水 |
 | PUT | `/transactions/{id}` | 修改流水 |
@@ -466,6 +490,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
   6. **税务**：季度选择、参数编辑（可折叠）、估算结果卡（增值税/附加税/所得税/合计 + 口径说明 + 免责声明）、下次申报截止日提示。
   7. **导出**：按所选季度下载流水/发票 CSV（链接带上 year/quarter）。
   8. **导入流水**：选择账户与 CSV → 预览统计（识别/跳过/重复/错误）+ 可编辑表格（勾选、逐行分类、需票；重复行标「已导入过」不可勾选）→ 确认导入并提示结果。
+  9. **分类**：预置/自定义收入与支出分类列表（预置标「预置」），添加自定义分类、删除自定义分类；流水与导入流水下拉同步。
 - i18n：`Localization/SharedResources.resx` 新增 `CompanyAccounting_*` 与 `Nav_CompanyAccounting` 文案（中文）。
 - 颜色：遵守 `AGENTS.md` 约定，只用 `var(--bh-*)` 与主题语义类，提交前跑 `pwsh scripts/check-webui-colors.ps1`。
 - API 客户端：`Services/ApiService` 增加对应方法（可新建 partial 文件 `ApiService.CompanyAccounting.cs`，`using Baihua.Contracts.CompanyAccounting`；用 `GetFromJsonAsync` / `PostAsJsonAsync` / `JsonContent.Create`，不裸 `JsonSerializer.Deserialize`）。
@@ -503,6 +528,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | **I10a** | （P2）多账套切换：`GET/POST /books`、`POST /books/{id}/activate` + 页面账套选择器/新建 + 单测 | `CompanyAccountingService.cs`、`CompanyAccountingController.cs`、`ApiService.CompanyAccounting.cs`、`CompanyAccountingPage.razor`、`CompanyAccountingMultiBookTests.cs` | 默认账套幂等；列表/新建/重名 409/切换只留一个默认；切换后各账套资料、税务参数、账户、流水、发票、导出隔离测试全绿；浏览器实测切换与新建 |
 | **I10b** | （P2）核定应税所得率征收估算：`IncomeTaxCollectionMode`（`audit`/`deemed`）+ `DeemedProfitRate`（默认 0.10），应纳税所得额 = 收入流水累计 × 应税所得率（不扣成本费用与投资者减除费用），老库启动幂等补列；税务页签快照/表单增加征收方式与应税所得率；单测 + 文档 | `CompanyAccountingDtos.cs`、`CompanyAccountingEntities.cs`、`FamilyDbContext.cs`、`DatabaseInitializer.cs`、`CompanyAccountingService.cs`、`CompanyTaxCalculator.cs`、`CompanyTaxTab.razor`、`SharedResources.resx`、`CompanyAccountingDeemedTaxTests.cs`、`CompanyAccountingSchemaTests.cs` | 默认查账；核定下公司/经营所得口径、小微全额切换、四舍五入、零收入测试全绿；参数校验拒绝非法征收方式与越界应税所得率；老库 `CompanyTaxSettings` 补列幂等测试全绿；浏览器实测切换征收方式保存后估算/快照更新 |
 | **I10c** | （P2）银行流水 CSV 导入：解析器 `BankStatementCsvParser`（银行/支付宝/微信 CSV、GB18030/UTF-8 编码识别、表头与方向/金额/日期规则、分类与需票建议、`ImportHash` 指纹）+ 预览/确认导入服务与 API（判重、勾选/逐行覆盖导入、老库启动幂等补 `ImportHash` 列）+ 「导入流水」页签 + 单测 + 文档 | `CompanyAccountingDtos.cs`、`CompanyAccountingEntities.cs`、`FamilyDbContext.cs`、`DatabaseInitializer.cs`、`BankStatementCsvParser.cs`、`CompanyAccountingService.Import.cs`、`CompanyAccountingController.Import.cs`、`ApiService.cs`、`ApiService.CompanyAccounting.cs`、`CompanyImportTab.razor`、`CompanyAccountingPage.razor`、`SharedResources.resx`、`CompanyAccountingBankImportTests.cs`、`CompanyAccountingSchemaTests.cs` | 解析口径（配对列/方向列/正负号、跳过与错误行号、GB18030 与 UTF-8 BOM、分类建议）测试全绿；预览校验与统计、覆盖导入后余额/汇总更新、重复导入判重跳过、同文件相同两笔 occurrence 判重、编辑后指纹保留、手工流水不冲突、账套/账户隔离测试全绿；老库 `CompanyTransactions` 补列幂等测试全绿；浏览器实测上传→预览→取消勾选/改分类→导入→重复预览标已导入 |
+| **I11** | （P1 补全）自定义分类管理：按账套新增/删除自定义收入/支出分类（预置合并、`CompanyCategory` 表 + 唯一索引、名称/类型/保留/重名校验、删除保留历史流水、账套隔离）+ `GET/POST/DELETE /categories` + 「分类」页签 + 流水/导入下拉同步 + 单测 + 文档 | `CompanyAccountingDtos.cs`、`CompanyAccountingEntities.cs`、`FamilyDbContext.cs`、`CompanyAccountingService.Categories.cs`、`CompanyAccountingController.Categories.cs`、`ApiService.cs`、`ApiService.CompanyAccounting.cs`、`CompanyCategoriesTab.razor`、`CompanyLedgerTab.razor`、`CompanyImportTab.razor`、`CompanyAccountingPage.razor`、`SharedResources.resx`、`CompanyAccountingCategoryTests.cs`、`CompanyAccountingSchemaTests.cs` | 预置 `Id=null`/`IsPreset=true` 与自定义合并排序、空名/超长/非法类型/保留分类/同类型重名（预置与自定义）校验、不同类型同名允许、删除分类保留历史流水与汇总统计、跨账套不可见/不可删测试全绿；`CompanyCategories` 建表与唯一索引测试全绿；浏览器实测新增分类→流水/导入下拉出现→删除分类→历史流水仍在 |
 
 ---
 
@@ -524,6 +550,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
   - 经营所得：五级累进每个档位边界与速算扣除数；投资者减除费用按季末月数（Q1=3、Q4=12）；
   - CSV：UTF-8 BOM、逗号/引号/换行转义、空值处理；
   - 银行流水 CSV 导入：银行/支付宝（GB18030）/微信（UTF-8 BOM）格式解析、表头定位、配对列/方向列/正负号规则、跳过行与错误行行号、分类与需票建议；预览统计与校验、勾选与覆盖导入后余额/汇总更新、重复导入跳过、同文件完全相同两笔按 occurrence 判重、编辑后指纹保留、手工流水不冲突、账套/账户隔离；老库 `CompanyTransactions` 补 `ImportHash` 列幂等；
+  - 自定义分类：预置 `Id=null`/`IsPreset=true`、自定义合并顺序、空名/超长/非法类型/保留分类/同类型重名校验、不同类型同名允许、删除后历史流水与汇总保留原分类、跨账套隔离；`CompanyCategories` 建表与 `(BookId, Type, Name)` 唯一索引；
   - 账套隔离：不同 `BookId` 的数据互不可见。
 - 每项交付前：`dotnet build services/BaiHua.slnx -c Release` + `dotnet test tests/Baihua.Family.Tests`（涉及 WebUI 再加颜色校验）。
 
@@ -536,7 +563,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | 税收政策有期限、有地区差异（小规模 1%、小微 5%、六税两费减半等） | 全部做成可编辑参数并在界面展示默认值与口径；文案注明「以最新政策和主管税务机关为准」 |
 | 所得税按流水口径估算，与汇算清缴口径有差异 | UI 显著标注「估算」与未考虑项（亏损弥补、纳税调整、分红个税） |
 | 发票与流水弱关联（一笔流水可能多张票，一张票可能对应多笔收款） | 本期一笔票挂一笔流水、一笔流水可挂多张票；待票判断以「是否存在任一有效票」为准；不做核销分摊 |
-| 预置分类不够用 | 服务端不锁分类，界面可后续加自动补全/自定义管理 |
+| 预置分类不够用 | 已支持按账套自定义分类（I11，见 §7.11），流水/导入下拉同步；历史流水按原分类文字保留 |
 | 是否需要多账套 | 数据模型从第一天带 `BookId` 并做隔离测试；切换界面放 P2 |
 | 默认税参数字段较多 | 税务页签提供「恢复默认」按钮，恢复上表默认值 |
 

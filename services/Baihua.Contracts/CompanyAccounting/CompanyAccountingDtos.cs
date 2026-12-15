@@ -413,6 +413,32 @@ public class CompanyBankImportResultDto
     public decimal ExpenseAmount { get; set; }
 }
 
+// ---------------- 自定义分类（I11） ----------------
+
+public class CompanyCategoryDto
+{
+    /// <summary>自定义分类 ID；预置分类为 null</summary>
+    public Guid? Id { get; set; }
+    public string Name { get; set; } = "";
+    public string Type { get; set; } = CompanyTransactionTypes.Expense;
+    /// <summary>是否为预置分类（预置由代码提供，不可删除）</summary>
+    public bool IsPreset { get; set; }
+    public int SortOrder { get; set; }
+}
+
+public class CompanyCategoryListDto
+{
+    public List<CompanyCategoryDto> Income { get; set; } = new();
+    public List<CompanyCategoryDto> Expense { get; set; } = new();
+}
+
+public class CompanyCategoryRequest
+{
+    public string Name { get; set; } = "";
+    /// <summary>income / expense（transfer 的分类固定为「内部转账」，不支持自定义）</summary>
+    public string Type { get; set; } = CompanyTransactionTypes.Expense;
+}
+
 // ---------------- 税务估算 ----------------
 
 public class CompanyTaxEstimateDto

@@ -194,6 +194,27 @@ public partial class ApiService
         return await ReadCompanyJsonAsync<CompanyBankImportResultDto>(response, linked.Token);
     }
 
+    public async Task<CompanyCategoryListDto> GetCompanyCategoriesAsync(CancellationToken cancellationToken = default)
+        => await GetCompanyJsonAsync<CompanyCategoryListDto>("/api/company-accounting/categories", cancellationToken);
+
+    public async Task<CompanyCategoryDto> CreateCompanyCategoryAsync(
+        CompanyCategoryRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync(
+            "/api/company-accounting/categories", JsonContent.Create(request), linked.Token);
+        return await ReadCompanyJsonAsync<CompanyCategoryDto>(response, linked.Token);
+    }
+
+    public async Task DeleteCompanyCategoryAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await DeleteWithMetricsAsync($"/api/company-accounting/categories/{id}", linked.Token);
+        await EnsureCompanySuccessAsync(response);
+    }
+
     private async Task<CompanyCsvDownload> DownloadCompanyCsvAsync(
         string endpoint, string fallbackName, CancellationToken cancellationToken)
     {

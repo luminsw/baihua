@@ -360,6 +360,9 @@ namespace Baihua.Web.Services
         Task<CompanyCsvDownload> DownloadCompanyInvoicesCsvAsync(int? year = null, int? quarter = null, CancellationToken cancellationToken = default);
         Task<CompanyBankImportPreviewDto> PreviewCompanyBankImportAsync(CompanyBankImportPreviewRequest request, CancellationToken cancellationToken = default);
         Task<CompanyBankImportResultDto> CommitCompanyBankImportAsync(CompanyBankImportCommitRequest request, CancellationToken cancellationToken = default);
+        Task<CompanyCategoryListDto> GetCompanyCategoriesAsync(CancellationToken cancellationToken = default);
+        Task<CompanyCategoryDto> CreateCompanyCategoryAsync(CompanyCategoryRequest request, CancellationToken cancellationToken = default);
+        Task DeleteCompanyCategoryAsync(Guid id, CancellationToken cancellationToken = default);
     }
 
 
