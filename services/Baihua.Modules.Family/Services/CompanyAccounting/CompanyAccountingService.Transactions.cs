@@ -16,6 +16,8 @@ public partial class CompanyAccountingService
     {
         if (month.HasValue && (month < 1 || month > 12))
             throw new ArgumentException("月份必须在 1 到 12 之间");
+        // 只指定月份时按当年处理，避免月份筛选被静默忽略（与 GetSummaryAsync 口径一致）
+        if (month.HasValue && !year.HasValue) year = DateTime.Today.Year;
         if (year.HasValue && (year < 2000 || year > 2100))
             throw new ArgumentException("年份超出合理范围");
 

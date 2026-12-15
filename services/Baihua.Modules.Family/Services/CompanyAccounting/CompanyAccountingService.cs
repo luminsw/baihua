@@ -317,7 +317,15 @@ public partial class CompanyAccountingService
             UpdatedAt = now
         };
         db.CompanyAccounts.Add(entity);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        {
+            // 并发下唯一索引兜底
+            throw new CompanyConflictException($"账户名称已存在：{name}");
+        }
         return ToDto(entity, entity.OpeningBalance);
     }
 
@@ -337,7 +345,7 @@ public partial class CompanyAccountingService
         {
             var duplicate = await db.CompanyAccounts
                 .AnyAsync(a => a.BookId == book.Id && a.Name == name && a.Id != id, ct);
-            if (duplicate) throw new ArgumentException("账户名称已存在");
+            if (duplicate) throw new CompanyConflictException($"账户名称已存在：{name}");
             entity.Name = name;
         }
 
@@ -347,7 +355,15 @@ public partial class CompanyAccountingService
         entity.IsArchived = req.IsArchived;
         entity.Note = note;
         entity.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        {
+            // 并发下唯一索引兜底
+            throw new CompanyConflictException($"账户名称已存在：{name}");
+        }
 
         var deltas = await ComputeBalanceDeltasAsync(db, book.Id, [entity.Id], ct);
         return ToDto(entity, entity.OpeningBalance + deltas.GetValueOrDefault(entity.Id));

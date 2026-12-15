@@ -174,6 +174,17 @@ public class CompanyAccountingTransactionTests : IDisposable
     }
 
     [Fact]
+    public async Task GetTransactions_MonthWithoutYear_FiltersByCurrentYear()
+    {
+        var year = DateTime.Today.Year;
+        var bank = await AddAccount("对公账户");
+        var current = await Svc.CreateTransactionAsync(Req(type: CompanyTransactionTypes.Income, amount: 100m, date: new DateTime(year, 3, 15), category: "主营业务收入", accountId: bank.Id));
+        await Svc.CreateTransactionAsync(Req(type: CompanyTransactionTypes.Income, amount: 200m, date: new DateTime(year - 1, 3, 15), category: "主营业务收入", accountId: bank.Id));
+
+        Assert.Equal([current.Id], (await Svc.GetTransactionsAsync(month: 3)).Select(t => t.Id));
+    }
+
+    [Fact]
     public async Task Summary_MonthAndQuarter_AggregatesPeriodYtdCategoryTrendAccountsAndPending()
     {
         var bank = await AddAccount("对公账户", opening: 10000m);

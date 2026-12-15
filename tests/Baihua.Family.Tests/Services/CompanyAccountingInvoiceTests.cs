@@ -182,6 +182,14 @@ public class CompanyAccountingInvoiceTests : IDisposable
             r.TaxAmount = -13m;
             r.TotalAmount = null;
         })));
+        // 不含税为 0 但税额非 0：无法成立
+        await Assert.ThrowsAsync<ArgumentException>(() => Svc.CreateInvoiceAsync(Req(r =>
+        {
+            r.Number = "T-13";
+            r.AmountExclTax = 0m;
+            r.TaxAmount = 10m;
+            r.TotalAmount = null;
+        })));
 
         // 税率范围
         await Assert.ThrowsAsync<ArgumentException>(() => Svc.CreateInvoiceAsync(Req(r =>

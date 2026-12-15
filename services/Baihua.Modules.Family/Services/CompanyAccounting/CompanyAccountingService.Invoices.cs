@@ -283,6 +283,8 @@ public partial class CompanyAccountingService
         var tt = total!.Value;
         if ((e > 0 && t < 0) || (e < 0 && t > 0) || (e > 0 && tt < 0) || (e < 0 && tt > 0))
             throw new ArgumentException("发票金额符号必须一致（红冲请将金额全部填为负数）");
+        if (e == 0m && (t != 0m || tt != 0m))
+            throw new ArgumentException("不含税金额为 0 时税额与价税合计也必须为 0");
         if (tt == 0m)
             throw new ArgumentException("发票金额不能为 0");
 

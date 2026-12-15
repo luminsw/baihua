@@ -914,17 +914,28 @@ else
             }
             ResetForm();
             _flash = L["CompanyAccounting_Saved"];
-            await LoadAllAsync();
         }
         catch (Exception ex)
         {
             _formError = L["CompanyAccounting_SaveFailed", ex.Message];
+            return;
         }
         finally
         {
             _saving = false;
             StateHasChanged();
         }
+
+        // 保存已成功，刷新失败只提示刷新问题，避免误报「保存失败」
+        try
+        {
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _actionError = L["CompanyAccounting_LoadFailed", ex.Message];
+        }
+        StateHasChanged();
     }
 
     private void CancelDelete() => _pendingDelete = null;

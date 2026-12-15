@@ -186,7 +186,7 @@ public class CompanyAccountingAccountTests : IDisposable
         Assert.Equal(9, updated.SortOrder);
         Assert.Equal("招行", updated.Note);
 
-        await Assert.ThrowsAsync<ArgumentException>(() => Svc.UpdateAccountAsync(bank.Id, new CompanyAccountRequest
+        await Assert.ThrowsAsync<CompanyConflictException>(() => Svc.UpdateAccountAsync(bank.Id, new CompanyAccountRequest
         {
             Name = "支付宝", Kind = CompanyAccountKinds.Bank, OpeningBalance = 300m
         }));
