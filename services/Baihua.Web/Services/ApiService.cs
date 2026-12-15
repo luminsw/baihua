@@ -8,6 +8,7 @@ using Baihua.Contracts.Ai;
 using Baihua.Contracts.Capability;
 using Baihua.Contracts.Assistant;
 using Baihua.Contracts.Budget;
+using Baihua.Contracts.CompanyAccounting;
 using Baihua.Contracts.ComputePool;
 using Baihua.Contracts.Stock;
 using Baihua.Contracts.Todo;
@@ -332,6 +333,19 @@ namespace Baihua.Web.Services
         /// 返回 null 表示后端没有该文件（页面按缺图处理）。
         /// </summary>
         Task<(byte[] Bytes, string ContentType)?> GetStudioMediaAsync(string relativePath, CancellationToken cancellationToken = default);
+
+        // 公司记账（一人公司）
+        Task<CompanyBookResponse> GetCompanyBookAsync(CancellationToken cancellationToken = default);
+        Task<CompanyBookDto> UpdateCompanyBookAsync(CompanyBookUpdateRequest request, CancellationToken cancellationToken = default);
+        Task<List<CompanyAccountDto>> GetCompanyAccountsAsync(bool includeArchived = false, CancellationToken cancellationToken = default);
+        Task<CompanyAccountDto> CreateCompanyAccountAsync(CompanyAccountRequest request, CancellationToken cancellationToken = default);
+        Task<CompanyAccountDto> UpdateCompanyAccountAsync(Guid id, CompanyAccountRequest request, CancellationToken cancellationToken = default);
+        Task DeleteCompanyAccountAsync(Guid id, CancellationToken cancellationToken = default);
+        Task<List<CompanyTransactionDto>> GetCompanyTransactionsAsync(int? year = null, int? month = null, string? type = null, Guid? accountId = null, string? keyword = null, CancellationToken cancellationToken = default);
+        Task<CompanyTransactionDto> CreateCompanyTransactionAsync(CompanyTransactionRequest request, CancellationToken cancellationToken = default);
+        Task<CompanyTransactionDto> UpdateCompanyTransactionAsync(Guid id, CompanyTransactionRequest request, CancellationToken cancellationToken = default);
+        Task DeleteCompanyTransactionAsync(Guid id, CancellationToken cancellationToken = default);
+        Task<CompanySummaryDto> GetCompanySummaryAsync(int? year = null, int? month = null, int? quarter = null, CancellationToken cancellationToken = default);
     }
 
 

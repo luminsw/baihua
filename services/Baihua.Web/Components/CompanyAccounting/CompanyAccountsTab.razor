@@ -1,0 +1,434 @@
+@using Baihua.Contracts.CompanyAccounting
+@inject Baihua.Web.Services.IApiService ApiService
+@inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
+
+@if (_loading)
+{
+    <div class="loading-spinner">@L["CompanyAccounting_Loading"]</div>
+}
+else if (_loadError != null)
+{
+    <div class="alert alert-warning d-flex align-items-center justify-content-between gap-2">
+        <span>@L["CompanyAccounting_LoadFailed", _loadError]</span>
+        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="LoadAsync">@L["CompanyAccounting_Retry"]</button>
+    </div>
+}
+else
+{
+    @if (_flash != null)
+    {
+        <div class="alert alert-info py-2 small">@_flash</div>
+    }
+    @if (_actionError != null)
+    {
+        <div class="alert alert-warning py-2 small">@_actionError</div>
+    }
+
+    <div class="card mb-3">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <span>@L["CompanyAccounting_AccountsHeader"]</span>
+            <button type="button" class="btn btn-sm btn-primary" @onclick="StartCreate">＋ @L["CompanyAccounting_AddAccount"]</button>
+        </div>
+        <div class="card-body">
+            @if (_showForm)
+            {
+                <div class="ca-account-form mb-3">
+                    <div class="fw-semibold mb-2">@(_editingAccountId.HasValue ? L["CompanyAccounting_EditAccount"] : L["CompanyAccounting_AddAccount"])</div>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-12 col-md-3">
+                            <label class="form-label small mb-1" for="ca-acc-name">@L["CompanyAccounting_AccountName"]</label>
+                            <input id="ca-acc-name" class="form-control form-control-sm" maxlength="100"
+                                   placeholder="@L["CompanyAccounting_AccountNamePlaceholder"]" @bind="_fName" />
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1" for="ca-acc-kind">@L["CompanyAccounting_AccountKind"]</label>
+                            <select id="ca-acc-kind" class="form-select form-select-sm" @bind="_fKind">
+                                @foreach (var k in AccountKinds)
+                                {
+                                    <option value="@k">@KindLabel(k)</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-6 col-md-2">
+                            <label class="form-label small mb-1" for="ca-acc-opening">@L["CompanyAccounting_OpeningBalance"]</label>
+                            <input id="ca-acc-opening" type="number" step="0.01" class="form-control form-control-sm" @bind="_fOpening" />
+                        </div>
+                        <div class="col-12 col-md-3">
+                            <label class="form-label small mb-1" for="ca-acc-note">@L["CompanyAccounting_AccountNote"]</label>
+                            <input id="ca-acc-note" class="form-control form-control-sm" maxlength="500" @bind="_fNote" />
+                        </div>
+                        <div class="col-12 col-md-2 d-flex gap-2">
+                            <button type="button" class="btn btn-sm btn-primary" disabled="@_saving" @onclick="SaveAccountAsync">@L["CompanyAccounting_AccountSave"]</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="CancelForm">@L["CompanyAccounting_Cancel"]</button>
+                        </div>
+                    </div>
+                    @if (_formError != null)
+                    {
+                        <div class="ca-error small mt-2">@_formError</div>
+                    }
+                    <div class="small text-muted mt-2">@L["CompanyAccounting_AccountArchiveHint"]</div>
+                </div>
+            }
+
+            @if (_accounts.Count == 0)
+            {
+                <div class="bh-empty">@L["CompanyAccounting_AccountNoAccounts"]</div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle">
+                        <thead>
+                            <tr>
+                                <th>@L["CompanyAccounting_AccountColName"]</th>
+                                <th>@L["CompanyAccounting_AccountColKind"]</th>
+                                <th class="text-end">@L["CompanyAccounting_AccountColOpening"]</th>
+                                <th class="text-end">@L["CompanyAccounting_AccountColBalance"]</th>
+                                <th>@L["CompanyAccounting_AccountColStatus"]</th>
+                                <th>@L["CompanyAccounting_AccountColActions"]</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var a in _accounts)
+                            {
+                                <tr class="@(a.IsArchived ? "ca-archived-row" : "")">
+                                    <td>
+                                        <div class="fw-semibold">@a.Name</div>
+                                        @if (!string.IsNullOrWhiteSpace(a.Note))
+                                        {
+                                            <div class="small text-muted">@a.Note</div>
+                                        }
+                                    </td>
+                                    <td>@KindLabel(a.Kind)</td>
+                                    <td class="text-end">@a.OpeningBalance.ToString("N2")</td>
+                                    <td class="text-end fw-semibold @(a.Balance < 0 ? "ca-expense" : "")">@a.Balance.ToString("N2")</td>
+                                    <td>
+                                        @if (a.IsArchived)
+                                        {
+                                            <span class="ca-pill">@L["CompanyAccounting_Archived"]</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="ca-pill ca-pill-income">@L["CompanyAccounting_Active"]</span>
+                                        }
+                                    </td>
+                                    <td class="text-nowrap">
+                                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1" @onclick="() => StartEdit(a)">@L["CompanyAccounting_Edit"]</button>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 ms-1" @onclick="() => ToggleArchiveAsync(a)">
+                                            @(a.IsArchived ? L["CompanyAccounting_Unarchive"] : L["CompanyAccounting_Archive"])
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1 ms-1" @onclick="() => _pendingDelete = a">@L["CompanyAccounting_Delete"]</button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+
+    <!-- 公司资料 -->
+    <div class="card">
+        <div class="card-header">@L["CompanyAccounting_ProfileHeader"]</div>
+        <div class="card-body">
+            <div class="row g-2">
+                <div class="col-12 col-md-4">
+                    <label class="form-label small mb-1" for="ca-book-name">@L["CompanyAccounting_BookName"]</label>
+                    <input id="ca-book-name" class="form-control form-control-sm" maxlength="100" @bind="_profileName" />
+                </div>
+                <div class="col-12 col-md-4">
+                    <label class="form-label small mb-1" for="ca-company-name">@L["CompanyAccounting_CompanyName"]</label>
+                    <input id="ca-company-name" class="form-control form-control-sm" maxlength="100" @bind="_profileCompanyName" />
+                </div>
+                <div class="col-12 col-md-4">
+                    <label class="form-label small mb-1" for="ca-tax-no">@L["CompanyAccounting_TaxNo"]</label>
+                    <input id="ca-tax-no" class="form-control form-control-sm" maxlength="40" @bind="_profileTaxNo" />
+                </div>
+                <div class="col-12 col-md-8">
+                    <label class="form-label small mb-1" for="ca-profile-note">@L["CompanyAccounting_ProfileNote"]</label>
+                    <input id="ca-profile-note" class="form-control form-control-sm" maxlength="500" @bind="_profileNote" />
+                </div>
+                <div class="col-12 col-md-4 d-flex align-items-end">
+                    <button type="button" class="btn btn-sm btn-primary" disabled="@_savingProfile" @onclick="SaveProfileAsync">@L["CompanyAccounting_SaveProfile"]</button>
+                </div>
+            </div>
+            @if (_profileError != null)
+            {
+                <div class="ca-error small mt-2">@_profileError</div>
+            }
+        </div>
+    </div>
+
+    @if (_pendingDelete != null)
+    {
+        <div class="ca-modal-overlay" @onclick="() => _pendingDelete = null">
+            <div class="ca-modal" @onclick:stopPropagation="true" role="dialog" aria-modal="true">
+                <h3>@L["CompanyAccounting_AccountDeleteConfirmTitle"]</h3>
+                <p class="mb-2">@L["CompanyAccounting_AccountDeleteConfirmMessage", _pendingDelete.Name]</p>
+                <div class="ca-modal-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" @onclick="() => _pendingDelete = null">@L["CompanyAccounting_Cancel"]</button>
+                    <button type="button" class="btn btn-danger btn-sm" @onclick="ConfirmDeleteAsync">@L["CompanyAccounting_ConfirmDelete"]</button>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+<style>
+    .ca-page .ca-account-form {
+        padding: 0.85rem 1rem;
+        background: var(--bh-surface-2);
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+    }
+
+    .ca-page .ca-archived-row { opacity: 0.65; }
+</style>
+
+@code {
+    private static readonly string[] AccountKinds =
+    [
+        CompanyAccountKinds.Bank,
+        CompanyAccountKinds.Alipay,
+        CompanyAccountKinds.Wechat,
+        CompanyAccountKinds.Cash,
+        CompanyAccountKinds.PersonalAdvance
+    ];
+
+    private List<CompanyAccountDto> _accounts = new();
+    private bool _loading = true;
+    private string? _loadError;
+    private string? _flash;
+    private string? _actionError;
+
+    private bool _showForm;
+    private Guid? _editingAccountId;
+    private string _fName = "";
+    private string _fKind = CompanyAccountKinds.Bank;
+    private decimal _fOpening;
+    private string _fNote = "";
+    private bool _saving;
+    private string? _formError;
+
+    private string _profileName = "";
+    private string _profileCompanyName = "";
+    private string _profileTaxNo = "";
+    private string _profileNote = "";
+    private bool _savingProfile;
+    private string? _profileError;
+
+    private CompanyAccountDto? _pendingDelete;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _loadError = null;
+        StateHasChanged();
+        try
+        {
+            var accountsTask = ApiService.GetCompanyAccountsAsync(includeArchived: true);
+            var bookTask = ApiService.GetCompanyBookAsync();
+            await Task.WhenAll(accountsTask, bookTask);
+            _accounts = await accountsTask;
+            var book = (await bookTask).Book;
+            _profileName = book.Name;
+            _profileCompanyName = book.CompanyName;
+            _profileTaxNo = book.TaxNo;
+            _profileNote = book.Note;
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ReloadAccountsAsync()
+    {
+        _accounts = await ApiService.GetCompanyAccountsAsync(includeArchived: true);
+    }
+
+    private void StartCreate()
+    {
+        _flash = null;
+        _actionError = null;
+        _editingAccountId = null;
+        _fName = "";
+        _fKind = CompanyAccountKinds.Bank;
+        _fOpening = 0m;
+        _fNote = "";
+        _formError = null;
+        _showForm = true;
+    }
+
+    private void StartEdit(CompanyAccountDto a)
+    {
+        _flash = null;
+        _actionError = null;
+        _editingAccountId = a.Id;
+        _fName = a.Name;
+        _fKind = a.Kind;
+        _fOpening = a.OpeningBalance;
+        _fNote = a.Note;
+        _formError = null;
+        _showForm = true;
+    }
+
+    private void CancelForm()
+    {
+        _showForm = false;
+        _formError = null;
+    }
+
+    private async Task SaveAccountAsync()
+    {
+        _formError = null;
+        var name = (_fName ?? "").Trim();
+        if (name.Length == 0)
+        {
+            _formError = L["CompanyAccounting_AccountRequired"];
+            return;
+        }
+
+        _saving = true;
+        StateHasChanged();
+        try
+        {
+            if (_editingAccountId.HasValue)
+            {
+                var existing = _accounts.FirstOrDefault(a => a.Id == _editingAccountId.Value);
+                await ApiService.UpdateCompanyAccountAsync(_editingAccountId.Value, new CompanyAccountRequest
+                {
+                    Name = name,
+                    Kind = _fKind,
+                    OpeningBalance = _fOpening,
+                    SortOrder = existing?.SortOrder ?? 0,
+                    IsArchived = existing?.IsArchived ?? false,
+                    Note = string.IsNullOrWhiteSpace(_fNote) ? null : _fNote.Trim()
+                });
+            }
+            else
+            {
+                await ApiService.CreateCompanyAccountAsync(new CompanyAccountRequest
+                {
+                    Name = name,
+                    Kind = _fKind,
+                    OpeningBalance = _fOpening,
+                    Note = string.IsNullOrWhiteSpace(_fNote) ? null : _fNote.Trim()
+                });
+            }
+            _showForm = false;
+            _flash = L["CompanyAccounting_Saved"];
+            _actionError = null;
+            await ReloadAccountsAsync();
+        }
+        catch (Exception ex)
+        {
+            _formError = L["CompanyAccounting_AccountSaveFailed", ex.Message];
+        }
+        finally
+        {
+            _saving = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ToggleArchiveAsync(CompanyAccountDto a)
+    {
+        _flash = null;
+        _actionError = null;
+        try
+        {
+            await ApiService.UpdateCompanyAccountAsync(a.Id, new CompanyAccountRequest
+            {
+                Name = a.Name,
+                Kind = a.Kind,
+                OpeningBalance = a.OpeningBalance,
+                SortOrder = a.SortOrder,
+                IsArchived = !a.IsArchived,
+                Note = a.Note
+            });
+            await ReloadAccountsAsync();
+        }
+        catch (Exception ex)
+        {
+            _actionError = L["CompanyAccounting_AccountSaveFailed", ex.Message];
+        }
+        StateHasChanged();
+    }
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (_pendingDelete == null) return;
+        var target = _pendingDelete;
+        _pendingDelete = null;
+        _flash = null;
+        _actionError = null;
+        try
+        {
+            await ApiService.DeleteCompanyAccountAsync(target.Id);
+            _flash = L["CompanyAccounting_Deleted"];
+            await ReloadAccountsAsync();
+        }
+        catch (Exception ex)
+        {
+            _actionError = L["CompanyAccounting_AccountDeleteFailed", ex.Message];
+        }
+        StateHasChanged();
+    }
+
+    private async Task SaveProfileAsync()
+    {
+        _profileError = null;
+        if (string.IsNullOrWhiteSpace(_profileName))
+        {
+            _profileError = L["CompanyAccounting_ProfileNameRequired"];
+            return;
+        }
+
+        _savingProfile = true;
+        StateHasChanged();
+        try
+        {
+            var updated = await ApiService.UpdateCompanyBookAsync(new CompanyBookUpdateRequest
+            {
+                Name = _profileName.Trim(),
+                CompanyName = (_profileCompanyName ?? "").Trim(),
+                TaxNo = string.IsNullOrWhiteSpace(_profileTaxNo) ? null : _profileTaxNo.Trim(),
+                Note = string.IsNullOrWhiteSpace(_profileNote) ? null : _profileNote.Trim()
+            });
+            _profileName = updated.Name;
+            _profileCompanyName = updated.CompanyName;
+            _profileTaxNo = updated.TaxNo;
+            _profileNote = updated.Note;
+            _flash = L["CompanyAccounting_ProfileSaved"];
+            _actionError = null;
+        }
+        catch (Exception ex)
+        {
+            _profileError = L["CompanyAccounting_ProfileSaveFailed", ex.Message];
+        }
+        finally
+        {
+            _savingProfile = false;
+            StateHasChanged();
+        }
+    }
+
+    private string KindLabel(string kind) => kind switch
+    {
+        CompanyAccountKinds.Bank => L["CompanyAccounting_KindBank"].Value,
+        CompanyAccountKinds.Alipay => L["CompanyAccounting_KindAlipay"].Value,
+        CompanyAccountKinds.Wechat => L["CompanyAccounting_KindWechat"].Value,
+        CompanyAccountKinds.Cash => L["CompanyAccounting_KindCash"].Value,
+        CompanyAccountKinds.PersonalAdvance => L["CompanyAccounting_KindPersonalAdvance"].Value,
+        _ => kind
+    };
+}

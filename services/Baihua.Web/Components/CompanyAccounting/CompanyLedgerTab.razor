@@ -1,0 +1,969 @@
+@using Baihua.Contracts.CompanyAccounting
+@inject Baihua.Web.Services.IApiService ApiService
+@inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
+
+@if (_loading)
+{
+    <div class="loading-spinner">@L["CompanyAccounting_Loading"]</div>
+}
+else if (_loadError != null)
+{
+    <div class="alert alert-warning d-flex align-items-center justify-content-between gap-2">
+        <span>@L["CompanyAccounting_LoadFailed", _loadError]</span>
+        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="LoadInitialAsync">@L["CompanyAccounting_Retry"]</button>
+    </div>
+}
+else
+{
+    <div class="d-flex flex-wrap align-items-center gap-2 ca-month-bar">
+        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => ChangeMonthAsync(-1)">◀ @L["CompanyAccounting_PrevMonth"]</button>
+        <h2 class="ca-month-label">@L["CompanyAccounting_MonthLabel", _year, _month]</h2>
+        <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => ChangeMonthAsync(1)">@L["CompanyAccounting_NextMonth"] ▶</button>
+        <button type="button" class="btn btn-sm btn-outline-primary" disabled="@_refreshing" @onclick="RefreshAsync">@L["CompanyAccounting_Refresh"]</button>
+        @if (_book != null)
+        {
+            <span class="small text-muted ms-auto">@_book.Book.Name</span>
+        }
+    </div>
+
+    @if (_flash != null)
+    {
+        <div class="alert alert-info py-2 small ca-flash">@_flash</div>
+    }
+    @if (_actionError != null)
+    {
+        <div class="alert alert-warning py-2 small ca-flash">@_actionError</div>
+    }
+
+    <!-- 概览指标 -->
+    <div class="row g-3 mb-3">
+        <div class="col-6 col-lg-3">
+            <div class="ca-metric ca-metric-income">
+                <div class="ca-metric-label">@L["CompanyAccounting_MonthIncome"]</div>
+                <div class="ca-metric-value ca-income">+@_summary.PeriodIncome.ToString("N2")</div>
+            </div>
+        </div>
+        <div class="col-6 col-lg-3">
+            <div class="ca-metric ca-metric-expense">
+                <div class="ca-metric-label">@L["CompanyAccounting_MonthExpense"]</div>
+                <div class="ca-metric-value ca-expense">-@_summary.PeriodExpense.ToString("N2")</div>
+            </div>
+        </div>
+        <div class="col-6 col-lg-3">
+            <div class="ca-metric ca-metric-balance">
+                <div class="ca-metric-label">@L["CompanyAccounting_MonthBalance"]</div>
+                <div class="ca-metric-value @(_summary.PeriodBalance >= 0 ? "ca-income" : "ca-expense")">
+                    @(_summary.PeriodBalance >= 0 ? "+" : "")@_summary.PeriodBalance.ToString("N2")
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-lg-3">
+            <div class="ca-metric ca-metric-ytd">
+                <div class="ca-metric-label">@L["CompanyAccounting_YtdBalance"]</div>
+                <div class="ca-metric-value @(_summary.YtdBalance >= 0 ? "ca-income" : "ca-expense")">
+                    @(_summary.YtdBalance >= 0 ? "+" : "")@_summary.YtdBalance.ToString("N2")
+                </div>
+                <div class="ca-metric-sub">@L["CompanyAccounting_YtdHint", _summary.YtdIncome.ToString("N2"), _summary.YtdExpense.ToString("N2")]</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 待办：待开票收入 / 缺成本票支出 -->
+    <div class="ca-pending-strip mb-3">
+        <span class="ca-pending-title">@L["CompanyAccounting_PendingTitle"]</span>
+        @if (_summary.PendingInvoices.UninvoicedIncomeCount == 0 && _summary.PendingInvoices.MissingExpenseInvoiceCount == 0)
+        {
+            <span class="ca-pending-clear">@L["CompanyAccounting_PendingClear"]</span>
+        }
+        else
+        {
+            @if (_summary.PendingInvoices.UninvoicedIncomeCount > 0)
+            {
+                <span class="ca-pending-item">
+                    @L["CompanyAccounting_UninvoicedIncome"]
+                    <b>@L["CompanyAccounting_PendingCount", _summary.PendingInvoices.UninvoicedIncomeCount, _summary.PendingInvoices.UninvoicedIncomeAmount.ToString("N2")]</b>
+                </span>
+            }
+            @if (_summary.PendingInvoices.MissingExpenseInvoiceCount > 0)
+            {
+                <span class="ca-pending-item">
+                    @L["CompanyAccounting_MissingExpenseInvoice"]
+                    <b>@L["CompanyAccounting_PendingCount", _summary.PendingInvoices.MissingExpenseInvoiceCount, _summary.PendingInvoices.MissingExpenseInvoiceAmount.ToString("N2")]</b>
+                </span>
+            }
+        }
+    </div>
+
+    <div class="row g-3 mb-3">
+        <!-- 记一笔 / 编辑流水 -->
+        <div class="col-12 col-xl-4">
+            <div class="card h-100">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <span>@(_editingId.HasValue ? L["CompanyAccounting_EditHeader"] : L["CompanyAccounting_AddHeader"])</span>
+                    @if (_editingId.HasValue)
+                    {
+                        <button type="button" class="btn btn-sm btn-link p-0" @onclick="CancelEdit">@L["CompanyAccounting_CancelEdit"]</button>
+                    }
+                </div>
+                <div class="card-body">
+                    <div class="btn-group w-100 ca-type-group mb-3" role="group">
+                        <button type="button" class="btn btn-sm @(_formType == CompanyTransactionTypes.Expense ? "active ca-type-expense" : "")"
+                                @onclick='() => SetFormType(CompanyTransactionTypes.Expense)'>@L["CompanyAccounting_TypeExpense"]</button>
+                        <button type="button" class="btn btn-sm @(_formType == CompanyTransactionTypes.Income ? "active ca-type-income" : "")"
+                                @onclick='() => SetFormType(CompanyTransactionTypes.Income)'>@L["CompanyAccounting_TypeIncome"]</button>
+                        <button type="button" class="btn btn-sm @(_formType == CompanyTransactionTypes.Transfer ? "active ca-type-transfer" : "")"
+                                @onclick='() => SetFormType(CompanyTransactionTypes.Transfer)'>@L["CompanyAccounting_TypeTransfer"]</button>
+                    </div>
+
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <label class="form-label small mb-1" for="ca-amount">@L["CompanyAccounting_Amount"]</label>
+                            <input id="ca-amount" type="number" step="0.01" min="0.01" class="form-control form-control-sm"
+                                   placeholder="@L["CompanyAccounting_AmountPlaceholder"]" @bind="_formAmount" />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small mb-1" for="ca-date">@L["CompanyAccounting_Date"]</label>
+                            <input id="ca-date" type="date" class="form-control form-control-sm" @bind="_formDate" />
+                        </div>
+
+                        @if (_formType != CompanyTransactionTypes.Transfer)
+                        {
+                            <div class="col-12">
+                                <label class="form-label small mb-1" for="ca-category">@L["CompanyAccounting_Category"]</label>
+                                <select id="ca-category" class="form-select form-select-sm" @bind="_formCategory">
+                                    <option value="">@L["CompanyAccounting_CategorySelect"]</option>
+                                    @foreach (var c in FormCategories)
+                                    {
+                                        <option value="@c">@c</option>
+                                    }
+                                    <option value="@CustomCategorySentinel">@L["CompanyAccounting_CategoryCustom"]</option>
+                                </select>
+                                @if (_formCategory == CustomCategorySentinel)
+                                {
+                                    <input class="form-control form-control-sm mt-2" maxlength="50"
+                                           placeholder="@L["CompanyAccounting_CategoryCustomPlaceholder"]" @bind="_formCustomCategory" />
+                                }
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label small mb-1" for="ca-counterparty">@L["CompanyAccounting_Counterparty"]</label>
+                                <input id="ca-counterparty" class="form-control form-control-sm" maxlength="100"
+                                       placeholder="@L["CompanyAccounting_CounterpartyPlaceholder"]" @bind="_formCounterparty" />
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label small mb-1" for="ca-account">@L["CompanyAccounting_Account"]</label>
+                                <select id="ca-account" class="form-select form-select-sm" @bind="_formAccountId">
+                                    <option value="">@L["CompanyAccounting_AccountUnset"]</option>
+                                    @foreach (var a in FormAccounts)
+                                    {
+                                        <option value="@a.Id">@AccountOptionLabel(a)</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-12">
+                                <div class="form-check">
+                                    <input id="ca-requires-invoice" type="checkbox" class="form-check-input" @bind="_formRequiresInvoice" />
+                                    <label class="form-check-label small" for="ca-requires-invoice">@L["CompanyAccounting_RequiresInvoice"]</label>
+                                </div>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="col-6">
+                                <label class="form-label small mb-1" for="ca-from-account">@L["CompanyAccounting_FromAccount"]</label>
+                                <select id="ca-from-account" class="form-select form-select-sm" @bind="_formAccountId">
+                                    <option value="">@L["CompanyAccounting_SelectAccount"]</option>
+                                    @foreach (var a in FormAccounts)
+                                    {
+                                        <option value="@a.Id">@AccountOptionLabel(a)</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label small mb-1" for="ca-to-account">@L["CompanyAccounting_ToAccount"]</label>
+                                <select id="ca-to-account" class="form-select form-select-sm" @bind="_formToAccountId">
+                                    <option value="">@L["CompanyAccounting_SelectAccount"]</option>
+                                    @foreach (var a in FormAccounts)
+                                    {
+                                        <option value="@a.Id">@AccountOptionLabel(a)</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-12 small text-muted">@L["CompanyAccounting_TransferNoInvoice"]</div>
+                        }
+
+                        <div class="col-12">
+                            <label class="form-label small mb-1" for="ca-note">@L["CompanyAccounting_Note"]</label>
+                            <input id="ca-note" class="form-control form-control-sm" maxlength="500"
+                                   placeholder="@L["CompanyAccounting_NotePlaceholder"]" @bind="_formNote" />
+                        </div>
+                    </div>
+
+                    @if (_formError != null)
+                    {
+                        <div class="ca-error small mt-2">@_formError</div>
+                    }
+
+                    <div class="d-flex gap-2 align-items-center mt-3">
+                        <button type="button" class="btn btn-primary btn-sm" disabled="@_saving" @onclick="SaveAsync">
+                            @(_saving ? L["CompanyAccounting_Saving"] : L["CompanyAccounting_Save"])
+                        </button>
+                        @if (_accounts.Count == 0)
+                        {
+                            <span class="small text-muted">@L["CompanyAccounting_NoAccountHint"]</span>
+                        }
+                    </div>
+                    <div class="small text-muted mt-2">@L["CompanyAccounting_FormHint"]</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 分类统计 -->
+        <div class="col-12 col-md-6 col-xl-4">
+            <div class="card h-100">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <span>@L["CompanyAccounting_CategoryStats"]</span>
+                    <div class="btn-group ca-stats-toggle" role="group">
+                        <button type="button" class="btn btn-sm @(_statsType == CompanyTransactionTypes.Expense ? "active" : "")"
+                                @onclick='() => _statsType = CompanyTransactionTypes.Expense'>@L["CompanyAccounting_StatsExpense"]</button>
+                        <button type="button" class="btn btn-sm @(_statsType == CompanyTransactionTypes.Income ? "active" : "")"
+                                @onclick='() => _statsType = CompanyTransactionTypes.Income'>@L["CompanyAccounting_StatsIncome"]</button>
+                    </div>
+                </div>
+                <div class="card-body">
+                    @if (ActiveCategoryStats.Count == 0)
+                    {
+                        <div class="ca-empty-inline">@L["CompanyAccounting_NoStats"]</div>
+                    }
+                    else
+                    {
+                        var max = ActiveCategoryStats.Max(s => s.Amount);
+                        @foreach (var s in ActiveCategoryStats)
+                        {
+                            var pct = max > 0 ? (double)(s.Amount / max) * 100d : 0d;
+                            <div class="mb-2">
+                                <div class="d-flex justify-content-between small">
+                                    <span>@s.Category <span class="text-muted">@L["CompanyAccounting_StatsCount", s.Count]</span></span>
+                                    <span class="fw-semibold">@s.Amount.ToString("N2")</span>
+                                </div>
+                                <div class="ca-bar-track">
+                                    <div class="ca-bar-fill @(_statsType == CompanyTransactionTypes.Income ? "ca-bar-income" : "ca-bar-expense")"
+                                         style="width:@(pct.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))%"></div>
+                                </div>
+                            </div>
+                        }
+                    }
+                </div>
+            </div>
+        </div>
+
+        <!-- 账户余额 -->
+        <div class="col-12 col-md-6 col-xl-4">
+            <div class="card h-100">
+                <div class="card-header">@L["CompanyAccounting_AccountBalances"]</div>
+                <div class="card-body">
+                    @if (_summary.AccountBalances.Count == 0)
+                    {
+                        <div class="ca-empty-inline">@L["CompanyAccounting_NoAccounts"]</div>
+                    }
+                    else
+                    {
+                        @foreach (var a in _summary.AccountBalances)
+                        {
+                            <div class="ca-balance-row">
+                                <div>
+                                    <div class="ca-balance-name">@a.Name</div>
+                                    <div class="small text-muted">@KindLabel(a.Kind)</div>
+                                </div>
+                                <div class="ca-balance-amount @(a.Balance < 0 ? "ca-expense" : "ca-income")">@a.Balance.ToString("N2")</div>
+                            </div>
+                        }
+                        var total = _summary.AccountBalances.Sum(a => a.Balance);
+                        <div class="ca-balance-row ca-balance-total">
+                            <span>@L["CompanyAccounting_AccountTotal"]</span>
+                            <span class="ca-balance-amount @(total < 0 ? "ca-expense" : "ca-income")">@total.ToString("N2")</span>
+                        </div>
+                    }
+                    <div class="small text-muted mt-2">@L["CompanyAccounting_PersonalAdvanceHint"]</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 流水明细 -->
+    <div class="card">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <span>@L["CompanyAccounting_TransactionsHeader"]</span>
+            <span class="small text-muted">@L["CompanyAccounting_TransactionsCount", _transactions.Count]</span>
+        </div>
+        <div class="card-body">
+            <div class="row g-2 mb-3 align-items-end">
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1" for="ca-filter-type">@L["CompanyAccounting_FilterType"]</label>
+                    <select id="ca-filter-type" class="form-select form-select-sm" @bind="_filterType">
+                        <option value="">@L["CompanyAccounting_FilterAllTypes"]</option>
+                        <option value="@CompanyTransactionTypes.Income">@L["CompanyAccounting_TypeIncome"]</option>
+                        <option value="@CompanyTransactionTypes.Expense">@L["CompanyAccounting_TypeExpense"]</option>
+                        <option value="@CompanyTransactionTypes.Transfer">@L["CompanyAccounting_TypeTransfer"]</option>
+                    </select>
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label small mb-1" for="ca-filter-account">@L["CompanyAccounting_FilterAccount"]</label>
+                    <select id="ca-filter-account" class="form-select form-select-sm" @bind="_filterAccountValue">
+                        <option value="">@L["CompanyAccounting_FilterAllAccounts"]</option>
+                        @foreach (var a in _accounts)
+                        {
+                            <option value="@a.Id">@a.Name</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-12 col-md-4">
+                    <label class="form-label small mb-1" for="ca-filter-keyword">@L["CompanyAccounting_FilterKeywordLabel"]</label>
+                    <input id="ca-filter-keyword" class="form-control form-control-sm"
+                           placeholder="@L["CompanyAccounting_FilterKeyword"]" @bind="_filterKeyword" />
+                </div>
+                <div class="col-12 col-md-3 d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-primary" disabled="@_listLoading" @onclick="ApplyFiltersAsync">@L["CompanyAccounting_FilterApply"]</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@_listLoading" @onclick="ResetFiltersAsync">@L["CompanyAccounting_FilterReset"]</button>
+                </div>
+            </div>
+
+            @if (_listError != null)
+            {
+                <div class="ca-error small mb-2">@_listError</div>
+            }
+
+            @if (_transactions.Count == 0)
+            {
+                <div class="bh-empty">@L["CompanyAccounting_NoTransactions"]</div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle">
+                        <thead>
+                            <tr>
+                                <th>@L["CompanyAccounting_ColDate"]</th>
+                                <th>@L["CompanyAccounting_ColType"]</th>
+                                <th>@L["CompanyAccounting_ColCategory"]</th>
+                                <th>@L["CompanyAccounting_ColCounterparty"]</th>
+                                <th>@L["CompanyAccounting_ColAccount"]</th>
+                                <th class="text-end">@L["CompanyAccounting_ColAmount"]</th>
+                                <th>@L["CompanyAccounting_ColInvoice"]</th>
+                                <th>@L["CompanyAccounting_ColNote"]</th>
+                                <th class="text-end">@L["CompanyAccounting_ColActions"]</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var t in _transactions)
+                            {
+                                var isIncome = t.Type == CompanyTransactionTypes.Income;
+                                var isExpense = t.Type == CompanyTransactionTypes.Expense;
+                                var isTransfer = t.Type == CompanyTransactionTypes.Transfer;
+                                <tr>
+                                    <td class="text-nowrap">@t.Date.ToString("yyyy-MM-dd")</td>
+                                    <td>
+                                        <span class="ca-pill @(isIncome ? "ca-pill-income" : isExpense ? "ca-pill-expense" : "ca-pill-transfer")">@TypeLabel(t.Type)</span>
+                                    </td>
+                                    <td>@t.Category</td>
+                                    <td>@(string.IsNullOrEmpty(t.Counterparty) ? "—" : t.Counterparty)</td>
+                                    <td class="small">
+                                        @if (isTransfer)
+                                        {
+                                            <span>@t.AccountName → @t.ToAccountName</span>
+                                        }
+                                        else
+                                        {
+                                            <span>@(string.IsNullOrEmpty(t.AccountName) ? L["CompanyAccounting_AccountUnset"].Value : t.AccountName)</span>
+                                        }
+                                    </td>
+                                    <td class="text-end text-nowrap fw-semibold @(isIncome ? "ca-income" : isExpense ? "ca-expense" : "ca-transfer")">
+                                        @(isIncome ? "+" : isExpense ? "-" : "")@t.Amount.ToString("N2")
+                                    </td>
+                                    <td>
+                                        @if (isTransfer)
+                                        {
+                                            <span class="text-muted">—</span>
+                                        }
+                                        else if (t.HasLinkedInvoice)
+                                        {
+                                            <span class="ca-pill ca-pill-income">@L["CompanyAccounting_InvoiceLinked"]</span>
+                                        }
+                                        else if (t.RequiresInvoice)
+                                        {
+                                            <span class="ca-pill ca-pill-warn">@L["CompanyAccounting_InvoicePending"]</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="text-muted small">@L["CompanyAccounting_InvoiceNotRequired"]</span>
+                                        }
+                                    </td>
+                                    <td class="small">@(string.IsNullOrEmpty(t.Note) ? "—" : t.Note)</td>
+                                    <td class="text-end text-nowrap">
+                                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1" @onclick="() => StartEdit(t)">@L["CompanyAccounting_Edit"]</button>
+                                        <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1 ms-1" @onclick="() => _pendingDelete = t">@L["CompanyAccounting_Delete"]</button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+
+    @if (_pendingDelete != null)
+    {
+        <div class="ca-modal-overlay" @onclick="CancelDelete">
+            <div class="ca-modal" @onclick:stopPropagation="true" role="dialog" aria-modal="true">
+                <h3>@L["CompanyAccounting_ConfirmDeleteTitle"]</h3>
+                <p class="mb-1">@L["CompanyAccounting_ConfirmDeleteMessage"]</p>
+                <p class="small text-muted mb-2">
+                    [@_pendingDelete.Category] @(_pendingDelete.Type == CompanyTransactionTypes.Income ? "+" : _pendingDelete.Type == CompanyTransactionTypes.Expense ? "-" : "")@_pendingDelete.Amount.ToString("N2") · @_pendingDelete.Date.ToString("yyyy-MM-dd")
+                    @if (!string.IsNullOrEmpty(_pendingDelete.Note))
+                    {
+                        <text> · @_pendingDelete.Note</text>
+                    }
+                </p>
+                <p class="ca-expense small">@L["CompanyAccounting_DeleteIrreversible"]</p>
+                <div class="ca-modal-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" @onclick="CancelDelete">@L["CompanyAccounting_Cancel"]</button>
+                    <button type="button" class="btn btn-danger btn-sm" @onclick="ConfirmDeleteAsync">@L["CompanyAccounting_ConfirmDelete"]</button>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+<style>
+    .ca-page .ca-month-bar { margin-bottom: 0.75rem; }
+
+    .ca-page .ca-month-label {
+        margin: 0;
+        font-size: 1.05rem;
+        font-weight: 650;
+        color: var(--bh-ink-900);
+    }
+
+    .ca-page .ca-flash { border-radius: var(--bh-radius); }
+
+    .ca-page .ca-metric {
+        height: 100%;
+        padding: 0.85rem 1rem;
+        background: var(--bh-surface);
+        border: 1px solid var(--bh-border);
+        border-left: 3px solid var(--bh-border-strong);
+        border-radius: var(--bh-radius-lg);
+        box-shadow: var(--bh-shadow-xs);
+    }
+
+    .ca-page .ca-metric-income { border-left-color: var(--bh-success); }
+    .ca-page .ca-metric-expense { border-left-color: var(--bh-danger); }
+    .ca-page .ca-metric-balance { border-left-color: var(--bh-brand-500); }
+    .ca-page .ca-metric-ytd { border-left-color: var(--bh-warning); }
+
+    .ca-page .ca-metric-label {
+        font-size: 0.8rem;
+        color: var(--bh-ink-500);
+    }
+
+    .ca-page .ca-metric-value {
+        font-size: 1.45rem;
+        font-weight: 700;
+        line-height: 1.3;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .ca-page .ca-metric-sub {
+        margin-top: 2px;
+        font-size: 0.75rem;
+        color: var(--bh-ink-400);
+    }
+
+    .ca-page .ca-pending-strip {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.55rem 0.85rem;
+        background: var(--bh-surface);
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+        box-shadow: var(--bh-shadow-xs);
+    }
+
+    .ca-page .ca-pending-title {
+        font-size: 0.78rem;
+        font-weight: 650;
+        letter-spacing: 0.04em;
+        color: var(--bh-ink-500);
+    }
+
+    .ca-page .ca-pending-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.22rem 0.65rem;
+        border-radius: 999px;
+        background: var(--bh-warning-bg);
+        color: var(--bh-warning-ink);
+        font-size: 0.82rem;
+    }
+
+    .ca-page .ca-pending-item b { color: inherit; font-weight: 650; }
+    .ca-page .ca-pending-clear { font-size: 0.82rem; color: var(--bh-ink-400); }
+
+    .ca-page .ca-type-group .btn {
+        background: var(--bh-surface-2);
+        border: 1px solid var(--bh-border-strong);
+        color: var(--bh-ink-500);
+        font-size: 0.82rem;
+    }
+
+    .ca-page .ca-type-group .btn:hover {
+        color: var(--bh-ink-900);
+        background: var(--bh-surface-3);
+    }
+
+    .ca-page .ca-type-group .btn.active.ca-type-expense {
+        background: var(--bh-danger-bg);
+        border-color: var(--bh-danger);
+        color: var(--bh-danger);
+        font-weight: 650;
+    }
+
+    .ca-page .ca-type-group .btn.active.ca-type-income {
+        background: var(--bh-success-bg);
+        border-color: var(--bh-success);
+        color: var(--bh-success-ink);
+        font-weight: 650;
+    }
+
+    .ca-page .ca-type-group .btn.active.ca-type-transfer {
+        background: var(--bh-brand-50);
+        border-color: var(--bh-brand-500);
+        color: var(--bh-brand-700);
+        font-weight: 650;
+    }
+
+    .ca-page .ca-stats-toggle .btn {
+        background: var(--bh-surface);
+        border: 1px solid var(--bh-border-strong);
+        color: var(--bh-ink-500);
+        font-size: 0.78rem;
+        padding: 0.15rem 0.55rem;
+    }
+
+    .ca-page .ca-stats-toggle .btn.active {
+        background: var(--bh-brand-50);
+        border-color: var(--bh-brand-500);
+        color: var(--bh-brand-700);
+        font-weight: 600;
+    }
+
+    .ca-page .ca-bar-track {
+        height: 6px;
+        margin-top: 3px;
+        border-radius: 6px;
+        background: var(--bh-surface-3);
+        overflow: hidden;
+    }
+
+    .ca-page .ca-bar-fill { height: 100%; border-radius: 6px; }
+    .ca-page .ca-bar-expense { background: var(--bh-danger); }
+    .ca-page .ca-bar-income { background: var(--bh-success); }
+
+    .ca-page .ca-empty-inline {
+        padding: 0.35rem 0;
+        font-size: 0.85rem;
+        color: var(--bh-ink-400);
+    }
+
+    .ca-page .ca-balance-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.45rem 0;
+        border-bottom: 1px solid var(--bh-border);
+    }
+
+    .ca-page .ca-balance-name {
+        font-weight: 600;
+        color: var(--bh-ink-900);
+    }
+
+    .ca-page .ca-balance-amount {
+        font-weight: 650;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+    }
+
+    .ca-page .ca-balance-total {
+        margin-top: 0.25rem;
+        padding-top: 0.55rem;
+        border-top: 1px solid var(--bh-border-strong);
+        border-bottom: none;
+        font-weight: 650;
+    }
+</style>
+
+@code {
+    private const string CustomCategorySentinel = "__custom__";
+
+    private CompanyBookResponse? _book;
+    private List<CompanyAccountDto> _accounts = new();
+    private CompanySummaryDto _summary = new();
+    private List<CompanyTransactionDto> _transactions = new();
+
+    private int _year = DateTime.Today.Year;
+    private int _month = DateTime.Today.Month;
+
+    private bool _loading = true;
+    private bool _refreshing;
+    private bool _listLoading;
+    private string? _loadError;
+    private string? _listError;
+    private string? _flash;
+    private string? _actionError;
+
+    private string _filterType = "";
+    private string _filterAccountValue = "";
+    private string _filterKeyword = "";
+
+    private Guid? _editingId;
+    private string _formType = CompanyTransactionTypes.Expense;
+    private decimal _formAmount;
+    private DateTime _formDate = DateTime.Today;
+    private string _formCategory = "";
+    private string _formCustomCategory = "";
+    private string _formCounterparty = "";
+    private string _formAccountId = "";
+    private string _formToAccountId = "";
+    private bool _formRequiresInvoice = true;
+    private string _formNote = "";
+    private bool _saving;
+    private string? _formError;
+
+    private string _statsType = CompanyTransactionTypes.Expense;
+    private CompanyTransactionDto? _pendingDelete;
+
+    private string[] FormCategories => _formType == CompanyTransactionTypes.Income
+        ? CompanyAccountingCategories.Income
+        : CompanyAccountingCategories.Expense;
+
+    private IEnumerable<CompanyAccountDto> FormAccounts => _accounts.Where(a =>
+        !a.IsArchived || a.Id.ToString() == _formAccountId || a.Id.ToString() == _formToAccountId);
+
+    private List<CompanyCategoryStat> ActiveCategoryStats => _statsType == CompanyTransactionTypes.Income
+        ? _summary.IncomeCategoryStats
+        : _summary.ExpenseCategoryStats;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadInitialAsync();
+    }
+
+    private async Task LoadInitialAsync()
+    {
+        _loading = true;
+        _loadError = null;
+        StateHasChanged();
+        try
+        {
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadAllAsync()
+    {
+        var bookTask = ApiService.GetCompanyBookAsync();
+        var accountsTask = ApiService.GetCompanyAccountsAsync(includeArchived: true);
+        var summaryTask = ApiService.GetCompanySummaryAsync(_year, _month);
+        var transactionsTask = ApiService.GetCompanyTransactionsAsync(
+            _year, _month, NullIfEmpty(_filterType), ParseGuid(_filterAccountValue), NullIfEmpty(_filterKeyword));
+        await Task.WhenAll(bookTask, accountsTask, summaryTask, transactionsTask);
+        _book = await bookTask;
+        _accounts = await accountsTask;
+        _summary = await summaryTask;
+        _transactions = await transactionsTask;
+    }
+
+    private async Task RefreshAsync()
+    {
+        _flash = null;
+        _actionError = null;
+        _refreshing = true;
+        StateHasChanged();
+        try
+        {
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _actionError = L["CompanyAccounting_LoadFailed", ex.Message];
+        }
+        finally
+        {
+            _refreshing = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ChangeMonthAsync(int delta)
+    {
+        var d = new DateTime(_year, _month, 1).AddMonths(delta);
+        _year = d.Year;
+        _month = d.Month;
+        _flash = null;
+        _actionError = null;
+        _refreshing = true;
+        StateHasChanged();
+        try
+        {
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _actionError = L["CompanyAccounting_LoadFailed", ex.Message];
+        }
+        finally
+        {
+            _refreshing = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ApplyFiltersAsync()
+    {
+        _listError = null;
+        _listLoading = true;
+        StateHasChanged();
+        try
+        {
+            _transactions = await ApiService.GetCompanyTransactionsAsync(
+                _year, _month, NullIfEmpty(_filterType), ParseGuid(_filterAccountValue), NullIfEmpty(_filterKeyword));
+        }
+        catch (Exception ex)
+        {
+            _listError = L["CompanyAccounting_LoadFailed", ex.Message];
+        }
+        finally
+        {
+            _listLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ResetFiltersAsync()
+    {
+        _filterType = "";
+        _filterAccountValue = "";
+        _filterKeyword = "";
+        await ApplyFiltersAsync();
+    }
+
+    private void SetFormType(string type)
+    {
+        if (_formType == type) return;
+        _formType = type;
+        _formCategory = "";
+        _formCustomCategory = "";
+        _formToAccountId = "";
+        _formRequiresInvoice = true;
+        _formError = null;
+    }
+
+    private void StartEdit(CompanyTransactionDto t)
+    {
+        _flash = null;
+        _actionError = null;
+        _editingId = t.Id;
+        _formType = t.Type;
+        _formAmount = t.Amount;
+        _formDate = t.Date;
+        _formAccountId = t.AccountId?.ToString() ?? "";
+        _formToAccountId = t.ToAccountId?.ToString() ?? "";
+        _formRequiresInvoice = t.RequiresInvoice;
+        _formCounterparty = t.Counterparty ?? "";
+        _formNote = t.Note ?? "";
+        if (t.Type == CompanyTransactionTypes.Transfer)
+        {
+            _formCategory = "";
+            _formCustomCategory = "";
+        }
+        else if (FormCategories.Contains(t.Category))
+        {
+            _formCategory = t.Category;
+            _formCustomCategory = "";
+        }
+        else
+        {
+            _formCategory = CustomCategorySentinel;
+            _formCustomCategory = t.Category;
+        }
+        _formError = null;
+    }
+
+    private void CancelEdit() => ResetForm();
+
+    private void ResetForm()
+    {
+        _editingId = null;
+        _formType = CompanyTransactionTypes.Expense;
+        _formAmount = 0m;
+        _formDate = DateTime.Today;
+        _formCategory = "";
+        _formCustomCategory = "";
+        _formCounterparty = "";
+        _formAccountId = "";
+        _formToAccountId = "";
+        _formRequiresInvoice = true;
+        _formNote = "";
+        _formError = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        _formError = null;
+        _flash = null;
+        _actionError = null;
+
+        if (_formAmount <= 0)
+        {
+            _formError = L["CompanyAccounting_AmountRequired"];
+            return;
+        }
+
+        string category;
+        if (_formType == CompanyTransactionTypes.Transfer)
+        {
+            category = CompanyAccountingCategories.Transfer;
+        }
+        else
+        {
+            category = _formCategory == CustomCategorySentinel
+                ? (_formCustomCategory ?? "").Trim()
+                : _formCategory;
+            if (category.Length == 0)
+            {
+                _formError = L["CompanyAccounting_CategoryRequired"];
+                return;
+            }
+        }
+
+        var accountId = ParseGuid(_formAccountId);
+        var toAccountId = ParseGuid(_formToAccountId);
+        if (_formType == CompanyTransactionTypes.Transfer)
+        {
+            if (accountId == null || toAccountId == null)
+            {
+                _formError = L["CompanyAccounting_TransferAccountsRequired"];
+                return;
+            }
+            if (accountId == toAccountId)
+            {
+                _formError = L["CompanyAccounting_TransferSameAccount"];
+                return;
+            }
+        }
+
+        var request = new CompanyTransactionRequest
+        {
+            Type = _formType,
+            Amount = _formAmount,
+            Date = _formDate,
+            Category = category,
+            Counterparty = NullIfEmpty(_formCounterparty),
+            AccountId = accountId,
+            ToAccountId = toAccountId,
+            RequiresInvoice = _formType != CompanyTransactionTypes.Transfer && _formRequiresInvoice,
+            Note = NullIfEmpty(_formNote)
+        };
+
+        _saving = true;
+        StateHasChanged();
+        try
+        {
+            if (_editingId.HasValue)
+            {
+                await ApiService.UpdateCompanyTransactionAsync(_editingId.Value, request);
+            }
+            else
+            {
+                await ApiService.CreateCompanyTransactionAsync(request);
+            }
+            ResetForm();
+            _flash = L["CompanyAccounting_Saved"];
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _formError = L["CompanyAccounting_SaveFailed", ex.Message];
+        }
+        finally
+        {
+            _saving = false;
+            StateHasChanged();
+        }
+    }
+
+    private void CancelDelete() => _pendingDelete = null;
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (_pendingDelete == null) return;
+        var id = _pendingDelete.Id;
+        _pendingDelete = null;
+        _flash = null;
+        _actionError = null;
+        try
+        {
+            await ApiService.DeleteCompanyTransactionAsync(id);
+            if (_editingId == id) ResetForm();
+            _flash = L["CompanyAccounting_Deleted"];
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _actionError = L["CompanyAccounting_DeleteFailed", ex.Message];
+        }
+        StateHasChanged();
+    }
+
+    private string TypeLabel(string type) => type switch
+    {
+        CompanyTransactionTypes.Income => L["CompanyAccounting_TypeIncome"].Value,
+        CompanyTransactionTypes.Expense => L["CompanyAccounting_TypeExpense"].Value,
+        CompanyTransactionTypes.Transfer => L["CompanyAccounting_TypeTransfer"].Value,
+        _ => type
+    };
+
+    private string KindLabel(string kind) => kind switch
+    {
+        CompanyAccountKinds.Bank => L["CompanyAccounting_KindBank"].Value,
+        CompanyAccountKinds.Alipay => L["CompanyAccounting_KindAlipay"].Value,
+        CompanyAccountKinds.Wechat => L["CompanyAccounting_KindWechat"].Value,
+        CompanyAccountKinds.Cash => L["CompanyAccounting_KindCash"].Value,
+        CompanyAccountKinds.PersonalAdvance => L["CompanyAccounting_KindPersonalAdvance"].Value,
+        _ => kind
+    };
+
+    private string AccountOptionLabel(CompanyAccountDto a) => a.IsArchived
+        ? $"{a.Name}（{L["CompanyAccounting_Archived"].Value}）"
+        : a.Name;
+
+    private static string? NullIfEmpty(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static Guid? ParseGuid(string? value)
+        => Guid.TryParse(value, out var id) ? id : null;
+}

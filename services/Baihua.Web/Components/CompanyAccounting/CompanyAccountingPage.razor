@@ -1,0 +1,133 @@
+@inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
+
+<PageTitle>@L["CompanyAccounting_PageTitle"]</PageTitle>
+
+<div class="ca-page">
+    <div class="bh-page-header">
+        <div>
+            <h1 class="bh-page-title"><span class="bh-page-emoji">🏢</span>@L["CompanyAccounting_Title"]</h1>
+            <p class="bh-page-sub">@L["CompanyAccounting_Subtitle"]</p>
+        </div>
+    </div>
+
+    <div class="ca-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected="@(_tab == "ledger")"
+                class="ca-tab @(_tab == "ledger" ? "active" : "")" @onclick='() => _tab = "ledger"'>
+            @L["CompanyAccounting_TabLedger"]
+        </button>
+        <button type="button" role="tab" aria-selected="@(_tab == "accounts")"
+                class="ca-tab @(_tab == "accounts" ? "active" : "")" @onclick='() => _tab = "accounts"'>
+            @L["CompanyAccounting_TabAccounts"]
+        </button>
+    </div>
+
+    @if (_tab == "accounts")
+    {
+        <CompanyAccountsTab />
+    }
+    else
+    {
+        <CompanyLedgerTab />
+    }
+</div>
+
+<style>
+    .ca-page .ca-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        padding: 4px;
+        margin-bottom: 1rem;
+        width: fit-content;
+        max-width: 100%;
+        background: var(--bh-surface-2);
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+    }
+
+    .ca-page .ca-tab {
+        border: none;
+        background: transparent;
+        color: var(--bh-ink-500);
+        padding: 0.42rem 0.95rem;
+        border-radius: var(--bh-radius-sm);
+        font-size: 0.9rem;
+        font-weight: 550;
+        cursor: pointer;
+        transition: background-color 0.16s ease, color 0.16s ease;
+    }
+
+    .ca-page .ca-tab:hover {
+        color: var(--bh-ink-900);
+        background: var(--bh-surface-3);
+    }
+
+    .ca-page .ca-tab.active {
+        background: var(--bh-surface);
+        color: var(--bh-brand-700);
+        box-shadow: var(--bh-shadow-xs);
+    }
+
+    /* 语义文字 / 胶囊 / 弹窗：多个页签共用 */
+    .ca-page .ca-income { color: var(--bh-success-ink); }
+    .ca-page .ca-expense { color: var(--bh-danger); }
+    .ca-page .ca-transfer { color: var(--bh-ink-700); }
+
+    .ca-page .ca-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.14rem 0.52rem;
+        border-radius: 999px;
+        font-size: 0.74rem;
+        font-weight: 600;
+        white-space: nowrap;
+        background: var(--bh-surface-3);
+        color: var(--bh-ink-500);
+    }
+
+    .ca-page .ca-pill-income { background: var(--bh-success-bg); color: var(--bh-success-ink); }
+    .ca-page .ca-pill-expense { background: var(--bh-danger-bg); color: var(--bh-danger); }
+    .ca-page .ca-pill-transfer { background: var(--bh-brand-50); color: var(--bh-brand-700); }
+    .ca-page .ca-pill-warn { background: var(--bh-warning-bg); color: var(--bh-warning-ink); }
+
+    .ca-page .ca-error { color: var(--bh-danger); }
+
+    .ca-page .ca-modal-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 1050;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+        background: rgba(0, 0, 0, 0.45);
+    }
+
+    .ca-page .ca-modal {
+        width: 100%;
+        max-width: 420px;
+        padding: 1.25rem 1.5rem;
+        background: var(--bh-surface);
+        color: var(--bh-ink-700);
+        border: 1px solid var(--bh-border-strong);
+        border-radius: var(--bh-radius-lg);
+        box-shadow: var(--bh-shadow-lg);
+    }
+
+    .ca-page .ca-modal h3 {
+        margin: 0 0 0.6rem;
+        font-size: 1.05rem;
+        color: var(--bh-ink-900);
+    }
+
+    .ca-page .ca-modal-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 0.5rem;
+        margin-top: 1rem;
+    }
+</style>
+
+@code {
+    private string _tab = "ledger";
+}

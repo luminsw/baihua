@@ -7487,4 +7487,418 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="Stock2_RuleLegend" xml:space="preserve">
     <value>规则（本地算，不看 AI）：跌破成本 15% → 复核 · 从系统记录到的最高价回撤 10%（高点需曾赚 10% 以上）→ 复核 · 浮盈过 30% → 提示减 1/3（不改结论） · 持有满 2 年仍小亏 → 复核 · 单票超 40% → 减仓</value>
   </data>
+  <data name="Nav_CompanyAccounting" xml:space="preserve">
+    <value>公司记账</value>
+  </data>
+  <data name="CompanyAccounting_PageTitle" xml:space="preserve">
+    <value>公司记账</value>
+  </data>
+  <data name="CompanyAccounting_Title" xml:space="preserve">
+    <value>公司记账</value>
+  </data>
+  <data name="CompanyAccounting_Subtitle" xml:space="preserve">
+    <value>一人公司收支流水与经营账本（独立于家庭记账）</value>
+  </data>
+  <data name="CompanyAccounting_TabLedger" xml:space="preserve">
+    <value>流水</value>
+  </data>
+  <data name="CompanyAccounting_TabAccounts" xml:space="preserve">
+    <value>账户</value>
+  </data>
+  <data name="CompanyAccounting_Loading" xml:space="preserve">
+    <value>加载中…</value>
+  </data>
+  <data name="CompanyAccounting_Retry" xml:space="preserve">
+    <value>重试</value>
+  </data>
+  <data name="CompanyAccounting_Refresh" xml:space="preserve">
+    <value>刷新</value>
+  </data>
+  <data name="CompanyAccounting_LoadFailed" xml:space="preserve">
+    <value>加载失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_Saved" xml:space="preserve">
+    <value>已保存</value>
+  </data>
+  <data name="CompanyAccounting_Deleted" xml:space="preserve">
+    <value>已删除</value>
+  </data>
+  <data name="CompanyAccounting_DeleteFailed" xml:space="preserve">
+    <value>删除失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_SaveFailed" xml:space="preserve">
+    <value>保存失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_Cancel" xml:space="preserve">
+    <value>取消</value>
+  </data>
+  <data name="CompanyAccounting_ConfirmDelete" xml:space="preserve">
+    <value>确认删除</value>
+  </data>
+  <data name="CompanyAccounting_Edit" xml:space="preserve">
+    <value>编辑</value>
+  </data>
+  <data name="CompanyAccounting_Delete" xml:space="preserve">
+    <value>删除</value>
+  </data>
+  <data name="CompanyAccounting_PrevMonth" xml:space="preserve">
+    <value>上月</value>
+  </data>
+  <data name="CompanyAccounting_NextMonth" xml:space="preserve">
+    <value>下月</value>
+  </data>
+  <data name="CompanyAccounting_MonthLabel" xml:space="preserve">
+    <value>{0}年{1}月</value>
+  </data>
+  <data name="CompanyAccounting_MonthIncome" xml:space="preserve">
+    <value>本月收入</value>
+  </data>
+  <data name="CompanyAccounting_MonthExpense" xml:space="preserve">
+    <value>本月支出</value>
+  </data>
+  <data name="CompanyAccounting_MonthBalance" xml:space="preserve">
+    <value>本月结余</value>
+  </data>
+  <data name="CompanyAccounting_YtdBalance" xml:space="preserve">
+    <value>本年累计结余</value>
+  </data>
+  <data name="CompanyAccounting_YtdHint" xml:space="preserve">
+    <value>本年收入 {0} · 支出 {1}</value>
+  </data>
+  <data name="CompanyAccounting_PendingTitle" xml:space="preserve">
+    <value>待办</value>
+  </data>
+  <data name="CompanyAccounting_PendingClear" xml:space="preserve">
+    <value>暂无待办</value>
+  </data>
+  <data name="CompanyAccounting_UninvoicedIncome" xml:space="preserve">
+    <value>待开票收入</value>
+  </data>
+  <data name="CompanyAccounting_MissingExpenseInvoice" xml:space="preserve">
+    <value>缺成本票支出</value>
+  </data>
+  <data name="CompanyAccounting_PendingCount" xml:space="preserve">
+    <value>{0} 笔 · ¥{1}</value>
+  </data>
+  <data name="CompanyAccounting_AddHeader" xml:space="preserve">
+    <value>记一笔</value>
+  </data>
+  <data name="CompanyAccounting_EditHeader" xml:space="preserve">
+    <value>编辑流水</value>
+  </data>
+  <data name="CompanyAccounting_CancelEdit" xml:space="preserve">
+    <value>取消编辑</value>
+  </data>
+  <data name="CompanyAccounting_TypeExpense" xml:space="preserve">
+    <value>支出</value>
+  </data>
+  <data name="CompanyAccounting_TypeIncome" xml:space="preserve">
+    <value>收入</value>
+  </data>
+  <data name="CompanyAccounting_TypeTransfer" xml:space="preserve">
+    <value>内部转账</value>
+  </data>
+  <data name="CompanyAccounting_Amount" xml:space="preserve">
+    <value>金额（元）</value>
+  </data>
+  <data name="CompanyAccounting_AmountPlaceholder" xml:space="preserve">
+    <value>0.00</value>
+  </data>
+  <data name="CompanyAccounting_Date" xml:space="preserve">
+    <value>日期</value>
+  </data>
+  <data name="CompanyAccounting_Category" xml:space="preserve">
+    <value>分类</value>
+  </data>
+  <data name="CompanyAccounting_CategorySelect" xml:space="preserve">
+    <value>请选择分类</value>
+  </data>
+  <data name="CompanyAccounting_CategoryCustom" xml:space="preserve">
+    <value>自定义分类…</value>
+  </data>
+  <data name="CompanyAccounting_CategoryCustomPlaceholder" xml:space="preserve">
+    <value>输入分类名称</value>
+  </data>
+  <data name="CompanyAccounting_Counterparty" xml:space="preserve">
+    <value>对方单位（选填）</value>
+  </data>
+  <data name="CompanyAccounting_CounterpartyPlaceholder" xml:space="preserve">
+    <value>客户 / 供应商</value>
+  </data>
+  <data name="CompanyAccounting_Account" xml:space="preserve">
+    <value>资金账户</value>
+  </data>
+  <data name="CompanyAccounting_AccountUnset" xml:space="preserve">
+    <value>未指定账户</value>
+  </data>
+  <data name="CompanyAccounting_FromAccount" xml:space="preserve">
+    <value>转出账户</value>
+  </data>
+  <data name="CompanyAccounting_ToAccount" xml:space="preserve">
+    <value>转入账户</value>
+  </data>
+  <data name="CompanyAccounting_SelectAccount" xml:space="preserve">
+    <value>请选择账户</value>
+  </data>
+  <data name="CompanyAccounting_RequiresInvoice" xml:space="preserve">
+    <value>需要发票（提醒待开票 / 缺票）</value>
+  </data>
+  <data name="CompanyAccounting_Note" xml:space="preserve">
+    <value>备注（选填）</value>
+  </data>
+  <data name="CompanyAccounting_NotePlaceholder" xml:space="preserve">
+    <value>合同号、用途等</value>
+  </data>
+  <data name="CompanyAccounting_Save" xml:space="preserve">
+    <value>保存</value>
+  </data>
+  <data name="CompanyAccounting_Saving" xml:space="preserve">
+    <value>保存中…</value>
+  </data>
+  <data name="CompanyAccounting_NoAccountHint" xml:space="preserve">
+    <value>还没有资金账户，可先不指定，或到「账户」页签添加。</value>
+  </data>
+  <data name="CompanyAccounting_FormHint" xml:space="preserve">
+    <value>流水记实际收付的含税金额；内部转账不计入收入/支出。</value>
+  </data>
+  <data name="CompanyAccounting_AmountRequired" xml:space="preserve">
+    <value>请输入大于 0 的金额</value>
+  </data>
+  <data name="CompanyAccounting_CategoryRequired" xml:space="preserve">
+    <value>请选择或输入分类</value>
+  </data>
+  <data name="CompanyAccounting_TransferAccountsRequired" xml:space="preserve">
+    <value>内部转账需要选择转出和转入账户</value>
+  </data>
+  <data name="CompanyAccounting_TransferSameAccount" xml:space="preserve">
+    <value>转出和转入账户不能相同</value>
+  </data>
+  <data name="CompanyAccounting_TransferNoInvoice" xml:space="preserve">
+    <value>内部转账不计收支、不需要发票</value>
+  </data>
+  <data name="CompanyAccounting_CategoryStats" xml:space="preserve">
+    <value>分类统计</value>
+  </data>
+  <data name="CompanyAccounting_StatsExpense" xml:space="preserve">
+    <value>支出</value>
+  </data>
+  <data name="CompanyAccounting_StatsIncome" xml:space="preserve">
+    <value>收入</value>
+  </data>
+  <data name="CompanyAccounting_NoStats" xml:space="preserve">
+    <value>本月暂无数据</value>
+  </data>
+  <data name="CompanyAccounting_StatsCount" xml:space="preserve">
+    <value>×{0}</value>
+  </data>
+  <data name="CompanyAccounting_AccountBalances" xml:space="preserve">
+    <value>账户余额</value>
+  </data>
+  <data name="CompanyAccounting_NoAccounts" xml:space="preserve">
+    <value>还没有资金账户</value>
+  </data>
+  <data name="CompanyAccounting_AccountTotal" xml:space="preserve">
+    <value>合计</value>
+  </data>
+  <data name="CompanyAccounting_PersonalAdvanceHint" xml:space="preserve">
+    <value>个人垫付余额为负表示公司欠老板；报销用「内部转账」从对公户转入，不重复计入费用。</value>
+  </data>
+  <data name="CompanyAccounting_TransactionsHeader" xml:space="preserve">
+    <value>流水明细</value>
+  </data>
+  <data name="CompanyAccounting_TransactionsCount" xml:space="preserve">
+    <value>共 {0} 条</value>
+  </data>
+  <data name="CompanyAccounting_FilterType" xml:space="preserve">
+    <value>类型</value>
+  </data>
+  <data name="CompanyAccounting_FilterAllTypes" xml:space="preserve">
+    <value>全部类型</value>
+  </data>
+  <data name="CompanyAccounting_FilterAccount" xml:space="preserve">
+    <value>账户</value>
+  </data>
+  <data name="CompanyAccounting_FilterAllAccounts" xml:space="preserve">
+    <value>全部账户</value>
+  </data>
+  <data name="CompanyAccounting_FilterKeywordLabel" xml:space="preserve">
+    <value>关键字</value>
+  </data>
+  <data name="CompanyAccounting_FilterKeyword" xml:space="preserve">
+    <value>搜对方 / 备注 / 分类</value>
+  </data>
+  <data name="CompanyAccounting_FilterApply" xml:space="preserve">
+    <value>查询</value>
+  </data>
+  <data name="CompanyAccounting_FilterReset" xml:space="preserve">
+    <value>重置</value>
+  </data>
+  <data name="CompanyAccounting_NoTransactions" xml:space="preserve">
+    <value>本月还没有符合条件的流水</value>
+  </data>
+  <data name="CompanyAccounting_ColDate" xml:space="preserve">
+    <value>日期</value>
+  </data>
+  <data name="CompanyAccounting_ColType" xml:space="preserve">
+    <value>类型</value>
+  </data>
+  <data name="CompanyAccounting_ColCategory" xml:space="preserve">
+    <value>分类</value>
+  </data>
+  <data name="CompanyAccounting_ColCounterparty" xml:space="preserve">
+    <value>对方</value>
+  </data>
+  <data name="CompanyAccounting_ColAccount" xml:space="preserve">
+    <value>账户</value>
+  </data>
+  <data name="CompanyAccounting_ColAmount" xml:space="preserve">
+    <value>金额</value>
+  </data>
+  <data name="CompanyAccounting_ColInvoice" xml:space="preserve">
+    <value>票</value>
+  </data>
+  <data name="CompanyAccounting_ColNote" xml:space="preserve">
+    <value>备注</value>
+  </data>
+  <data name="CompanyAccounting_ColActions" xml:space="preserve">
+    <value>操作</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceLinked" xml:space="preserve">
+    <value>已关联</value>
+  </data>
+  <data name="CompanyAccounting_InvoicePending" xml:space="preserve">
+    <value>待票</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceNotRequired" xml:space="preserve">
+    <value>—</value>
+  </data>
+  <data name="CompanyAccounting_ConfirmDeleteTitle" xml:space="preserve">
+    <value>删除流水</value>
+  </data>
+  <data name="CompanyAccounting_ConfirmDeleteMessage" xml:space="preserve">
+    <value>确定删除这条流水吗？</value>
+  </data>
+  <data name="CompanyAccounting_DeleteIrreversible" xml:space="preserve">
+    <value>删除后不可恢复；已关联的发票只会解除关联。</value>
+  </data>
+  <data name="CompanyAccounting_KindBank" xml:space="preserve">
+    <value>对公银行</value>
+  </data>
+  <data name="CompanyAccounting_KindAlipay" xml:space="preserve">
+    <value>支付宝</value>
+  </data>
+  <data name="CompanyAccounting_KindWechat" xml:space="preserve">
+    <value>微信</value>
+  </data>
+  <data name="CompanyAccounting_KindCash" xml:space="preserve">
+    <value>现金</value>
+  </data>
+  <data name="CompanyAccounting_KindPersonalAdvance" xml:space="preserve">
+    <value>个人垫付</value>
+  </data>
+  <data name="CompanyAccounting_Archived" xml:space="preserve">
+    <value>已归档</value>
+  </data>
+  <data name="CompanyAccounting_AccountsHeader" xml:space="preserve">
+    <value>资金账户</value>
+  </data>
+  <data name="CompanyAccounting_AddAccount" xml:space="preserve">
+    <value>新增账户</value>
+  </data>
+  <data name="CompanyAccounting_EditAccount" xml:space="preserve">
+    <value>编辑账户</value>
+  </data>
+  <data name="CompanyAccounting_AccountName" xml:space="preserve">
+    <value>账户名称</value>
+  </data>
+  <data name="CompanyAccounting_AccountNamePlaceholder" xml:space="preserve">
+    <value>如：对公账户 / 支付宝</value>
+  </data>
+  <data name="CompanyAccounting_AccountKind" xml:space="preserve">
+    <value>账户类型</value>
+  </data>
+  <data name="CompanyAccounting_OpeningBalance" xml:space="preserve">
+    <value>期初余额（元）</value>
+  </data>
+  <data name="CompanyAccounting_AccountNote" xml:space="preserve">
+    <value>备注（选填）</value>
+  </data>
+  <data name="CompanyAccounting_AccountSave" xml:space="preserve">
+    <value>保存账户</value>
+  </data>
+  <data name="CompanyAccounting_AccountSaveFailed" xml:space="preserve">
+    <value>保存账户失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_AccountRequired" xml:space="preserve">
+    <value>请输入账户名称</value>
+  </data>
+  <data name="CompanyAccounting_AccountArchiveHint" xml:space="preserve">
+    <value>归档后不再出现在记账下拉里，历史统计照常保留；有流水引用的账户不能删除，只能归档。</value>
+  </data>
+  <data name="CompanyAccounting_AccountNoAccounts" xml:space="preserve">
+    <value>还没有账户，先新建一个「对公账户」或「个人垫付」。</value>
+  </data>
+  <data name="CompanyAccounting_AccountColName" xml:space="preserve">
+    <value>名称</value>
+  </data>
+  <data name="CompanyAccounting_AccountColKind" xml:space="preserve">
+    <value>类型</value>
+  </data>
+  <data name="CompanyAccounting_AccountColOpening" xml:space="preserve">
+    <value>期初余额</value>
+  </data>
+  <data name="CompanyAccounting_AccountColBalance" xml:space="preserve">
+    <value>当前余额</value>
+  </data>
+  <data name="CompanyAccounting_AccountColStatus" xml:space="preserve">
+    <value>状态</value>
+  </data>
+  <data name="CompanyAccounting_AccountColActions" xml:space="preserve">
+    <value>操作</value>
+  </data>
+  <data name="CompanyAccounting_Active" xml:space="preserve">
+    <value>使用中</value>
+  </data>
+  <data name="CompanyAccounting_Archive" xml:space="preserve">
+    <value>归档</value>
+  </data>
+  <data name="CompanyAccounting_Unarchive" xml:space="preserve">
+    <value>恢复</value>
+  </data>
+  <data name="CompanyAccounting_AccountDeleteConfirmTitle" xml:space="preserve">
+    <value>删除账户</value>
+  </data>
+  <data name="CompanyAccounting_AccountDeleteConfirmMessage" xml:space="preserve">
+    <value>确定删除账户「{0}」吗？有流水引用的账户不能删除，只能归档。</value>
+  </data>
+  <data name="CompanyAccounting_AccountDeleteFailed" xml:space="preserve">
+    <value>删除账户失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_ProfileHeader" xml:space="preserve">
+    <value>公司资料</value>
+  </data>
+  <data name="CompanyAccounting_BookName" xml:space="preserve">
+    <value>账套名称</value>
+  </data>
+  <data name="CompanyAccounting_CompanyName" xml:space="preserve">
+    <value>公司抬头</value>
+  </data>
+  <data name="CompanyAccounting_TaxNo" xml:space="preserve">
+    <value>税号</value>
+  </data>
+  <data name="CompanyAccounting_ProfileNote" xml:space="preserve">
+    <value>备注</value>
+  </data>
+  <data name="CompanyAccounting_SaveProfile" xml:space="preserve">
+    <value>保存资料</value>
+  </data>
+  <data name="CompanyAccounting_ProfileSaved" xml:space="preserve">
+    <value>公司资料已保存</value>
+  </data>
+  <data name="CompanyAccounting_ProfileNameRequired" xml:space="preserve">
+    <value>账套名称不能为空</value>
+  </data>
+  <data name="CompanyAccounting_ProfileSaveFailed" xml:space="preserve">
+    <value>保存资料失败：{0}</value>
+  </data>
 </root>

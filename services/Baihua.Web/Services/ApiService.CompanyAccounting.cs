@@ -1,0 +1,116 @@
+using System.Net.Http.Json;
+using Baihua.Contracts.CompanyAccounting;
+
+namespace Baihua.Web.Services;
+
+/// <summary>公司记账（一人公司）API 客户端：全部走 /api/company-accounting。</summary>
+public partial class ApiService
+{
+    public async Task<CompanyBookResponse> GetCompanyBookAsync(CancellationToken cancellationToken = default)
+        => await GetCompanyJsonAsync<CompanyBookResponse>("/api/company-accounting/book", cancellationToken);
+
+    public async Task<CompanyBookDto> UpdateCompanyBookAsync(CompanyBookUpdateRequest request, CancellationToken cancellationToken = default)
+        => await PutCompanyJsonAsync<CompanyBookDto>("/api/company-accounting/book", request, cancellationToken);
+
+    public async Task<List<CompanyAccountDto>> GetCompanyAccountsAsync(bool includeArchived = false, CancellationToken cancellationToken = default)
+        => await GetCompanyJsonAsync<List<CompanyAccountDto>>(
+            "/api/company-accounting/accounts" + (includeArchived ? "?includeArchived=true" : ""), cancellationToken);
+
+    public async Task<CompanyAccountDto> CreateCompanyAccountAsync(CompanyAccountRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/company-accounting/accounts", JsonContent.Create(request), linked.Token);
+        return await ReadCompanyJsonAsync<CompanyAccountDto>(response, linked.Token);
+    }
+
+    public async Task<CompanyAccountDto> UpdateCompanyAccountAsync(Guid id, CompanyAccountRequest request, CancellationToken cancellationToken = default)
+        => await PutCompanyJsonAsync<CompanyAccountDto>($"/api/company-accounting/accounts/{id}", request, cancellationToken);
+
+    public async Task DeleteCompanyAccountAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await DeleteWithMetricsAsync($"/api/company-accounting/accounts/{id}", linked.Token);
+        await EnsureCompanySuccessAsync(response);
+    }
+
+    public async Task<List<CompanyTransactionDto>> GetCompanyTransactionsAsync(
+        int? year = null, int? month = null, string? type = null,
+        Guid? accountId = null, string? keyword = null, CancellationToken cancellationToken = default)
+    {
+        var query = new List<string>();
+        if (year.HasValue) query.Add($"year={year.Value}");
+        if (month.HasValue) query.Add($"month={month.Value}");
+        if (!string.IsNullOrWhiteSpace(type)) query.Add($"type={Uri.EscapeDataString(type.Trim())}");
+        if (accountId.HasValue) query.Add($"accountId={accountId.Value}");
+        if (!string.IsNullOrWhiteSpace(keyword)) query.Add($"keyword={Uri.EscapeDataString(keyword.Trim())}");
+        var endpoint = "/api/company-accounting/transactions" + (query.Count > 0 ? "?" + string.Join("&", query) : "");
+        return await GetCompanyJsonAsync<List<CompanyTransactionDto>>(endpoint, cancellationToken);
+    }
+
+    public async Task<CompanyTransactionDto> CreateCompanyTransactionAsync(CompanyTransactionRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/company-accounting/transactions", JsonContent.Create(request), linked.Token);
+        return await ReadCompanyJsonAsync<CompanyTransactionDto>(response, linked.Token);
+    }
+
+    public async Task<CompanyTransactionDto> UpdateCompanyTransactionAsync(Guid id, CompanyTransactionRequest request, CancellationToken cancellationToken = default)
+        => await PutCompanyJsonAsync<CompanyTransactionDto>($"/api/company-accounting/transactions/{id}", request, cancellationToken);
+
+    public async Task DeleteCompanyTransactionAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await DeleteWithMetricsAsync($"/api/company-accounting/transactions/{id}", linked.Token);
+        await EnsureCompanySuccessAsync(response);
+    }
+
+    public async Task<CompanySummaryDto> GetCompanySummaryAsync(
+        int? year = null, int? month = null, int? quarter = null, CancellationToken cancellationToken = default)
+    {
+        var query = new List<string>();
+        if (year.HasValue) query.Add($"year={year.Value}");
+        if (month.HasValue) query.Add($"month={month.Value}");
+        if (quarter.HasValue) query.Add($"quarter={quarter.Value}");
+        var endpoint = "/api/company-accounting/summary" + (query.Count > 0 ? "?" + string.Join("&", query) : "");
+        return await GetCompanyJsonAsync<CompanySummaryDto>(endpoint, cancellationToken);
+    }
+
+    private async Task<T> GetCompanyJsonAsync<T>(string endpoint, CancellationToken cancellationToken)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync(endpoint, linked.Token);
+        return await ReadCompanyJsonAsync<T>(response, linked.Token);
+    }
+
+    private async Task<T> PutCompanyJsonAsync<T>(string endpoint, object request, CancellationToken cancellationToken)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        EnsurePrimaryBaseAddress();
+        var response = await _httpClient.PutAsync(endpoint, JsonContent.Create(request), linked.Token);
+        return await ReadCompanyJsonAsync<T>(response, linked.Token);
+    }
+
+    private static async Task<T> ReadCompanyJsonAsync<T>(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        if (!response.IsSuccessStatusCode)
+        {
+            var error = await TryGetErrorMessageAsync(response);
+            throw new InvalidOperationException(error ?? $"请求失败（HTTP {(int)response.StatusCode}）");
+        }
+        return await response.Content.ReadFromJsonAsync<T>(cancellationToken)
+               ?? throw new InvalidOperationException("服务端返回了空响应");
+    }
+
+    private static async Task EnsureCompanySuccessAsync(HttpResponseMessage response)
+    {
+        if (response.IsSuccessStatusCode) return;
+        var error = await TryGetErrorMessageAsync(response);
+        throw new InvalidOperationException(error ?? $"请求失败（HTTP {(int)response.StatusCode}）");
+    }
+}
