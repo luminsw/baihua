@@ -173,11 +173,14 @@ public partial class ApiService
     }
 
     public async Task<CompanyCsvDownload> DownloadCompanyInvoicesCsvAsync(
-        int? year = null, int? quarter = null, CancellationToken cancellationToken = default)
+        int? year = null, int? quarter = null, DateTime? from = null, DateTime? to = null,
+        CancellationToken cancellationToken = default)
     {
         var query = new List<string>();
         if (year.HasValue) query.Add($"year={year.Value}");
         if (quarter.HasValue) query.Add($"quarter={quarter.Value}");
+        if (from.HasValue) query.Add($"from={from.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}");
+        if (to.HasValue) query.Add($"to={to.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}");
         var endpoint = "/api/company-accounting/export/invoices.csv"
                        + (query.Count > 0 ? "?" + string.Join("&", query) : "");
         return await DownloadCompanyCsvAsync(endpoint, "company-invoices.csv", cancellationToken);

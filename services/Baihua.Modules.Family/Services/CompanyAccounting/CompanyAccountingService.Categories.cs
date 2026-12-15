@@ -48,6 +48,7 @@ public partial class CompanyAccountingService
             BookId = book.Id,
             Name = name,
             Type = type,
+            IsVatTaxable = type != CompanyTransactionTypes.Income || req.IsVatTaxable,
             SortOrder = maxSort + 1,
             CreatedAt = DateTime.UtcNow
         };
@@ -95,6 +96,7 @@ public partial class CompanyAccountingService
                 Name = name,
                 Type = CompanyTransactionTypes.Income,
                 IsPreset = true,
+                IsVatTaxable = CompanyAccountingCategories.IsPresetIncomeVatTaxable(name),
                 SortOrder = order++
             });
         }
@@ -106,6 +108,7 @@ public partial class CompanyAccountingService
                 Name = name,
                 Type = CompanyTransactionTypes.Expense,
                 IsPreset = true,
+                IsVatTaxable = true,
                 SortOrder = order++
             });
         }
@@ -124,6 +127,7 @@ public partial class CompanyAccountingService
         Name = c.Name,
         Type = c.Type,
         IsPreset = false,
+        IsVatTaxable = c.IsVatTaxable,
         SortOrder = c.SortOrder
     };
 }

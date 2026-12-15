@@ -24,12 +24,14 @@ public class CompanyAccountingCategoryTests : IDisposable
             Assert.Null(c.Id);
             Assert.True(c.IsPreset);
             Assert.Equal(CompanyTransactionTypes.Income, c.Type);
+            Assert.Equal(!CompanyAccountingCategories.NonVatTaxableIncome.Contains(c.Name), c.IsVatTaxable);
         });
         Assert.All(initial.Expense, c =>
         {
             Assert.Null(c.Id);
             Assert.True(c.IsPreset);
             Assert.Equal(CompanyTransactionTypes.Expense, c.Type);
+            Assert.True(c.IsVatTaxable);
         });
 
         var income = await Svc.CreateCategoryAsync(new CompanyCategoryRequest
@@ -62,6 +64,42 @@ public class CompanyAccountingCategoryTests : IDisposable
             Assert.NotNull(c.Id);
             Assert.False(c.IsPreset);
         });
+    }
+
+    [Fact]
+    public async Task VatTaxable_DefaultsPresetAndPersistsCustomIncomeFlag()
+    {
+        var initial = await Svc.GetCategoriesAsync();
+        Assert.Contains(initial.Income, c => c.Name == "利息收入" && !c.IsVatTaxable);
+        Assert.Contains(initial.Income, c => c.Name == "政府补贴" && !c.IsVatTaxable);
+        Assert.Contains(initial.Income, c => c.Name == "营业外收入" && !c.IsVatTaxable);
+        Assert.Contains(initial.Income, c => c.Name == "主营业务收入" && c.IsVatTaxable);
+        Assert.Contains(initial.Income, c => c.Name == "其他收入" && c.IsVatTaxable);
+
+        var exempt = await Svc.CreateCategoryAsync(new CompanyCategoryRequest
+        {
+            Name = "免税补助", Type = CompanyTransactionTypes.Income, IsVatTaxable = false
+        });
+        Assert.False(exempt.IsVatTaxable);
+
+        // 默认（不传）按应税
+        var taxable = await Svc.CreateCategoryAsync(new CompanyCategoryRequest
+        {
+            Name = "技术服务费", Type = CompanyTransactionTypes.Income
+        });
+        Assert.True(taxable.IsVatTaxable);
+
+        // 支出分类不参与增值税销售额口径，恒为 true
+        var expense = await Svc.CreateCategoryAsync(new CompanyCategoryRequest
+        {
+            Name = "特殊支出", Type = CompanyTransactionTypes.Expense, IsVatTaxable = false
+        });
+        Assert.True(expense.IsVatTaxable);
+
+        var merged = await Svc.GetCategoriesAsync();
+        Assert.False(Assert.Single(merged.Income, c => c.Name == "免税补助").IsVatTaxable);
+        Assert.True(Assert.Single(merged.Income, c => c.Name == "技术服务费").IsVatTaxable);
+        Assert.True(Assert.Single(merged.Expense, c => c.Name == "特殊支出").IsVatTaxable);
     }
 
     [Fact]

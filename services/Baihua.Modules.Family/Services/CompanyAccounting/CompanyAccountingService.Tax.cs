@@ -47,7 +47,19 @@ public partial class CompanyAccountingService
                         i.Kind == CompanyInvoiceKinds.Special && i.Deductible)
             .Sum(i => i.TaxAmount);
 
-        // 本季未开票收入：本季收入流水中没有关联任何有效销项发票的部分（含税金额）
+        // 本季未开票收入：本季收入流水中没有关联任何有效销项发票的部分（含税金额）。
+        // 只统计「增值税应税」分类：预置利息收入/政府补贴/营业外收入与自定义的非应税分类不计入。
+        var nonVatTaxableIncomeCategories = new HashSet<string>(
+            CompanyAccountingCategories.NonVatTaxableIncome, StringComparer.Ordinal);
+        var customIncomeCategories = await db.CompanyCategories.AsNoTracking()
+            .Where(c => c.BookId == book.Id && c.Type == CompanyTransactionTypes.Income)
+            .Select(c => new { c.Name, c.IsVatTaxable })
+            .ToListAsync(ct);
+        foreach (var c in customIncomeCategories)
+        {
+            if (c.IsVatTaxable) nonVatTaxableIncomeCategories.Remove(c.Name);
+            else nonVatTaxableIncomeCategories.Add(c.Name);
+        }
         var linkedOutputTxIds = (await db.CompanyInvoices.AsNoTracking()
                 .Where(i => i.BookId == book.Id &&
                             i.Status == CompanyInvoiceStatuses.Valid &&
@@ -60,10 +72,11 @@ public partial class CompanyAccountingService
             .Where(t => t.BookId == book.Id &&
                         t.Type == CompanyTransactionTypes.Income &&
                         t.Date >= quarterStart && t.Date < quarterEnd)
-            .Select(t => new { t.Id, t.Amount })
+            .Select(t => new { t.Id, t.Amount, t.Category })
             .ToListAsync(ct);
         var uninvoicedIncome = quarterIncome
-            .Where(t => !linkedOutputTxIds.Contains(t.Id))
+            .Where(t => !linkedOutputTxIds.Contains(t.Id) &&
+                        !nonVatTaxableIncomeCategories.Contains(t.Category))
             .Sum(t => t.Amount);
 
         // 年度累计收支：年初至所选季度末（不含 transfer）

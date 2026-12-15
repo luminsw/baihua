@@ -68,6 +68,13 @@ public static class CompanyAccountingCategories
         "营业成本", "外包服务", "云服务与软件", "办公费", "差旅费", "市场推广", "房租物业",
         "水电网络", "工资社保", "银行手续费", "税费", "咨询服务", "业务招待", "其他支出"
     ];
+
+    /// <summary>预置收入分类中默认不计入增值税销售额的项（利息、政府补贴、营业外收入通常非增值税应税收入）</summary>
+    public static readonly string[] NonVatTaxableIncome = ["利息收入", "政府补贴", "营业外收入"];
+
+    /// <summary>预置收入分类是否计入增值税销售额（未开票收入估算口径）</summary>
+    public static bool IsPresetIncomeVatTaxable(string name)
+        => !NonVatTaxableIncome.Contains(name);
 }
 
 /// <summary>税务参数默认值（与 docs/COMPANY_ACCOUNTING.md 附录 C 一致）</summary>
@@ -466,6 +473,8 @@ public class CompanyCategoryDto
     public string Type { get; set; } = CompanyTransactionTypes.Expense;
     /// <summary>是否为预置分类（预置由代码提供，不可删除）</summary>
     public bool IsPreset { get; set; }
+    /// <summary>是否计入增值税销售额（用于未开票收入估算；仅收入分类有业务意义，支出分类恒为 true）</summary>
+    public bool IsVatTaxable { get; set; } = true;
     public int SortOrder { get; set; }
 }
 
@@ -480,6 +489,8 @@ public class CompanyCategoryRequest
     public string Name { get; set; } = "";
     /// <summary>income / expense（transfer 的分类固定为「内部转账」，不支持自定义）</summary>
     public string Type { get; set; } = CompanyTransactionTypes.Expense;
+    /// <summary>是否计入增值税销售额（仅收入分类生效；默认计入）</summary>
+    public bool IsVatTaxable { get; set; } = true;
 }
 
 // ---------------- 税务估算 ----------------

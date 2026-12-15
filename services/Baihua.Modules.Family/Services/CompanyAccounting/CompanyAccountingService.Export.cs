@@ -51,10 +51,11 @@ public partial class CompanyAccountingService
     }
 
     public async Task<CompanyCsvExport> ExportInvoicesCsvAsync(
-        int? year = null, int? quarter = null, CancellationToken ct = default)
+        int? year = null, int? quarter = null, DateTime? from = null, DateTime? to = null,
+        CancellationToken ct = default)
     {
-        var (start, end) = ResolveExportRange(year, quarter, null, null);
-        var fileName = BuildCsvFileName("company-invoices", year, quarter, null, null);
+        var (start, end) = ResolveExportRange(year, quarter, from, to);
+        var fileName = BuildCsvFileName("company-invoices", year, quarter, from, to);
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var book = await EnsureDefaultBookAsync(db, ct);

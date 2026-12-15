@@ -17,7 +17,10 @@ public sealed class CompanyTaxInput
     public decimal OutputTax { get; set; }
     /// <summary>本季 valid 且可抵扣的进项专票税额合计（一般纳税人用）</summary>
     public decimal DeductibleInputTax { get; set; }
-    /// <summary>本季未开票收入（含税，来自未关联有效销项发票的收入流水）</summary>
+    /// <summary>
+    /// 本季未开票收入（含税，来自未关联有效销项发票且分类标记为增值税应税的收入流水；
+    /// 利息收入、政府补贴、营业外收入等非应税分类不计入）
+    /// </summary>
     public decimal UninvoicedIncome { get; set; }
     /// <summary>年初至季末的收入流水合计（含税）</summary>
     public decimal YtdIncome { get; set; }
@@ -149,7 +152,7 @@ public static class CompanyTaxCalculator
             {
                 notes.Add("本季不含税销售额超过免征额：全额按征收率计税。");
             }
-            notes.Add("未开票收入按含税金额 ÷ (1 + 征收率) 换算为不含税销售额。");
+            notes.Add("未开票收入只统计未关联有效销项发票、且分类标记为「增值税应税」的收入流水（利息收入、政府补贴、营业外收入等默认不计入），按含税金额 ÷ (1 + 征收率) 换算为不含税销售额。");
         }
         var isDeemed = s.IncomeTaxCollectionMode == CompanyIncomeTaxCollectionModes.Deemed;
         if (s.IncomeTaxKind == CompanyIncomeTaxKinds.Operating)

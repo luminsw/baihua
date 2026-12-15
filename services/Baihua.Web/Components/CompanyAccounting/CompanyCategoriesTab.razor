@@ -6,19 +6,28 @@
     <div class="card-body">
         <div class="small text-muted mb-2">@L["CompanyAccounting_CategoriesHint"]</div>
         <div class="row g-2 align-items-end">
-            <div class="col-12 col-md-3">
+            <div class="col-12 col-md-2">
                 <label class="form-label small mb-1" for="ca-cat-type">@L["CompanyAccounting_CategoryType"]</label>
-                <select id="ca-cat-type" class="form-select form-select-sm" @bind="_newType" disabled="@_busy">
+                <select id="ca-cat-type" class="form-select form-select-sm" @bind="_newType" @bind:after="OnNewTypeChanged" disabled="@_busy">
                     <option value="@CompanyTransactionTypes.Income">@L["CompanyAccounting_TypeIncome"]</option>
                     <option value="@CompanyTransactionTypes.Expense">@L["CompanyAccounting_TypeExpense"]</option>
                 </select>
             </div>
-            <div class="col-12 col-md-5">
+            <div class="col-12 col-md-4">
                 <label class="form-label small mb-1" for="ca-cat-name">@L["CompanyAccounting_CategoryName"]</label>
                 <input id="ca-cat-name" type="text" class="form-control form-control-sm" maxlength="50"
                        placeholder="@L["CompanyAccounting_CategoryNamePlaceholder"]" @bind="_newName" disabled="@_busy" />
             </div>
-            <div class="col-12 col-md-4">
+            @if (_newType == CompanyTransactionTypes.Income)
+            {
+                <div class="col-12 col-md-3">
+                    <div class="form-check mt-md-4 pt-md-1">
+                        <input id="ca-cat-vat-taxable" type="checkbox" class="form-check-input" @bind="_newVatTaxable" disabled="@_busy" />
+                        <label class="form-check-label small" for="ca-cat-vat-taxable">@L["CompanyAccounting_CategoryVatTaxableLabel"]</label>
+                    </div>
+                </div>
+            }
+            <div class="col-12 col-md-auto">
                 <button id="ca-cat-add" type="button" class="btn btn-sm btn-primary" disabled="@_busy" @onclick="CreateAsync">
                     @L["CompanyAccounting_CategoryAdd"]
                 </button>
@@ -59,15 +68,21 @@ else
                             {
                                 <li class="list-group-item d-flex justify-content-between align-items-center gap-2 py-2">
                                     <span class="small">@c.Name</span>
-                                    @if (c.IsPreset)
-                                    {
-                                        <span class="ca-pill">@L["CompanyAccounting_CategoryPreset"]</span>
-                                    }
-                                    else
-                                    {
-                                        <button type="button" class="btn btn-sm btn-outline-danger" disabled="@_busy"
-                                                @onclick="() => DeleteAsync(c)">@L["CompanyAccounting_CategoryDelete"]</button>
-                                    }
+                                    <span class="d-flex align-items-center gap-2">
+                                        @if (c.Type == CompanyTransactionTypes.Income)
+                                        {
+                                            <span class="ca-pill @(c.IsVatTaxable ? "ca-pill-income" : "")">@(c.IsVatTaxable ? L["CompanyAccounting_CategoryVatTaxableOn"] : L["CompanyAccounting_CategoryVatTaxableOff"])</span>
+                                        }
+                                        @if (c.IsPreset)
+                                        {
+                                            <span class="ca-pill">@L["CompanyAccounting_CategoryPreset"]</span>
+                                        }
+                                        else
+                                        {
+                                            <button type="button" class="btn btn-sm btn-outline-danger" disabled="@_busy"
+                                                    @onclick="() => DeleteAsync(c)">@L["CompanyAccounting_CategoryDelete"]</button>
+                                        }
+                                    </span>
                                 </li>
                             }
                         </ul>
@@ -84,11 +99,14 @@ else
     private CompanyCategoryListDto _categories = new();
     private string _newType = CompanyTransactionTypes.Expense;
     private string _newName = "";
+    private bool _newVatTaxable = true;
     private bool _busy;
     private bool _ok;
     private string? _message;
 
     private sealed record CategoryGroup(string Title, string ListId, List<CompanyCategoryDto> Items);
+
+    private void OnNewTypeChanged() => _newVatTaxable = true;
 
     private CategoryGroup[] CategoryGroups =>
     [
@@ -132,9 +150,15 @@ else
         StateHasChanged();
         try
         {
-            await ApiService.CreateCompanyCategoryAsync(new CompanyCategoryRequest { Name = name, Type = _newType });
+            await ApiService.CreateCompanyCategoryAsync(new CompanyCategoryRequest
+            {
+                Name = name,
+                Type = _newType,
+                IsVatTaxable = _newType != CompanyTransactionTypes.Income || _newVatTaxable
+            });
             await LoadAsync();
             _newName = "";
+            _newVatTaxable = true;
             _ok = true;
             _message = L["CompanyAccounting_CategoryCreated", name];
         }

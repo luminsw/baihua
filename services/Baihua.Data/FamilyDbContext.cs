@@ -807,6 +807,7 @@ public class FamilyDbContext : DbContext
             entity.HasIndex(e => new { e.BookId, e.Type, e.SortOrder });
             entity.Property(e => e.Name).HasMaxLength(50).IsRequired();
             entity.Property(e => e.Type).HasMaxLength(20).IsRequired().HasDefaultValue("expense");
+            entity.Property(e => e.IsVatTaxable).HasDefaultValue(true);
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });
 

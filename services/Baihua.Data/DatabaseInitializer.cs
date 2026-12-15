@@ -77,6 +77,7 @@ public static class DatabaseInitializer
                 {
                     await EnsureCompanyTaxColumnsAsync(context, logger, cancellationToken);
                     await EnsureCompanyTransactionColumnsAsync(context, logger, cancellationToken);
+                    await EnsureCompanyCategoryColumnsAsync(context, logger, cancellationToken);
                 }
 
                 var tables = context.Model.GetEntityTypes()
@@ -293,6 +294,20 @@ public static class DatabaseInitializer
         [
             ("ImportHash",
                 "ALTER TABLE \"CompanyTransactions\" ADD COLUMN \"ImportHash\" TEXT NULL;")
+        ], cancellationToken);
+
+    /// <summary>
+    /// 公司记账分类增值税应税属性：为老库的 CompanyCategories 补 IsVatTaxable 列（默认应税、幂等）。
+    /// 表不存在时跳过（新库由 EF 按新模型直接建表）。
+    /// </summary>
+    public static Task EnsureCompanyCategoryColumnsAsync(
+        DbContext context,
+        ILogger logger,
+        CancellationToken cancellationToken = default)
+        => EnsureCompanySqliteColumnsAsync(context, logger, "CompanyCategories",
+        [
+            ("IsVatTaxable",
+                "ALTER TABLE \"CompanyCategories\" ADD COLUMN \"IsVatTaxable\" INTEGER NOT NULL DEFAULT 1;")
         ], cancellationToken);
 
     private static async Task EnsureCompanySqliteColumnsAsync(

@@ -100,7 +100,7 @@
 | 记账基础 | 收付实现制：流水记实际发生的资金收付 |
 | 流水金额 `Amount` | 实际收付的**含税**金额，恒为正数；方向由 `Type` 决定 |
 | 经营结余 | 收入流水合计 − 支出流水合计（现金口径；`transfer` 不计） |
-| 不含税销售额 | 发票取不含税金额；未开票收入按 `含税流水金额 ÷ (1 + 征收率)` 折算 |
+| 不含税销售额 | 发票取不含税金额；未开票收入取未关联有效销项发票且分类为增值税应税的收入流水，按 `含税流水金额 ÷ (1 + 征收率)` 折算（利息收入、政府补贴、营业外收入及非应税自定义分类不计入） |
 | 发票金额 | `价税合计 = 不含税金额 + 税额`，允许 ±0.01 舍入误差；红冲用**负数金额**的 `valid` 发票，作废为 `status=void`（不参与任何统计） |
 | 日期 | 一律本地日期，存当天 00:00；按 `Date`/`IssueDate` 归属月份与季度 |
 | 季度 | 自然季度：Q1=1-3 月，Q2=4-6 月，Q3=7-9 月，Q4=10-12 月 |
@@ -133,7 +133,7 @@
 
 - 类型 `Type`：`income` 收入 / `expense` 支出 / `transfer` 内部转账。
 - 字段：类型、金额、日期、分类、对方单位（选填）、资金账户 `AccountId`（选填）、转入账户 `ToAccountId`（仅 transfer）、需票标记 `RequiresInvoice`、备注。
-- 分类：预置企业科目（见附录 A）+ 按账套自定义分类（I11，见 §7.11）；服务端只校验非空并 Trim（不锁死，兼容自定义与历史数据）。
+- 分类：预置企业科目（见附录 A）+ 按账套自定义分类（I11，见 §7.11）；服务端只校验非空并 Trim（不锁死，兼容自定义与历史数据）。收入分类带 `IsVatTaxable`（是否计入增值税销售额，见 §7.5 / §7.11）。
 - 校验：
   - 金额 > 0 且 ≤ 1e12；日期必填；
   - `transfer`：`AccountId` 与 `ToAccountId` 都必填、都存在、且不能相同；`Category` 强制为空或「内部转账」；
@@ -189,7 +189,7 @@
 
 - 小规模纳税人：
   - `专票销售额` = 本季 `valid` 销项且 `kind = special` 的不含税金额合计；
-  - `其他销售额` = 本季 `valid` 销项且 `kind ∈ {general, other}` 的不含税金额合计 + 本季**未开票收入**换算不含税（`含税金额 ÷ (1 + VatRate)`，含税金额取 `income` 流水金额）；
+  - `其他销售额` = 本季 `valid` 销项且 `kind ∈ {general, other}` 的不含税金额合计 + 本季**未开票收入**换算不含税（`含税金额 ÷ (1 + VatRate)`，含税金额取本季 `income` 流水中未关联有效销项发票、且分类为「增值税应税」的部分；预置 `利息收入`、`政府补贴`、`营业外收入` 与自定义非应税分类不计入；`RequiresInvoice` 仅是待开票待办标记，不参与本口径）；
   - `总销售额` = 专票销售额 + 其他销售额；
   - 若 `总销售额 ≤ VatQuarterExempt`：`增值税 = 专票销售额 × VatRate`（专票部分不免税）；
   - 否则：`增值税 = 总销售额 × VatRate`（全额计税）；
@@ -262,9 +262,9 @@ public class CompanyTaxEstimate
 ### 7.8 导出
 
 - 流水 CSV：`GET /api/company-accounting/export/transactions.csv?year=&quarter=`（也支持 `from`/`to` 日期区间）；
-- 发票 CSV：`GET /api/company-accounting/export/invoices.csv?year=&quarter=`；
+- 发票 CSV：`GET /api/company-accounting/export/invoices.csv?year=&quarter=`（也支持 `from`/`to` 日期区间）；
 - 编码 UTF-8 **带 BOM**（Excel 直接打开不乱码），逗号分隔，字段按 RFC 4180 转义（含逗号/引号/换行的字段加引号、引号翻倍）；
-- 文件名：`company-transactions-2026Q4.csv`、`company-invoices-2026Q4.csv`；
+- 文件名：`company-transactions-2026Q4.csv`、`company-invoices-2026Q4.csv`；按 `from`/`to` 导出时为 `<前缀>-<yyyyMMdd>-<yyyyMMdd>.csv`（缺省起止分别写 `start`/`end`），不带条件为 `<前缀>-all.csv`；`year/quarter` 与 `from/to` 不可混用（400）；
 - 导出的流水列含账户名、对方、分类、类型、需票标记、是否已关联发票；发票列含方向、票种、号码、日期、对方、不含税、税率、税额、价税合计、可抵扣、状态、关联流水日期/备注。
 
 ### 7.9 MCP 工具
@@ -298,7 +298,7 @@ public class CompanyTaxEstimate
   - 跳过：空行、重复表头、`合计`/`总计`/`小计` 汇总行、状态为 `关闭`/`失败`/`取消`/`撤销`/`未支付`/`待付款` 的行、方向为 `不计收支`/`/`/`其他` 的行。
   - 错误行（日期/金额/方向无法识别、收支同时有金额、金额为 0 等）不阻塞其它行；预览中按「第 N 行：原因」列在 `errors` 里，不导入。
   - 对方户名 / 备注超长截断（100 / 500）；备注列优先取 `商品说明`/`商品名称`/`摘要`/`用途`/`交易说明`/`备注`。
-- 分类建议：按对方与备注关键词推断（如 `利息`/`结息` → `利息收入`，`补贴`/`财政` → `政府补贴`，`云服务`/`阿里云`/`服务器` → `云服务与软件`，`手续费`/`账户管理费`/`年费` → `银行手续费`，`工资`/`社保` → `工资社保`，`税` → `税费`，`房租`/`物业` → `房租物业`，`差旅`/`机票`/`酒店` → `差旅费`，…），仅作默认值，预览可逐行改分类；`需票` 默认按分类给出（利息收入 / 银行手续费 / 税费 / 工资社保 为否，其余为是），同样可逐行改。
+- 分类建议：按对方与备注关键词推断（如 `利息`/`结息` → `利息收入`，`补贴`/`财政` → `政府补贴`，`云服务`/`阿里云`/`服务器` → `云服务与软件`，`手续费`/`账户管理费`/`年费` → `银行手续费`，`工资`/`社保` → `工资社保`，`税` → `税费`，`房租`/`物业` → `房租物业`，`差旅`/`机票`/`酒店` → `差旅费`，…），仅作默认值，预览可逐行改分类；`需票` 默认按分类给出（利息收入 / 银行手续费 / 税费 / 工资社保 为否，其余为是），同样可逐行改。导入的 `利息收入`、`政府补贴` 属于默认非增值税应税分类，不会计入税费估算的未开票收入。
 - 去重：每笔导入流水写入 `ImportHash = SHA-256(accountId | date | type | amount(0.00) | counterparty | note | occurrenceIndex)`（小写十六进制，64 位）。
   - 指纹含导入账户 ID：同一文件导入不同账户不算重复；账套间天然隔离。
   - `occurrenceIndex` 是该行键在整份 CSV（全部解析成功的行，按文件顺序）中的第几次出现，因此同文件内两笔完全相同的流水会得到不同指纹；只勾选其中一笔也能稳定判重。
@@ -317,7 +317,8 @@ public class CompanyTaxEstimate
 - 新建：名称 Trim、非空、最长 50 字符；`SortOrder` 按账套 + 类型自增；支持 `GET /categories` 返回预置 + 自定义合并列表（预置在前，`IsPreset = true` 且 `Id = null`；自定义 `Id` 非空，追加排序）。
 - 删除：仅能删当前账套的自定义分类（不存在/跨账套 404）；流水本身按分类文字存储，删除分类不影响历史流水与分类统计。
 - 联动：公司记账「分类」页签管理；流水页签「记一笔 / 编辑」的分类下拉与导入流水预览的逐行分类下拉均读取合并列表（导入页分类接口失败时回退到预置分类，不阻塞导入主流程）。
-- 旧账套/老库：`DatabaseInitializer` 启动自动补建 `CompanyCategories` 表，无需迁移脚本。
+- 增值税应税属性 `IsVatTaxable`：分类 DTO 带该字段；预置收入分类中 `利息收入`、`政府补贴`、`营业外收入` 默认为 `false`，其余收入分类默认 `true`；自定义收入分类新建时可在请求中指定（默认 `true`），支出分类恒为 `true`（不参与该口径）。分类页在每个收入分类上显示「计入增值税 / 不计入增值税」，新建收入分类时可勾选「计入增值税销售额」。税费估算的未开票收入只累计应税收入分类（§7.5）；未知或已删除自定义分类按应税处理（偏保守）。
+- 旧账套/老库：`DatabaseInitializer` 启动自动补建 `CompanyCategories` 表，并为老表补 `IsVatTaxable` 列（默认 1 = 应税，保持原有口径），无需迁移脚本。
 
 ### 7.12 发票 OCR 辅助识别（P2 / I12）
 
@@ -391,6 +392,7 @@ public class CompanyCategory
     public Guid BookId { get; set; }
     public string Name { get; set; } = "";
     public string Type { get; set; } = "expense";          // income | expense
+    public bool IsVatTaxable { get; set; } = true;         // 是否计入增值税销售额（仅收入分类有业务意义）
     public int SortOrder { get; set; }
     public DateTime CreatedAt { get; set; }
 }
@@ -467,8 +469,8 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | POST | `/accounts` | 新建账户 |
 | PUT | `/accounts/{id}` | 修改账户（名称/类型/期初余额/排序/归档/备注） |
 | DELETE | `/accounts/{id}` | 删除账户（有流水引用时 400） |
-| GET | `/categories` | 分类列表：预置 + 当前账套自定义（`income[]` / `expense[]`） |
-| POST | `/categories` | 新建自定义分类（`name` / `type`；同类型重名 409、保留分类 400） |
+| GET | `/categories` | 分类列表：预置 + 当前账套自定义（`income[]` / `expense[]`，含 `isVatTaxable`） |
+| POST | `/categories` | 新建自定义分类（`name` / `type` / `isVatTaxable?`；同类型重名 409、保留分类 400） |
 | DELETE | `/categories/{id}` | 删除自定义分类（历史流水保留原分类文字；跨账套/不存在 404） |
 | GET | `/transactions?year=&month=&type=&accountId=&keyword=` | 流水列表（日期倒序） |
 | POST | `/transactions` | 新增流水 |
@@ -583,84 +585,44 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | 默认税参数字段较多 | 税务页签提供「恢复默认」按钮，恢复上表默认值 |
 | 发票 OCR 识别不准或视觉服务未启动 | 仅作可选预填辅助、绝不自动保存；视觉端点不可用时给出明确提示（列出已尝试端点），不影响手工录票；不支持 PDF |
 
-### 待研究问题（2026-12-15 代码评审记录，需财税/产品口径确认）
+### 2026-12-15 代码评审问题的处理决定（已实现）
 
-> 下面两项是代码评审时发现的「实现符合现有文档、但业务口径或契约本身值得再确认」的问题。
-> 本轮**没有改动代码**，先把现状、影响与可选方案记在这里，留待后续研究决定。
+> 代码评审发现「不需票收入被计入未开票收入」与「发票 CSV 导出缺少 `from`/`to`」两项口径/契约问题；
+> 2026-12-15 已确认口径并落地代码与测试，原问题现状与方案对比记录如下供回溯。
 
-#### 问题 1：不需票收入被计入「未开票收入」，进而参与增值税估算
+#### 问题 1：未开票收入口径 —— 采用「分类的增值税应税属性」
 
-**现状**
+**原问题**：`GetTaxEstimateAsync` 的 `uninvoicedIncome` 取本季 income 流水中未关联有效销项发票的**全部**流水，
+不筛选 `RequiresInvoice`、也不区分类别；银行结息（`利息收入`，导入建议 `RequiresInvoice=false`）等
+非增值税应税收入会被折算为未开票销售额，参与 `OtherSales` / 免征额判断，可能让估算在 30 万边界发生跳变。
+`RequiresInvoice` 只是「需开票 / 需收票」的待办提醒标记，不等价于「增值税应税」。
 
-- `CompanyAccountingService.GetTaxEstimateAsync`（`services/Baihua.Modules.Family/Services/CompanyAccounting/CompanyAccountingService.Tax.cs`）
-  的 `uninvoicedIncome` 取「本季 income 流水中没有关联任何有效销项发票」的**全部**流水，
-  不筛选 `RequiresInvoice`，也不区分类别；`CompanyTaxCalculator` 再按 `含税 ÷ (1 + VatRate)` 折算
-  `UninvoicedSalesExTax`，计入 `OtherSales` / `TotalSales`，并参与小规模纳税人季度免征额
-  （默认 30 万元）的判断。
-- `RequiresInvoice` 的现有语义只是「需开票（收入）/ 需收票（支出）」的待办提醒标记（§7.3），
-  用户可取消（如银行手续费）。它并不等价于「增值税应税」。
-- 银行流水 CSV 导入的默认建议把 `利息收入`、`银行手续费`、`税费`、`工资社保` 标为
-  `RequiresInvoice=false`（§7.10）；因此一笔银行结息（`利息收入`、不要求发票）仍会被折算成
-  未开票销售额，计入增值税估算。
+**决定**：采用分类属性方案，不借用 `RequiresInvoice`：
 
-**影响举例**
+- 收入分类增加 `IsVatTaxable`（是否计入增值税销售额）。预置收入分类中 `利息收入`、`政府补贴`、`营业外收入`
+  默认 `false`，`主营业务收入`、`其他业务收入`、`其他收入` 默认 `true`；自定义收入分类新建时可指定
+  `isVatTaxable`（默认 `true`），支出分类恒为 `true`（不参与该口径）。
+- `uninvoicedIncome` 只累计「未关联有效销项发票 + 分类为增值税应税」的本季 income 流水；
+  未知或已删除自定义分类按应税处理（偏保守）。`RequiresInvoice` 继续只用于待开票/缺成本票待办。
+- 税费估算 `notes` 写明该口径（只统计增值税应税收入分类，利息/补贴/营业外收入默认不计入）。
+- 分类页显示每个收入分类的「计入增值税 / 不计入增值税」，新建收入分类时可勾选；老库由
+  `DatabaseInitializer` 自动补 `CompanyCategories.IsVatTaxable` 列（默认 1）。
+- 数据库字段与 API 字段见 §7.11 / §8 / §9；实现见 `CompanyAccountingService.Tax.cs`、
+  `CompanyAccountingService.Categories.cs`、`CompanyTaxCalculator.cs`。
 
-- 小规模、Q1：已开专票不含税销售额 100,000 元，另有一笔 1,000 元银行结息。
-  当前估算会把 1,000 ÷ 1.01 ≈ 990.10 元计入其他销售额；因为总额仍低于 30 万元，此时只影响展示；
-  但若另有 299,000 元普票不含税收入，总销售额会被结息顶过 30 万元，
-  整季普票/未开票部分就会从「免征」跳成按征收率全额计税，估算结果发生跳变。
-- 反过来，银行存款利息通常不征收增值税；政府补贴是否属于增值税应税收入，要看是否与销售数量、
-  金额直接挂钩；营业外收入等也未必是增值税销售额。这些需要财税专业判断，
-  不能简单地用「需票标记」等同「增值税应税」。
+#### 问题 2：发票 CSV 导出补齐 `from` / `to` 日期区间
 
-**待确认**
+**原问题**：§9 API 表承诺发票导出支持 `?from=&to=`，但服务与控制器只接收 `year`/`quarter`，
+调用方传 `from`/`to` 被**静默忽略**，返回全部或按 `year/quarter` 过滤的数据；§7.8 也只写了 `year/quarter`。
 
-- `RequiresInvoice=false` 的收入是否应从 `uninvoicedIncome` 排除？
-- 还是只排除某些分类（如 `利息收入`、`政府补贴`）？
-- 还是给分类增加独立的「是否计入增值税销售额」属性，而不是借用需票标记？
-- 这些选择会直接影响估算结果和界面口径说明，建议先定口径再改代码。
+**决定**：补齐发票导出的 `from`/`to`，与流水导出统一：
 
-**可选方案对比**
-
-1. **最小改动**：`uninvoicedIncome` 只统计 `RequiresInvoice=true` 的收入流水，与「待开票」待办同口径。
-   实现最简单，但需票标记承载不了「是否应税」的语义，可能误伤（如本应计增值税但用户取消需票的收入）
-   或漏计（如本不应税但用户保留了需票的收入）。
-2. **分类属性方案**：在预置分类和自定义分类上增加「增值税应税」属性（如 `利息收入`、`政府补贴`
-   默认不计入），估算只累计应税分类的未开票收入。更贴近真实口径，但要改分类模型、导入建议、
-   自定义分类管理以及相关页面与测试。
-3. **暂不自动计算**：未开票收入改由用户勾选/手工填写，或只在提示中列出。改动最小，但削弱
-   现有「自动汇总」的价值。
-
-**我的倾向**：优先考虑方案 2；若短期不想动分类模型，至少应先明确当前「全部未开票收入（含利息/补贴）」
-的口径，并在估算 `notes` 与页面上写清楚「未开票收入按全部未开票流水估算，含利息、补贴等，
-请按实际申报口径核对」，避免用户把估算数当成申报数。
-
-#### 问题 2：发票 CSV 导出缺少 §9 承诺的 `from` / `to` 日期区间
-
-**现状**
-
-- 文档 §9 的 API 表写：发票 CSV 导出为
-  `GET /export/invoices.csv?year=&quarter=` **或 `?from=&to=`**；
-  但 `CompanyAccountingService.ExportInvoicesCsvAsync` 与
-  `CompanyAccountingController.Export.cs` 的发票导出端点只接收 `year` / `quarter`，
-  只有流水导出实际支持 `from` / `to`（`ResolveExportRange` 本身已经能处理 from/to）。
-- 文档 §7.8 对发票导出的描述只提 `year=&quarter=`（流水导出才提「也支持 from/to 日期区间」），
-  所以文档自身前后不一致。
-- 当前 WebUI 导出按钮按「年份 + 季度」下载，页面上看不出这个差异；影响主要是 API 契约与
-  未来按自定义日期区间导出进销项票的需求。
-- 另外，即使调用方按 §9 给发票导出传了 `from`/`to`，ASP.NET 控制器也不会绑定这两个参数，
-  等于被**静默忽略**，返回的是全部数据（或按 `year/quarter` 过滤后的数据），
-  不会报错，容易让调用方误以为筛选生效。
-
-**待确认**
-
-- 以 §7.8 为准：发票导出只支持 `year/quarter`，修正 §9 API 表？
-- 还是补齐发票导出的 `from`/`to`：服务层复用 `ResolveExportRange`，控制器/客户端同步参数，
-  并补导出测试？
-
-**我的倾向**：如果代账会计有按自定义区间核对进销项发票的需求，建议补齐 `from/to`——
-  改动很小，`ResolveExportRange` 已支持，和流水导出的行为也能统一；如果确认不需要，
-  就按 §7.8 修正 §9 表格，避免契约与实现不一致。WebUI 目前只按年/季度下载，保持不变即可。
+- `ExportInvoicesCsvAsync` 接收 `from`/`to` 并复用 `ResolveExportRange`；控制器 `GET /export/invoices.csv`
+  绑定 `from`/`to`；WebUI `ApiService.DownloadCompanyInvoicesCsvAsync` 同步支持。
+- `year/quarter` 与 `from/to` 混用、日期超出 2000–2100、起止颠倒返回 400（不再静默忽略）。
+- 导出文件名与流水一致：`company-invoices-2026Q4.csv` / `company-invoices-20260301-20260331.csv` /
+  `company-invoices-all.csv`。WebUI 导出按钮仍按年/季度下载，保持不变。
+- 文档 §7.8 已同步为也支持 `from`/`to`，与 §9 一致。
 
 ---
 
@@ -670,6 +632,8 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 
 **收入（`CompanyAccountingCategories.Income`）**：
 `主营业务收入`、`其他业务收入`、`利息收入`、`政府补贴`、`营业外收入`、`其他收入`
+
+> 增值税应税默认口径：`主营业务收入`、`其他业务收入`、`其他收入` 计入；`利息收入`、`政府补贴`、`营业外收入` 默认不计入（见 §7.5 / §7.11）。
 
 **支出（`CompanyAccountingCategories.Expense`）**：
 `营业成本`、`外包服务`、`云服务与软件`、`办公费`、`差旅费`、`市场推广`、`房租物业`、`水电网络`、`工资社保`、`银行手续费`、`税费`、`咨询服务`、`业务招待`、`其他支出`

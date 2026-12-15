@@ -270,6 +270,60 @@ public class CompanyAccountingSchemaTests : IDisposable
         await DatabaseInitializer.EnsureCompanyTransactionColumnsAsync(ctx, NullLogger.Instance);
     }
 
+    [Fact]
+    public async Task EnsureCompanyCategoryColumns_AddsVatTaxableToLegacyTable_Idempotently()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+        using (var cmd = conn.CreateCommand())
+        {
+            // 老库（I11 时期）的 CompanyCategories：没有 IsVatTaxable
+            cmd.CommandText = """
+                CREATE TABLE "CompanyCategories" (
+                    "Id" TEXT NOT NULL CONSTRAINT "PK_CompanyCategories" PRIMARY KEY,
+                    "BookId" TEXT NOT NULL,
+                    "Name" TEXT NOT NULL,
+                    "Type" TEXT NOT NULL DEFAULT 'expense',
+                    "SortOrder" INTEGER NOT NULL,
+                    "CreatedAt" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
+                );
+                INSERT INTO "CompanyCategories" ("Id", "BookId", "Name", "Type", "SortOrder")
+                VALUES ('33333333-3333-3333-3333-333333333333', '11111111-1111-1111-1111-111111111111',
+                        '技术服务费', 'income', 1);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var options = new DbContextOptionsBuilder<FamilyDbContext>().UseSqlite(conn).Options;
+        using var ctx = new FamilyDbContext(options);
+
+        await DatabaseInitializer.EnsureCompanyCategoryColumnsAsync(ctx, NullLogger.Instance);
+        await DatabaseInitializer.EnsureCompanyCategoryColumnsAsync(ctx, NullLogger.Instance); // 幂等
+
+        var columns = ctx.Database
+            .SqlQueryRaw<string>(
+                "SELECT name AS \"Value\" FROM pragma_table_info('CompanyCategories')")
+            .ToList();
+        Assert.Contains("IsVatTaxable", columns);
+
+        var row = ctx.CompanyCategories.AsNoTracking()
+            .Single(c => c.Id == Guid.Parse("33333333-3333-3333-3333-333333333333"));
+        Assert.True(row.IsVatTaxable); // 老数据默认按应税，保持原有口径
+        Assert.Equal("技术服务费", row.Name);
+        Assert.Equal(CompanyTransactionTypes.Income, row.Type);
+    }
+
+    [Fact]
+    public async Task EnsureCompanyCategoryColumns_MissingTable_IsNoOp()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+        var options = new DbContextOptionsBuilder<FamilyDbContext>().UseSqlite(conn).Options;
+        using var ctx = new FamilyDbContext(options);
+
+        await DatabaseInitializer.EnsureCompanyCategoryColumnsAsync(ctx, NullLogger.Instance);
+    }
+
     private static CompanyInvoice NewInvoice(Guid bookId, string direction, string number) => new()
     {
         BookId = bookId,

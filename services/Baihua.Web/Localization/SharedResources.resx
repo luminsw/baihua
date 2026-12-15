@@ -8457,7 +8457,7 @@ Shift+Enter 换行，Enter 发送</value>
     <value>自定义分类</value>
   </data>
   <data name="CompanyAccounting_CategoriesHint" xml:space="preserve">
-    <value>预置分类固定提供；可按账套添加自定义的收入/支出分类，记账与流水导入下拉同步出现；删除自定义分类不影响已记账的历史流水。</value>
+    <value>预置分类固定提供；可按账套添加自定义的收入/支出分类，记账与流水导入下拉同步出现；删除自定义分类不影响已记账的历史流水。收入分类的「增值税应税」属性决定其未开票流水是否计入税费估算（利息收入、政府补贴、营业外收入默认不计入）。</value>
   </data>
   <data name="CompanyAccounting_CategoryType" xml:space="preserve">
     <value>分类类型</value>
@@ -8500,6 +8500,15 @@ Shift+Enter 换行，Enter 发送</value>
   </data>
   <data name="CompanyAccounting_CategoryDeleteFailed" xml:space="preserve">
     <value>删除分类失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_CategoryVatTaxableLabel" xml:space="preserve">
+    <value>计入增值税销售额</value>
+  </data>
+  <data name="CompanyAccounting_CategoryVatTaxableOn" xml:space="preserve">
+    <value>计入增值税</value>
+  </data>
+  <data name="CompanyAccounting_CategoryVatTaxableOff" xml:space="preserve">
+    <value>不计入增值税</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrLabel" xml:space="preserve">
     <value>发票图片识别（可选）</value>

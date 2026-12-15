@@ -433,6 +433,89 @@ public class CompanyAccountingTaxTests : IDisposable
         Assert.Contains(r.Notes, n => n.Contains("未超过免征额"));
     }
 
+    [Fact]
+    public async Task GetTaxEstimate_UninvoicedCountsOnlyVatTaxableIncomeCategories()
+    {
+        // 2025 Q2，默认小规模 VatRate=0.01
+        await Svc.CreateCategoryAsync(new CompanyCategoryRequest
+        {
+            Name = "免税补助", Type = CompanyTransactionTypes.Income, IsVatTaxable = false
+        });
+        await Svc.CreateCategoryAsync(new CompanyCategoryRequest
+        {
+            Name = "技术服务费", Type = CompanyTransactionTypes.Income, IsVatTaxable = true
+        });
+
+        // 应税收入：需票标记关闭也仍计入（需票只是待办提醒，不等价于增值税应税）
+        await Svc.CreateTransactionAsync(new CompanyTransactionRequest
+        {
+            Type = CompanyTransactionTypes.Income,
+            Amount = 5050m,
+            Date = new DateTime(2025, 4, 1),
+            Category = "主营业务收入",
+            RequiresInvoice = false
+        });
+        await Svc.CreateTransactionAsync(new CompanyTransactionRequest
+        {
+            Type = CompanyTransactionTypes.Income,
+            Amount = 2020m,
+            Date = new DateTime(2025, 5, 1),
+            Category = "技术服务费"
+        });
+        // 应税收入但已关联有效销项发票 → 不属于未开票收入
+        var linked = await Svc.CreateTransactionAsync(new CompanyTransactionRequest
+        {
+            Type = CompanyTransactionTypes.Income,
+            Amount = 11300m,
+            Date = new DateTime(2025, 5, 10),
+            Category = "其他业务收入"
+        });
+        await Svc.CreateInvoiceAsync(InvoiceReq(
+            CompanyInvoiceDirections.Output, CompanyInvoiceKinds.General, "UNINV-LINKED",
+            new DateTime(2025, 5, 10), 10000m, 0.13m, r => r.TransactionId = linked.Id));
+
+        // 非应税：预置利息 / 政府补贴 / 营业外收入 + 自定义非应税分类
+        await Svc.CreateTransactionAsync(new CompanyTransactionRequest
+        {
+            Type = CompanyTransactionTypes.Income, Amount = 1000m, Date = new DateTime(2025, 4, 15),
+            Category = "利息收入", RequiresInvoice = false
+        });
+        await Svc.CreateTransactionAsync(new CompanyTransactionRequest
+        {
+            Type = CompanyTransactionTypes.Income, Amount = 2000m, Date = new DateTime(2025, 4, 16),
+            Category = "政府补贴"
+        });
+        await Svc.CreateTransactionAsync(new CompanyTransactionRequest
+        {
+            Type = CompanyTransactionTypes.Income, Amount = 300m, Date = new DateTime(2025, 4, 17),
+            Category = "营业外收入"
+        });
+        await Svc.CreateTransactionAsync(new CompanyTransactionRequest
+        {
+            Type = CompanyTransactionTypes.Income, Amount = 500m, Date = new DateTime(2025, 4, 18),
+            Category = "免税补助"
+        });
+        // 未知分类（历史数据/已删除自定义分类）默认按应税
+        await Svc.CreateTransactionAsync(new CompanyTransactionRequest
+        {
+            Type = CompanyTransactionTypes.Income, Amount = 101m, Date = new DateTime(2025, 6, 1),
+            Category = "历史分类"
+        });
+        // 支出不影响未开票收入
+        await Svc.CreateTransactionAsync(new CompanyTransactionRequest
+        {
+            Type = CompanyTransactionTypes.Expense, Amount = 999m, Date = new DateTime(2025, 5, 20),
+            Category = "办公费"
+        });
+
+        var r = await Svc.GetTaxEstimateAsync(2025, 2);
+        Assert.Equal(5050m + 2020m + 101m, r.UninvoicedIncome); // 7171
+        Assert.Equal(7100m, r.UninvoicedSalesExTax);           // 7171 ÷ 1.01
+        Assert.Equal(10000m + 7100m, r.OtherSales);            // 普票 10000 + 未开票换算
+        Assert.Equal(0m, r.VatPayable);                        // 未超免征额，无专票
+        Assert.Contains(r.Notes, n => n.Contains("增值税应税") && n.Contains("利息收入"));
+    }
+
     // ---------------- 服务：一般纳税人聚合、进项口径、账套隔离、经营所得 ----------------
 
     [Fact]

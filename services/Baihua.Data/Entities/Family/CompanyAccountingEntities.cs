@@ -159,6 +159,9 @@ public class CompanyCategory
     /// <summary>income / expense</summary>
     public string Type { get; set; } = "expense";
 
+    /// <summary>是否计入增值税销售额（未开票收入估算；仅收入分类有业务意义，支出分类恒为 true）</summary>
+    public bool IsVatTaxable { get; set; } = true;
+
     public int SortOrder { get; set; }
 
     public DateTime CreatedAt { get; set; }

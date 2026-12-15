@@ -323,6 +323,59 @@ public class CompanyAccountingExportTests : IDisposable
         await Assert.ThrowsAsync<ArgumentException>(() => Svc.ExportInvoicesCsvAsync(2101, 1));
     }
 
+    [Fact]
+    public async Task InvoicesExport_SupportsFromToDateRangeAndValidatesArguments()
+    {
+        foreach (var (number, issueDate) in new[]
+                 {
+                     ("INV-FEB", new DateTime(2026, 2, 10)),
+                     ("INV-MAR", new DateTime(2026, 3, 1)),
+                     ("INV-APR", new DateTime(2026, 4, 1))
+                 })
+        {
+            await Svc.CreateInvoiceAsync(new CompanyInvoiceRequest
+            {
+                Direction = CompanyInvoiceDirections.Output,
+                Kind = CompanyInvoiceKinds.General,
+                Number = number,
+                IssueDate = issueDate,
+                CounterpartyName = "客户",
+                AmountExclTax = 100m,
+                TaxRate = 0.01m
+            });
+        }
+
+        static string[] Numbers(CompanyCsvExport file)
+        {
+            var text = Encoding.UTF8.GetString(file.Bytes, 3, file.Bytes.Length - 3);
+            return ParseCsv(text).Skip(1).Select(r => r[3]).ToArray();
+        }
+
+        // from/to 日期区间（含首尾）
+        var march = await Svc.ExportInvoicesCsvAsync(
+            from: new DateTime(2026, 3, 1), to: new DateTime(2026, 3, 31));
+        Assert.Equal("company-invoices-20260301-20260331.csv", march.FileName);
+        Assert.Equal(["INV-MAR"], Numbers(march));
+
+        var sinceApril = await Svc.ExportInvoicesCsvAsync(from: new DateTime(2026, 4, 1));
+        Assert.Equal("company-invoices-20260401-end.csv", sinceApril.FileName);
+        Assert.Equal(["INV-APR"], Numbers(sinceApril));
+
+        var untilFeb = await Svc.ExportInvoicesCsvAsync(to: new DateTime(2026, 2, 28));
+        Assert.Equal("company-invoices-start-20260228.csv", untilFeb.FileName);
+        Assert.Equal(["INV-FEB"], Numbers(untilFeb));
+
+        // year/quarter 与 from/to 不可混用（显式报错，不再静默忽略）
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            Svc.ExportInvoicesCsvAsync(2026, 2, new DateTime(2026, 1, 1), null));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            Svc.ExportInvoicesCsvAsync(from: new DateTime(2026, 4, 1), to: new DateTime(2026, 3, 1)));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            Svc.ExportInvoicesCsvAsync(from: new DateTime(1999, 12, 31)));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            Svc.ExportInvoicesCsvAsync(to: new DateTime(2101, 1, 1)));
+    }
+
     // ---------------- 辅助 ----------------
 
     /// <summary>最小 RFC 4180 解析器：用于验证导出内容能被标准 CSV 读取方还原。</summary>

@@ -13,11 +13,13 @@ public partial class CompanyAccountingController
         CancellationToken ct = default)
         => RunExportAsync(() => _service.ExportTransactionsCsvAsync(year, quarter, from, to, ct), "导出公司流水 CSV 失败");
 
-    /// <summary>导出发票 CSV（UTF-8 BOM）</summary>
+    /// <summary>导出发票 CSV（UTF-8 BOM；支持 year/quarter 或 from/to 日期区间）</summary>
     [HttpGet("export/invoices.csv")]
     public Task<IActionResult> ExportInvoicesCsv(
-        [FromQuery] int? year = null, [FromQuery] int? quarter = null, CancellationToken ct = default)
-        => RunExportAsync(() => _service.ExportInvoicesCsvAsync(year, quarter, ct), "导出公司发票 CSV 失败");
+        [FromQuery] int? year = null, [FromQuery] int? quarter = null,
+        [FromQuery] DateTime? from = null, [FromQuery] DateTime? to = null,
+        CancellationToken ct = default)
+        => RunExportAsync(() => _service.ExportInvoicesCsvAsync(year, quarter, from, to, ct), "导出公司发票 CSV 失败");
 
     private async Task<IActionResult> RunExportAsync(
         Func<Task<Services.CompanyAccounting.CompanyCsvExport>> action, string failureMessage)
