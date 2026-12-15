@@ -71,6 +71,13 @@ public static class DatabaseInitializer
                 // WAL 持久化在库文件里，重复执行无副作用；其它 PRAGMA 是连接级的，每次启动都要设。
                 await ConfigureSqliteAsync(context, logger, cancellationToken);
 
+                // 公司记账 P2 核定征收：老库补 CompanyTaxSettings 的征收方式 / 应税所得率列（幂等）。
+                // 新库表尚未创建时内部跳过，随后由 EF 按新模型直接建表。
+                if (contextType == typeof(FamilyDbContext))
+                {
+                    await EnsureCompanyTaxColumnsAsync(context, logger, cancellationToken);
+                }
+
                 var tables = context.Model.GetEntityTypes()
                     .Select(e => e.GetTableName())
                     .Where(t => !string.IsNullOrEmpty(t))
@@ -252,6 +259,64 @@ public static class DatabaseInitializer
             if (shouldClose)
             {
                 await connection.CloseAsync();
+            }
+        }
+    }
+
+    /// <summary>
+    /// 公司记账 P2 核定征收：为老库的 CompanyTaxSettings 补
+    /// IncomeTaxCollectionMode（默认 audit）与 DeemedProfitRate（默认 0.1）两列（幂等）。
+    /// 表不存在时跳过（新库由 EF 按新模型直接建表）。
+    /// </summary>
+    public static async Task EnsureCompanyTaxColumnsAsync(
+        DbContext context,
+        ILogger logger,
+        CancellationToken cancellationToken = default)
+    {
+        if (!context.Database.IsSqlite()) return;
+
+        async Task<long> ScalarAsync(string sql)
+        {
+            var connection = context.Database.GetDbConnection();
+            var shouldClose = connection.State != System.Data.ConnectionState.Open;
+            if (shouldClose) await connection.OpenAsync(cancellationToken);
+            try
+            {
+                await using var command = connection.CreateCommand();
+                command.CommandText = sql;
+                var value = await command.ExecuteScalarAsync(cancellationToken);
+                return value is null or DBNull ? 0L : Convert.ToInt64(value);
+            }
+            finally
+            {
+                if (shouldClose) await connection.CloseAsync();
+            }
+        }
+
+        var hasTable = await ScalarAsync(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='CompanyTaxSettings';") > 0;
+        if (!hasTable) return;
+
+        (string Name, string AlterSql)[] columns =
+        [
+            ("IncomeTaxCollectionMode",
+                "ALTER TABLE \"CompanyTaxSettings\" ADD COLUMN \"IncomeTaxCollectionMode\" TEXT NOT NULL DEFAULT 'audit';"),
+            ("DeemedProfitRate",
+                "ALTER TABLE \"CompanyTaxSettings\" ADD COLUMN \"DeemedProfitRate\" TEXT NOT NULL DEFAULT '0.1';")
+        ];
+        foreach (var (name, alterSql) in columns)
+        {
+            if (await ScalarAsync(
+                    $"SELECT COUNT(*) FROM pragma_table_info('CompanyTaxSettings') WHERE name='{name}';") > 0)
+                continue;
+            try
+            {
+                await context.Database.ExecuteSqlRawAsync(alterSql, cancellationToken);
+                logger.LogInformation("公司记账：CompanyTaxSettings 已补 {Column} 列", name);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "公司记账：CompanyTaxSettings 补 {Column} 列失败（继续，稍后可重试）", name);
             }
         }
     }

@@ -143,7 +143,7 @@ public sealed class BaihuaCompanyTools
         }
     }
 
-    [McpServerTool(Name = "baihua_company_tax_estimate"), Description("查看百花「公司记账」（一人公司账本，独立于家庭记账）的季度税费内部估算：增值税（小规模/一般纳税人）、附加税、经营所得/企业所得税、合计与测算说明。year 年份（默认今年），quarter 季度 1-4（默认当前季度）。结果仅为内部经营测算（估算），不构成申报依据，请以主管税务机关要求和代账会计意见为准；只读，修改税务参数请到 WebUI。")]
+    [McpServerTool(Name = "baihua_company_tax_estimate"), Description("查看百花「公司记账」（一人公司账本，独立于家庭记账）的季度税费内部估算：增值税（小规模/一般纳税人）、附加税、经营所得/企业所得税（查账征收或核定应税所得率）、合计与测算说明。year 年份（默认今年），quarter 季度 1-4（默认当前季度）。结果仅为内部经营测算（估算），不构成申报依据，请以主管税务机关要求和代账会计意见为准；只读，修改税务参数请到 WebUI。")]
     public async Task<string> TaxEstimate(int? year = null, int? quarter = null, CancellationToken ct = default)
     {
         try

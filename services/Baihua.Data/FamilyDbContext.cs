@@ -781,6 +781,7 @@ public class FamilyDbContext : DbContext
             entity.Property(e => e.BookId).ValueGeneratedNever();
             entity.Property(e => e.TaxpayerType).HasMaxLength(20).IsRequired().HasDefaultValue("small_scale");
             entity.Property(e => e.IncomeTaxKind).HasMaxLength(20).IsRequired().HasDefaultValue("corporate");
+            entity.Property(e => e.IncomeTaxCollectionMode).HasMaxLength(20).IsRequired().HasDefaultValue("audit");
             entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });
 

@@ -67,11 +67,15 @@ public static class CompanyTaxCalculator
         var surtaxPayable = RoundMoney(vatPayable * s.SurtaxRate * (s.SurtaxHalved ? 0.5m : 1m));
 
         var isOperating = s.IncomeTaxKind == CompanyIncomeTaxKinds.Operating;
+        var isDeemed = s.IncomeTaxCollectionMode == CompanyIncomeTaxCollectionModes.Deemed;
         var months = input.Quarter * 3;
         var ytdIncome = RoundMoney(input.YtdIncome);
         var ytdExpense = RoundMoney(input.YtdExpense);
-        var ownerDeduction = isOperating ? RoundMoney(s.OwnerDeductionMonthly * months) : 0m;
-        var taxableIncome = Math.Max(0m, RoundMoney(ytdIncome - ytdExpense - ownerDeduction));
+        // 核定征收不扣除成本费用，也不扣投资者减除费用
+        var ownerDeduction = isOperating && !isDeemed ? RoundMoney(s.OwnerDeductionMonthly * months) : 0m;
+        var taxableIncome = isDeemed
+            ? Math.Max(0m, RoundMoney(ytdIncome * s.DeemedProfitRate))
+            : Math.Max(0m, RoundMoney(ytdIncome - ytdExpense - ownerDeduction));
 
         decimal incomeTaxPayable;
         if (isOperating)
@@ -147,13 +151,32 @@ public static class CompanyTaxCalculator
             }
             notes.Add("未开票收入按含税金额 ÷ (1 + 征收率) 换算为不含税销售额。");
         }
+        var isDeemed = s.IncomeTaxCollectionMode == CompanyIncomeTaxCollectionModes.Deemed;
         if (s.IncomeTaxKind == CompanyIncomeTaxKinds.Operating)
         {
-            notes.Add($"所得税主体为个人独资/个体户：经营所得按年度五级超额累进税率估算，投资者减除费用按截至季末 {months} 个月（{ownerDeduction:N2} 元）扣除。");
+            if (isDeemed)
+            {
+                notes.Add("所得税主体为个人独资/个体户（核定征收）：应纳税所得额按收入流水累计 × 应税所得率估算，" +
+                          "不再扣除成本费用与投资者减除费用，按经营所得五级超额累进税率计税。");
+            }
+            else
+            {
+                notes.Add($"所得税主体为个人独资/个体户：经营所得按年度五级超额累进税率估算，投资者减除费用按截至季末 {months} 个月（{ownerDeduction:N2} 元）扣除。");
+            }
+        }
+        else if (isDeemed)
+        {
+            notes.Add("所得税主体为有限责任公司（核定征收）：应纳税所得额按收入流水累计 × 应税所得率估算，不扣除成本费用；" +
+                      "按小型微利上限判断适用小微实际税负或标准税率，未考虑纳税调整、股东分红个税。");
         }
         else
         {
             notes.Add("所得税主体为有限责任公司：应纳税所得额不超过小型微利上限时按小微实际税负估算，超过则全额按标准税率估算；未考虑以前年度亏损弥补、纳税调整、股东分红个税。");
+        }
+        if (isDeemed)
+        {
+            notes.Add($"核定应税所得率按 {FormatPercent(s.DeemedProfitRate)} 估算（可在税务参数中修改）；" +
+                      "实际征收方式与应税所得率以税务机关核定通知为准，本工具不区分按收入核定 / 按成本费用核定。");
         }
         notes.Add("默认税率与优惠政策有执行期限（如小规模 1%、小微 5%、六税两费减半至 2027-12-31），到期或地方口径不同时请修改税务参数。");
         return notes;
@@ -163,6 +186,8 @@ public static class CompanyTaxCalculator
     {
         TaxpayerType = s.TaxpayerType,
         IncomeTaxKind = s.IncomeTaxKind,
+        IncomeTaxCollectionMode = s.IncomeTaxCollectionMode,
+        DeemedProfitRate = s.DeemedProfitRate,
         VatRate = s.VatRate,
         VatQuarterExempt = s.VatQuarterExempt,
         SurtaxRate = s.SurtaxRate,
@@ -173,6 +198,9 @@ public static class CompanyTaxCalculator
         OwnerDeductionMonthly = s.OwnerDeductionMonthly,
         UpdatedAt = s.UpdatedAt
     };
+
+    private static string FormatPercent(decimal rate)
+        => (rate * 100m).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "%";
 
     private static decimal RoundMoney(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 }

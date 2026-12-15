@@ -85,11 +85,11 @@
 - 不接税控盘、不做发票 OCR、不做自动报税、不做银行账单自动导入
 - 不做多币种与汇兑损益（仅 CNY）
 - 不做工资个税明细、社保公积金核算
-- 不做核定征收测算、地方性优惠自动判定、分红个税测算
+- 不做地方性优惠自动判定、分红个税测算（核定应税所得率征收估算已作为 P2 实现，见 I10b）
 - 不做多人协作与权限分离（沿用现有局域网单用户模型）
 - 不内置节假日日历（申报截止按 15 日提示，文案注明「以税务局通知为准」）
 - 不另做 JSON 备份（数据在 SQLite 单库，随现有备份体系；CSV 只用于给会计 / 存档）
-- 多账套切换界面（已实现，见 I10a）、发票 OCR、银行流水 CSV 导入、核定征收估算 → P2（模型已预留）
+- 多账套切换界面（已实现，见 I10a）、核定征收估算（已实现，见 I10b）、发票 OCR、银行流水 CSV 导入 → P2（模型已预留）
 
 ---
 
@@ -173,6 +173,8 @@
 |---|---|---|
 | `TaxpayerType` | `small_scale` | 增值税身份：`small_scale` 小规模 / `general` 一般纳税人 |
 | `IncomeTaxKind` | `corporate` | 所得税主体：`corporate` 有限责任公司（企业所得税）/ `operating` 个人独资·个体户（经营所得） |
+| `IncomeTaxCollectionMode` | `audit` | 所得税征收方式：`audit` 查账征收 / `deemed` 核定应税所得率征收（P2，见 I10b） |
+| `DeemedProfitRate` | `0.10` | 核定应税所得率（小数，仅 `deemed` 时参与计算） |
 | `VatRate` | `0.01` | 小规模征收率（3% 减按 1%，政策执行至 2027-12-31；到期请手动改） |
 | `VatQuarterExempt` | `300000` | 小规模季度免征额（不含税销售额） |
 | `SurtaxRate` | `0.12` | 附加税合计：城建 7% + 教育 3% + 地方教育 2%（市区口径） |
@@ -197,14 +199,21 @@
 
 **所得税（按流水口径估算，界面写明）：**
 
-- `年度累计应纳税所得额估算 = max(0, 年初至所选季度末的收入流水合计 − 支出流水合计 − 投资者减除费用)`
-- `operating`（个人独资/个体户）：
-  - 投资者减除费用 = `OwnerDeductionMonthly × 截至季末的月数`（Q4 = 12 个月）；
-  - 套附录 B 的五级超额累进税率表：`税额 = 应纳税所得额 × 税率 − 速算扣除数`。
-- `corporate`（有限责任公司）：
-  - 无投资者减除费用；
-  - 应纳税所得额 ≤ `CorpSmallProfitThreshold` → `× CorpSmallProfitRate`；超过 → `× CorpStandardRate`；
-  - 结果附提示：未考虑以前年度亏损弥补、纳税调整、股东分红个税。
+- 查账征收（`IncomeTaxCollectionMode = audit`，默认）：
+  - `年度累计应纳税所得额估算 = max(0, 年初至所选季度末的收入流水合计 − 支出流水合计 − 投资者减除费用)`
+  - `operating`（个人独资/个体户）：
+    - 投资者减除费用 = `OwnerDeductionMonthly × 截至季末的月数`（Q4 = 12 个月）；
+    - 套附录 B 的五级超额累进税率表：`税额 = 应纳税所得额 × 税率 − 速算扣除数`。
+  - `corporate`（有限责任公司）：
+    - 无投资者减除费用；
+    - 应纳税所得额 ≤ `CorpSmallProfitThreshold` → `× CorpSmallProfitRate`；超过 → `× CorpStandardRate`；
+    - 结果附提示：未考虑以前年度亏损弥补、纳税调整、股东分红个税。
+- 核定应税所得率征收（`IncomeTaxCollectionMode = deemed`，P2 / I10b）：
+  - `应纳税所得额 = max(0, 年初至所选季度末的收入流水合计 × DeemedProfitRate)`，四舍五入到分；
+  - **不扣除**支出流水，也**不扣**投资者减除费用（无论 `operating` 还是 `corporate`）；
+  - 算出应纳税所得额后仍按 `IncomeTaxKind` 套上面同一套税率：`operating` 走五级超额累进，`corporate` 按小型微利上限全额切换；
+  - `DeemedProfitRate` 必须在 `[0, 1]`（小数，如 `0.10` 表示 10%），可在税务参数表单中修改；
+  - 说明里追加核定口径提示（按收入流水累计 × 应税所得率、不扣成本费用、实际征收方式与应税所得率以税务机关核定通知为准，工具不区分按收入核定 / 按成本费用核定）。
 - 所有金额四舍五入到分；结果 DTO 同时返回输入明细（销售额、销项税额、进项税额、未开票收入、年度累计收支、应纳税所得额）、各税种结果、参数快照与 `notes` 提示数组。
 
 **估算输出示例结构（DTO）：**
@@ -234,7 +243,7 @@ public class CompanyTaxEstimate
 }
 ```
 
-**估算不覆盖**：申报表生成、核定征收、地方性优惠自动判定、股东分红个税、工资个税与社保。
+**估算不覆盖**：申报表生成、地方性优惠自动判定、股东分红个税、工资个税与社保（核定征收已覆盖应税所得率口径，不代表税务机关核定结果）。
 
 ### 7.6 报表与视图
 
@@ -300,6 +309,8 @@ public class CompanyTaxSetting
     public Guid BookId { get; set; }                       // PK / FK -> CompanyBook.Id
     public string TaxpayerType { get; set; } = "small_scale"; // small_scale | general
     public string IncomeTaxKind { get; set; } = "corporate";  // corporate | operating
+    public string IncomeTaxCollectionMode { get; set; } = "audit"; // audit | deemed
+    public decimal DeemedProfitRate { get; set; } = 0.10m;
     public decimal VatRate { get; set; } = 0.01m;
     public decimal VatQuarterExempt { get; set; } = 300000m;
     public decimal SurtaxRate { get; set; } = 0.12m;
@@ -459,6 +470,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | **I9** | MCP 与收尾：`BaihuaCompanyTools` 5 个工具 + 注册 + 测试；更新 `AGENTS.md`、`docs/DSH_INTEGRATION.md` 工具清单 | `Services/Mcp/BaihuaCompanyTools.cs`、`Baihua.Server/Program.cs`、文档 | MCP 工具单测/冒烟通过；文档同步 |
 | **I10** | （P2，可选）多账套切换、发票 OCR、银行流水导入、核定征收估算 | — | 另行立项 |
 | **I10a** | （P2）多账套切换：`GET/POST /books`、`POST /books/{id}/activate` + 页面账套选择器/新建 + 单测 | `CompanyAccountingService.cs`、`CompanyAccountingController.cs`、`ApiService.CompanyAccounting.cs`、`CompanyAccountingPage.razor`、`CompanyAccountingMultiBookTests.cs` | 默认账套幂等；列表/新建/重名 409/切换只留一个默认；切换后各账套资料、税务参数、账户、流水、发票、导出隔离测试全绿；浏览器实测切换与新建 |
+| **I10b** | （P2）核定应税所得率征收估算：`IncomeTaxCollectionMode`（`audit`/`deemed`）+ `DeemedProfitRate`（默认 0.10），应纳税所得额 = 收入流水累计 × 应税所得率（不扣成本费用与投资者减除费用），老库启动幂等补列；税务页签快照/表单增加征收方式与应税所得率；单测 + 文档 | `CompanyAccountingDtos.cs`、`CompanyAccountingEntities.cs`、`FamilyDbContext.cs`、`DatabaseInitializer.cs`、`CompanyAccountingService.cs`、`CompanyTaxCalculator.cs`、`CompanyTaxTab.razor`、`SharedResources.resx`、`CompanyAccountingDeemedTaxTests.cs`、`CompanyAccountingSchemaTests.cs` | 默认查账；核定下公司/经营所得口径、小微全额切换、四舍五入、零收入测试全绿；参数校验拒绝非法征收方式与越界应税所得率；老库 `CompanyTaxSettings` 补列幂等测试全绿；浏览器实测切换征收方式保存后估算/快照更新 |
 
 ---
 

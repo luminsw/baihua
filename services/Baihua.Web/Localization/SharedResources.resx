@@ -8201,6 +8201,21 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="CompanyAccounting_TaxParamIncomeTaxKind" xml:space="preserve">
     <value>所得税主体</value>
   </data>
+  <data name="CompanyAccounting_TaxParamCollectionMode" xml:space="preserve">
+    <value>所得税征收方式</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamCollectionAudit" xml:space="preserve">
+    <value>查账征收</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamCollectionDeemed" xml:space="preserve">
+    <value>核定应税所得率征收</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamDeemedProfitRate" xml:space="preserve">
+    <value>核定应税所得率</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamDeemedProfitRateValue" xml:space="preserve">
+    <value>核定应税所得率（小数）</value>
+  </data>
   <data name="CompanyAccounting_TaxParamCorporate" xml:space="preserve">
     <value>有限责任公司（企业所得税）</value>
   </data>

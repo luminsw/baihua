@@ -48,6 +48,13 @@ public static class CompanyIncomeTaxKinds
     public const string Operating = "operating";
 }
 
+/// <summary>所得税征收方式：查账征收 / 核定应税所得率征收</summary>
+public static class CompanyIncomeTaxCollectionModes
+{
+    public const string Audit = "audit";
+    public const string Deemed = "deemed";
+}
+
 /// <summary>公司记账预置分类（服务端不锁死分类，仅在前端提供下拉）</summary>
 public static class CompanyAccountingCategories
 {
@@ -68,6 +75,8 @@ public static class CompanyTaxDefaults
 {
     public const string TaxpayerType = CompanyTaxpayerTypes.SmallScale;
     public const string IncomeTaxKind = CompanyIncomeTaxKinds.Corporate;
+    public const string IncomeTaxCollectionMode = CompanyIncomeTaxCollectionModes.Audit;
+    public const decimal DeemedProfitRate = 0.10m;
     public const decimal VatRate = 0.01m;
     public const decimal VatQuarterExempt = 300000m;
     public const decimal SurtaxRate = 0.12m;
@@ -113,6 +122,10 @@ public class CompanyTaxSettingDto
 {
     public string TaxpayerType { get; set; } = CompanyTaxDefaults.TaxpayerType;
     public string IncomeTaxKind { get; set; } = CompanyTaxDefaults.IncomeTaxKind;
+    /// <summary>所得税征收方式：audit 查账征收 / deemed 核定应税所得率征收</summary>
+    public string IncomeTaxCollectionMode { get; set; } = CompanyTaxDefaults.IncomeTaxCollectionMode;
+    /// <summary>核定应税所得率（小数：0.10 = 10%）</summary>
+    public decimal DeemedProfitRate { get; set; } = CompanyTaxDefaults.DeemedProfitRate;
     public decimal VatRate { get; set; } = CompanyTaxDefaults.VatRate;
     public decimal VatQuarterExempt { get; set; } = CompanyTaxDefaults.VatQuarterExempt;
     public decimal SurtaxRate { get; set; } = CompanyTaxDefaults.SurtaxRate;
@@ -128,6 +141,8 @@ public class CompanyTaxSettingUpdateRequest
 {
     public string TaxpayerType { get; set; } = CompanyTaxDefaults.TaxpayerType;
     public string IncomeTaxKind { get; set; } = CompanyTaxDefaults.IncomeTaxKind;
+    public string IncomeTaxCollectionMode { get; set; } = CompanyTaxDefaults.IncomeTaxCollectionMode;
+    public decimal DeemedProfitRate { get; set; } = CompanyTaxDefaults.DeemedProfitRate;
     public decimal VatRate { get; set; } = CompanyTaxDefaults.VatRate;
     public decimal VatQuarterExempt { get; set; } = CompanyTaxDefaults.VatQuarterExempt;
     public decimal SurtaxRate { get; set; } = CompanyTaxDefaults.SurtaxRate;

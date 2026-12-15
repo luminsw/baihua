@@ -154,7 +154,8 @@ public partial class CompanyAccountingService
     {
         var taxpayerType = (req.TaxpayerType ?? "").Trim();
         var incomeTaxKind = (req.IncomeTaxKind ?? "").Trim();
-        ValidateTaxSettings(taxpayerType, incomeTaxKind, req);
+        var collectionMode = (req.IncomeTaxCollectionMode ?? "").Trim();
+        ValidateTaxSettings(taxpayerType, incomeTaxKind, collectionMode, req);
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var book = await EnsureDefaultBookAsync(db, ct);
@@ -162,6 +163,8 @@ public partial class CompanyAccountingService
 
         tax.TaxpayerType = taxpayerType;
         tax.IncomeTaxKind = incomeTaxKind;
+        tax.IncomeTaxCollectionMode = collectionMode;
+        tax.DeemedProfitRate = req.DeemedProfitRate;
         tax.VatRate = req.VatRate;
         tax.VatQuarterExempt = req.VatQuarterExempt;
         tax.SurtaxRate = req.SurtaxRate;
@@ -232,17 +235,21 @@ public partial class CompanyAccountingService
         }
     }
 
-    private static void ValidateTaxSettings(string taxpayerType, string incomeTaxKind, CompanyTaxSettingUpdateRequest req)
+    private static void ValidateTaxSettings(
+        string taxpayerType, string incomeTaxKind, string collectionMode, CompanyTaxSettingUpdateRequest req)
     {
         if (taxpayerType is not (CompanyTaxpayerTypes.SmallScale or CompanyTaxpayerTypes.General))
             throw new ArgumentException("增值税身份只能是 small_scale 或 general");
         if (incomeTaxKind is not (CompanyIncomeTaxKinds.Corporate or CompanyIncomeTaxKinds.Operating))
             throw new ArgumentException("所得税主体只能是 corporate 或 operating");
+        if (collectionMode is not (CompanyIncomeTaxCollectionModes.Audit or CompanyIncomeTaxCollectionModes.Deemed))
+            throw new ArgumentException("所得税征收方式只能是 audit（查账征收）或 deemed（核定应税所得率征收）");
 
         RequireRate(req.VatRate, "小规模征收率");
         RequireRate(req.SurtaxRate, "附加税税率");
         RequireRate(req.CorpSmallProfitRate, "小微企业实际税负");
         RequireRate(req.CorpStandardRate, "企业所得税标准税率");
+        RequireRate(req.DeemedProfitRate, "核定应税所得率");
         RequireNonNegative(req.VatQuarterExempt, "季度免征额");
         RequireNonNegative(req.CorpSmallProfitThreshold, "小微企业应纳税所得额上限");
         RequireNonNegative(req.OwnerDeductionMonthly, "投资者减除费用");
@@ -436,6 +443,8 @@ public partial class CompanyAccountingService
     {
         TaxpayerType = t.TaxpayerType,
         IncomeTaxKind = t.IncomeTaxKind,
+        IncomeTaxCollectionMode = t.IncomeTaxCollectionMode,
+        DeemedProfitRate = t.DeemedProfitRate,
         VatRate = t.VatRate,
         VatQuarterExempt = t.VatQuarterExempt,
         SurtaxRate = t.SurtaxRate,

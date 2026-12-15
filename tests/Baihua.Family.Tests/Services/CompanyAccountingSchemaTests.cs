@@ -3,6 +3,7 @@ using Baihua.Data;
 using Baihua.Data.Entities;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace Baihua.Family.Tests.Services;
@@ -100,6 +101,8 @@ public class CompanyAccountingSchemaTests : IDisposable
         var dto = new CompanyTaxSettingDto();
         Assert.Equal(CompanyTaxpayerTypes.SmallScale, dto.TaxpayerType);
         Assert.Equal(CompanyIncomeTaxKinds.Corporate, dto.IncomeTaxKind);
+        Assert.Equal(CompanyIncomeTaxCollectionModes.Audit, dto.IncomeTaxCollectionMode);
+        Assert.Equal(0.10m, dto.DeemedProfitRate);
         Assert.Equal(0.01m, dto.VatRate);
         Assert.Equal(300000m, dto.VatQuarterExempt);
         Assert.Equal(0.12m, dto.SurtaxRate);
@@ -112,6 +115,71 @@ public class CompanyAccountingSchemaTests : IDisposable
         var entity = new CompanyTaxSetting();
         Assert.Equal(0.01m, entity.VatRate);
         Assert.Equal(300000m, entity.VatQuarterExempt);
+        Assert.Equal(CompanyIncomeTaxCollectionModes.Audit, entity.IncomeTaxCollectionMode);
+        Assert.Equal(0.10m, entity.DeemedProfitRate);
+    }
+
+    [Fact]
+    public async Task EnsureCompanyTaxColumns_AddsDeemedColumnsToLegacyTable_Idempotently()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+        using (var cmd = conn.CreateCommand())
+        {
+            // 老库（I7 时期）的 CompanyTaxSettings：没有 IncomeTaxCollectionMode / DeemedProfitRate
+            cmd.CommandText = """
+                CREATE TABLE "CompanyTaxSettings" (
+                    "BookId" TEXT NOT NULL CONSTRAINT "PK_CompanyTaxSettings" PRIMARY KEY,
+                    "TaxpayerType" TEXT NOT NULL DEFAULT 'small_scale',
+                    "IncomeTaxKind" TEXT NOT NULL DEFAULT 'corporate',
+                    "VatRate" TEXT NOT NULL,
+                    "VatQuarterExempt" TEXT NOT NULL,
+                    "SurtaxRate" TEXT NOT NULL,
+                    "SurtaxHalved" INTEGER NOT NULL,
+                    "CorpSmallProfitThreshold" TEXT NOT NULL,
+                    "CorpSmallProfitRate" TEXT NOT NULL,
+                    "CorpStandardRate" TEXT NOT NULL,
+                    "OwnerDeductionMonthly" TEXT NOT NULL,
+                    "UpdatedAt" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
+                );
+                INSERT INTO "CompanyTaxSettings"
+                    ("BookId", "TaxpayerType", "IncomeTaxKind", "VatRate", "VatQuarterExempt",
+                     "SurtaxRate", "SurtaxHalved", "CorpSmallProfitThreshold", "CorpSmallProfitRate",
+                     "CorpStandardRate", "OwnerDeductionMonthly", "UpdatedAt")
+                VALUES ('11111111-1111-1111-1111-111111111111', 'small_scale', 'corporate', '0.01', '300000', '0.12', 1,
+                        '3000000', '0.05', '0.25', '5000', '2026-01-01 00:00:00');
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var options = new DbContextOptionsBuilder<FamilyDbContext>().UseSqlite(conn).Options;
+        using var ctx = new FamilyDbContext(options);
+
+        await DatabaseInitializer.EnsureCompanyTaxColumnsAsync(ctx, NullLogger.Instance);
+        await DatabaseInitializer.EnsureCompanyTaxColumnsAsync(ctx, NullLogger.Instance); // 幂等
+
+        var columns = ctx.Database
+            .SqlQueryRaw<string>(
+                "SELECT name AS \"Value\" FROM pragma_table_info('CompanyTaxSettings')")
+            .ToList();
+        Assert.Contains("IncomeTaxCollectionMode", columns);
+        Assert.Contains("DeemedProfitRate", columns);
+
+        var bookId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var row = ctx.CompanyTaxSettings.AsNoTracking().Single(t => t.BookId == bookId);
+        Assert.Equal(CompanyIncomeTaxCollectionModes.Audit, row.IncomeTaxCollectionMode);
+        Assert.Equal(0.10m, row.DeemedProfitRate);
+    }
+
+    [Fact]
+    public async Task EnsureCompanyTaxColumns_MissingTable_IsNoOp()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+        var options = new DbContextOptionsBuilder<FamilyDbContext>().UseSqlite(conn).Options;
+        using var ctx = new FamilyDbContext(options);
+
+        await DatabaseInitializer.EnsureCompanyTaxColumnsAsync(ctx, NullLogger.Instance);
     }
 
     private static CompanyInvoice NewInvoice(Guid bookId, string direction, string number) => new()

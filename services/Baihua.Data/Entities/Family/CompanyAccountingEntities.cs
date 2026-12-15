@@ -41,6 +41,12 @@ public class CompanyTaxSetting
     /// <summary>corporate 有限责任公司（企业所得税）/ operating 个人独资·个体户（经营所得）</summary>
     public string IncomeTaxKind { get; set; } = "corporate";
 
+    /// <summary>audit 查账征收 / deemed 核定应税所得率征收</summary>
+    public string IncomeTaxCollectionMode { get; set; } = "audit";
+
+    /// <summary>核定应税所得率（小数：0.10 = 10%）</summary>
+    public decimal DeemedProfitRate { get; set; } = 0.10m;
+
     /// <summary>小规模征收率（小数：0.01 = 1%）</summary>
     public decimal VatRate { get; set; } = 0.01m;
 
