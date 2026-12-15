@@ -230,11 +230,13 @@ public class CompanyAccountingInvoiceOcrTests
     {
         var noJson = Assert.Throws<InvalidOperationException>(() =>
             CompanyInvoiceOcrService.ParseModelOutput("抱歉，我看不清这张图片。", CompanyInvoiceDirections.Output));
-        Assert.Contains("未能从模型输出中解析", noJson.Message);
+        Assert.Contains("不是可识别的发票", noJson.Message);
+        Assert.Contains("手工填写", noJson.Message);
 
         var broken = Assert.Throws<InvalidOperationException>(() =>
             CompanyInvoiceOcrService.ParseModelOutput("{\"number\": }", CompanyInvoiceDirections.Output));
-        Assert.Contains("不是有效 JSON", broken.Message);
+        Assert.Contains("无法读取", broken.Message);
+        Assert.Contains("手工填写", broken.Message);
     }
 
     [Theory]
@@ -357,7 +359,7 @@ public class CompanyAccountingInvoiceOcrTests
     }
 
     [Fact]
-    public async Task RecognizeAsync_OvmsHttpError_ReportsVisionCallFailure()
+    public async Task RecognizeAsync_OvmsHttpError_ReportsPlainServiceUnavailableMessage()
     {
         var (svc, handler) = CreateService();
         handler.Handler = (_, _) => Json(HttpStatusCode.InternalServerError, "{\"error\":\"model not loaded\"}");
@@ -367,12 +369,14 @@ public class CompanyAccountingInvoiceOcrTests
             {
                 ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng())
             }));
-        Assert.Contains("视觉模型调用失败", ex.Message);
-        Assert.Contains("OVMS 返回 500", ex.Message);
+        Assert.Contains("暂时不可用", ex.Message);
+        Assert.Contains("手工填写", ex.Message);
+        Assert.DoesNotContain("OVMS", ex.Message);
+        Assert.DoesNotContain("500", ex.Message);
     }
 
     [Fact]
-    public async Task RecognizeAsync_OvmsUnreachable_ReportsServiceHint()
+    public async Task RecognizeAsync_OvmsUnreachable_ReportsPlainServiceUnavailableMessage()
     {
         var (svc, handler) = CreateService(o => o.VisionModel = "qwen3-vl-4b-test");
         handler.Handler = (_, _) => throw new HttpRequestException("Connection refused");
@@ -382,28 +386,52 @@ public class CompanyAccountingInvoiceOcrTests
             {
                 ContentBase64 = Convert.ToBase64String(StudioHost.TinyJpeg())
             }));
-        Assert.Contains("无法连接本地视觉模型服务", ex.Message);
-        Assert.Contains("OVMS", ex.Message);
-        Assert.Contains("qwen3-vl-4b-test", ex.Message);
+        Assert.Contains("暂时不可用", ex.Message);
+        Assert.Contains("手工填写", ex.Message);
+        Assert.DoesNotContain("视觉模型", ex.Message);
+        Assert.DoesNotContain("OVMS", ex.Message);
+        Assert.DoesNotContain("qwen3-vl-4b-test", ex.Message);
+        Assert.DoesNotContain("127.0.0.1", ex.Message);
     }
 
     [Fact]
-    public async Task RecognizeAsync_TimeoutAndEmptyOrNonJsonContent_ThrowReadableErrors()
+    public async Task RecognizeAsync_TimeoutAndEmptyOrNonJsonContent_ThrowFriendlyErrors()
     {
         var (svc, handler) = CreateService();
         var request = new CompanyInvoiceOcrRequest { ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng()) };
 
         handler.Handler = (_, _) => throw new TaskCanceledException("timeout");
         var timeout = await Assert.ThrowsAsync<InvalidOperationException>(() => svc.RecognizeAsync(request));
-        Assert.Contains("识别超时", timeout.Message);
+        Assert.Contains("超时", timeout.Message);
+        Assert.Contains("手工填写", timeout.Message);
+        Assert.DoesNotContain("视觉模型", timeout.Message);
 
         handler.Handler = (_, _) => Json(HttpStatusCode.OK, "{\"choices\":[{\"message\":{\"content\":null}}]}");
         var empty = await Assert.ThrowsAsync<InvalidOperationException>(() => svc.RecognizeAsync(request));
-        Assert.Contains("未返回识别结果", empty.Message);
+        Assert.Contains("不是可识别的发票", empty.Message);
+        Assert.Contains("手工填写", empty.Message);
 
         handler.Handler = (_, _) => Json(HttpStatusCode.OK, Completion("我无法识别这张图片"));
         var nonJson = await Assert.ThrowsAsync<InvalidOperationException>(() => svc.RecognizeAsync(request));
-        Assert.Contains("未能从模型输出中解析", nonJson.Message);
+        Assert.Contains("不是可识别的发票", nonJson.Message);
+        Assert.Contains("手工填写", nonJson.Message);
+    }
+
+    [Fact]
+    public async Task RecognizeAsync_NonInvoiceOutput_ReportsNotAnInvoice()
+    {
+        var (svc, handler) = CreateService();
+        var request = new CompanyInvoiceOcrRequest { ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng()) };
+
+        handler.Handler = (_, _) => Json(HttpStatusCode.OK, Completion("""{"kind":"other"}"""));
+        var other = await Assert.ThrowsAsync<InvalidOperationException>(() => svc.RecognizeAsync(request));
+        Assert.Contains("不是可识别的发票", other.Message);
+        Assert.Contains("手工填写", other.Message);
+
+        handler.Handler = (_, _) => Json(HttpStatusCode.OK, Completion("""{"number":"","sellerName":""}"""));
+        var blank = await Assert.ThrowsAsync<InvalidOperationException>(() => svc.RecognizeAsync(request));
+        Assert.Contains("不是可识别的发票", blank.Message);
+        Assert.Contains("手工填写", blank.Message);
     }
 
     [Fact]
@@ -451,7 +479,7 @@ public class CompanyAccountingInvoiceOcrTests
     }
 
     [Fact]
-    public async Task RecognizeAsync_AllEndpointsUnreachable_ReportsAllTargets()
+    public async Task RecognizeAsync_AllEndpointsUnreachable_ReportsPlainUnavailableMessage()
     {
         var (svc, handler) = CreateService(o =>
         {
@@ -477,10 +505,12 @@ public class CompanyAccountingInvoiceOcrTests
                 ContentBase64 = Convert.ToBase64String(StudioHost.TinyJpeg())
             }));
 
-        Assert.Contains("视觉模型调用失败", ex.Message);
-        Assert.Contains("MLX 视觉模型", ex.Message);
-        Assert.Contains("OVMS", ex.Message);
-        Assert.Contains("无法连接", ex.Message);
+        Assert.Contains("暂时不可用", ex.Message);
+        Assert.Contains("手工填写", ex.Message);
+        Assert.DoesNotContain("MLX", ex.Message);
+        Assert.DoesNotContain("OVMS", ex.Message);
+        Assert.DoesNotContain("127.0.0.1", ex.Message);
+        Assert.DoesNotContain("qwen3-vl-4b", ex.Message);
     }
 
     // ---------------- 辅助 ----------------

@@ -93,6 +93,10 @@ else
                     {
                         <div class="text-danger small mt-2">@_formError</div>
                     }
+                    @if (!string.IsNullOrEmpty(_savedMessage))
+                    {
+                        <div class="alert alert-success py-2 small mt-2 mb-0" id="fb-save-success" role="status">@_savedMessage</div>
+                    }
                 </div>
             </div>
         </div>
@@ -123,6 +127,7 @@ else
                         }
                     }
                     <hr />
+                    <div class="small text-muted mb-1">@L["FamilyBudget_AllTimeTotalsLabel"]</div>
                     <div class="small text-muted">
                         @L["FamilyBudget_TotalIncome"] <b class="text-success">@_summary.TotalIncome.ToString("N2")</b> ｜
                         @L["FamilyBudget_TotalExpense"] <b class="text-danger">@_summary.TotalExpense.ToString("N2")</b>
@@ -280,6 +285,7 @@ else
     private DateTime? _newDate = DateTime.Today;
     private string _newNote = "";
     private string? _formError;
+    private string? _savedMessage;
 
     private string[] Categories => _newType == "income" ? BudgetCategories.Income : BudgetCategories.Expense;
 
@@ -299,6 +305,7 @@ else
         var d = new DateTime(_year, _month, 1).AddMonths(delta);
         _year = d.Year;
         _month = d.Month;
+        _savedMessage = null;
         await LoadAsync();
     }
 
@@ -328,6 +335,7 @@ else
     private async Task AddAsync()
     {
         _formError = null;
+        _savedMessage = null;
         if (_newAmount <= 0) { _formError = L["FamilyBudget_AmountRequired"]; return; }
         if (string.IsNullOrEmpty(_newCategory)) { _formError = L["FamilyBudget_CategoryRequired"]; return; }
 
@@ -348,6 +356,7 @@ else
             _newNote = "";
             _newDate = DateTime.Today;
             await LoadAsync();
+            _savedMessage = L["FamilyBudget_Saved"];
         }
         catch (Exception ex)
         {

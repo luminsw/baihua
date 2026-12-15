@@ -31,8 +31,8 @@ else if (_estimate != null)
     <!-- 期间选择与申报截止日提示 -->
     <div class="card mb-3">
         <div class="card-body">
-            <div class="row g-2 align-items-end">
-                <div class="col-6 col-md-2">
+            <div class="d-flex flex-wrap align-items-end gap-2">
+                <div class="ca-tax-year">
                     <label class="form-label small mb-1" for="ca-tax-year">@L["CompanyAccounting_FilterYear"]</label>
                     <select id="ca-tax-year" class="form-select form-select-sm" @bind="_year" @bind:after="ReloadAsync" disabled="@_refreshing">
                         @foreach (var y in _yearOptions)
@@ -41,21 +41,23 @@ else if (_estimate != null)
                         }
                     </select>
                 </div>
-                <div class="col-6 col-md-2">
-                    <label class="form-label small mb-1" for="ca-tax-quarter">@L["CompanyAccounting_FilterQuarter"]</label>
-                    <select id="ca-tax-quarter" class="form-select form-select-sm" @bind="_quarter" @bind:after="ReloadAsync" disabled="@_refreshing">
+                <div>
+                    <div class="form-label small mb-1">@L["CompanyAccounting_FilterQuarter"]</div>
+                    <div id="ca-tax-quarter" class="ca-quarter-options" role="group" aria-label="@L["CompanyAccounting_FilterQuarter"]">
                         @for (var q = 1; q <= 4; q++)
                         {
-                            <option value="@q">@L["CompanyAccounting_FilterQuarterOption", q]</option>
+                            var quarter = q;
+                            <button type="button" class="btn btn-sm @(_quarter == quarter ? "btn-primary" : "btn-outline-secondary")"
+                                    aria-pressed="@(_quarter == quarter)" disabled="@_refreshing" @onclick="() => SelectQuarterAsync(quarter)">
+                                @L["CompanyAccounting_FilterQuarterOption", quarter]
+                            </button>
                         }
-                    </select>
+                    </div>
                 </div>
-                <div class="col-12 col-md-auto">
-                    <button id="ca-tax-refresh" type="button" class="btn btn-sm btn-outline-primary" disabled="@_refreshing" @onclick="ReloadAsync">
-                        @L["CompanyAccounting_TaxRefresh"]
-                    </button>
-                </div>
-                <div class="col-12 col-md">
+                <button id="ca-tax-refresh" type="button" class="btn btn-sm btn-outline-primary flex-shrink-0 text-nowrap" disabled="@_refreshing" @onclick="ReloadAsync">
+                    @L["CompanyAccounting_TaxRefresh"]
+                </button>
+                <div class="ca-tax-deadline">
                     <div class="small text-muted">@L["CompanyAccounting_TaxDeadlinePrefix", DeadlineText()]</div>
                     <div class="small text-muted">@L["CompanyAccounting_TaxDeadlineHint"]</div>
                 </div>
@@ -301,6 +303,15 @@ else if (_estimate != null)
 }
 
 <style>
+    .ca-page .ca-tax-year {
+        flex: 0 0 8rem;
+    }
+
+    .ca-page .ca-tax-deadline {
+        flex: 1 1 14rem;
+        min-width: 12rem;
+    }
+
     .ca-tax-disclaimer {
         border-radius: var(--bh-radius);
     }
@@ -406,6 +417,13 @@ else if (_estimate != null)
         _flash = null;
         _actionError = null;
         await LoadEstimateAsync(false);
+    }
+
+    private async Task SelectQuarterAsync(int quarter)
+    {
+        if (_quarter == quarter || _refreshing) return;
+        _quarter = quarter;
+        await ReloadAsync();
     }
 
     private async Task LoadEstimateAsync(bool syncForm)

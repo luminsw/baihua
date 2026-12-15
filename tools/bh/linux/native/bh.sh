@@ -126,7 +126,7 @@ bh — 百花 Linux 原生服务管理（systemd + SQLite）
 用法: bh <command> [args]
 
 服务生命周期
-  bh install [--no-enable]   安装 CLI 定位器 + systemd 单元（默认 enable，不启动）
+  bh install [--no-enable]   安装 CLI 定位器 + systemd 单元 + 桌面入口「百花」（默认 enable，不启动）
   bh build [server|webui|all] 发布 .NET 产物到 $BAIHUA_HOME/bin（会先停对应服务）
   bh deploy                  依次 build → install → start
   bh start|stop|restart [server|webui]   控制服务（省略 = 全部）
@@ -303,22 +303,118 @@ render_unit() {
     sed "s#%h/\.baihua#${DATA_HOME}#g" "$src" > "$dst" || die "渲染 systemd 单元失败: $src"
 }
 
+ensure_linux_profile_path() {
+    local bin_dir="$1" profile="$2" label="$3"
+    [ -e "$profile" ] || : > "$profile" 2>/dev/null || true
+    if grep -q '\.local/bin' "$profile" 2>/dev/null; then
+        info "${bin_dir} 已在 ${label}，无需重复写入"
+    else
+        printf '\nexport PATH="%s:$PATH"\n' "$bin_dir" >> "$profile"
+        info "已把 ${bin_dir} 追加到 ${label}（重新登录或 source ${label} 后生效）"
+    fi
+}
+
 install_cli() {
     local bin_dir="${HOME}/.local/bin"
     mkdir -p "$bin_dir" || die "无法创建 $bin_dir"
     install -m 0755 "$LOCATOR" "$bin_dir/bh" || die "安装定位器失败"
-    info "已安装 $bin_dir/bh（自包含定位器，仓库改名/移动后无需重装）"
-    case ":$PATH:" in
-        *":$bin_dir:"*) ;;
-        *)
-            if grep -q 'local/bin' "${HOME}/.bashrc" 2>/dev/null; then
-                info "~/.local/bin 已在 ~/.bashrc，重新登录后生效"
+    info "已安装 ${bin_dir}/bh（自包含定位器，仓库改名/移动后无需重装）"
+
+    # 把定位器同时装到全局 PATH 目录，任意终端无需 source 配置即可直接执行 bh
+    if [ "$(id -u)" -eq 0 ] || command -v sudo >/dev/null 2>&1; then
+        if ! cmp -s "$LOCATOR" /usr/local/bin/bh 2>/dev/null; then
+            if as_root install -D -m 0755 "$LOCATOR" /usr/local/bin/bh 2>/dev/null; then
+                info "已安装 /usr/local/bin/bh（任意终端可直接运行 bh）"
             else
-                printf 'export PATH="%s:$PATH"\n' "$bin_dir" >> "${HOME}/.bashrc"
-                info "已把 $bin_dir 追加到 ~/.bashrc（重新登录或 source ~/.bashrc 后生效）"
+                warn "无法写入 /usr/local/bin/bh（不影响 ${bin_dir}/bh）"
             fi
-            ;;
-    esac
+        else
+            info "/usr/local/bin/bh 已是最新"
+        fi
+    fi
+
+    ensure_linux_profile_path "$bin_dir" "${HOME}/.bashrc" "~/.bashrc"
+    ensure_linux_profile_path "$bin_dir" "${HOME}/.profile" "~/.profile"
+    if [ -f "${HOME}/.zshrc" ]; then
+        ensure_linux_profile_path "$bin_dir" "${HOME}/.zshrc" "~/.zshrc"
+    fi
+}
+
+install_desktop_entry() {
+    local wrapper="${HOME}/.local/bin/baihua-dashboard"
+    local log_file="${LOGS_DIR}/launcher.log"
+    mkdir -p "${HOME}/.local/bin" "${HOME}/.local/share/applications" || { warn "无法创建桌面入口目录，跳过"; return 0; }
+
+    cat > "$wrapper" <<LAUNCHER
+#!/usr/bin/env bash
+set -u
+export PATH="/usr/local/bin:${HOME}/.local/bin:\${PATH}"
+BH="\${HOME}/.local/bin/bh"
+if [ ! -x "\${BH}" ]; then
+    BH="/usr/local/bin/bh"
+fi
+LOG="${log_file}"
+mkdir -p "\$(dirname "\${LOG}")" 2>/dev/null || true
+notify() {
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send "百花" "\$1" >/dev/null 2>&1 || true
+    fi
+    printf '[baihua] %s\n' "\$1" >&2
+}
+if [ ! -x "\${BH}" ]; then
+    notify "未找到百花命令行入口，请先在终端运行 bh install。"
+    exit 1
+fi
+if ! curl -fsS -m 2 "http://127.0.0.1:5177/" >/dev/null 2>&1; then
+    "\${BH}" start >> "\${LOG}" 2>&1 || true
+fi
+ready=0
+i=0
+while [ "\$i" -lt 30 ]; do
+    if curl -fsS -m 2 "http://127.0.0.1:5177/" >/dev/null 2>&1; then
+        ready=1
+        break
+    fi
+    sleep 1
+    i=\$((i + 1))
+done
+if [ "\$ready" = 1 ] && "\${BH}" dashboard >> "\${LOG}" 2>&1; then
+    exit 0
+fi
+notify "百花暂时无法打开。请查看 \${LOG}，或在终端运行 bh doctor。"
+exit 1
+LAUNCHER
+    chmod 0755 "$wrapper" 2>/dev/null || warn "无法设置启动脚本可执行权限: $wrapper"
+
+    local icon_src="$ROOT/services/Baihua.Web/wwwroot/logo.png"
+    local desktop_file="${HOME}/.local/share/applications/baihua.desktop"
+    {
+        cat <<DESKTOP
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=百花
+Comment=打开百花管理面板（自动启动服务）
+Exec=${wrapper}
+Terminal=false
+Categories=Office;Finance;
+StartupNotify=true
+DESKTOP
+        [ -f "$icon_src" ] && printf 'Icon=%s\n' "$icon_src"
+    } > "$desktop_file"
+    chmod 0644 "$desktop_file" 2>/dev/null || true
+    info "已创建应用菜单入口：${desktop_file}（应用列表搜索「百花」）"
+
+    if [ -d "${HOME}/Desktop" ]; then
+        install -m 0755 "$desktop_file" "${HOME}/Desktop/百花.desktop" 2>/dev/null || true
+        if command -v gio >/dev/null 2>&1; then
+            gio set "${HOME}/Desktop/百花.desktop" metadata::trusted true >/dev/null 2>&1 || true
+        fi
+        info "已在桌面创建「百花」图标"
+    fi
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "${HOME}/.local/share/applications" >/dev/null 2>&1 || true
+    fi
 }
 
 install_services() {
@@ -369,6 +465,7 @@ ENVEOF
     fi
 
     info "systemd 单元已安装（用户实例: $INSTANCE）"
+    install_desktop_entry
     info "接下来: bh build && bh deploy（或 bh start）"
 }
 
@@ -380,9 +477,17 @@ uninstall_all() {
         as_root rm -f /etc/systemd/system/baihua-server@.service /etc/systemd/system/baihua-webui@.service
         as_root systemctl daemon-reload || true
     fi
-    rm -f "${HOME}/.local/bin/bh" 2>/dev/null || true
-    if [ "$(id -u)" -eq 0 ]; then rm -f /usr/local/bin/bh 2>/dev/null || true; fi
-    info "已移除 systemd 单元与 CLI 定位器"
+    rm -f "${HOME}/.local/bin/bh" "${HOME}/.local/bin/baihua-dashboard" 2>/dev/null || true
+    rm -f "${HOME}/.local/share/applications/baihua.desktop" "${HOME}/Desktop/百花.desktop" 2>/dev/null || true
+    if [ "$(id -u)" -eq 0 ]; then
+        rm -f /usr/local/bin/bh 2>/dev/null || true
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo rm -f /usr/local/bin/bh 2>/dev/null || true
+    fi
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "${HOME}/.local/share/applications" >/dev/null 2>&1 || true
+    fi
+    info "已移除 systemd 单元、CLI 定位器与桌面入口"
     if [ "$purge" = 1 ]; then
         [ -n "$DATA_HOME" ] && [ "$DATA_HOME" != "/" ] || die "拒绝删除可疑路径: $DATA_HOME"
         read -r -p "确认删除全部数据 $DATA_HOME ？输入 yes 继续: " answer

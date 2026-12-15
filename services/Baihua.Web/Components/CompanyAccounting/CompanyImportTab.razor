@@ -1,5 +1,6 @@
 @using Microsoft.AspNetCore.Components.Forms
 @inject Baihua.Web.Services.IApiService ApiService
+@inject IJSRuntime JSRuntime
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 
 @if (_loadingAccounts)
@@ -20,9 +21,26 @@ else
         <div class="card-body">
             <div class="small text-muted mb-2">@L["CompanyAccounting_ImportHint"]</div>
 
+            <div class="ca-import-guide mb-3" id="ca-import-guide">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="fw-semibold small">@L["CompanyAccounting_ImportGuideTitle"]</span>
+                    <button id="ca-import-template-download" type="button" class="btn btn-sm btn-outline-primary"
+                            @onclick="DownloadTemplateAsync">@L["CompanyAccounting_ImportTemplateDownload"]</button>
+                </div>
+                <div class="small text-muted mt-1">@L["CompanyAccounting_ImportGuideFields"]</div>
+                <pre class="ca-import-sample mb-0 mt-2">@ImportTemplateCsv</pre>
+            </div>
+
             @if (_accounts.Count == 0)
             {
-                <div class="alert alert-info py-2 small mb-0" id="ca-import-no-accounts">@L["CompanyAccounting_ImportNoAccounts"]</div>
+                <div class="alert alert-info py-2 small mb-0 d-flex flex-wrap align-items-center gap-2" id="ca-import-no-accounts">
+                    <span>@L["CompanyAccounting_ImportNoAccounts"]</span>
+                    @if (OnGoToAccounts.HasDelegate)
+                    {
+                        <button id="ca-import-go-accounts" type="button" class="btn btn-sm btn-primary flex-shrink-0 text-nowrap"
+                                @onclick="() => OnGoToAccounts.InvokeAsync()">@L["CompanyAccounting_ImportGoAccounts"]</button>
+                    }
+                </div>
             }
             else
             {
@@ -201,6 +219,24 @@ else
 }
 
 <style>
+    .ca-import-guide {
+        padding: 0.65rem 0.75rem;
+        background: var(--bh-surface-2);
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+    }
+
+    .ca-import-sample {
+        padding: 0.5rem 0.65rem;
+        background: var(--bh-surface);
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+        font-size: 0.78rem;
+        color: var(--bh-ink-700);
+        overflow-x: auto;
+        white-space: pre;
+    }
+
     .ca-import-table .ca-import-check {
         width: 2.2rem;
     }
@@ -216,6 +252,13 @@ else
 
 @code {
     private const int MaxFileBytes = 2 * 1024 * 1024;
+    private const string ImportTemplateCsv =
+        "日期,对方户名,摘要,金额,方向\n" +
+        "2026-10-08,客户A,货款,5000.00,收入\n" +
+        "2026-10-12,房东,办公室房租,3000.00,支出\n" +
+        "2026-10-20,办公用品店,办公用品,458.00,支出\n";
+
+    [Parameter] public EventCallback OnGoToAccounts { get; set; }
 
     private static readonly string[] IncomeCategories = CompanyAccountingCategories.Income;
     private static readonly string[] ExpenseCategories = CompanyAccountingCategories.Expense;
@@ -278,6 +321,15 @@ else
         {
             _loadingAccounts = false;
         }
+    }
+
+    private async Task DownloadTemplateAsync()
+    {
+        var bytes = System.Text.Encoding.UTF8.GetPreamble()
+            .Concat(System.Text.Encoding.UTF8.GetBytes(ImportTemplateCsv))
+            .ToArray();
+        await JSRuntime.InvokeVoidAsync("downloadBlob", "baihua-bank-import-template.csv",
+            Convert.ToBase64String(bytes), "text/csv;charset=utf-8");
     }
 
     private async Task OnAccountChangedAsync()

@@ -14,6 +14,14 @@
             <p class="subtitle">@L["Login_Subtitle"]</p>
         </div>
 
+        @if (string.Equals(Reason, "expired", StringComparison.OrdinalIgnoreCase))
+        {
+            <div class="alert alert-warning" role="alert" id="login-token-expired">
+                <span class="bi bi-exclamation-triangle-fill" aria-hidden="true"></span>
+                @L["Login_TokenExpired"]
+            </div>
+        }
+
         <div class="alert alert-info" role="alert">
             <span class="bi bi-info-circle-fill" aria-hidden="true"></span>
             @L["Login_OneClickAuth"]
@@ -145,6 +153,9 @@
 </style>
 
 @code {
+    [SupplyParameterFromQuery(Name = "reason")]
+    public string? Reason { get; set; }
+
     protected override void OnInitialized()
     {
         // 无需密码状态检查，始终显示授权提示

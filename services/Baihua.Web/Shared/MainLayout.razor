@@ -7,6 +7,7 @@
 @inject IConfiguration Configuration
 @inject IHttpClientFactory HttpClientFactory
 @inject ILogger<MainLayout> Logger
+@inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 @implements IDisposable
 
 <div class="page">
@@ -72,6 +73,15 @@
                     </button>
                 </div>
             </div>
+        </div>
+
+        <div class="identity-strip" role="note" aria-label="当前身份与数据位置">
+            <span class="identity-item">👤 @L["Layout_Identity_Current"]</span>
+            <span class="identity-item">💾 @L["Layout_Identity_DataPath", _serverInfo?.DatabasePath ?? "~/.baihua/db/baihua.db"]</span>
+            @if (!string.IsNullOrWhiteSpace(_serverInfo?.ActualUrl ?? _serverInfo?.Url))
+            {
+                <span class="identity-item">🌐 @L["Layout_Identity_Share", _serverInfo?.ActualUrl ?? _serverInfo?.Url ?? ""]</span>
+            }
         </div>
 
         <article class="content">
@@ -230,6 +240,22 @@
     .top-row-subtitle {
         white-space: nowrap;
         margin-right: 16px;
+    }
+
+    .identity-strip {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.35rem 1.1rem;
+        padding: 0.4rem clamp(16px, 2.2vw, 32px);
+        background: var(--bh-surface-2);
+        border-bottom: 1px solid var(--bh-border);
+        font-size: 0.76rem;
+        color: var(--bh-ink-500);
+    }
+
+    .identity-item {
+        overflow-wrap: anywhere;
     }
 
     .content {
@@ -431,6 +457,7 @@
     private string _apiErrorMessage = "";
     private bool _showSystemMenu = false;
     private string? _serverDisplayName = null;
+    private ServerAddressResponse? _serverInfo;
 
     private void ToggleSystemMenu() => _showSystemMenu = !_showSystemMenu;
 
@@ -496,9 +523,11 @@
             if (response.IsSuccessStatusCode)
             {
                 var settings = await response.Content.ReadFromJsonAsync<ServerAddressResponse>(cts.Token);
-                if (!string.IsNullOrWhiteSpace(settings?.DisplayName))
+                if (settings != null)
                 {
-                    _serverDisplayName = settings.DisplayName;
+                    _serverInfo = settings;
+                    if (!string.IsNullOrWhiteSpace(settings.DisplayName))
+                        _serverDisplayName = settings.DisplayName;
                     await InvokeAsync(StateHasChanged);
                 }
             }

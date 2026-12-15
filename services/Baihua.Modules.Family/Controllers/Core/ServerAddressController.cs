@@ -1,6 +1,8 @@
 using Baihua.Core.Models;
 using Baihua.Core.Services;
 using Baihua.Core;
+using Baihua.Contracts;
+using Baihua.Data;
 using Microsoft.AspNetCore.Mvc;
 using Baihua.Modules.Family.Services;
 using Baihua.Contracts.Core;
@@ -34,7 +36,9 @@ namespace Baihua.Modules.Family.Controllers
                 Url = settings.Url,
                 ActualUrl = url,
                 HostName = hostName,
-                DisplayName = settings.DisplayName
+                DisplayName = settings.DisplayName,
+                DatabasePath = DbConnections.DatabasePath,
+                DataDirectory = BaihuaPaths.Home
             });
         }
 
@@ -53,7 +57,9 @@ namespace Baihua.Modules.Family.Controllers
                     Url = settings.Url,
                     ActualUrl = url,
                     HostName = hostName,
-                    DisplayName = settings.DisplayName
+                    DisplayName = settings.DisplayName,
+                    DatabasePath = DbConnections.DatabasePath,
+                    DataDirectory = BaihuaPaths.Home
                 });
             }
             catch (Exception ex)

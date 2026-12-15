@@ -92,6 +92,7 @@ else
                 </span>
             }
         }
+        <span class="ca-pending-hint">@L["CompanyAccounting_PendingRuleHint"]</span>
     </div>
 
     <div class="row g-3 mb-3">
@@ -164,6 +165,7 @@ else
                                     <input id="ca-requires-invoice" type="checkbox" class="form-check-input" @bind="_formRequiresInvoice" @bind:after="OnRequiresInvoiceChanged" />
                                     <label class="form-check-label small" for="ca-requires-invoice">@L["CompanyAccounting_RequiresInvoice"]</label>
                                 </div>
+                                <div class="form-text mt-1">@L["CompanyAccounting_RequiresInvoiceHint"]</div>
                             </div>
                         }
                         else
@@ -203,13 +205,13 @@ else
                         <div class="ca-error small mt-2">@_formError</div>
                     }
 
-                    <div class="d-flex gap-2 align-items-center mt-3">
-                        <button type="button" class="btn btn-primary btn-sm" disabled="@_saving" @onclick="SaveAsync">
+                    <div class="d-flex flex-wrap gap-2 align-items-center mt-3">
+                        <button type="button" class="btn btn-primary btn-sm flex-shrink-0 text-nowrap" disabled="@_saving" @onclick="SaveAsync">
                             @(_saving ? L["CompanyAccounting_Saving"] : L["CompanyAccounting_Save"])
                         </button>
                         @if (_accounts.Count == 0)
                         {
-                            <span class="small text-muted">@L["CompanyAccounting_NoAccountHint"]</span>
+                            <span class="small text-muted flex-grow-1">@L["CompanyAccounting_NoAccountHint"]</span>
                         }
                     </div>
                     <div class="small text-muted mt-2">@L["CompanyAccounting_FormHint"]</div>
@@ -511,6 +513,12 @@ else
 
     .ca-page .ca-pending-item b { color: inherit; font-weight: 650; }
     .ca-page .ca-pending-clear { font-size: 0.82rem; color: var(--bh-ink-400); }
+    .ca-page .ca-pending-hint {
+        flex-basis: 100%;
+        font-size: 0.78rem;
+        line-height: 1.5;
+        color: var(--bh-ink-500);
+    }
 
     .ca-page .ca-type-group .btn {
         background: var(--bh-surface-2);

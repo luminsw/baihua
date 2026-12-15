@@ -52,7 +52,7 @@
                             <p>@L["Onboarding_Feature1Desc"]</p>
                         </div>
                         <div class="feature-card">
-                            <div class="feature-icon">📱</div>
+                            <div class="feature-icon">💰</div>
                             <h3>@L["Onboarding_Feature2Title"]</h3>
                             <p>@L["Onboarding_Feature2Desc"]</p>
                         </div>
@@ -219,6 +219,12 @@
                     <div class="info-box">
                         <strong>🚀 @L["Onboarding_NextSteps"]</strong>
                         <p>@L["Onboarding_NextStepsDesc"]</p>
+                    </div>
+
+                    <div class="completion-shortcuts">
+                        <a class="btn btn-outline-primary btn-sm" href="family-budget">💰 @L["FamilyHome_QuickFamilyBudget"]</a>
+                        <a class="btn btn-outline-primary btn-sm" href="company-accounting">🏢 @L["FamilyHome_QuickCompanyAccounting"]</a>
+                        <a class="btn btn-outline-primary btn-sm" href="company-accounting?tab=tax">🧾 @L["FamilyHome_QuickTax"]</a>
                     </div>
                 </div>
 
@@ -409,6 +415,12 @@
         font-size: 0.8rem;
         color: var(--bh-ink-500);
         line-height: 1.5;
+    }
+
+    .completion-shortcuts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
     }
 
     /* 暗色模式适配：app.css 里有一条全局暗色规则会把 .feature-card 背景压成一个深灰蓝，

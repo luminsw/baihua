@@ -52,7 +52,9 @@ public class AuthenticationMiddleware
 
         // 检查 CLI 一次性令牌（query string，优先于 Cookie）
         var cliToken = context.Request.Query["cli-token"].FirstOrDefault();
-        if (!string.IsNullOrEmpty(cliToken) && authService.ValidateCliToken(cliToken))
+        var hadCliToken = !string.IsNullOrEmpty(cliToken);
+        var cliTokenValid = hadCliToken && authService.ValidateCliToken(cliToken!);
+        if (cliTokenValid)
         {
             // 生成正式认证令牌并写入 Cookie
             var authToken = await authService.GenerateAuthTokenAsync();
@@ -106,9 +108,31 @@ public class AuthenticationMiddleware
         }
 
         // 页面请求重定向到登录页（考虑 BasePath）
-        var returnUrl = Uri.EscapeDataString(context.Request.PathBase + context.Request.Path + context.Request.QueryString);
+        // 过期的 cli-token 明确提示用户重新运行 bh dashboard，而不是只返回通用登录页
+        var tokenExpired = hadCliToken && !cliTokenValid;
+        string returnTarget;
+        if (tokenExpired)
+        {
+            var remainingParams = context.Request.Query
+                .Where(kvp => !string.Equals(kvp.Key, "cli-token", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            returnTarget = (context.Request.PathBase + context.Request.Path).ToString();
+            if (remainingParams.Count > 0)
+            {
+                returnTarget += "?" + string.Join("&", remainingParams.Select(kvp =>
+                    $"{Uri.EscapeDataString(kvp.Key)}={Uri.EscapeDataString(kvp.Value.ToString())}"));
+            }
+        }
+        else
+        {
+            returnTarget = (context.Request.PathBase + context.Request.Path + context.Request.QueryString).ToString();
+        }
+        var returnUrl = Uri.EscapeDataString(returnTarget);
         var loginPath = context.Request.PathBase + "/login";
-        context.Response.Redirect($"{loginPath}?returnUrl={returnUrl}");
+        var loginQuery = tokenExpired
+            ? $"reason=expired&returnUrl={returnUrl}"
+            : $"returnUrl={returnUrl}";
+        context.Response.Redirect($"{loginPath}?{loginQuery}");
     }
 
     private static bool IsExemptPath(string path)

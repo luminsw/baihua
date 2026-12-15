@@ -156,7 +156,7 @@ bh — 百花 macOS 原生服务管理（launchd + SQLite）
 用法: bh <command> [args]
 
 服务生命周期
-  bh install [--no-load]     安装 CLI 定位器 + launchd 单元（默认立即加载）
+  bh install [--no-load]     安装 CLI 定位器 + launchd 单元 + 桌面入口「百花」
   bh build [server|webui|all] 发布 .NET 产物到 $BAIHUA_HOME/bin（会先停对应服务）
   bh deploy                  依次 build → install → start
   bh start|stop|restart [server|webui]   控制服务（省略 = 全部）
@@ -495,28 +495,134 @@ rotate_log() {
 
 # ---------- 安装 ----------
 
+ensure_mac_profile_path() {
+    local bin_dir="$1" profile="$2" label
+    case "$profile" in
+        "$HOME/.zprofile") label="~/.zprofile" ;;
+        "$HOME/.zshrc") label="~/.zshrc" ;;
+        *) label="$profile" ;;
+    esac
+    [ -e "$profile" ] || : > "$profile" 2>/dev/null || true
+    if grep -q '\.local/bin' "$profile" 2>/dev/null; then
+        info "$bin_dir 已在 ${label}，无需重复写入"
+    else
+        printf '\nexport PATH="%s:$PATH"\n' "$bin_dir" >> "$profile"
+        info "已把 $bin_dir 追加到 ${label}（重新打开终端或 source ${label} 后生效）"
+    fi
+}
+
 install_cli() {
     tag install
     local bin_dir="${HOME}/.local/bin"
     mkdir -p "$bin_dir" || die "无法创建 $bin_dir"
     install -m 0755 "$LOCATOR" "$bin_dir/bh" || die "安装定位器失败"
     info "已安装 $bin_dir/bh（自包含定位器，仓库改名/移动后无需重装）"
-    case ":$PATH:" in
-        *":$bin_dir:"*) ;;
-        *)
-            if [ -f "$HOME/.zprofile" ] && grep -q '\.local/bin' "$HOME/.zprofile" 2>/dev/null; then
-                info "$bin_dir 已在 ~/.zprofile，重新打开终端后生效"
-            else
-                printf '\nexport PATH="%s:$PATH"\n' "$bin_dir" >> "$HOME/.zprofile"
-                info "已把 $bin_dir 追加到 ~/.zprofile（重新打开终端或 source ~/.zprofile 后生效）"
-            fi
-            ;;
-    esac
+    ensure_mac_profile_path "$bin_dir" "$HOME/.zprofile"
+    ensure_mac_profile_path "$bin_dir" "$HOME/.zshrc"
     # 定位器在仓库外执行时靠 BAIHUA_REPO 找仓库；仓库移动后该项自然失效并回退到其它策略
     if ! grep -q '^export BAIHUA_REPO=' "$HOME/.zprofile" 2>/dev/null; then
         printf '\nexport BAIHUA_REPO="%s"\n' "$ROOT" >> "$HOME/.zprofile"
         info "已写入 BAIHUA_REPO=$ROOT 到 ~/.zprofile"
     fi
+}
+
+install_desktop_entry() {
+    local app_dir="$HOME/Applications/百花.app"
+    local contents="$app_dir/Contents"
+    local launcher="$contents/MacOS/baihua"
+    mkdir -p "$contents/MacOS" "$contents/Resources" || { warn "无法创建 ${app_dir}，跳过桌面入口"; return 0; }
+
+    cat > "$contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>百花</string>
+    <key>CFBundleDisplayName</key>
+    <string>百花</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.baihua.launcher</string>
+    <key>CFBundleExecutable</key>
+    <string>baihua</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleVersion</key>
+    <string>1.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
+PLIST
+
+    cat > "$launcher" <<'LAUNCHER'
+#!/bin/bash
+set -u
+export PATH="/usr/local/bin:/opt/homebrew/bin:${HOME}/.local/bin:${PATH}"
+BH="${HOME}/.local/bin/bh"
+if [ ! -x "${BH}" ]; then
+    REPO_FILE="${HOME}/.baihua/config/repo"
+    if [ -f "${REPO_FILE}" ]; then
+        REPO="$(cat "${REPO_FILE}")"
+        if [ -x "${REPO}/tools/bh/bh.sh" ]; then
+            BH="${REPO}/tools/bh/bh.sh"
+        fi
+    fi
+fi
+if [ ! -x "${BH}" ]; then
+    osascript -e 'display dialog "未找到百花命令行入口，请先在终端运行 bh install。" buttons {"好"} default button 1 with icon caution' >/dev/null 2>&1 || true
+    exit 1
+fi
+
+LOG="${BAIHUA_HOME:-${HOME}/.baihua}/logs/launcher.log"
+mkdir -p "$(dirname "${LOG}")" 2>/dev/null || true
+
+if ! curl -fsS -m 2 "http://127.0.0.1:5177/" >/dev/null 2>&1; then
+    "${BH}" start >> "${LOG}" 2>&1 || true
+fi
+
+ready=0
+i=0
+while [ "$i" -lt 30 ]; do
+    if curl -fsS -m 2 "http://127.0.0.1:5177/" >/dev/null 2>&1; then
+        ready=1
+        break
+    fi
+    sleep 1
+    i=$((i + 1))
+done
+
+if [ "$ready" = 1 ] && "${BH}" dashboard >> "${LOG}" 2>&1; then
+    exit 0
+fi
+
+osascript -e 'display dialog "百花暂时无法打开。请查看 ~/.baihua/logs/launcher.log，或在终端运行 bh doctor。" buttons {"好"} default button 1 with icon caution' >/dev/null 2>&1 || true
+exit 1
+LAUNCHER
+    chmod 0755 "$launcher" || warn "无法设置启动脚本可执行权限: $launcher"
+
+    local icon_src="$ROOT/services/Baihua.Web/wwwroot/logo.png"
+    if [ -f "$icon_src" ] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+        local iconset="$contents/Resources/AppIcon.iconset"
+        rm -rf "$iconset"
+        mkdir -p "$iconset"
+        local spec size name
+        for spec in "16 icon_16x16" "32 icon_16x16@2x" "32 icon_32x32" "64 icon_32x32@2x" \
+                    "128 icon_128x128" "256 icon_128x128@2x" "256 icon_256x256" "512 icon_256x256@2x" \
+                    "512 icon_512x512" "1024 icon_512x512@2x"; do
+            size="${spec%% *}"
+            name="${spec#* }"
+            sips -z "$size" "$size" "$icon_src" --out "$iconset/$name.png" >/dev/null 2>&1 || true
+        done
+        iconutil -c icns "$iconset" -o "$contents/Resources/AppIcon.icns" >/dev/null 2>&1 || true
+        rm -rf "$iconset"
+    fi
+
+    info "已创建桌面入口：${app_dir}（可在启动台/聚焦搜索「百花」打开）"
 }
 
 install_services() {
@@ -557,6 +663,7 @@ ENVEOF
     [ -f "$CONFIG_DIR/webui.env" ] || { printf '# 百花 WebUI 环境变量\n' > "$CONFIG_DIR/webui.env"; chmod 0600 "$CONFIG_DIR/webui.env"; }
 
     info "launchd 单元已写入 $AGENT_DIR"
+    install_desktop_entry
     if [ "$no_load" = 0 ]; then
         for svc in $SERVICES; do load_service "$svc"; done
         info "服务已加载（RunAtLoad）"
@@ -573,7 +680,8 @@ uninstall_all() {
         rm -f "$(plist_for "$svc")" 2>/dev/null || true
     done
     rm -f "${HOME}/.local/bin/bh" 2>/dev/null || true
-    info "已移除 launchd 单元与 CLI 定位器"
+    rm -rf "${HOME}/Applications/百花.app" 2>/dev/null || true
+    info "已移除 launchd 单元、CLI 定位器与桌面入口"
     if [ "$purge" = 1 ]; then
         [ -n "$DATA_HOME" ] && [ "$DATA_HOME" != "/" ] && [ "$DATA_HOME" != "$HOME" ] || die "拒绝删除可疑路径: $DATA_HOME"
         read -r -p "确认删除全部数据 $DATA_HOME ？输入 yes 继续: " answer

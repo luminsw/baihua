@@ -13,4 +13,6 @@ public class ServerAddressResponse
     public string? ActualUrl { get; set; }
     public string? HostName { get; set; }
     public string? DisplayName { get; set; }
+    public string? DatabasePath { get; set; }
+    public string? DataDirectory { get; set; }
 }

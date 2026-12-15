@@ -22,33 +22,70 @@
 <PageTitle>@L["FamilyHome_PageTitle"]</PageTitle>
 
 <div class="home-container">
-    <!-- 核心价值宣传语 -->
-    <div class="core-value-banner">
-        <span class="core-value-text">@L["FamilyHome_CoreValue"]</span>
-    </div>
+    <section class="home-hero" aria-labelledby="home-hero-title">
+        <div class="home-hero-icon" aria-hidden="true">🌼</div>
+        <div>
+            <h1 id="home-hero-title" class="home-hero-title">@L["FamilyHome_HeroTitle"]</h1>
+            <p class="home-hero-desc">@L["FamilyHome_HeroDesc"]</p>
+        </div>
+    </section>
 
-    <InitializationTasks @ref="_initTasks" OnTasksChanged="OnTasksChanged" />
+    <section class="home-quick" aria-label="@L["FamilyHome_QuickActionsTitle"]">
+        <h2 class="home-quick-title">@L["FamilyHome_QuickActionsTitle"]</h2>
+        <div class="home-quick-grid">
+            <a class="home-quick-card" href="vaults">
+                <span class="home-quick-icon" aria-hidden="true">📚</span>
+                <span class="home-quick-text">
+                    <strong>@L["FamilyHome_QuickVault"]</strong>
+                    <span>@L["FamilyHome_QuickVaultDesc"]</span>
+                </span>
+            </a>
+            <a class="home-quick-card" href="family-budget">
+                <span class="home-quick-icon" aria-hidden="true">💰</span>
+                <span class="home-quick-text">
+                    <strong>@L["FamilyHome_QuickFamilyBudget"]</strong>
+                    <span>@L["FamilyHome_QuickFamilyBudgetDesc"]</span>
+                </span>
+            </a>
+            <a class="home-quick-card" href="company-accounting">
+                <span class="home-quick-icon" aria-hidden="true">🏢</span>
+                <span class="home-quick-text">
+                    <strong>@L["FamilyHome_QuickCompanyAccounting"]</strong>
+                    <span>@L["FamilyHome_QuickCompanyAccountingDesc"]</span>
+                </span>
+            </a>
+            <a class="home-quick-card" href="company-accounting?tab=tax">
+                <span class="home-quick-icon" aria-hidden="true">🧾</span>
+                <span class="home-quick-text">
+                    <strong>@L["FamilyHome_QuickTax"]</strong>
+                    <span>@L["FamilyHome_QuickTaxDesc"]</span>
+                </span>
+            </a>
+        </div>
+    </section>
 
-    <!-- 配置提醒区域 -->
+    <details class="home-fold">
+        <summary class="home-fold-summary">🚀 @L["FamilyHome_OnboardingFold"]</summary>
+        <div class="home-fold-body">
+            <InitializationTasks @ref="_initTasks" OnTasksChanged="OnTasksChanged" />
+        </div>
+    </details>
+
+    <!-- 配置提醒区域（默认折叠，展开后查看配置指引） -->
     <div class="config-alerts">
         @if (!isInitialLoading && aiStatus == null)
         {
-            <div class="config-alert status-alert">
-                <div class="alert-header">
-                    <span class="alert-icon">ℹ️</span>
-                    <span class="alert-title">@L["FamilyHome_StatusFetchFailed"]</span>
-                </div>
-            </div>
+            <details class="home-fold">
+                <summary class="home-fold-summary">ℹ️ @L["FamilyHome_StatusFetchFailed"]</summary>
+                <div class="home-fold-body small text-muted">@L["FamilyHome_StatusFetchFailed"]</div>
+            </details>
         }
         else if (!isInitialLoading && !aiStatus!.IsConfigured && !AIStatusService.IsServerProxyMode)
         {
-            <div class="config-alert api-alert">
-                <div class="alert-header">
-                    <span class="alert-icon">⚠️</span>
-                    <span class="alert-title">@L["FamilyHome_ApiKeyNotConfigured"]</span>
-                </div>
-                <div class="alert-content">
-                    <p>@L["FamilyHome_ApiKeyNotConfiguredDesc"]</p>
+            <details class="home-fold home-fold-warning">
+                <summary class="home-fold-summary">⚠️ @L["FamilyHome_ApiKeyNotConfigured"]</summary>
+                <div class="home-fold-body">
+                    <p class="small text-muted mb-2">@L["FamilyHome_ApiKeyNotConfiguredDesc"]</p>
                     <div class="alert-advice">
                         @((MarkupString)GetConfigurationAdviceHtml())
                     </div>
@@ -56,18 +93,15 @@
                         @L["FamilyHome_ConfigureNow"]
                     </button>
                 </div>
-            </div>
+            </details>
         }
 
         @if (!isInitialLoading && (!vaultStatus?.IsConfigured ?? true))
         {
-            <div class="config-alert vault-alert">
-                <div class="alert-header">
-                    <span class="alert-icon">📁</span>
-                    <span class="alert-title">@L["FamilyHome_VaultNotConfigured"]</span>
-                </div>
-                <div class="alert-content">
-                    <p>@L["FamilyHome_VaultNotConfiguredDesc"]</p>
+            <details class="home-fold home-fold-info">
+                <summary class="home-fold-summary">📁 @L["FamilyHome_VaultNotConfigured"]</summary>
+                <div class="home-fold-body">
+                    <p class="small text-muted mb-2">@L["FamilyHome_VaultNotConfiguredDesc"]</p>
                     <div class="alert-advice">
                         @((MarkupString)GetVaultConfigurationAdviceHtml())
                     </div>
@@ -75,15 +109,21 @@
                         @L["FamilyHome_ConfigureNow"]
                     </button>
                 </div>
-            </div>
+            </details>
         }
     </div>
 
-    <!-- 花记设备集成 -->
-    <div class="section">
-        <h2 class="section-title">@L["Devices_Title"]</h2>
-
-        <div class="device-stack">
+    <!-- 花记设备集成（收起在折叠面板中；有待授权设备时自动展开） -->
+    <details class="home-fold home-devices" open="@(pendingDevices.Count > 0)">
+        <summary class="home-fold-summary">
+            <span>📱 @L["FamilyHome_DevicesFold"]</span>
+            @if (pendingDevices.Count > 0)
+            {
+                <span class="badge count-badge ms-2">@pendingDevices.Count</span>
+            }
+        </summary>
+        <div class="home-fold-body">
+            <div class="device-stack">
             <!-- 扫码配对 -->
             <div class="card qr-card">
                 <div class="card-header">
@@ -205,7 +245,8 @@
                 </div>
             </div>
         </div>
-    </div>
+        </div>
+    </details>
 </div>
 
 <style>
@@ -213,6 +254,133 @@
         max-width: 1200px;
         margin: 0 auto;
         padding: 1rem;
+    }
+
+    .home-hero {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.9rem;
+        padding: 1.1rem 1.25rem;
+        margin-bottom: 1rem;
+        background: var(--bh-brand-50);
+        border: 1px solid var(--bh-brand-100);
+        border-left: 4px solid var(--bh-brand-500);
+        border-radius: 12px;
+    }
+
+    .home-hero-icon {
+        font-size: 2rem;
+        line-height: 1.2;
+    }
+
+    .home-hero-title {
+        margin: 0 0 0.35rem;
+        font-size: 1.25rem;
+        font-weight: 700;
+        color: var(--bh-ink-900);
+    }
+
+    .home-hero-desc {
+        margin: 0;
+        font-size: 0.92rem;
+        line-height: 1.65;
+        color: var(--bh-ink-500);
+    }
+
+    .home-quick {
+        margin-bottom: 1.1rem;
+    }
+
+    .home-quick-title {
+        margin: 0 0 0.55rem;
+        font-size: 0.9rem;
+        font-weight: 650;
+        color: var(--bh-ink-700);
+    }
+
+    .home-quick-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+        gap: 0.75rem;
+    }
+
+    .home-quick-card {
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+        padding: 0.8rem 0.95rem;
+        background: var(--bh-surface);
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+        box-shadow: var(--bh-shadow-xs);
+        text-decoration: none;
+        color: var(--bh-ink-700);
+        transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+    }
+
+    .home-quick-card:hover {
+        border-color: var(--bh-brand-500);
+        box-shadow: var(--bh-shadow-sm);
+        transform: translateY(-1px);
+        color: var(--bh-ink-900);
+    }
+
+    .home-quick-icon {
+        font-size: 1.5rem;
+        line-height: 1;
+    }
+
+    .home-quick-text {
+        display: flex;
+        flex-direction: column;
+        gap: 0.15rem;
+        min-width: 0;
+    }
+
+    .home-quick-text strong {
+        font-size: 0.92rem;
+        color: var(--bh-ink-900);
+    }
+
+    .home-quick-text span {
+        font-size: 0.78rem;
+        color: var(--bh-ink-500);
+    }
+
+    .home-fold {
+        margin-bottom: 0.75rem;
+        background: var(--bh-surface);
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+        box-shadow: var(--bh-shadow-xs);
+    }
+
+    .home-fold-summary {
+        display: flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.65rem 0.9rem;
+        cursor: pointer;
+        font-size: 0.88rem;
+        font-weight: 600;
+        color: var(--bh-ink-700);
+        list-style-position: inside;
+    }
+
+    .home-fold-body {
+        padding: 0 0.9rem 0.9rem;
+    }
+
+    .home-fold-warning {
+        border-left: 3px solid var(--bh-warning);
+    }
+
+    .home-fold-info {
+        border-left: 3px solid var(--bh-brand-500);
+    }
+
+    .home-devices .home-fold-body {
+        padding-top: 0.25rem;
     }
 
     .core-value-banner {

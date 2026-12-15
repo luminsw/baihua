@@ -44,15 +44,15 @@ public sealed class CompanyInvoiceOcrService
                 "PDF 不支持自动识别，可保存为发票原件后手工填写；仅支持 JPG / PNG / WebP / GIF 图片与 XML / OFD 电子发票（不支持 PDF 识别）");
         if (fileInfo?.Kind == InvoiceFileKind.Xml)
         {
-            var parsed = CompanyInvoiceDocumentParser.ParseXml(bytes, direction);
-            _logger.LogInformation("电子发票 XML 解析完成（方向 {Direction}，号码 {Number}）", direction, parsed.Number);
-            return parsed;
+            var structured = CompanyInvoiceDocumentParser.ParseXml(bytes, direction);
+            _logger.LogInformation("电子发票 XML 解析完成（方向 {Direction}，号码 {Number}）", direction, structured.Number);
+            return structured;
         }
         if (fileInfo?.Kind == InvoiceFileKind.Ofd)
         {
-            var parsed = CompanyInvoiceDocumentParser.ParseOfd(bytes, direction);
-            _logger.LogInformation("电子发票 OFD 解析完成（方向 {Direction}，号码 {Number}）", direction, parsed.Number);
-            return parsed;
+            var structured = CompanyInvoiceDocumentParser.ParseOfd(bytes, direction);
+            _logger.LogInformation("电子发票 OFD 解析完成（方向 {Direction}，号码 {Number}）", direction, structured.Number);
+            return structured;
         }
         if (fileInfo?.Kind != InvoiceFileKind.Image)
             throw new ArgumentException("仅支持 JPG / PNG / WebP / GIF 格式的发票图片、XML / OFD 电子发票（不支持 PDF）");
@@ -68,28 +68,62 @@ public sealed class CompanyInvoiceOcrService
         }
         catch (TaskCanceledException ex)
         {
+            _logger.LogWarning(ex, "发票 OCR 识别超时（端点 {Targets}）", DescribeTargets());
             throw new InvalidOperationException(
-                $"识别超时：本地视觉模型（{DescribeTargets()}）长时间未返回结果", ex);
+                "发票自动识别超时，请稍后重试，或手工填写下方表单后保存。", ex);
         }
         catch (HttpRequestException ex)
         {
+            _logger.LogWarning(ex, "无法连接发票 OCR 视觉模型服务（端点 {Targets}）", DescribeTargets());
             throw new InvalidOperationException(
-                $"无法连接本地视觉模型服务（{DescribeTargets()}），请确认服务已启动", ex);
+                "发票自动识别服务暂时不可用，请稍后重试（可在终端运行 bh doctor 检查），或手工填写下方表单后保存。", ex);
         }
         catch (InvalidOperationException ex)
         {
-            throw new InvalidOperationException($"视觉模型调用失败：{ex.Message}", ex);
+            _logger.LogWarning(ex, "发票 OCR 视觉模型调用失败（端点 {Targets}）", DescribeTargets());
+            throw new InvalidOperationException(
+                "发票自动识别服务暂时不可用，请稍后重试（可在终端运行 bh doctor 检查），或手工填写下方表单后保存。", ex);
         }
 
         if (string.IsNullOrWhiteSpace(described.Text))
-            throw new InvalidOperationException("视觉模型未返回识别结果，请换一张更清晰的发票图片重试");
+        {
+            _logger.LogWarning(
+                "发票 OCR 视觉模型未返回文本（端点 {Endpoint}，模型 {Model}）",
+                described.Endpoint.DisplayName, described.Endpoint.Model);
+            throw new InvalidOperationException(
+                "这张图片看起来不是可识别的发票，或图片不够清晰。请换一张发票图片重试，或手工填写下方表单后保存。");
+        }
 
         _logger.LogInformation(
             "发票 OCR 识别完成（方向 {Direction}，端点 {Endpoint}，模型 {Model}，文本长度 {Length}）",
             direction, described.Endpoint.DisplayName, described.Endpoint.Model, described.Text.Length);
 
-        return ParseModelOutput(described.Text, direction);
+        var parsed = ParseModelOutput(described.Text, direction);
+        if (parsed.KindRecognized && parsed.Kind == CompanyInvoiceKinds.Other)
+        {
+            _logger.LogInformation("发票 OCR 判断图片不是发票（方向 {Direction}，kind=other）", direction);
+            throw new InvalidOperationException(NonInvoiceMessage);
+        }
+        if (!parsed.KindRecognized && !HasSubstantiveInvoiceFields(parsed))
+        {
+            _logger.LogInformation("发票 OCR 未识别出票种与任何发票字段（方向 {Direction}）", direction);
+            throw new InvalidOperationException(NonInvoiceMessage);
+        }
+        return parsed;
     }
+
+    private const string NonInvoiceMessage =
+        "这张图片看起来不是可识别的发票，请换一张发票图片，或手工填写下方表单后保存。";
+
+    private static bool HasSubstantiveInvoiceFields(CompanyInvoiceOcrResultDto parsed)
+        => !string.IsNullOrWhiteSpace(parsed.Number)
+            || !string.IsNullOrWhiteSpace(parsed.CounterpartyName)
+            || !string.IsNullOrWhiteSpace(parsed.SellerName)
+            || !string.IsNullOrWhiteSpace(parsed.BuyerName)
+            || parsed.IssueDate.HasValue
+            || parsed.TotalAmount.HasValue
+            || parsed.AmountExclTax.HasValue
+            || parsed.TaxAmount.HasValue;
 
     private string DescribeTargets()
     {
@@ -173,7 +207,8 @@ public sealed class CompanyInvoiceOcrService
     internal static CompanyInvoiceOcrResultDto ParseModelOutput(string modelText, string direction)
     {
         var json = ExtractJsonObject(modelText)
-            ?? throw new InvalidOperationException("未能从模型输出中解析出发票信息，请换一张更清晰的图片重试");
+            ?? throw new InvalidOperationException(
+                "这张图片看起来不是可识别的发票，或图片不够清晰。请换一张发票图片重试，或手工填写下方表单后保存。");
 
         JsonDocument doc;
         try
@@ -182,13 +217,15 @@ public sealed class CompanyInvoiceOcrService
         }
         catch (JsonException)
         {
-            throw new InvalidOperationException("模型返回的发票信息不是有效 JSON，请重试");
+            throw new InvalidOperationException(
+                "无法读取这张图片的发票识别结果，请换一张发票图片重试，或手工填写下方表单后保存。");
         }
 
         using (doc)
         {
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
-                throw new InvalidOperationException("模型返回的发票信息格式不正确，请重试");
+                throw new InvalidOperationException(
+                    "无法读取这张图片的发票识别结果，请换一张发票图片重试，或手工填写下方表单后保存。");
 
             var props = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
             foreach (var p in doc.RootElement.EnumerateObject())

@@ -93,7 +93,7 @@
     }
     else if (_tab == "import")
     {
-        <CompanyImportTab @key="_activeBookId" />
+        <CompanyImportTab @key="_activeBookId" OnGoToAccounts="GoToAccounts" />
     }
     else
     {
@@ -143,6 +143,16 @@
 </div>
 
 <style>
+    .ca-page .ca-quarter-options {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.25rem;
+    }
+
+    .ca-page .ca-quarter-options .btn {
+        white-space: nowrap;
+    }
+
     .ca-page .ca-book-bar {
         display: flex;
         flex-wrap: wrap;
@@ -280,6 +290,8 @@
 </style>
 
 @code {
+    [Parameter] public string? InitialTab { get; set; }
+
     private readonly int[] _exportYears =
         Enumerable.Range(2000, DateTime.Today.Year + 2 - 2000).Reverse().ToArray();
 
@@ -300,7 +312,15 @@
     private bool _bookOk;
     private string? _bookMessage;
 
-    protected override async Task OnInitializedAsync() => await LoadBooksAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        var initial = (InitialTab ?? "").Trim().ToLowerInvariant();
+        if (initial is "ledger" or "accounts" or "categories" or "invoices" or "tax" or "import")
+            _tab = initial;
+        await LoadBooksAsync();
+    }
+
+    private void GoToAccounts() => _tab = "accounts";
 
     private async Task LoadBooksAsync(bool resetSelection = false)
     {

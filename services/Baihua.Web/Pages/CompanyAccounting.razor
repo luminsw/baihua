@@ -2,4 +2,9 @@
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @using Baihua.Web.Components.CompanyAccounting
 
-<CompanyAccountingPage />
+<CompanyAccountingPage InitialTab="@Tab" />
+
+@code {
+    [SupplyParameterFromQuery(Name = "tab")]
+    public string? Tab { get; set; }
+}

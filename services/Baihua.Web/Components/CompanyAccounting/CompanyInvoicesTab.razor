@@ -42,6 +42,7 @@ else
     <div class="card mb-3">
         <div class="card-header">@L["CompanyAccounting_PendingListTitle"]</div>
         <div class="card-body">
+            <div class="ca-pending-list-hint" id="ca-pending-list-hint">@L["CompanyAccounting_PendingListHint"]</div>
             @if (_pending.UninvoicedIncomes.Count == 0 && _pending.MissingExpenseInvoices.Count == 0)
             {
                 <div class="ca-pending-clear">@L["CompanyAccounting_PendingListClear"]</div>
@@ -329,8 +330,8 @@ else
             <span class="small text-muted">@L["CompanyAccounting_InvoicesCount", _invoices.Count]</span>
         </div>
         <div class="card-body">
-            <div class="row g-2 mb-3 align-items-end">
-                <div class="col-6 col-md-2">
+            <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
+                <div class="ca-inv-filter-year">
                     <label class="form-label small mb-1" for="ca-inv-filter-year">@L["CompanyAccounting_FilterYear"]</label>
                     <select id="ca-inv-filter-year" class="form-select form-select-sm" @bind="_year">
                         <option value="">@L["CompanyAccounting_FilterAllYears"]</option>
@@ -340,17 +341,24 @@ else
                         }
                     </select>
                 </div>
-                <div class="col-6 col-md-2">
-                    <label class="form-label small mb-1" for="ca-inv-filter-quarter">@L["CompanyAccounting_FilterQuarter"]</label>
-                    <select id="ca-inv-filter-quarter" class="form-select form-select-sm" @bind="_quarter">
-                        <option value="0">@L["CompanyAccounting_FilterAllQuarters"]</option>
-                        <option value="1">@L["CompanyAccounting_FilterQuarterOption", 1]</option>
-                        <option value="2">@L["CompanyAccounting_FilterQuarterOption", 2]</option>
-                        <option value="3">@L["CompanyAccounting_FilterQuarterOption", 3]</option>
-                        <option value="4">@L["CompanyAccounting_FilterQuarterOption", 4]</option>
-                    </select>
+                <div class="ca-inv-filter-quarter">
+                    <div class="form-label small mb-1">@L["CompanyAccounting_FilterQuarter"]</div>
+                    <div id="ca-inv-filter-quarter" class="ca-quarter-options" role="group" aria-label="@L["CompanyAccounting_FilterQuarter"]">
+                        <button type="button" class="btn btn-sm @(_quarter == 0 ? "btn-primary" : "btn-outline-secondary")"
+                                aria-pressed="@(_quarter == 0)" disabled="@_listLoading" @onclick="() => SetQuarterAsync(0)">
+                            @L["CompanyAccounting_FilterAllQuarters"]
+                        </button>
+                        @for (var q = 1; q <= 4; q++)
+                        {
+                            var quarter = q;
+                            <button type="button" class="btn btn-sm @(_quarter == quarter ? "btn-primary" : "btn-outline-secondary")"
+                                    aria-pressed="@(_quarter == quarter)" disabled="@_listLoading" @onclick="() => SetQuarterAsync(quarter)">
+                                @L["CompanyAccounting_FilterQuarterOption", quarter]
+                            </button>
+                        }
+                    </div>
                 </div>
-                <div class="col-6 col-md-2">
+                <div class="ca-inv-filter-status">
                     <label class="form-label small mb-1" for="ca-inv-filter-status">@L["CompanyAccounting_FilterStatus"]</label>
                     <select id="ca-inv-filter-status" class="form-select form-select-sm" @bind="_filterStatus">
                         <option value="">@L["CompanyAccounting_FilterAllStatuses"]</option>
@@ -358,14 +366,14 @@ else
                         <option value="@CompanyInvoiceStatuses.Void">@L["CompanyAccounting_StatusVoid"]</option>
                     </select>
                 </div>
-                <div class="col-12 col-md-3">
+                <div class="ca-inv-filter-keyword">
                     <label class="form-label small mb-1" for="ca-inv-filter-keyword">@L["CompanyAccounting_FilterKeywordLabel"]</label>
                     <input id="ca-inv-filter-keyword" class="form-control form-control-sm"
                            placeholder="@L["CompanyAccounting_FilterInvoiceKeyword"]" @bind="_filterKeyword" />
                 </div>
-                <div class="col-12 col-md-3 d-flex gap-2">
-                    <button type="button" class="btn btn-sm btn-primary" disabled="@_listLoading" @onclick="ApplyFiltersAsync">@L["CompanyAccounting_FilterApply"]</button>
-                    <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@_listLoading" @onclick="ResetFiltersAsync">@L["CompanyAccounting_FilterReset"]</button>
+                <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-primary flex-shrink-0 text-nowrap" disabled="@_listLoading" @onclick="ApplyFiltersAsync">@L["CompanyAccounting_FilterApply"]</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary flex-shrink-0 text-nowrap" disabled="@_listLoading" @onclick="ResetFiltersAsync">@L["CompanyAccounting_FilterReset"]</button>
                 </div>
             </div>
 
@@ -661,6 +669,16 @@ else
     .ca-page .ca-inv-bar { margin-bottom: 0.75rem; }
     .ca-page .ca-flash { border-radius: var(--bh-radius); }
     .ca-page .ca-inv-ocr-input { max-width: 280px; }
+    .ca-page .ca-inv-filter-year { flex: 0 0 8rem; }
+    .ca-page .ca-inv-filter-quarter { flex: 0 0 auto; }
+    .ca-page .ca-inv-filter-status { flex: 0 0 8rem; }
+    .ca-page .ca-inv-filter-keyword { flex: 1 1 12rem; min-width: 10rem; }
+    .ca-page .ca-pending-list-hint {
+        margin-bottom: 0.5rem;
+        font-size: 0.82rem;
+        line-height: 1.5;
+        color: var(--bh-ink-500);
+    }
 
     .ca-page .ca-inv-dir-group .btn,
     .ca-page .ca-inv-form-dir .btn {
@@ -976,6 +994,13 @@ else
             _formDirection = direction;
             _formTransactionId = "";
         }
+        await ApplyFiltersAsync();
+    }
+
+    private async Task SetQuarterAsync(int quarter)
+    {
+        if (_quarter == quarter || _listLoading) return;
+        _quarter = quarter;
         await ApplyFiltersAsync();
     }
 

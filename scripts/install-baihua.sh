@@ -8,9 +8,9 @@
 # 脚本做的事：
 #   1. 平台检测（Linux；WSL 需要已启用 systemd），确认 systemd / .NET 11 SDK
 #   2. clone 仓库到 ~/src/baihua（或 --dir 指定；已存在则 git pull 更新）
-#   3. bh install（装 CLI 定位器 + systemd 单元，并 enable）
+#   3. bh install（装 CLI 定位器 ~/.local/bin/bh 与 /usr/local/bin/bh、桌面入口「百花」、systemd 单元，并 enable）
 #   4. bh build + bh start（发布 dotnet 产物到 ~/.baihua/bin 并启动）
-#   5. 提示 bh status / bh dashboard / bh proxy install
+#   5. 提示 bh status / bh dashboard / bh proxy install；应用菜单与桌面可直接打开「百花」
 #
 # 不再安装 k3s / 容器运行时 / PostgreSQL：数据库是 ~/.baihua/db/baihua.db 单文件。
 #
@@ -60,9 +60,9 @@ install-baihua.sh — 百花一键安装脚本（原生 Linux：systemd + SQLite
 脚本做的事：
   1. 平台检测（Linux；WSL 需要已启用 systemd），确认 systemd / .NET 11 SDK
   2. clone 仓库到 ~/src/baihua（或 --dir 指定；已存在则 git pull 更新）
-  3. bh install（装 CLI 定位器 + systemd 单元，并 enable）
+  3. bh install（装 CLI 定位器 ~/.local/bin/bh 与 /usr/local/bin/bh、桌面入口「百花」、systemd 单元，并 enable）
   4. bh build + bh start（发布 dotnet 产物到 ~/.baihua/bin 并启动）
-  5. 提示 bh status / bh dashboard / bh proxy install
+  5. 提示 bh status / bh dashboard / bh proxy install；应用菜单与桌面可直接打开「百花」
 
 选项：
   --release <tag>   clone 指定 git tag（默认 main）
@@ -172,7 +172,11 @@ install_bh() {
         *":$bin:"*) ;;
         *) export PATH="$bin:$PATH" ;;
     esac
-    ok "bh 已安装"
+    if [ -x /usr/local/bin/bh ]; then
+        ok "bh 已安装（/usr/local/bin/bh 已在全局 PATH，新终端可直接运行 bh）"
+    else
+        ok "bh 已安装（${bin}/bh；新终端如提示找不到 bh，请重新登录）"
+    fi
 }
 
 # ---------- 构建 + 启动 ----------
@@ -203,7 +207,7 @@ ok "=== 百花安装完成 ==="
 echo ""
 printf '%s下一步：%s\n' "$C_CYAN" "$C_RESET"
 printf '  查看状态:      %sbh status%s\n' "$C_GREEN" "$C_RESET"
-printf '  打开管理面板:  %sbh dashboard%s\n' "$C_GREEN" "$C_RESET"
+printf '  打开管理面板:  %sbh dashboard%s（或从应用菜单/桌面双击「百花」）\n' "$C_GREEN" "$C_RESET"
 printf '  查看后端日志:  %sbh logs server 100%s\n' "$C_GREEN" "$C_RESET"
 printf '  局域网 :80:    %sbh proxy install%s（可选，需要 nginx）\n' "$C_GREEN" "$C_RESET"
 printf '  更新并重启:    %sbh update%s\n' "$C_GREEN" "$C_RESET"

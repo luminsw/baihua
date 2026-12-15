@@ -1992,28 +1992,28 @@
     <value>完成</value>
   </data>
   <data name="Onboarding_WelcomeTitle" xml:space="preserve">
-    <value>欢迎来到家庭知识库</value>
+    <value>欢迎来到百花</value>
   </data>
   <data name="Onboarding_WelcomeSubtitle" xml:space="preserve">
-    <value>让知识在家人之间流动</value>
+    <value>知识库、家庭账、公司账，一处打理</value>
   </data>
   <data name="Onboarding_Feature1Title" xml:space="preserve">
-    <value>家长管理知识</value>
+    <value>知识库整理</value>
   </data>
   <data name="Onboarding_Feature1Desc" xml:space="preserve">
-    <value>您作为家庭管理员，可以整理养生和计算机技术知识，建立全家共享的知识宝库</value>
+    <value>整理养生、技术等笔记，建立全家共享的知识宝库</value>
   </data>
   <data name="Onboarding_Feature2Title" xml:space="preserve">
-    <value>成员随时学习</value>
+    <value>家庭与公司记账</value>
   </data>
   <data name="Onboarding_Feature2Desc" xml:space="preserve">
-    <value>家庭成员通过手机端扫码连接，随时访问知识库，利用碎片时间学习</value>
+    <value>记录家庭收支，管理公司流水、发票与季度税费估算，数据都存在本机</value>
   </data>
   <data name="Onboarding_Feature3Title" xml:space="preserve">
     <value>AI 辅助整理</value>
   </data>
   <data name="Onboarding_Feature3Desc" xml:space="preserve">
-    <value>借助 AI 能力，快速生成结构化笔记，把零散知识变成体系化的学习资料</value>
+    <value>借助 AI 能力，快速生成结构化笔记、辅助识别发票，把零散资料变成体系</value>
   </data>
   <data name="Onboarding_BeforeStart" xml:space="preserve">
     <value>开始之前</value>
@@ -2103,7 +2103,7 @@
     <value>下一步引导</value>
   </data>
   <data name="Onboarding_NextStepsDesc" xml:space="preserve">
-    <value>进入首页后，您会看到一个初始化任务清单。完成这些任务，就能让全家人开始使用知识库了！</value>
+    <value>进入首页后，可直接从常用入口前往知识库、家庭记账、公司记账与税费估算；初始化任务清单收在首页「新手引导」里，按需展开完成。</value>
   </data>
   <data name="Onboarding_EnterLibrary" xml:space="preserve">
     <value>进入知识库 →</value>
@@ -4331,10 +4331,10 @@
     <value>本月暂无支出记录</value>
   </data>
   <data name="FamilyBudget_TotalIncome" xml:space="preserve">
-    <value>累计收入</value>
+    <value>全部累计收入</value>
   </data>
   <data name="FamilyBudget_TotalExpense" xml:space="preserve">
-    <value>累计支出</value>
+    <value>全部累计支出</value>
   </data>
   <data name="FamilyBudget_DetailHeader" xml:space="preserve">
     <value>本月明细（{0} 笔）</value>
@@ -8671,5 +8671,83 @@ Shift+Enter 换行，Enter 发送</value>
   </data>
   <data name="CompanyAccounting_InvoiceConvertSuggestionLoadFailed" xml:space="preserve">
     <value>加载流水建议失败：{0}</value>
+  </data>
+  <data name="Layout_Identity_Current" xml:space="preserve">
+    <value>当前身份：本机管理员（本机免密授权）</value>
+  </data>
+  <data name="Layout_Identity_DataPath" xml:space="preserve">
+    <value>数据保存在本机：{0}</value>
+  </data>
+  <data name="Layout_Identity_Share" xml:space="preserve">
+    <value>家人/同事经局域网访问：{0}（手机端在首页扫码配对；他人登录需本机生成授权链接）</value>
+  </data>
+  <data name="Login_TokenExpired" xml:space="preserve">
+    <value>授权链接已失效，请重新运行 bh dashboard 获取新的授权链接。</value>
+  </data>
+  <data name="FamilyHome_HeroTitle" xml:space="preserve">
+    <value>百花：家庭知识库 · 家庭账 · 公司账 · 税费</value>
+  </data>
+  <data name="FamilyHome_HeroDesc" xml:space="preserve">
+    <value>把全家人的知识与账本放在本机：整理知识库、记家庭收支、管公司流水与发票、估算季度税费。</value>
+  </data>
+  <data name="FamilyHome_QuickActionsTitle" xml:space="preserve">
+    <value>常用入口</value>
+  </data>
+  <data name="FamilyHome_QuickVault" xml:space="preserve">
+    <value>知识库</value>
+  </data>
+  <data name="FamilyHome_QuickVaultDesc" xml:space="preserve">
+    <value>整理笔记与家庭知识</value>
+  </data>
+  <data name="FamilyHome_QuickFamilyBudget" xml:space="preserve">
+    <value>家庭记账</value>
+  </data>
+  <data name="FamilyHome_QuickFamilyBudgetDesc" xml:space="preserve">
+    <value>记家庭收入与支出</value>
+  </data>
+  <data name="FamilyHome_QuickCompanyAccounting" xml:space="preserve">
+    <value>公司记账</value>
+  </data>
+  <data name="FamilyHome_QuickCompanyAccountingDesc" xml:space="preserve">
+    <value>流水、发票与银行导入</value>
+  </data>
+  <data name="FamilyHome_QuickTax" xml:space="preserve">
+    <value>税费估算</value>
+  </data>
+  <data name="FamilyHome_QuickTaxDesc" xml:space="preserve">
+    <value>看季度增值税与所得税估算</value>
+  </data>
+  <data name="FamilyHome_OnboardingFold" xml:space="preserve">
+    <value>新手引导（首次使用可展开）</value>
+  </data>
+  <data name="FamilyHome_DevicesFold" xml:space="preserve">
+    <value>花记设备与手机扫码配对</value>
+  </data>
+  <data name="FamilyBudget_Saved" xml:space="preserve">
+    <value>已保存</value>
+  </data>
+  <data name="FamilyBudget_AllTimeTotalsLabel" xml:space="preserve">
+    <value>全部记录累计（不限本月）</value>
+  </data>
+  <data name="CompanyAccounting_RequiresInvoiceHint" xml:space="preserve">
+    <value>勾选后，这笔收入会进入「待开票收入」、支出会进入「缺成本票支出」提醒；已有发票或不需要发票请取消勾选，关联发票后会自动从清单消失。</value>
+  </data>
+  <data name="CompanyAccounting_PendingRuleHint" xml:space="preserve">
+    <value>待开票收入 = 标记“需要发票”但尚未关联发票的收入；缺成本票支出 = 标记“需要发票”但尚未关联发票的支出。关联发票后自动移出清单。</value>
+  </data>
+  <data name="CompanyAccounting_PendingListHint" xml:space="preserve">
+    <value>这里列出标记「需要发票」但尚未关联发票的流水：收入计入待开票收入，支出计入缺成本票支出；给流水关联发票后会自动从这里消失。</value>
+  </data>
+  <data name="CompanyAccounting_ImportGuideTitle" xml:space="preserve">
+    <value>CSV 模板与字段说明</value>
+  </data>
+  <data name="CompanyAccounting_ImportTemplateDownload" xml:space="preserve">
+    <value>下载 CSV 模板</value>
+  </data>
+  <data name="CompanyAccounting_ImportGuideFields" xml:space="preserve">
+    <value>最少需要 3 列：日期、金额、方向（填“收入”或“支出”）。可选加 对方户名、摘要、备注、分类。日期支持 2026-10-08 这类写法；金额填数字；也支持「收入」「支出」两列分别填金额。</value>
+  </data>
+  <data name="CompanyAccounting_ImportGoAccounts" xml:space="preserve">
+    <value>去「账户」页签创建账户</value>
   </data>
 </root>
