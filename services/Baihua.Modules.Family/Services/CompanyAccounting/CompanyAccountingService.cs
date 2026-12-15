@@ -12,7 +12,7 @@ public sealed class CompanyConflictException(string message) : Exception(message
 /// <summary>
 /// 一人公司记账服务：账套 / 税务参数 / 资金账户 / 流水 / 发票 / 汇总 / 税务估算。
 /// 持久化到 SQLite（FamilyDbContext 的 Company* 表），与家庭记账的 JSON 文件完全独立；
-/// 所有读写按账套（BookId）隔离，本期界面只操作默认账套。
+/// 所有读写按账套（BookId）隔离，IsDefault 标记当前激活账套（多账套切换即改默认标记）。
 /// </summary>
 public partial class CompanyAccountingService
 {
@@ -54,6 +54,92 @@ public partial class CompanyAccountingService
         book.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(ct);
         return ToDto(book);
+    }
+
+    /// <summary>账套列表：默认（当前激活）账套排最前，其余按创建时间升序。</summary>
+    public async Task<List<CompanyBookDto>> GetBooksAsync(CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await EnsureDefaultBookAsync(db, ct);
+        var books = await db.CompanyBooks.AsNoTracking()
+            .OrderByDescending(b => b.IsDefault)
+            .ThenBy(b => b.CreatedAt)
+            .ThenBy(b => b.Name)
+            .ToListAsync(ct);
+        return books.Select(ToDto).ToList();
+    }
+
+    /// <summary>新建账套（不自动切换；名称不可与现有账套重复）。</summary>
+    public async Task<CompanyBookDto> CreateBookAsync(CompanyBookCreateRequest req, CancellationToken ct = default)
+    {
+        var name = NormalizeRequired(req.Name, "账套名", 100);
+        var companyName = NormalizeOptional(req.CompanyName, "公司抬头", 100) ?? "";
+        var taxNo = NormalizeOptional(req.TaxNo, "税号", 40) ?? "";
+        var note = NormalizeOptional(req.Note, "备注", 500) ?? "";
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await EnsureDefaultBookAsync(db, ct);
+
+        await _bookInitLock.WaitAsync(ct);
+        try
+        {
+            if (await db.CompanyBooks.AnyAsync(b => b.Name == name, ct))
+                throw new CompanyConflictException($"账套名已存在：{name}");
+
+            var now = DateTime.UtcNow;
+            var book = new CompanyBook
+            {
+                Name = name,
+                CompanyName = companyName,
+                TaxNo = taxNo,
+                Note = note,
+                IsDefault = false,
+                CreatedAt = now,
+                UpdatedAt = now
+            };
+            db.CompanyBooks.Add(book);
+            await db.SaveChangesAsync(ct);
+            return ToDto(book);
+        }
+        finally
+        {
+            _bookInitLock.Release();
+        }
+    }
+
+    /// <summary>切换当前默认（激活）账套：同一事务内只保留一个 IsDefault。</summary>
+    public async Task<CompanyBookResponse> ActivateBookAsync(Guid id, CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await EnsureDefaultBookAsync(db, ct);
+
+        CompanyBook target;
+        await _bookInitLock.WaitAsync(ct);
+        try
+        {
+            target = await db.CompanyBooks.FirstOrDefaultAsync(b => b.Id == id, ct)
+                     ?? throw new KeyNotFoundException("账套不存在");
+            if (!target.IsDefault)
+            {
+                var now = DateTime.UtcNow;
+                var books = await db.CompanyBooks.ToListAsync(ct);
+                foreach (var b in books)
+                {
+                    var shouldDefault = b.Id == id;
+                    if (b.IsDefault == shouldDefault) continue;
+                    b.IsDefault = shouldDefault;
+                    b.UpdatedAt = now;
+                }
+                await db.SaveChangesAsync(ct);
+            }
+        }
+        finally
+        {
+            _bookInitLock.Release();
+        }
+
+        var tax = await EnsureTaxSettingAsync(db, target.Id, ct);
+        return new CompanyBookResponse { Book = ToDto(target), TaxSettings = ToDto(tax) };
     }
 
     public async Task<CompanyTaxSettingDto> GetTaxSettingsAsync(CancellationToken ct = default)

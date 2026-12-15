@@ -337,6 +337,9 @@ namespace Baihua.Web.Services
         // 公司记账（一人公司）
         Task<CompanyBookResponse> GetCompanyBookAsync(CancellationToken cancellationToken = default);
         Task<CompanyBookDto> UpdateCompanyBookAsync(CompanyBookUpdateRequest request, CancellationToken cancellationToken = default);
+        Task<List<CompanyBookDto>> GetCompanyBooksAsync(CancellationToken cancellationToken = default);
+        Task<CompanyBookDto> CreateCompanyBookAsync(CompanyBookCreateRequest request, CancellationToken cancellationToken = default);
+        Task<CompanyBookResponse> ActivateCompanyBookAsync(Guid id, CancellationToken cancellationToken = default);
         Task<List<CompanyAccountDto>> GetCompanyAccountsAsync(bool includeArchived = false, CancellationToken cancellationToken = default);
         Task<CompanyAccountDto> CreateCompanyAccountAsync(CompanyAccountRequest request, CancellationToken cancellationToken = default);
         Task<CompanyAccountDto> UpdateCompanyAccountAsync(Guid id, CompanyAccountRequest request, CancellationToken cancellationToken = default);

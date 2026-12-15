@@ -12,6 +12,42 @@
         </div>
     </div>
 
+    <div class="ca-book-bar">
+        <label class="ca-book-label" for="ca-book-select">@L["CompanyAccounting_BookLabel"]</label>
+        <select id="ca-book-select" class="form-select form-select-sm ca-book-select" disabled="@(_bookBusy || _books.Count == 0)"
+                @bind="_selectedBookId" @bind:after="SwitchBookAsync">
+            @foreach (var b in _books)
+            {
+                <option value="@b.Id">@b.Name@(string.IsNullOrWhiteSpace(b.CompanyName) ? "" : " · " + b.CompanyName)</option>
+            }
+        </select>
+        <button id="ca-book-new-toggle" type="button" class="btn btn-sm btn-outline-primary" disabled="@_bookBusy"
+                @onclick="ToggleNewBookForm">
+            @L["CompanyAccounting_BookNew"]
+        </button>
+        @if (_bookMessage != null)
+        {
+            <span id="ca-book-message" class="small @(_bookOk ? "text-muted" : "ca-export-error")">@_bookMessage</span>
+        }
+        @if (_showNewBook)
+        {
+            <div class="ca-book-new">
+                <input id="ca-book-new-name" type="text" class="form-control form-control-sm" maxlength="100"
+                       placeholder="@L["CompanyAccounting_BookNamePlaceholder"]" @bind="_newBookName" />
+                <input id="ca-book-new-company" type="text" class="form-control form-control-sm" maxlength="100"
+                       placeholder="@L["CompanyAccounting_BookCompanyPlaceholder"]" @bind="_newBookCompany" />
+                <button id="ca-book-create" type="button" class="btn btn-sm btn-primary" disabled="@_bookBusy"
+                        @onclick="CreateBookAsync">
+                    @L["CompanyAccounting_BookCreate"]
+                </button>
+                <button id="ca-book-new-cancel" type="button" class="btn btn-sm btn-outline-secondary" disabled="@_bookBusy"
+                        @onclick="ToggleNewBookForm">
+                    @L["CompanyAccounting_CancelEdit"]
+                </button>
+            </div>
+        }
+    </div>
+
     <div class="ca-tabs" role="tablist">
         <button type="button" role="tab" aria-selected="@(_tab == "ledger")"
                 class="ca-tab @(_tab == "ledger" ? "active" : "")" @onclick='() => _tab = "ledger"'>
@@ -33,19 +69,19 @@
 
     @if (_tab == "accounts")
     {
-        <CompanyAccountsTab />
+        <CompanyAccountsTab @key="_activeBookId" OnBookUpdated="HandleBookUpdated" />
     }
     else if (_tab == "invoices")
     {
-        <CompanyInvoicesTab />
+        <CompanyInvoicesTab @key="_activeBookId" />
     }
     else if (_tab == "tax")
     {
-        <CompanyTaxTab />
+        <CompanyTaxTab @key="_activeBookId" />
     }
     else
     {
-        <CompanyLedgerTab />
+        <CompanyLedgerTab @key="_activeBookId" />
     }
 
     <!-- 导出 CSV（给代账会计） -->
@@ -91,6 +127,45 @@
 </div>
 
 <style>
+    .ca-page .ca-book-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+        margin-bottom: 0.85rem;
+        padding: 0.5rem 0.75rem;
+        background: var(--bh-surface-2);
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+    }
+
+    .ca-page .ca-book-label {
+        margin: 0;
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--bh-ink-500);
+    }
+
+    .ca-page .ca-book-select {
+        width: auto;
+        min-width: 11rem;
+        max-width: 100%;
+    }
+
+    .ca-page .ca-book-new {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.4rem;
+        width: 100%;
+    }
+
+    .ca-page .ca-book-new input {
+        width: auto;
+        flex: 1 1 10rem;
+        min-width: 8rem;
+    }
+
     .ca-page .ca-tabs {
         display: flex;
         flex-wrap: wrap;
@@ -198,6 +273,139 @@
     private bool _exporting;
     private bool _exportOk;
     private string? _exportMessage;
+
+    private List<CompanyBookDto> _books = new();
+    private string _selectedBookId = "";
+    private Guid _activeBookId;
+    private bool _bookBusy;
+    private bool _showNewBook;
+    private string _newBookName = "";
+    private string _newBookCompany = "";
+    private bool _bookOk;
+    private string? _bookMessage;
+
+    protected override async Task OnInitializedAsync() => await LoadBooksAsync();
+
+    private async Task LoadBooksAsync(bool resetSelection = false)
+    {
+        try
+        {
+            var books = await ApiService.GetCompanyBooksAsync();
+            _books = books;
+            var current = books.FirstOrDefault(b => b.IsDefault) ?? books.FirstOrDefault();
+            if (current != null)
+            {
+                _activeBookId = current.Id;
+                if (resetSelection || string.IsNullOrEmpty(_selectedBookId))
+                    _selectedBookId = current.Id.ToString();
+            }
+        }
+        catch (Exception ex)
+        {
+            _bookOk = false;
+            _bookMessage = L["CompanyAccounting_BookLoadFailed", ex.Message];
+        }
+    }
+
+    private void HandleBookUpdated(CompanyBookDto updated)
+    {
+        var index = _books.FindIndex(b => b.Id == updated.Id);
+        if (index >= 0) _books[index] = updated;
+        _bookMessage = null;
+    }
+
+    private async Task SwitchBookAsync()
+    {
+        if (_bookBusy) return;
+        if (!Guid.TryParse(_selectedBookId, out var id)) return;
+        if (id == _activeBookId)
+        {
+            _bookMessage = null;
+            return;
+        }
+
+        _bookBusy = true;
+        _bookMessage = null;
+        StateHasChanged();
+        try
+        {
+            var response = await ApiService.ActivateCompanyBookAsync(id);
+            _activeBookId = response.Book.Id;
+            for (var i = 0; i < _books.Count; i++)
+            {
+                if (_books[i].Id == response.Book.Id)
+                    _books[i] = response.Book;
+                else
+                    _books[i].IsDefault = false;
+            }
+            _bookOk = true;
+            _bookMessage = L["CompanyAccounting_BookSwitched", response.Book.Name];
+        }
+        catch (Exception ex)
+        {
+            _bookOk = false;
+            _bookMessage = L["CompanyAccounting_BookSwitchFailed", ex.Message];
+            _selectedBookId = _activeBookId.ToString();
+        }
+        finally
+        {
+            _bookBusy = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ToggleNewBookForm()
+    {
+        _showNewBook = !_showNewBook;
+        if (!_showNewBook)
+        {
+            _newBookName = "";
+            _newBookCompany = "";
+        }
+        _bookMessage = null;
+    }
+
+    private async Task CreateBookAsync()
+    {
+        if (_bookBusy) return;
+        var name = (_newBookName ?? "").Trim();
+        if (name.Length == 0)
+        {
+            _bookOk = false;
+            _bookMessage = L["CompanyAccounting_BookNameRequired"];
+            return;
+        }
+
+        _bookBusy = true;
+        _bookMessage = null;
+        StateHasChanged();
+        try
+        {
+            var created = await ApiService.CreateCompanyBookAsync(new CompanyBookCreateRequest
+            {
+                Name = name,
+                CompanyName = string.IsNullOrWhiteSpace(_newBookCompany) ? null : _newBookCompany.Trim()
+            });
+            var activated = await ApiService.ActivateCompanyBookAsync(created.Id);
+            _activeBookId = activated.Book.Id;
+            await LoadBooksAsync(resetSelection: true);
+            _showNewBook = false;
+            _newBookName = "";
+            _newBookCompany = "";
+            _bookOk = true;
+            _bookMessage = L["CompanyAccounting_BookCreated", activated.Book.Name];
+        }
+        catch (Exception ex)
+        {
+            _bookOk = false;
+            _bookMessage = L["CompanyAccounting_BookCreateFailed", ex.Message];
+        }
+        finally
+        {
+            _bookBusy = false;
+            StateHasChanged();
+        }
+    }
 
     private async Task ExportCsvAsync(bool transactions)
     {

@@ -35,6 +35,24 @@ public partial class CompanyAccountingController : ControllerBase
     public Task<IActionResult> UpdateBook([FromBody] CompanyBookUpdateRequest request, CancellationToken ct)
         => RunAsync(async () => Ok(await _service.UpdateBookAsync(request, ct)), "更新公司账套失败");
 
+    /// <summary>账套列表（默认/当前激活账套排最前）</summary>
+    [HttpGet("books")]
+    [ProducesResponseType(typeof(List<CompanyBookDto>), 200)]
+    public Task<IActionResult> GetBooks(CancellationToken ct)
+        => RunAsync(async () => Ok(await _service.GetBooksAsync(ct)), "获取公司账套列表失败");
+
+    /// <summary>新建账套（不自动切换）</summary>
+    [HttpPost("books")]
+    [ProducesResponseType(typeof(CompanyBookDto), 200)]
+    public Task<IActionResult> CreateBook([FromBody] CompanyBookCreateRequest request, CancellationToken ct)
+        => RunAsync(async () => Ok(await _service.CreateBookAsync(request, ct)), "新建公司账套失败");
+
+    /// <summary>切换当前默认（激活）账套</summary>
+    [HttpPost("books/{id:guid}/activate")]
+    [ProducesResponseType(typeof(CompanyBookResponse), 200)]
+    public Task<IActionResult> ActivateBook(Guid id, CancellationToken ct)
+        => RunAsync(async () => Ok(await _service.ActivateBookAsync(id, ct)), "切换公司账套失败");
+
     /// <summary>获取税务参数</summary>
     [HttpGet("tax-settings")]
     [ProducesResponseType(typeof(CompanyTaxSettingDto), 200)]

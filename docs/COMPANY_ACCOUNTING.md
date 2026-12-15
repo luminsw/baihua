@@ -89,7 +89,7 @@
 - 不做多人协作与权限分离（沿用现有局域网单用户模型）
 - 不内置节假日日历（申报截止按 15 日提示，文案注明「以税务局通知为准」）
 - 不另做 JSON 备份（数据在 SQLite 单库，随现有备份体系；CSV 只用于给会计 / 存档）
-- 多账套切换界面、发票 OCR、银行流水 CSV 导入 → P2（模型已预留）
+- 多账套切换界面（已实现，见 I10a）、发票 OCR、银行流水 CSV 导入、核定征收估算 → P2（模型已预留）
 
 ---
 
@@ -115,7 +115,8 @@
 
 - 首次访问（`GET /book` 或任何写操作）时幂等创建默认账套「我的公司」（`IsDefault = true`），并发下也不能建出两个默认账套。
 - 字段：账套名 `Name`、公司抬头 `CompanyName`、税号 `TaxNo`、备注 `Note`。
-- 本期界面只操作默认账套；所有业务表带 `BookId`，服务层所有查询/写入按 `BookId` 过滤（为 P2 多账套留好隔离，并有隔离单测）。
+- 所有业务表带 `BookId`，服务层所有查询/写入按 `BookId` 过滤；`IsDefault = true` 的那一本即「当前激活账套」，`/book`、`/accounts`、`/transactions`、`/invoices`、`/tax-*`、导出与 MCP 工具都作用于它。
+- 多账套（I10a）：`GET /books` 列表（激活账套排最前）、`POST /books` 新建（名称唯一，重复 409；新建不自动切换）、`POST /books/{id}/activate` 切换激活账套（同一事务内只保留一个 `IsDefault`，不存在 404）。WebUI 页面顶部有账套下拉 + 「新建账套」；切换后当前页签按新账套重新加载。各账套的资料、税务参数、账户、流水、发票互不可见（跨账套引用账户 ID 会被拒绝）。
 - 税务参数单独存 `CompanyTaxSetting`（1:1），见 7.5。
 
 ### 7.2 资金账户
@@ -269,6 +270,7 @@ public class CompanyTaxEstimate
 | `baihua_company_tax_estimate` | 读 | 季度税费估算：`year?`, `quarter?`（默认本季度），附带免责提示 |
 
 - 写工具只提供「记一笔流水」，**不提供删除、改税务参数、作废发票**的 MCP 工具（这些操作必须到 WebUI 做，防误操作）。
+- 所有工具作用于当前激活（默认）账套；多账套切换在 WebUI 进行。
 - 与现有 `baihua_budget_summary`（家庭记账）并存，命名与描述里明确区分「公司记账」。
 
 ---
@@ -384,6 +386,9 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 |---|---|---|
 | GET | `/book` | 获取默认账套（不存在则创建）+ 税务参数 |
 | PUT | `/book` | 更新账套资料（账套名、公司抬头、税号、备注） |
+| GET | `/books` | 账套列表（当前激活账套排最前） |
+| POST | `/books` | 新建账套（不自动切换；名称重复 409） |
+| POST | `/books/{id}/activate` | 切换当前激活（默认）账套 |
 | GET | `/tax-settings` | 获取税务参数 |
 | PUT | `/tax-settings` | 更新税务参数（校验范围：税率 0–1、金额 ≥ 0） |
 | GET | `/accounts` | 账户列表（含计算余额；`includeArchived=true` 可带归档） |
@@ -453,6 +458,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | **I8** | 导出：流水/发票 CSV + UI 下载按钮 + 单测 | 控制器导出端点、页面按钮 | BOM、转义、季度/日期范围正确；浏览器可下载并用 Excel 打开 |
 | **I9** | MCP 与收尾：`BaihuaCompanyTools` 5 个工具 + 注册 + 测试；更新 `AGENTS.md`、`docs/DSH_INTEGRATION.md` 工具清单 | `Services/Mcp/BaihuaCompanyTools.cs`、`Baihua.Server/Program.cs`、文档 | MCP 工具单测/冒烟通过；文档同步 |
 | **I10** | （P2，可选）多账套切换、发票 OCR、银行流水导入、核定征收估算 | — | 另行立项 |
+| **I10a** | （P2）多账套切换：`GET/POST /books`、`POST /books/{id}/activate` + 页面账套选择器/新建 + 单测 | `CompanyAccountingService.cs`、`CompanyAccountingController.cs`、`ApiService.CompanyAccounting.cs`、`CompanyAccountingPage.razor`、`CompanyAccountingMultiBookTests.cs` | 默认账套幂等；列表/新建/重名 409/切换只留一个默认；切换后各账套资料、税务参数、账户、流水、发票、导出隔离测试全绿；浏览器实测切换与新建 |
 
 ---
 

@@ -187,6 +187,8 @@ else
 </style>
 
 @code {
+    [Parameter] public EventCallback<CompanyBookDto> OnBookUpdated { get; set; }
+
     private static readonly string[] AccountKinds =
     [
         CompanyAccountKinds.Bank,
@@ -408,6 +410,7 @@ else
             _profileCompanyName = updated.CompanyName;
             _profileTaxNo = updated.TaxNo;
             _profileNote = updated.Note;
+            await OnBookUpdated.InvokeAsync(updated);
             _flash = L["CompanyAccounting_ProfileSaved"];
             _actionError = null;
         }

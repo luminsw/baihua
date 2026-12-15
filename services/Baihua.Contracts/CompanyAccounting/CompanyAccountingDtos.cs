@@ -100,6 +100,15 @@ public class CompanyBookUpdateRequest
     public string? Note { get; set; }
 }
 
+/// <summary>新建账套（创建后不自动切换为默认）</summary>
+public class CompanyBookCreateRequest
+{
+    public string Name { get; set; } = "";
+    public string? CompanyName { get; set; }
+    public string? TaxNo { get; set; }
+    public string? Note { get; set; }
+}
+
 public class CompanyTaxSettingDto
 {
     public string TaxpayerType { get; set; } = CompanyTaxDefaults.TaxpayerType;

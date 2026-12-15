@@ -13,6 +13,25 @@ public partial class ApiService
     public async Task<CompanyBookDto> UpdateCompanyBookAsync(CompanyBookUpdateRequest request, CancellationToken cancellationToken = default)
         => await PutCompanyJsonAsync<CompanyBookDto>("/api/company-accounting/book", request, cancellationToken);
 
+    public async Task<List<CompanyBookDto>> GetCompanyBooksAsync(CancellationToken cancellationToken = default)
+        => await GetCompanyJsonAsync<List<CompanyBookDto>>("/api/company-accounting/books", cancellationToken);
+
+    public async Task<CompanyBookDto> CreateCompanyBookAsync(CompanyBookCreateRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/company-accounting/books", JsonContent.Create(request), linked.Token);
+        return await ReadCompanyJsonAsync<CompanyBookDto>(response, linked.Token);
+    }
+
+    public async Task<CompanyBookResponse> ActivateCompanyBookAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync($"/api/company-accounting/books/{id}/activate", null, linked.Token);
+        return await ReadCompanyJsonAsync<CompanyBookResponse>(response, linked.Token);
+    }
+
     public async Task<List<CompanyAccountDto>> GetCompanyAccountsAsync(bool includeArchived = false, CancellationToken cancellationToken = default)
         => await GetCompanyJsonAsync<List<CompanyAccountDto>>(
             "/api/company-accounting/accounts" + (includeArchived ? "?includeArchived=true" : ""), cancellationToken);

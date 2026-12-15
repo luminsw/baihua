@@ -8285,4 +8285,37 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="CompanyAccounting_ExportFailed" xml:space="preserve">
     <value>导出失败：{0}</value>
   </data>
+  <data name="CompanyAccounting_BookLabel" xml:space="preserve">
+    <value>账套</value>
+  </data>
+  <data name="CompanyAccounting_BookNew" xml:space="preserve">
+    <value>新建账套</value>
+  </data>
+  <data name="CompanyAccounting_BookNamePlaceholder" xml:space="preserve">
+    <value>账套名称（必填）</value>
+  </data>
+  <data name="CompanyAccounting_BookCompanyPlaceholder" xml:space="preserve">
+    <value>公司抬头（选填）</value>
+  </data>
+  <data name="CompanyAccounting_BookCreate" xml:space="preserve">
+    <value>创建并切换</value>
+  </data>
+  <data name="CompanyAccounting_BookNameRequired" xml:space="preserve">
+    <value>请填写账套名称</value>
+  </data>
+  <data name="CompanyAccounting_BookSwitched" xml:space="preserve">
+    <value>已切换到账套「{0}」</value>
+  </data>
+  <data name="CompanyAccounting_BookSwitchFailed" xml:space="preserve">
+    <value>切换账套失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_BookCreated" xml:space="preserve">
+    <value>已创建并切换到账套「{0}」</value>
+  </data>
+  <data name="CompanyAccounting_BookCreateFailed" xml:space="preserve">
+    <value>新建账套失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_BookLoadFailed" xml:space="preserve">
+    <value>加载账套失败：{0}</value>
+  </data>
 </root>
