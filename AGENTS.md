@@ -208,7 +208,7 @@ C:\Users\lumin\src\
 - `baihua_draw_status` / `baihua_draw` / `baihua_draw_video` — 经算力池绘图网关查能力 / 出图 / 出视频（txt2img / txt2video，支持跨机）
 - `baihua_medical_members` / `_member_get` / `_member_create` / `_record_save` / `_record_search` — 家庭病历（成员与记录），`enableMedical: false` 可关
 - `local_ai_small_task` — 小而有界的文本任务（短摘要/分类/取词/起标题/简短改写）交给本机 AI，省线上 token；**长文档 / 多步推理 / 写代码用远程模型**
-- `mcp__baihua__*` — 百花数据工具：只读（知识库检索/列表/读笔记、记账汇总、任务列表）+ 写（`baihua_vault_create` 建知识库、`baihua_vault_write_note` 写笔记），统一经 `Baihua.Server` 内置 `/mcp` 端点暴露（实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaMcpTools.cs`；`baihua-dsh-plugin` 不再注册数据工具）
+- `mcp__baihua__*` — 百花数据工具：只读（知识库检索/列表/读笔记、家庭记账汇总 `baihua_budget_summary` / 流水查询 `baihua_budget_list_transactions`、任务列表）+ 写（`baihua_vault_create` 建知识库、`baihua_vault_write_note` 写笔记、`baihua_budget_add_transaction` 家庭记账记一笔），统一经 `Baihua.Server` 内置 `/mcp` 端点暴露（实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaMcpTools.cs`；`baihua-dsh-plugin` 不再注册数据工具；家庭记账删除/修改只在 WebUI 操作）
 - `mcp__baihua__studio_*` — 六模态生成工作台（文生图/图生图/文生视频/图生视频/图生文/视频生文）：`studio_status`、`studio_generate`（提交返回 task_id）、`studio_task`（轮询结果）、`studio_presets`、`studio_gallery`、`studio_service`（服务启停）。实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaStudioTools.cs`。生成是异步两步，图片传服务端本地路径；存储生命周期与按需启停见 `docs/COMFY_MULTIMODAL.md` 第 11-13 节
 - `mcp__baihua__baihua_company_*` — 一人公司记账（与家庭记账独立，见 `docs/COMPANY_ACCOUNTING.md` §7.9）：`baihua_company_summary`（月度/季度汇总）、`baihua_company_list_transactions`（流水查询）、`baihua_company_add_transaction`（记一笔收入/支出，唯一写工具）、`baihua_company_invoices`（发票列表 + 待开票/缺票摘要）、`baihua_company_tax_estimate`（季度税费估算 + 免责提示）。实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaCompanyTools.cs`；删除/改税务参数/作废发票只在 WebUI 操作
 

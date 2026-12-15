@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Text.Json;
+using Baihua.Contracts.Budget;
 using Baihua.Core.Modules;
 using Baihua.Core.Services;
 using ModelContextProtocol.Server;
@@ -122,12 +123,15 @@ public sealed class BaihuaVaultTools
 }
 
 /// <summary>
-/// 百花 MCP 工具：家庭数据只读能力（记账汇总/任务列表）。
+/// 百花 MCP 工具：家庭数据能力（记账汇总/流水/记一笔 + 任务列表）。
 /// 直接调 Family 内部服务层（FamilyBudgetService / TaskManager），零 HTTP 跳，强类型契约。
 /// </summary>
 [McpServerToolType]
 public sealed class BaihuaFamilyTools
 {
+    private const int DefaultTransactionLimit = 50;
+    private const int MaxTransactionLimit = 200;
+
     private readonly FamilyBudgetService _budget;
     private readonly TaskManager _taskManager;
     private static readonly JsonSerializerOptions JsonOpts = JsonSerializerOptions.Web;
@@ -138,13 +142,71 @@ public sealed class BaihuaFamilyTools
         _taskManager = taskManager;
     }
 
-    [McpServerTool(Name = "baihua_budget_summary"), Description("查看百花家庭记账汇总（本月收入/支出/结余/分类）。")]
-    public async Task<string> BudgetSummary()
+    [McpServerTool(Name = "baihua_budget_summary"), Description("查看百花家庭记账汇总（收入/支出/结余/分类统计）。year 年份（默认今年），month 月份 1-12（默认当前月）；不传默认本月，另返回累计收支。")]
+    public async Task<string> BudgetSummary(int? year = null, int? month = null)
     {
         try
         {
-            var summary = await _budget.GetSummaryAsync(null, null);
+            var summary = await _budget.GetSummaryAsync(year, month);
             return JsonSerializer.Serialize(summary, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
+    [McpServerTool(Name = "baihua_budget_list_transactions"), Description("查询百花家庭记账（独立于公司记账 baihua_company_list_transactions）的收支流水，按日期倒序返回。year 年份，month 月份 1-12（可只传 year 筛全年；都不传返回全部），limit 返回条数上限（默认 50，最大 200）。")]
+    public async Task<string> BudgetListTransactions(int? year = null, int? month = null, int limit = DefaultTransactionLimit)
+    {
+        try
+        {
+            var all = await _budget.GetTransactionsAsync(null, null);
+            IEnumerable<BudgetTransaction> filtered = all;
+            if (year.HasValue) filtered = filtered.Where(t => t.Date.Year == year.Value);
+            if (month.HasValue) filtered = filtered.Where(t => t.Date.Month == month.Value);
+            var list = filtered.ToList();
+            var take = Math.Clamp(limit, 1, MaxTransactionLimit);
+            var items = list.Take(take).ToList();
+            return JsonSerializer.Serialize(new
+            {
+                ok = true,
+                total = list.Count,
+                returned = items.Count,
+                truncated = list.Count > items.Count,
+                transactions = items
+            }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
+    [McpServerTool(Name = "baihua_budget_add_transaction"), Description("为百花家庭记账（独立于公司记账 baihua_company_add_transaction）记一笔收入或支出。type 必填：income(收入) / expense(支出)；amount 金额（大于 0）；category 分类（预置支出：餐饮/交通/购物/居住/水电/教育/医疗/娱乐/人情/宠物/其他；预置收入：工资/奖金/理财/兼职/红包/其他）；date 日期（默认今天）；note 备注可选。只新增流水，删除/修改请到 WebUI 操作。")]
+    public async Task<string> BudgetAddTransaction(
+        string type, decimal amount, string category, DateTime? date = null, string? note = null)
+    {
+        try
+        {
+            var normalizedType = (type ?? "").Trim().ToLowerInvariant();
+            if (normalizedType is not ("income" or "expense"))
+                return JsonSerializer.Serialize(new { ok = false, error = "type 只能是 income 或 expense" }, JsonOpts);
+            if (amount <= 0)
+                return JsonSerializer.Serialize(new { ok = false, error = "金额必须大于 0" }, JsonOpts);
+            var normalizedCategory = (category ?? "").Trim();
+            if (normalizedCategory.Length == 0)
+                return JsonSerializer.Serialize(new { ok = false, error = "category 不能为空（请选择分类）" }, JsonOpts);
+
+            var tx = await _budget.AddAsync(new BudgetCreateRequest
+            {
+                Type = normalizedType,
+                Amount = amount,
+                Category = normalizedCategory,
+                Note = note,
+                Date = date
+            });
+            return JsonSerializer.Serialize(new { ok = true, transaction = tx }, JsonOpts);
         }
         catch (Exception ex)
         {
