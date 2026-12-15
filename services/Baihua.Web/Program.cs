@@ -506,6 +506,52 @@ app.MapGet("/api/studio/{**path}", async (string path, Baihua.Web.Services.IApiS
     return Results.File(found.Bytes, found.ContentType, enableRangeProcessing: true);
 });
 
+// 公司记账发票原件同源流式代理：预览/下载直接走 HTTP（带登录 Cookie），
+// 不把 20MB 原件经 Blazor SignalR 以 base64 下发；支持 Range 转发（PDF 首帧直接由浏览器取流）。
+app.MapGet("/api/company-accounting/invoices/{id:guid}/attachment", async (
+    Guid id, HttpContext http, Baihua.Web.Services.IApiService api,
+    ILogger<Program> logger, CancellationToken cancellationToken) =>
+{
+    var download = string.Equals(http.Request.Query["download"].FirstOrDefault(), "1", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(http.Request.Query["download"].FirstOrDefault(), "true", StringComparison.OrdinalIgnoreCase);
+    var rangeValues = http.Request.Headers.Range;
+    var range = rangeValues.Count > 0 ? rangeValues.ToString() : null;
+    try
+    {
+        await using var attachment = await api.OpenCompanyInvoiceAttachmentAsync(id, range, cancellationToken);
+        http.Response.StatusCode = (int)attachment.StatusCode;
+        http.Response.ContentType = attachment.ContentType;
+        if (attachment.ContentLength.HasValue)
+            http.Response.ContentLength = attachment.ContentLength.Value;
+        if (!string.IsNullOrWhiteSpace(attachment.ContentRange))
+            http.Response.Headers["Content-Range"] = attachment.ContentRange;
+        http.Response.Headers["Accept-Ranges"] = "bytes";
+        var asciiName = new string(attachment.FileName.Select(ch =>
+            ch is >= ' ' and < '\x7f' && ch != '"' && ch != '\\' ? ch : '_').ToArray());
+        if (string.IsNullOrEmpty(asciiName)) asciiName = "invoice-attachment";
+        var disposition = download ? "attachment" : "inline";
+        http.Response.Headers["Content-Disposition"] =
+            $"{disposition}; filename=\"{asciiName}\"; filename*=UTF-8''{Uri.EscapeDataString(attachment.FileName)}";
+        http.Response.Headers["Cache-Control"] = "private, no-store";
+        await attachment.Content.CopyToAsync(http.Response.Body, cancellationToken);
+        return Results.Empty;
+    }
+    catch (Baihua.Web.Services.ApiRequestStatusException ex) when (ex.StatusCode is >= 400 and < 500)
+    {
+        return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode);
+    }
+    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+    {
+        return Results.Empty;
+    }
+    catch (Exception ex)
+    {
+        if (http.Response.HasStarted) throw;
+        logger.LogWarning(ex, "代理读取公司记账发票原件失败：{InvoiceId}", id);
+        return Results.Json(new { error = ex.Message }, statusCode: 502);
+    }
+});
+
 // CLI 一次性令牌端点：仅供本机/宿主机调用，用于命令行一键授权
 app.MapPost("/api/auth/cli-token", (HttpContext context, Baihua.Web.Services.AuthService authService) =>
 {

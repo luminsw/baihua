@@ -157,6 +157,8 @@ internal static class CompanyInvoiceDocumentParser
 
     public static CompanyInvoiceOcrResultDto ParseOfd(byte[] bytes, string direction)
     {
+        const int maxEntryBytes = 24 * 1024 * 1024;
+        const int maxTotalBytes = 24 * 1024 * 1024;
         CompanyInvoiceOcrResultDto? best = null;
         var bestScore = -1;
         var bestRaw = "";
@@ -174,21 +176,34 @@ internal static class CompanyInvoiceDocumentParser
 
             foreach (var entry in entries)
             {
-                if (entry.Length <= 0) continue;
-                totalBytes += (int)Math.Min(entry.Length, int.MaxValue);
-                if (totalBytes > CompanyInvoiceFileTypes.MaxAttachmentBytes + 1024 * 1024) break;
+                var remaining = maxTotalBytes - totalBytes;
+                if (remaining <= 0) break;
+                var entryLimit = Math.Min(maxEntryBytes, remaining);
                 byte[] entryBytes;
+                var exceeded = false;
                 try
                 {
                     using var stream = entry.Open();
                     using var ms = new MemoryStream();
-                    stream.CopyTo(ms);
+                    var buffer = new byte[81920];
+                    int read;
+                    while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        if (ms.Length + read > entryLimit)
+                        {
+                            exceeded = true;
+                            break;
+                        }
+                        ms.Write(buffer, 0, read);
+                    }
+                    if (exceeded) break;
                     entryBytes = ms.ToArray();
                 }
                 catch
                 {
                     continue;
                 }
+                totalBytes += entryBytes.Length;
 
                 XDocument doc;
                 try

@@ -43,11 +43,34 @@ public class CompanyAccountingInvoiceOcrTests
         Assert.Contains("仅支持 JPG / PNG / WebP / GIF", notImage.Message);
         Assert.Contains("不支持 PDF", notImage.Message);
 
-        var tooLarge = new string('A', (CompanyInvoiceOcrService.MaxImageBytes * 4 / 3) + 65);
+        // 9MB PNG：超过图片 8MB 上限，但未超过结构化文档 20MB 上限
+        byte[] largePng = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, .. new byte[9 * 1024 * 1024]];
         var large = await Assert.ThrowsAsync<ArgumentException>(() =>
-            svc.RecognizeAsync(new CompanyInvoiceOcrRequest { ContentBase64 = tooLarge }));
-        Assert.Contains("最多 8 MB", large.Message);
+            svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+            {
+                FileName = "large.png",
+                ContentBase64 = Convert.ToBase64String(largePng)
+            }));
+        Assert.Contains("图片过大（最多 8 MB）", large.Message);
 
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Recognize_RejectsOver20MBStructuredFile_WithoutImageWording()
+    {
+        var (svc, handler) = CreateService();
+        var overLimitBase64 = new string('A', (CompanyInvoiceOcrService.MaxStructuredBytes * 4 / 3) + 128);
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() =>
+            svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+            {
+                FileName = "large.ofd",
+                ContentBase64 = overLimitBase64
+            }));
+
+        Assert.Equal("文件过大（最多 20 MB）", ex.Message);
+        Assert.DoesNotContain("图片", ex.Message);
         Assert.Empty(handler.Requests);
     }
 

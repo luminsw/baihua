@@ -1144,6 +1144,10 @@
             if (result.Success)
             {
                 restoreResultMessage = $"恢复成功！{L["Vaults_SourcePlatform"]}{result.SourcePlatform}，源系统：{result.SourceOS}";
+                if (result.Company is { } company)
+                {
+                    restoreResultMessage += $"；公司记账：账套 {company.Books} / 税务参数 {company.TaxSettings} / 账户 {company.Accounts} / 分类 {company.Categories} / 流水 {company.Transactions} / 发票 {company.Invoices} / 附件 {company.Attachments}";
+                }
                 // 刷新知识库列表
                 await LoadVaultsData();
             }

@@ -355,7 +355,8 @@ namespace Baihua.Web.Services
         Task DeleteCompanyInvoiceAsync(Guid id, CancellationToken cancellationToken = default);
         Task<CompanyInvoiceOcrResultDto> RecognizeCompanyInvoiceAsync(CompanyInvoiceOcrRequest request, CancellationToken cancellationToken = default);
         Task<CompanyInvoiceDto> UploadCompanyInvoiceAttachmentAsync(Guid id, CompanyInvoiceAttachmentRequest request, CancellationToken cancellationToken = default);
-        Task<CompanyInvoiceAttachmentDownload> GetCompanyInvoiceAttachmentAsync(Guid id, CancellationToken cancellationToken = default);
+        Task<CompanyInvoiceAttachmentStream> OpenCompanyInvoiceAttachmentAsync(Guid id, string? range = null, CancellationToken cancellationToken = default);
+        Task<string> GetCompanyInvoiceAttachmentTextAsync(Guid id, CancellationToken cancellationToken = default);
         Task<CompanyInvoiceDto> DeleteCompanyInvoiceAttachmentAsync(Guid id, CancellationToken cancellationToken = default);
         Task<List<CompanyInvoiceTransactionSuggestionDto>> GetCompanyInvoiceTransactionSuggestionsAsync(Guid id, CancellationToken cancellationToken = default);
         Task<CompanyInvoiceConvertResultDto> ConvertCompanyInvoiceToTransactionAsync(Guid id, CompanyInvoiceConvertRequest request, CancellationToken cancellationToken = default);

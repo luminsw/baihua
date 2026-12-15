@@ -141,6 +141,20 @@ public class BaihuaFamilyBudgetMcpToolsTests : IDisposable
         Assert.False(badDate.GetProperty("ok").GetBoolean());
         Assert.Contains("date", badDate.GetProperty("error").GetString());
 
+        var tooOld = ParseJson(await tools.BudgetAddTransaction("expense", 10m, "餐饮", date: "1999-12-31"));
+        Assert.False(tooOld.GetProperty("ok").GetBoolean());
+        Assert.Contains("2000-2100", tooOld.GetProperty("error").GetString());
+
+        var tooNew = ParseJson(await tools.BudgetAddTransaction("expense", 10m, "餐饮", date: "2101-01-01"));
+        Assert.False(tooNew.GetProperty("ok").GetBoolean());
+        Assert.Contains("2000-2100", tooNew.GetProperty("error").GetString());
+
+        var yearOne = ParseJson(await tools.BudgetAddTransaction("expense", 10m, "餐饮", date: "0001-01-01"));
+        Assert.False(yearOne.GetProperty("ok").GetBoolean());
+
+        var yearMax = ParseJson(await tools.BudgetAddTransaction("expense", 10m, "餐饮", date: "9999-12-31"));
+        Assert.False(yearMax.GetProperty("ok").GetBoolean());
+
         var list = ParseJson(await tools.BudgetListTransactions());
         Assert.Equal(0, list.GetProperty("total").GetInt32());
     }

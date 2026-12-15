@@ -176,8 +176,9 @@ else
                         <div class="ms-auto d-flex flex-wrap align-items-center gap-2">
                             <button type="button" class="btn btn-sm btn-link p-0" disabled="@_saving"
                                     @onclick="() => PreviewAttachmentAsync(_editingId!.Value, _existingAttachmentFileName, _existingAttachmentContentType, _existingAttachmentSize)">@L["CompanyAccounting_InvoiceAttachmentPreview"]</button>
-                            <button type="button" class="btn btn-sm btn-link p-0" disabled="@_saving"
-                                    @onclick="() => DownloadAttachmentAsync(_editingId!.Value, _existingAttachmentFileName)">@L["CompanyAccounting_InvoiceAttachmentDownload"]</button>
+                            <a class="btn btn-sm btn-link p-0 @(_saving ? "disabled" : "")" aria-disabled="@_saving"
+                               href="@BuildAttachmentUrl(_editingId!.Value, download: true)"
+                               download="@(_existingAttachmentFileName ?? "invoice-attachment")">@L["CompanyAccounting_InvoiceAttachmentDownload"]</a>
                             @if (!_confirmRemoveAttachment)
                             {
                                 <button type="button" class="btn btn-sm btn-link p-0 ca-error" disabled="@_saving"
@@ -521,15 +522,15 @@ else
                 {
                     <div class="ca-error small">@_previewError</div>
                 }
-                else if (_preview != null)
+                else if (_previewReady)
                 {
                     @if (_previewIsImage && !string.IsNullOrEmpty(_previewUrl))
                     {
-                        <div class="ca-inv-preview-wrap"><img src="@_previewUrl" alt="@_preview.FileName" /></div>
+                        <div class="ca-inv-preview-wrap"><img src="@_previewUrl" alt="@_previewRequest.FileName" /></div>
                     }
                     else if (_previewIsPdf && !string.IsNullOrEmpty(_previewUrl))
                     {
-                        <iframe class="ca-inv-preview-frame" src="@_previewUrl" title="@_preview.FileName"></iframe>
+                        <iframe class="ca-inv-preview-frame" src="@_previewUrl" title="@_previewRequest.FileName"></iframe>
                     }
                     else if (_previewText != null)
                     {
@@ -541,10 +542,9 @@ else
                     }
                 }
                 <div class="ca-modal-actions">
-                    @if (_preview != null)
-                    {
-                        <button type="button" class="btn btn-outline-primary btn-sm" @onclick="DownloadPreviewAttachmentAsync">@L["CompanyAccounting_InvoiceAttachmentDownload"]</button>
-                    }
+                    <a class="btn btn-outline-primary btn-sm"
+                       href="@BuildAttachmentUrl(_previewRequest.InvoiceId, download: true)"
+                       download="@_previewRequest.FileName">@L["CompanyAccounting_InvoiceAttachmentDownload"]</a>
                     <button type="button" class="btn btn-secondary btn-sm" @onclick="ClosePreviewAsync">@L["CompanyAccounting_Close"]</button>
                 </div>
             </div>
@@ -804,11 +804,11 @@ else
     private string _formKind = CompanyInvoiceKinds.General;
     private string _formNumber = "";
     private string _formCode = "";
-    private DateTime _formDate = DateTime.Today;
+    private DateTime? _formDate = DateTime.Today;
     private string _formCounterparty = "";
     private string _formTaxNo = "";
     private string _formItemName = "";
-    private decimal _formTaxRate = CompanyTaxDefaults.VatRate;
+    private decimal? _formTaxRate = CompanyTaxDefaults.VatRate;
     private decimal? _formExcl;
     private decimal? _formTax;
     private decimal? _formTotal;
@@ -824,7 +824,8 @@ else
     private int _ocrFileVersion;
     private string? _ocrMessage;
     private bool _ocrOk;
-    private const long MaxOcrBytes = 8 * 1024 * 1024;
+    private const long MaxOcrImageBytes = 8 * 1024 * 1024;
+    private const long MaxOcrStructuredBytes = 20 * 1024 * 1024;
     private const long MaxAttachmentBytes = 20 * 1024 * 1024;
     private const int TransactionLinkOptionLimit = 200;
 
@@ -840,7 +841,7 @@ else
 
     private sealed record AttachmentPreviewRequest(Guid InvoiceId, string FileName, string? ContentType, long? SizeBytes);
     private AttachmentPreviewRequest? _previewRequest;
-    private CompanyInvoiceAttachmentDownload? _preview;
+    private bool _previewReady;
     private string? _previewUrl;
     private string? _previewText;
     private string? _previewError;
@@ -854,7 +855,7 @@ else
     private string? _convertSuggestionError;
     private bool _convertBusy;
     private string? _convertError;
-    private DateTime _convertDate = DateTime.Today;
+    private DateTime? _convertDate = DateTime.Today;
     private string _convertCategory = "";
     private string _convertAccountId = "";
     private string _convertCounterparty = "";
@@ -951,6 +952,7 @@ else
         try
         {
             await LoadAllAsync();
+            SyncFormWith();
         }
         catch (Exception ex)
         {
@@ -985,6 +987,7 @@ else
         try
         {
             _invoices = await LoadInvoicesCoreAsync();
+            SyncFormWith();
         }
         catch (Exception ex)
         {
@@ -1033,7 +1036,15 @@ else
             }
             if (file.Size > MaxAttachmentBytes)
             {
-                _ocrMessage = L["CompanyAccounting_InvoiceAttachmentTooLarge", MaxAttachmentBytes / 1024 / 1024];
+                var name = file.Name.ToLowerInvariant();
+                var isStructured = name.EndsWith(".xml") || name.EndsWith(".ofd");
+                var isImage = name.EndsWith(".jpg") || name.EndsWith(".jpeg") || name.EndsWith(".png")
+                              || name.EndsWith(".webp") || name.EndsWith(".gif");
+                _ocrMessage = isStructured
+                    ? L["CompanyAccounting_InvoiceOcrTooLargeForOcr", MaxOcrStructuredBytes / 1024 / 1024]
+                    : isImage
+                        ? L["CompanyAccounting_InvoiceOcrFileTooLarge", MaxOcrImageBytes / 1024 / 1024]
+                        : L["CompanyAccounting_InvoiceAttachmentTooLarge", MaxAttachmentBytes / 1024 / 1024];
                 return;
             }
             using var stream = file.OpenReadStream(MaxAttachmentBytes);
@@ -1069,9 +1080,12 @@ else
                 _ocrMessage = L["CompanyAccounting_InvoiceOcrPdfStored"];
                 return;
             }
-            if (bytes.Length > MaxOcrBytes)
+            var ocrLimit = detected.Value.IsImage ? MaxOcrImageBytes : MaxOcrStructuredBytes;
+            if (bytes.Length > ocrLimit)
             {
-                _ocrMessage = L["CompanyAccounting_InvoiceOcrTooLargeForOcr", MaxOcrBytes / 1024 / 1024];
+                _ocrMessage = detected.Value.IsImage
+                    ? L["CompanyAccounting_InvoiceOcrFileTooLarge", MaxOcrImageBytes / 1024 / 1024]
+                    : L["CompanyAccounting_InvoiceOcrTooLargeForOcr", MaxOcrStructuredBytes / 1024 / 1024];
                 return;
             }
 
@@ -1281,7 +1295,7 @@ else
             _formError = L["CompanyAccounting_InvoiceCounterpartyRequired"];
             return;
         }
-        if (_formTaxRate < 0m || _formTaxRate > 1m)
+        if (_formTaxRate.HasValue && (_formTaxRate.Value < 0m || _formTaxRate.Value > 1m))
         {
             _formError = L["CompanyAccounting_InvoiceTaxRateInvalid"];
             return;
@@ -1303,7 +1317,7 @@ else
             CounterpartyTaxNo = NullIfEmpty(_formTaxNo),
             ItemName = NullIfEmpty(_formItemName),
             AmountExclTax = _formExcl,
-            TaxRate = _formTaxRate,
+            TaxRate = _formTaxRate ?? 0m,
             TaxAmount = _formTax,
             TotalAmount = _formTotal,
             Deductible = _formDeductible,
@@ -1377,10 +1391,11 @@ else
         try
         {
             await ApiService.UpdateCompanyInvoiceAsync(invoice.Id, RequestFromInvoice(invoice, nextStatus));
+            await LoadAllAsync();
+            SyncFormWith(invoice.Id);
             _flash = nextStatus == CompanyInvoiceStatuses.Void
                 ? L["CompanyAccounting_InvoiceVoided"]
                 : L["CompanyAccounting_InvoiceRestored"];
-            await LoadAllAsync();
         }
         catch (Exception ex)
         {
@@ -1402,8 +1417,9 @@ else
         {
             await ApiService.DeleteCompanyInvoiceAsync(id);
             if (_editingId == id) ResetForm();
-            _flash = L["CompanyAccounting_InvoiceDeleted"];
             await LoadAllAsync();
+            SyncFormWith();
+            _flash = L["CompanyAccounting_InvoiceDeleted"];
         }
         catch (Exception ex)
         {
@@ -1446,125 +1462,74 @@ else
         }
     }
 
+    private static string BuildAttachmentUrl(Guid invoiceId, bool download = false)
+        => $"/api/company-accounting/invoices/{invoiceId}/attachment{(download ? "?download=1" : "")}";
+
     private async Task PreviewAttachmentAsync(Guid invoiceId, string? fileName, string? contentType, long? sizeBytes)
     {
-        await RevokePreviewUrlAsync();
         _previewRequest = new AttachmentPreviewRequest(
             invoiceId, string.IsNullOrWhiteSpace(fileName) ? "invoice-attachment" : fileName!, contentType, sizeBytes);
-        _preview = null;
-        _previewText = null;
-        _previewError = null;
-        _previewLoading = true;
-        _previewIsImage = false;
-        _previewIsPdf = false;
-        StateHasChanged();
-        try
-        {
-            var download = await ApiService.GetCompanyInvoiceAttachmentAsync(invoiceId);
-            _preview = download;
-            var mime = download.ContentType ?? "";
-            if (mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-            {
-                _previewIsImage = true;
-                _previewUrl = await CreateBlobUrlAsync(download.Bytes, mime);
-            }
-            else if (mime.Equals("application/pdf", StringComparison.OrdinalIgnoreCase))
-            {
-                _previewIsPdf = true;
-                _previewUrl = await CreateBlobUrlAsync(download.Bytes, mime);
-            }
-            else if (mime.Contains("xml", StringComparison.OrdinalIgnoreCase)
-                     || download.FileName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
-            {
-                var text = Encoding.UTF8.GetString(download.Bytes);
-                _previewText = text.Length > 60000 ? text[..60000] + "\n…" : text;
-            }
-        }
-        catch (Exception ex)
-        {
-            _previewError = L["CompanyAccounting_InvoiceAttachmentLoadFailed", ex.Message];
-        }
-        finally
-        {
-            _previewLoading = false;
-            StateHasChanged();
-        }
-    }
-
-    private async Task<string?> CreateBlobUrlAsync(byte[] bytes, string mime)
-    {
-        try
-        {
-            return await JSRuntime.InvokeAsync<string?>("createBlobUrl", Convert.ToBase64String(bytes), mime);
-        }
-        catch (Exception ex)
-        {
-            _previewError = L["CompanyAccounting_InvoiceAttachmentLoadFailed", ex.Message];
-            return null;
-        }
-    }
-
-    private async Task DownloadPreviewAttachmentAsync()
-    {
-        if (_preview == null) return;
-        try
-        {
-            await DownloadBytesAsync(_preview.Bytes, _preview.FileName, _preview.ContentType);
-        }
-        catch (Exception ex)
-        {
-            _previewError = L["CompanyAccounting_InvoiceAttachmentLoadFailed", ex.Message];
-            StateHasChanged();
-        }
-    }
-
-    private async Task DownloadAttachmentAsync(Guid invoiceId, string? fileName)
-    {
-        _actionError = null;
-        try
-        {
-            var download = await ApiService.GetCompanyInvoiceAttachmentAsync(invoiceId);
-            var name = string.IsNullOrWhiteSpace(download.FileName) ? fileName ?? "invoice-attachment" : download.FileName;
-            await DownloadBytesAsync(download.Bytes, name, download.ContentType);
-        }
-        catch (Exception ex)
-        {
-            _actionError = L["CompanyAccounting_InvoiceAttachmentLoadFailed", ex.Message];
-            StateHasChanged();
-        }
-    }
-
-    private async Task DownloadBytesAsync(byte[] bytes, string fileName, string? contentType)
-    {
-        await JSRuntime.InvokeVoidAsync(
-            "downloadBlob", fileName, Convert.ToBase64String(bytes), contentType ?? "application/octet-stream");
-    }
-
-    private async Task ClosePreviewAsync()
-    {
-        await RevokePreviewUrlAsync();
-        _previewRequest = null;
-        _preview = null;
+        _previewReady = false;
+        _previewUrl = null;
         _previewText = null;
         _previewError = null;
         _previewLoading = false;
         _previewIsImage = false;
         _previewIsPdf = false;
+
+        var mime = contentType ?? "";
+        if (mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        {
+            _previewIsImage = true;
+            _previewUrl = BuildAttachmentUrl(invoiceId);
+            _previewReady = true;
+            StateHasChanged();
+            return;
+        }
+        if (mime.Equals("application/pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            _previewIsPdf = true;
+            _previewUrl = BuildAttachmentUrl(invoiceId);
+            _previewReady = true;
+            StateHasChanged();
+            return;
+        }
+        if (mime.Contains("xml", StringComparison.OrdinalIgnoreCase)
+            || _previewRequest.FileName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase))
+        {
+            _previewLoading = true;
+            StateHasChanged();
+            try
+            {
+                _previewText = await ApiService.GetCompanyInvoiceAttachmentTextAsync(invoiceId);
+                _previewReady = true;
+            }
+            catch (Exception ex)
+            {
+                _previewError = L["CompanyAccounting_InvoiceAttachmentLoadFailed", ex.Message];
+            }
+            finally
+            {
+                _previewLoading = false;
+                StateHasChanged();
+            }
+            return;
+        }
+
+        _previewReady = true;
+        StateHasChanged();
     }
 
-    private async Task RevokePreviewUrlAsync()
+    private void ClosePreviewAsync()
     {
-        if (string.IsNullOrEmpty(_previewUrl)) return;
-        var url = _previewUrl;
+        _previewRequest = null;
+        _previewReady = false;
         _previewUrl = null;
-        try
-        {
-            await JSRuntime.InvokeVoidAsync("revokeBlobUrl", url);
-        }
-        catch
-        {
-            // 页面卸载/JS 不可用时释放失败不影响后续操作
-        }
+        _previewText = null;
+        _previewError = null;
+        _previewLoading = false;
+        _previewIsImage = false;
+        _previewIsPdf = false;
     }
 
     private async Task OpenConvertAsync(CompanyInvoiceDto invoice)
@@ -1623,7 +1588,6 @@ else
             await ApiService.UpdateCompanyInvoiceAsync(
                 invoice.Id, RequestFromInvoice(invoice, CompanyInvoiceStatuses.Valid, suggestion.Transaction.Id));
             if (_convertInvoice?.Id == invoice.Id) _convertInvoice = null;
-            _flash = L["CompanyAccounting_InvoiceConvertLinked"];
         }
         catch (Exception ex)
         {
@@ -1638,6 +1602,8 @@ else
         try
         {
             await LoadAllAsync();
+            SyncFormWith(invoice.Id);
+            _flash = L["CompanyAccounting_InvoiceConvertLinked"];
         }
         catch (Exception ex)
         {
@@ -1657,14 +1623,13 @@ else
         {
             await ApiService.ConvertCompanyInvoiceToTransactionAsync(invoice.Id, new CompanyInvoiceConvertRequest
             {
-                Date = _convertDate == default ? null : _convertDate,
+                Date = _convertDate,
                 Category = NullIfEmpty(_convertCategory),
                 AccountId = ParseGuid(_convertAccountId),
                 Counterparty = NullIfEmpty(_convertCounterparty),
                 Note = NullIfEmpty(_convertNote)
             });
             if (_convertInvoice?.Id == invoice.Id) _convertInvoice = null;
-            _flash = L["CompanyAccounting_InvoiceConvertCreated"];
         }
         catch (Exception ex)
         {
@@ -1679,12 +1644,22 @@ else
         try
         {
             await LoadAllAsync();
+            SyncFormWith(invoice.Id);
+            _flash = L["CompanyAccounting_InvoiceConvertCreated"];
         }
         catch (Exception ex)
         {
             _actionError = L["CompanyAccounting_LoadFailed", ex.Message];
         }
         StateHasChanged();
+    }
+
+    private void SyncFormWith(Guid? dirtyInvoiceId = null)
+    {
+        if (!_editingId.HasValue) return;
+        if (dirtyInvoiceId == _editingId) { ResetForm(); return; }
+        var fresh = _invoices.FirstOrDefault(i => i.Id == _editingId.Value);
+        if (fresh != null) StartEdit(fresh);
     }
 
     private static CompanyInvoiceRequest RequestFromInvoice(

@@ -1,6 +1,7 @@
 using Baihua.Contracts.CompanyAccounting;
 using Baihua.Family.Tests.Helpers;
 using Baihua.Modules.Family.Services.CompanyAccounting;
+using Microsoft.EntityFrameworkCore;
 using Xunit;
 
 namespace Baihua.Family.Tests.Services;
@@ -55,6 +56,65 @@ public class CompanyAccountingInvoiceConversionTests : IDisposable
         var duplicate = await Assert.ThrowsAsync<ArgumentException>(() =>
             Svc.CreateTransactionFromInvoiceAsync(invoice.Id, null));
         Assert.Contains("已关联流水", duplicate.Message);
+    }
+
+    [Fact]
+    public async Task AutoConvert_ConcurrentRequests_CreateExactlyOneTransaction()
+    {
+        var invoice = await Svc.CreateInvoiceAsync(InvoiceReq("C-CONC-1", total: 113m));
+
+        async Task<(CompanyInvoiceConvertResultDto? Result, Exception? Error)> AttemptAsync()
+        {
+            try
+            {
+                return (await Svc.CreateTransactionFromInvoiceAsync(invoice.Id, null), null);
+            }
+            catch (Exception ex)
+            {
+                return (null, ex);
+            }
+        }
+
+        var attempts = await Task.WhenAll(AttemptAsync(), AttemptAsync());
+        var winner = Assert.Single(attempts, a => a.Result != null).Result!;
+        var loser = Assert.Single(attempts, a => a.Error != null).Error!;
+        Assert.IsType<ArgumentException>(loser);
+        Assert.Contains("已关联流水", loser.Message);
+
+        var transactions = await Svc.GetTransactionsAsync();
+        var only = Assert.Single(transactions);
+        Assert.Equal(winner.Transaction.Id, only.Id);
+        Assert.True(only.HasLinkedInvoice);
+
+        var stored = await Svc.GetInvoiceAsync(invoice.Id);
+        Assert.Equal(winner.Transaction.Id, stored.TransactionId);
+        Assert.NotNull(stored.TransactionInfo);
+    }
+
+    [Fact]
+    public async Task AutoConvert_ConflictAtLinkStep_RollsBackInsertedTransaction()
+    {
+        var invoice = await Svc.CreateInvoiceAsync(InvoiceReq("C-ROLLBACK-1", total: 113m));
+
+        await using (var db = _host.CreateDb())
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                """
+                CREATE TRIGGER trg_test_link_conflict BEFORE INSERT ON CompanyTransactions
+                BEGIN
+                    UPDATE CompanyInvoices SET TransactionId = '00000000-0000-0000-0000-000000000001';
+                END;
+                """);
+        }
+
+        var error = await Assert.ThrowsAsync<ArgumentException>(() =>
+            Svc.CreateTransactionFromInvoiceAsync(invoice.Id, null));
+        Assert.Contains("已关联流水", error.Message);
+
+        Assert.Empty(await Svc.GetTransactionsAsync());
+        var stored = await Svc.GetInvoiceAsync(invoice.Id);
+        Assert.Null(stored.TransactionId);
+        Assert.Null(stored.TransactionInfo);
     }
 
     [Fact]

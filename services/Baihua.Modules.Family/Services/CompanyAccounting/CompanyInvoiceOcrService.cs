@@ -14,6 +14,7 @@ namespace Baihua.Modules.Family.Services.CompanyAccounting;
 public sealed class CompanyInvoiceOcrService
 {
     public const int MaxImageBytes = 8 * 1024 * 1024;
+    public const int MaxStructuredBytes = 20 * 1024 * 1024;
 
     private readonly ComfyStudioVisionClient _vision;
     private readonly ILogger<CompanyInvoiceOcrService> _logger;
@@ -36,6 +37,8 @@ public sealed class CompanyInvoiceOcrService
         var bytes = DecodeContent(req.ContentBase64);
         var fileInfo = CompanyInvoiceFileTypes.TryDetect(bytes, req.FileName);
 
+        if (fileInfo?.Kind == InvoiceFileKind.Image && bytes.Length > MaxImageBytes)
+            throw new ArgumentException("图片过大（最多 8 MB）");
         if (fileInfo?.Kind == InvoiceFileKind.Pdf)
             throw new ArgumentException(
                 "PDF 不支持自动识别，可保存为发票原件后手工填写；仅支持 JPG / PNG / WebP / GIF 图片与 XML / OFD 电子发票（不支持 PDF 识别）");
@@ -137,8 +140,8 @@ public sealed class CompanyInvoiceOcrService
         if (string.IsNullOrWhiteSpace(contentBase64))
             throw new ArgumentException("请先选择要识别的发票图片");
         var trimmed = contentBase64.Trim();
-        if (trimmed.Length > (MaxImageBytes * 4 / 3) + 64)
-            throw new ArgumentException("图片过大（最多 8 MB）");
+        if (trimmed.Length > (MaxStructuredBytes * 4 / 3) + 64)
+            throw new ArgumentException("文件过大（最多 20 MB）");
         byte[] bytes;
         try
         {
@@ -149,8 +152,8 @@ public sealed class CompanyInvoiceOcrService
             throw new ArgumentException("文件内容不是有效的 Base64 编码");
         }
         if (bytes.Length == 0) throw new ArgumentException("发票图片为空");
-        if (bytes.Length > MaxImageBytes)
-            throw new ArgumentException("图片过大（最多 8 MB）");
+        if (bytes.Length > MaxStructuredBytes)
+            throw new ArgumentException("文件过大（最多 20 MB）");
         return bytes;
     }
 

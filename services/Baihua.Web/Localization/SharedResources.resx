@@ -8520,7 +8520,7 @@ Shift+Enter 换行，Enter 发送</value>
     <value>电子发票上传 / 识别（可选）</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrHint" xml:space="preserve">
-    <value>选择电子发票原件：图片（JPG / PNG / WebP / GIF）、XML、OFD 自动识别并预填下方表单，PDF 仅保存原件需手工填写；识别上限 8 MB，原件保存上限 20 MB。识别结果仅供参考，不自动保存。</value>
+    <value>选择电子发票原件：图片（JPG / PNG / WebP / GIF）、XML、OFD 自动识别并预填下方表单，PDF 仅保存原件需手工填写；图片识别上限 8 MB，XML / OFD 识别上限 20 MB，原件保存上限 20 MB。识别结果仅供参考，不自动保存。</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrBusy" xml:space="preserve">
     <value>识别中，请稍候…</value>
@@ -8544,7 +8544,7 @@ Shift+Enter 换行，Enter 发送</value>
     <value>PDF 暂不支持自动识别，已作为发票原件保留，请手工填写后保存</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrTooLargeForOcr" xml:space="preserve">
-    <value>文件超过 {0} MB，已作为发票原件保留但不会自动识别，请手工填写后保存</value>
+    <value>文件过大（最多 {0} MB）</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrUnsupported" xml:space="preserve">
     <value>不支持的发票文件格式（支持 JPG / PNG / WebP / GIF / PDF / OFD / XML）</value>

@@ -1,7 +1,8 @@
 using System.ComponentModel;
-using System.Globalization;
 using System.Text.Json;
+using Baihua.Contracts;
 using Baihua.Contracts.CompanyAccounting;
+using Baihua.Core.Services;
 using Baihua.Modules.Family.Services.CompanyAccounting;
 using ModelContextProtocol.Server;
 
@@ -80,7 +81,7 @@ public sealed class BaihuaCompanyTools
             var normalizedType = (type ?? "").Trim().ToLowerInvariant();
             if (normalizedType is not (CompanyTransactionTypes.Income or CompanyTransactionTypes.Expense))
                 return JsonSerializer.Serialize(new { ok = false, error = "type 只能是 income 或 expense（内部转账请到 WebUI 操作）" }, JsonOpts);
-            if (!TryParseDateArg(date, out var parsedDate))
+            if (!DateArgParser.TryParse(date, out var parsedDate))
                 return JsonSerializer.Serialize(new { ok = false, error = "date 格式无法识别（请用 yyyy-MM-dd 或 ISO8601）" }, JsonOpts);
 
             Guid? accountId = null;
@@ -146,7 +147,7 @@ public sealed class BaihuaCompanyTools
         }
     }
 
-    [McpServerTool(Name = "baihua_company_invoice_attachment"), Description("读取/下载百花「公司记账」某张发票的电子发票原件附件（先经 baihua_company_invoices 获取带 attachmentFileName 的发票 id）。invoice_id 必填。save_path 可选：百花服务所在机器的绝对文件路径（含文件名），提供时把原件保存到该路径并只返回元信息（推荐，避免大文件 Base64 进入模型上下文）；不提供时返回 contentBase64 及 fileName/contentType/sizeBytes/sha256。只读。")]
+    [McpServerTool(Name = "baihua_company_invoice_attachment"), Description("读取/下载百花「公司记账」某张发票的电子发票原件附件（先经 baihua_company_invoices 获取带 attachmentFileName 的发票 id）。invoice_id 必填。save_path 可选：百花服务所在机器的绝对文件路径（含文件名），必须位于百花数据目录（BAIHUA_HOME，默认 ~/.baihua）子树内；提供时把原件保存到该路径并只返回元信息（推荐，避免大文件 Base64 进入模型上下文）；不提供时返回 contentBase64 及 fileName/contentType/sizeBytes/sha256。只读。")]
     public async Task<string> InvoiceAttachment(string invoice_id, string? save_path = null, CancellationToken ct = default)
     {
         try
@@ -157,14 +158,7 @@ public sealed class BaihuaCompanyTools
 
             if (!string.IsNullOrWhiteSpace(save_path))
             {
-                var rawPath = save_path.Trim();
-                if (!Path.IsPathRooted(rawPath))
-                    throw new ArgumentException("save_path 必须是绝对路径（含文件名）");
-                if (rawPath.EndsWith(Path.DirectorySeparatorChar) || rawPath.EndsWith(Path.AltDirectorySeparatorChar))
-                    throw new ArgumentException("save_path 必须包含文件名，不能是目录");
-                var fullPath = Path.GetFullPath(rawPath);
-                if (Directory.Exists(fullPath))
-                    throw new ArgumentException("save_path 必须包含文件名，不能是目录");
+                var fullPath = ResolveHomeSavePath(save_path);
                 var dir = Path.GetDirectoryName(fullPath);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                 await File.WriteAllBytesAsync(fullPath, content.Content, ct);
@@ -332,13 +326,23 @@ public sealed class BaihuaCompanyTools
         try
         {
             var id = ParseGuidArg(invoice_id, "invoice_id");
-            if (!TryParseDateArg(date, out var parsedDate))
+            if (!DateArgParser.TryParse(date, out var parsedDate))
                 throw new ArgumentException("date 格式无法识别（请用 yyyy-MM-dd 或 ISO8601）");
             var invoice = await GetInvoiceOrThrowAsync(id, ct);
             if (invoice.Status != CompanyInvoiceStatuses.Valid)
                 throw new ArgumentException("作废发票不能转记账");
             if (invoice.TransactionId.HasValue)
+            {
+                if (confirm)
+                    return JsonSerializer.Serialize(new
+                    {
+                        ok = true,
+                        alreadyLinked = true,
+                        invoice,
+                        message = "该发票已关联流水，无需重复转记账"
+                    }, JsonOpts);
                 throw new ArgumentException("该发票已关联流水，不能重复转记账");
+            }
             if (invoice.TotalAmount <= 0m)
                 throw new ArgumentException("红冲或负数发票不能一键转记账，请手工录入流水");
 
@@ -404,14 +408,31 @@ public sealed class BaihuaCompanyTools
                 }, JsonOpts);
             }
 
-            var result = await _company.CreateTransactionFromInvoiceAsync(id, new CompanyInvoiceConvertRequest
+            CompanyInvoiceConvertResultDto result;
+            try
             {
-                Date = resolvedDate,
-                Category = resolvedCategory,
-                AccountId = accountId,
-                Counterparty = resolvedCounterparty,
-                Note = resolvedNote
-            }, ct);
+                result = await _company.CreateTransactionFromInvoiceAsync(id, new CompanyInvoiceConvertRequest
+                {
+                    Date = resolvedDate,
+                    Category = resolvedCategory,
+                    AccountId = accountId,
+                    Counterparty = resolvedCounterparty,
+                    Note = resolvedNote
+                }, ct);
+            }
+            catch (ArgumentException ex) when (confirm && ex.Message.Contains("已关联流水", StringComparison.Ordinal))
+            {
+                var latest = await GetInvoiceOrThrowAsync(id, ct);
+                if (latest.TransactionId.HasValue)
+                    return JsonSerializer.Serialize(new
+                    {
+                        ok = true,
+                        alreadyLinked = true,
+                        invoice = latest,
+                        message = "该发票已关联流水，无需重复转记账"
+                    }, JsonOpts);
+                throw;
+            }
             return JsonSerializer.Serialize(new
             {
                 ok = true,
@@ -425,7 +446,7 @@ public sealed class BaihuaCompanyTools
         }
     }
 
-    [McpServerTool(Name = "baihua_company_recognize_invoice"), Description("识别电子发票并返回可预填字段（只读、不落库、不自动保存；仅辅助，需用户核对）。file_path（百花服务所在机器的本地绝对路径）与 content_base64 二选一；file_name 可选（扩展名辅助判断）；direction 可选 output(销项)/input(进项)，默认 output，决定返回的对方取购买方还是销售方。支持 JPG/PNG/WebP/GIF 图片（走本机视觉模型，≤ 8 MB）与 XML/OFD 电子发票（直接结构化解析，不调用视觉模型）；PDF 不支持自动识别（可作发票原件上传后手工填写）。返回票种/号码/开票日期/买卖方/项目/不含税金额/税率/税额/价税合计等字段，缺失字段为 null/空。")]
+    [McpServerTool(Name = "baihua_company_recognize_invoice"), Description("识别电子发票并返回可预填字段（只读、不落库、不自动保存；仅辅助，需用户核对）。file_path（百花服务所在机器的本地绝对路径）与 content_base64 二选一；file_name 可选（扩展名辅助判断）；direction 可选 output(销项)/input(进项，大小写不敏感)，默认 output，决定返回的对方取购买方还是销售方。支持 JPG/PNG/WebP/GIF 图片（走本机视觉模型，≤ 8 MB）与 XML/OFD 电子发票（直接结构化解析，≤ 20 MB，不调用视觉模型）；PDF 不支持自动识别（可作发票原件上传后手工填写）。返回票种/号码/开票日期/买卖方/项目/不含税金额/税率/税额/价税合计等字段，缺失字段为 null/空。")]
     public async Task<string> RecognizeInvoice(
         string? file_path = null, string? content_base64 = null, string? file_name = null,
         string? direction = null, CancellationToken ct = default)
@@ -451,8 +472,8 @@ public sealed class BaihuaCompanyTools
                     throw new FileNotFoundException($"文件不存在：{rawPath}");
                 var info = new FileInfo(fullPath);
                 if (info.Length == 0) throw new ArgumentException("文件内容为空");
-                if (info.Length > CompanyInvoiceOcrService.MaxImageBytes)
-                    throw new ArgumentException($"文件过大（最多 {CompanyInvoiceOcrService.MaxImageBytes / (1024 * 1024)} MB）");
+                if (info.Length > CompanyInvoiceOcrService.MaxStructuredBytes)
+                    throw new ArgumentException($"文件过大（最多 {CompanyInvoiceOcrService.MaxStructuredBytes / (1024 * 1024)} MB）");
                 var bytes = await File.ReadAllBytesAsync(fullPath, ct);
                 resolvedBase64 = Convert.ToBase64String(bytes);
                 if (string.IsNullOrWhiteSpace(resolvedName)) resolvedName = Path.GetFileName(fullPath);
@@ -464,7 +485,7 @@ public sealed class BaihuaCompanyTools
 
             var result = await _ocr.RecognizeAsync(new CompanyInvoiceOcrRequest
             {
-                Direction = string.IsNullOrWhiteSpace(direction) ? CompanyInvoiceDirections.Output : direction,
+                Direction = NormalizeDirectionArg(direction),
                 FileName = resolvedName,
                 ContentBase64 = resolvedBase64
             }, ct);
@@ -474,6 +495,15 @@ public sealed class BaihuaCompanyTools
         {
             return Fail(ex);
         }
+    }
+
+    private static string NormalizeDirectionArg(string? raw)
+    {
+        var d = (raw ?? "").Trim().ToLowerInvariant();
+        if (d.Length == 0) return CompanyInvoiceDirections.Output;
+        if (d is not (CompanyInvoiceDirections.Output or CompanyInvoiceDirections.Input))
+            throw new ArgumentException("direction 只能是 output（销项）或 input（进项）");
+        return d;
     }
 
     [McpServerTool(Name = "baihua_company_tax_estimate"), Description("查看百花「公司记账」（一人公司账本，独立于家庭记账）的季度税费内部估算：增值税（小规模/一般纳税人）、附加税、经营所得/企业所得税（查账征收或核定应税所得率）、合计与测算说明。year 年份（默认今年），quarter 季度 1-4（默认当前季度）。结果仅为内部经营测算（估算），不构成申报依据，请以主管税务机关要求和代账会计意见为准；只读，修改税务参数请到 WebUI。")]
@@ -490,15 +520,23 @@ public sealed class BaihuaCompanyTools
         }
     }
 
-    private static bool TryParseDateArg(string? raw, out DateTime? date)
+    private static string ResolveHomeSavePath(string? savePath)
     {
-        date = null;
-        if (string.IsNullOrWhiteSpace(raw)) return true;
-        if (!DateTimeOffset.TryParse(raw.Trim(), CultureInfo.InvariantCulture,
-                DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeLocal, out var parsed))
-            return false;
-        date = DateTime.SpecifyKind(parsed.Date, DateTimeKind.Local);
-        return true;
+        var rawPath = (savePath ?? "").Trim();
+        if (!Path.IsPathRooted(rawPath))
+            throw new ArgumentException("save_path 必须是绝对路径（含文件名）");
+        if (rawPath.EndsWith(Path.DirectorySeparatorChar) || rawPath.EndsWith(Path.AltDirectorySeparatorChar))
+            throw new ArgumentException("save_path 必须包含文件名，不能是目录");
+        var fullPath = Path.GetFullPath(rawPath);
+        if (Directory.Exists(fullPath))
+            throw new ArgumentException("save_path 必须包含文件名，不能是目录");
+        var home = Path.GetFullPath(BaihuaPaths.Home)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var prefix = home + Path.DirectorySeparatorChar;
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!fullPath.StartsWith(prefix, comparison))
+            throw new ArgumentException($"save_path 必须位于百花数据目录（{home}）的子目录中");
+        return fullPath;
     }
 
     private static Guid ParseGuidArg(string? raw, string name)
@@ -508,12 +546,8 @@ public sealed class BaihuaCompanyTools
         return id;
     }
 
-    private async Task<CompanyInvoiceDto> GetInvoiceOrThrowAsync(Guid invoiceId, CancellationToken ct)
-    {
-        var invoices = await _company.GetInvoicesAsync(ct: ct);
-        return invoices.FirstOrDefault(i => i.Id == invoiceId)
-            ?? throw new KeyNotFoundException("发票不存在");
-    }
+    private Task<CompanyInvoiceDto> GetInvoiceOrThrowAsync(Guid invoiceId, CancellationToken ct)
+        => _company.GetInvoiceAsync(invoiceId, ct);
 
     private static async Task<(byte[] Bytes, string? FileName)> LoadInvoiceFileBytesAsync(
         string? filePath, string? contentBase64, string? fileName, int maxBytes, CancellationToken ct)

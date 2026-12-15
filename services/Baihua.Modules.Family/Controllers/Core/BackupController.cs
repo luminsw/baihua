@@ -57,7 +57,8 @@ public partial class BackupController : ControllerBase
                 Message = result.Success ? _loc["Backup_RestoreSuccess"] : string.Format(_loc["Backup_RestoreFailed"], result.Error),
                 SourcePlatform = result.SourcePlatform,
                 SourceOS = result.SourceOS,
-                RestoredAt = result.RestoredAt
+                RestoredAt = result.RestoredAt,
+                Company = result.Company
             });
         }
         catch (Exception ex)

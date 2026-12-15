@@ -16,6 +16,18 @@ public class FullRestoreResponse
     public string? SourcePlatform { get; set; }
     public string? SourceOS { get; set; }
     public DateTime? RestoredAt { get; set; }
+    public CompanyRestoreDetail? Company { get; set; }
+}
+
+public class CompanyRestoreDetail
+{
+    public int Books { get; set; }
+    public int TaxSettings { get; set; }
+    public int Accounts { get; set; }
+    public int Categories { get; set; }
+    public int Transactions { get; set; }
+    public int Invoices { get; set; }
+    public int Attachments { get; set; }
 }
 
 public class ValidateBackupResponse

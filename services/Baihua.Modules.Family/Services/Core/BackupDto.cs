@@ -37,6 +37,7 @@ public class FullRestoreResult
     public string? SourcePlatform { get; set; }
     public string? SourceOS { get; set; }
     public DateTime? RestoredAt { get; set; }
+    public CompanyRestoreDetail? Company { get; set; }
     public string? Error { get; set; }
 }
 

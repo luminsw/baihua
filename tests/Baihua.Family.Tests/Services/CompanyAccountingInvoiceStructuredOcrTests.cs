@@ -185,19 +185,109 @@ public class CompanyAccountingInvoiceStructuredOcrTests
         Assert.Empty(handler.Requests);
     }
 
+
+    [Fact]
+    public async Task Recognize_Accepts10MbXmlAndOfd()
+    {
+        var (svc, handler) = CreateService();
+        var padding = new string(' ', 10 * 1024 * 1024);
+
+        var paddedXml = SampleInvoiceXml.Replace("</EInvoice>", padding + "</EInvoice>");
+        var xmlBytes = Encoding.UTF8.GetBytes(paddedXml);
+        Assert.True(xmlBytes.Length > CompanyInvoiceOcrService.MaxImageBytes);
+        var xmlResult = await svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+        {
+            Direction = CompanyInvoiceDirections.Output,
+            FileName = "large.xml",
+            ContentBase64 = Convert.ToBase64String(xmlBytes)
+        });
+        Assert.Equal("26330000000012345678", xmlResult.Number);
+        Assert.Equal(1060.00m, xmlResult.TotalAmount);
+
+        var ofd = BuildZip(CompressionLevel.Optimal,
+            ("OFD.xml", "<OFD><DocRoot>Doc_0</DocRoot></OFD>"),
+            ("Doc_0/Attach/Invoice.xml", paddedXml));
+        var ofdResult = await svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+        {
+            Direction = CompanyInvoiceDirections.Input,
+            FileName = "large.ofd",
+            ContentBase64 = Convert.ToBase64String(ofd)
+        });
+        Assert.Equal("26330000000012345678", ofdResult.Number);
+        Assert.Equal("杭州销售方科技有限公司", ofdResult.CounterpartyName);
+        Assert.Equal(1060.00m, ofdResult.TotalAmount);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task Recognize_Ofd_ForgedZipLengthCannotBypassDecompressionCap()
+    {
+        var (svc, handler) = CreateService();
+        var bomb = new string(' ', 25 * 1024 * 1024);
+        var ofd = BuildZip(CompressionLevel.Optimal,
+            ("OFD.xml", "<OFD><DocRoot>Doc_0</DocRoot></OFD>"),
+            ("Doc_0/Attach/Invoice.xml", bomb));
+        var forged = ForgeZipEntryUncompressedSize(ofd, "Doc_0/Attach/Invoice.xml", 100);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+            {
+                Direction = CompanyInvoiceDirections.Output,
+                FileName = "forged.ofd",
+                ContentBase64 = Convert.ToBase64String(forged)
+            }));
+        Assert.Contains("未能从 OFD 文件中解析出发票字段", ex.Message);
+        Assert.Empty(handler.Requests);
+    }
+
     private static byte[] BuildZip(params (string Name, string Content)[] entries)
+        => BuildZip(CompressionLevel.Optimal, entries);
+
+    private static byte[] BuildZip(CompressionLevel level, params (string Name, string Content)[] entries)
     {
         using var ms = new MemoryStream();
         using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
         {
             foreach (var (name, content) in entries)
             {
-                var entry = zip.CreateEntry(name);
+                var entry = zip.CreateEntry(name, level);
                 using var stream = entry.Open();
                 var bytes = Encoding.UTF8.GetBytes(content);
                 stream.Write(bytes);
             }
         }
         return ms.ToArray();
+    }
+
+    private static byte[] ForgeZipEntryUncompressedSize(byte[] zip, string entryName, uint fakeSize)
+    {
+        var patched = (byte[])zip.Clone();
+        var fake = BitConverter.GetBytes(fakeSize);
+
+        // 本地文件头：PK\x03\x04，未压缩大小在偏移 22
+        for (var i = 0; i <= patched.Length - 30; i++)
+        {
+            if (patched[i] != 0x50 || patched[i + 1] != 0x4B || patched[i + 2] != 0x03 || patched[i + 3] != 0x04)
+                continue;
+            var nameLen = BitConverter.ToUInt16(patched, i + 26);
+            if (i + 30 + nameLen > patched.Length) continue;
+            var name = Encoding.UTF8.GetString(patched, i + 30, nameLen);
+            if (name == entryName) fake.CopyTo(patched, i + 22);
+        }
+
+        // 中央目录项：PK\x01\x02，未压缩大小在偏移 24
+        for (var i = 0; i <= patched.Length - 46; i++)
+        {
+            if (patched[i] != 0x50 || patched[i + 1] != 0x4B || patched[i + 2] != 0x01 || patched[i + 3] != 0x02)
+                continue;
+            var nameLen = BitConverter.ToUInt16(patched, i + 28);
+            var extraLen = BitConverter.ToUInt16(patched, i + 30);
+            var commentLen = BitConverter.ToUInt16(patched, i + 32);
+            if (i + 46 + nameLen > patched.Length) continue;
+            var name = Encoding.UTF8.GetString(patched, i + 46, nameLen);
+            if (name == entryName) fake.CopyTo(patched, i + 24);
+            i += 45 + nameLen + extraLen + commentLen;
+        }
+        return patched;
     }
 }

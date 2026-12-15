@@ -87,6 +87,16 @@ public partial class CompanyAccountingService
         return await MapInvoicesAsync(db, book.Id, rows, ct);
     }
 
+    public async Task<CompanyInvoiceDto> GetInvoiceAsync(Guid id, CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var book = await EnsureDefaultBookAsync(db, ct);
+        var entity = await db.CompanyInvoices.AsNoTracking()
+            .FirstOrDefaultAsync(i => i.Id == id && i.BookId == book.Id, ct)
+            ?? throw new KeyNotFoundException("发票不存在");
+        return (await MapInvoicesAsync(db, book.Id, [entity], ct))[0];
+    }
+
     // ---------------- 发票增删改 ----------------
 
     public async Task<CompanyInvoiceDto> CreateInvoiceAsync(CompanyInvoiceRequest req, CancellationToken ct = default)

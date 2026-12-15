@@ -18,8 +18,12 @@ public partial class CompanyAccountingController
     public Task<IActionResult> GetInvoiceAttachment(Guid id, CancellationToken ct)
         => RunAsync(async () =>
         {
-            var content = await _service.GetInvoiceAttachmentAsync(id, ct);
-            return File(content.Content, content.ContentType, content.FileName);
+            var content = await _service.OpenInvoiceAttachmentStreamAsync(id, ct);
+            return new FileStreamResult(content.Content, content.ContentType)
+            {
+                FileDownloadName = content.FileName,
+                EnableRangeProcessing = true
+            };
         }, "读取发票原件失败");
 
     /// <summary>删除发票原件附件（发票记录保留）</summary>

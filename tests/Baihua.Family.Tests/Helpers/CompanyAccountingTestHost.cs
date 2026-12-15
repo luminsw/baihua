@@ -2,7 +2,9 @@ using Baihua.Data;
 using Baihua.Modules.Family.Services.CompanyAccounting;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.Data.Common;
 
 namespace Baihua.Family.Tests.Helpers;
 
@@ -17,12 +19,70 @@ internal sealed class CompanyAccountingTestHost : IDisposable
         public FamilyDbContext CreateDbContext() => new(options);
     }
 
+    private sealed class CommandCounter : DbCommandInterceptor
+    {
+        private int _count;
+
+        public int Count => Volatile.Read(ref _count);
+        public void Reset() => Interlocked.Exchange(ref _count, 0);
+
+        private void CountCommand() => Interlocked.Increment(ref _count);
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
+        {
+            CountCommand();
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            CountCommand();
+            return ValueTask.FromResult(result);
+        }
+
+        public override InterceptionResult<object> ScalarExecuting(
+            DbCommand command, CommandEventData eventData, InterceptionResult<object> result)
+        {
+            CountCommand();
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<object> result,
+            CancellationToken cancellationToken = default)
+        {
+            CountCommand();
+            return ValueTask.FromResult(result);
+        }
+
+        public override InterceptionResult<int> NonQueryExecuting(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result)
+        {
+            CountCommand();
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            CountCommand();
+            return ValueTask.FromResult(result);
+        }
+    }
+
     private readonly string _dbPath;
     private readonly string _attachmentRoot;
     private readonly TestDbFactory _factory;
+    private readonly CommandCounter _commandCounter = new();
 
     public CompanyAccountingService Service { get; }
     public string AttachmentRoot => _attachmentRoot;
+    public int CommandCount => _commandCounter.Count;
+    public void ResetCommandCount() => _commandCounter.Reset();
 
     public CompanyAccountingTestHost()
     {
@@ -30,6 +90,7 @@ internal sealed class CompanyAccountingTestHost : IDisposable
         _attachmentRoot = Path.Combine(Path.GetTempPath(), $"baihua-company-attachments-test-{Guid.NewGuid():N}");
         var options = new DbContextOptionsBuilder<FamilyDbContext>()
             .UseSqlite($"Data Source={_dbPath}")
+            .AddInterceptors(_commandCounter)
             .Options;
         _factory = new TestDbFactory(options);
         using (var db = _factory.CreateDbContext())

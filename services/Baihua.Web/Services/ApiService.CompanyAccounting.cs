@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.Http.Json;
+using System.Text;
 using Baihua.Contracts.CompanyAccounting;
 
 namespace Baihua.Web.Services;
@@ -152,22 +153,94 @@ public partial class ApiService
         return await ReadCompanyJsonAsync<CompanyInvoiceDto>(response, cancellationToken);
     }
 
-    public async Task<CompanyInvoiceAttachmentDownload> GetCompanyInvoiceAttachmentAsync(
-        Guid id, CancellationToken cancellationToken = default)
+    public async Task<CompanyInvoiceAttachmentStream> OpenCompanyInvoiceAttachmentAsync(
+        Guid id, string? range = null, CancellationToken cancellationToken = default)
     {
-        var response = await GetWithMetricsAsync(
-            $"/api/company-accounting/invoices/{id}/attachment", cancellationToken, _longHttpClient);
+        var endpoint = $"/api/company-accounting/invoices/{id}/attachment";
+        var response = await SendAttachmentStreamRequestAsync(endpoint, range, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
+            var status = (int)response.StatusCode;
             var error = await TryGetErrorMessageAsync(response);
-            throw new InvalidOperationException(error ?? $"读取发票原件失败（HTTP {(int)response.StatusCode}）");
+            response.Dispose();
+            throw new ApiRequestStatusException(status, error ?? $"读取发票原件失败（HTTP {status}）");
         }
-        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-        var disposition = response.Content.Headers.ContentDisposition;
-        var fileName = disposition?.FileNameStar ?? disposition?.FileName?.Trim('"');
-        if (string.IsNullOrWhiteSpace(fileName)) fileName = "invoice-attachment";
-        var contentType = response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
-        return new CompanyInvoiceAttachmentDownload(bytes, fileName, contentType);
+
+        try
+        {
+            var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            var disposition = response.Content.Headers.ContentDisposition;
+            var fileName = disposition?.FileNameStar ?? disposition?.FileName?.Trim('"');
+            if (string.IsNullOrWhiteSpace(fileName)) fileName = "invoice-attachment";
+            var contentType = response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
+            return new CompanyInvoiceAttachmentStream(
+                response,
+                stream,
+                fileName,
+                contentType,
+                response.Content.Headers.ContentLength,
+                response.Content.Headers.ContentRange?.ToString(),
+                response.StatusCode);
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
+    }
+
+    public async Task<string> GetCompanyInvoiceAttachmentTextAsync(
+        Guid id, CancellationToken cancellationToken = default)
+    {
+        const int maxBytes = 256 * 1024;
+        await using var attachment = await OpenCompanyInvoiceAttachmentAsync(id, cancellationToken: cancellationToken);
+        var buffer = new byte[8192];
+        using var ms = new MemoryStream();
+        var truncated = false;
+        while (true)
+        {
+            var remaining = maxBytes - (int)ms.Length;
+            if (remaining <= 0)
+            {
+                truncated = await attachment.Content.ReadAsync(buffer.AsMemory(0, 1), cancellationToken) > 0;
+                break;
+            }
+            var read = await attachment.Content.ReadAsync(
+                buffer.AsMemory(0, Math.Min(buffer.Length, remaining)), cancellationToken);
+            if (read == 0) break;
+            ms.Write(buffer, 0, read);
+        }
+        var text = Encoding.UTF8.GetString(ms.ToArray());
+        if (text.Length > 60000)
+        {
+            text = text[..60000];
+            truncated = true;
+        }
+        return truncated ? text + "\n…" : text;
+    }
+
+    private async Task<HttpResponseMessage> SendAttachmentStreamRequestAsync(
+        string endpoint, string? range, CancellationToken cancellationToken)
+    {
+        var primaryBaseUrl = GetPrimaryBaseUrl().TrimEnd('/');
+        var response = await SendAttachmentStreamOnceAsync(
+            _longHttpClient, primaryBaseUrl + endpoint, range, cancellationToken);
+        if (!ShouldFallback(response.StatusCode) || primaryBaseUrl == _fallbackBaseUrl)
+            return response;
+
+        response.Dispose();
+        // 复用长请求客户端、发绝对地址，避免临时 HttpClient 被释放时带走尚未消费的响应流
+        return await SendAttachmentStreamOnceAsync(
+            _longHttpClient, _fallbackBaseUrl.TrimEnd('/') + endpoint, range, cancellationToken);
+    }
+
+    private static async Task<HttpResponseMessage> SendAttachmentStreamOnceAsync(
+        HttpClient client, string url, string? range, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        if (!string.IsNullOrWhiteSpace(range))
+            request.Headers.TryAddWithoutValidation("Range", range);
+        return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
     }
 
     public async Task<CompanyInvoiceDto> DeleteCompanyInvoiceAttachmentAsync(
@@ -338,5 +411,51 @@ public partial class ApiService
 /// <summary>公司记账 CSV 下载结果（字节 + 服务端文件名）。</summary>
 public sealed record CompanyCsvDownload(byte[] Bytes, string FileName);
 
-/// <summary>公司记账发票原件下载/预览结果。</summary>
-public sealed record CompanyInvoiceAttachmentDownload(byte[] Bytes, string FileName, string ContentType);
+/// <summary>WebUI 上游请求返回非成功状态码时抛出，供同源代理映射 HTTP 状态。</summary>
+public sealed class ApiRequestStatusException : Exception
+{
+    public int StatusCode { get; }
+
+    public ApiRequestStatusException(int statusCode, string message) : base(message)
+    {
+        StatusCode = statusCode;
+    }
+}
+
+/// <summary>公司记账发票原件流式读取结果（含上游 HttpResponseMessage，释放时一并释放）。</summary>
+public sealed class CompanyInvoiceAttachmentStream : IDisposable, IAsyncDisposable
+{
+    private readonly HttpResponseMessage _response;
+
+    public CompanyInvoiceAttachmentStream(
+        HttpResponseMessage response, Stream content, string fileName, string contentType,
+        long? contentLength, string? contentRange, System.Net.HttpStatusCode statusCode)
+    {
+        _response = response;
+        Content = content;
+        FileName = fileName;
+        ContentType = contentType;
+        ContentLength = contentLength;
+        ContentRange = contentRange;
+        StatusCode = statusCode;
+    }
+
+    public Stream Content { get; }
+    public string FileName { get; }
+    public string ContentType { get; }
+    public long? ContentLength { get; }
+    public string? ContentRange { get; }
+    public System.Net.HttpStatusCode StatusCode { get; }
+
+    public void Dispose()
+    {
+        Content.Dispose();
+        _response.Dispose();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await Content.DisposeAsync().ConfigureAwait(false);
+        _response.Dispose();
+    }
+}

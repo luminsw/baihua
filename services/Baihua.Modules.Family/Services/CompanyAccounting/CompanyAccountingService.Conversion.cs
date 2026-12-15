@@ -168,11 +168,23 @@ public partial class CompanyAccountingService
             CreatedAt = now,
             UpdatedAt = now
         };
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         db.CompanyTransactions.Add(txEntity);
+        await db.SaveChangesAsync(ct);
+        var affected = await db.CompanyInvoices
+            .Where(i => i.Id == invoiceId && i.BookId == book.Id && i.TransactionId == null)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(i => i.TransactionId, txEntity.Id)
+                .SetProperty(i => i.UpdatedAt, now), ct);
+        if (affected != 1)
+        {
+            await transaction.RollbackAsync(ct);
+            throw new ArgumentException("该发票已关联流水，不能重复转记账");
+        }
+        await transaction.CommitAsync(ct);
+
         invoice.TransactionId = txEntity.Id;
         invoice.UpdatedAt = now;
-        await db.SaveChangesAsync(ct);
-
         var invoiceDto = (await MapInvoicesAsync(db, book.Id, [invoice], ct))[0];
         var txDto = (await MapTransactionsAsync(db, book.Id, [txEntity], ct))[0];
         return new CompanyInvoiceConvertResultDto { Invoice = invoiceDto, Transaction = txDto };

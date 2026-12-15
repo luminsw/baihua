@@ -1,11 +1,13 @@
 using System.Text;
 using System.Text.Json;
+using Baihua.Contracts;
 using Baihua.Contracts.CompanyAccounting;
 using Baihua.Core.Services;
 using Baihua.Family.Tests.Helpers;
 using Baihua.Family.Tests.Services.Studio;
 using Baihua.Modules.Family.Services.CompanyAccounting;
 using Baihua.Modules.Family.Services.Mcp;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -18,18 +20,23 @@ namespace Baihua.Family.Tests.Services.Mcp;
 /// ② 匹配流水建议与转记账（confirm 确认、默认值/覆盖、拒绝作废/红冲/已关联/未知账户）；
 /// ③ 发票识别（XML 结构化解析、PDF 拒绝、参数校验）。
 /// </summary>
+[Collection(ProcessEnvCollection.Name)]
 public class BaihuaCompanyInvoiceMcpToolsTests : IDisposable
 {
     private readonly CompanyAccountingTestHost _host = new();
     private readonly CompanyInvoiceOcrService _ocr;
     private readonly string _tempDir;
+    private readonly string? _oldHome;
     private CompanyAccountingService Svc => _host.Service;
     private BaihuaCompanyTools Tools => new(_host.Service, _ocr);
 
     public BaihuaCompanyInvoiceMcpToolsTests()
     {
+        _oldHome = Environment.GetEnvironmentVariable("BAIHUA_HOME");
         _tempDir = Path.Combine(Path.GetTempPath(), "CompanyInvoiceMcpTests_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_tempDir);
+        Environment.SetEnvironmentVariable("BAIHUA_HOME", _tempDir);
+        BaihuaPaths.Reset();
         var options = new ComfyStudioOptions { MlxVisionUrl = "" };
         var vision = new ComfyStudioVisionClient(
             new StubHttpClientFactory(new StubHttpHandler()),
@@ -41,6 +48,8 @@ public class BaihuaCompanyInvoiceMcpToolsTests : IDisposable
 
     public void Dispose()
     {
+        Environment.SetEnvironmentVariable("BAIHUA_HOME", _oldHome);
+        BaihuaPaths.Reset();
         _host.Dispose();
         try { Directory.Delete(_tempDir, recursive: true); } catch { /* 临时目录清理失败不影响测试 */ }
     }
@@ -146,6 +155,49 @@ public class BaihuaCompanyInvoiceMcpToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task Attachment_Fetch_WithManyInvoices_IssuesOnlyTwoQueries()
+    {
+        var invoice = await Svc.CreateInvoiceAsync(InvoiceReq("MCP-ATT-PERF-1"));
+        await Svc.UploadInvoiceAttachmentAsync(invoice.Id, new CompanyInvoiceAttachmentRequest
+        {
+            ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng()),
+            FileName = "perf.png"
+        });
+
+        await using (var db = _host.CreateDb())
+        {
+            var bookId = (await db.CompanyBooks.Select(b => b.Id).FirstAsync());
+            var now = DateTime.UtcNow;
+            for (var i = 0; i < 1000; i++)
+            {
+                db.CompanyInvoices.Add(new Baihua.Data.Entities.CompanyInvoice
+                {
+                    BookId = bookId,
+                    Direction = CompanyInvoiceDirections.Output,
+                    Kind = CompanyInvoiceKinds.General,
+                    Number = $"MCP-PERF-{i:0000}",
+                    IssueDate = new DateTime(2026, 4, 5),
+                    CounterpartyName = "批量客户",
+                    AmountExclTax = 100m,
+                    TaxRate = 0.13m,
+                    TaxAmount = 13m,
+                    TotalAmount = 113m,
+                    Status = CompanyInvoiceStatuses.Valid,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        _host.ResetCommandCount();
+        var root = await ParseAsync(Tools.InvoiceAttachment(invoice.Id.ToString()));
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        Assert.Equal("perf.png", root.GetProperty("attachment").GetProperty("fileName").GetString());
+        Assert.Equal(2, _host.CommandCount);
+    }
+
+    [Fact]
     public async Task Attachment_ValidatesArgumentsFormatsAndSavePath()
     {
         var invoice = await Svc.CreateInvoiceAsync(InvoiceReq("MCP-ATT-2"));
@@ -205,6 +257,22 @@ public class BaihuaCompanyInvoiceMcpToolsTests : IDisposable
             invoice.Id.ToString(), save_path: _tempDir + Path.DirectorySeparatorChar));
         Assert.False(dirSave.GetProperty("ok").GetBoolean());
         Assert.Contains("不能是目录", dirSave.GetProperty("error").GetString());
+
+        var outsidePath = Path.Combine(
+            Path.GetDirectoryName(_tempDir)!, "escape-" + Guid.NewGuid().ToString("N") + ".png");
+        var outsideSave = await ParseAsync(Tools.InvoiceAttachment(
+            invoice.Id.ToString(), save_path: outsidePath));
+        Assert.False(outsideSave.GetProperty("ok").GetBoolean());
+        Assert.Contains("百花数据目录", outsideSave.GetProperty("error").GetString());
+        Assert.False(File.Exists(outsidePath));
+
+        // 同前缀但不在 home 子树内（如 home 为 /tmp/a，/tmp/a-evil/x.png）也必须拒绝
+        var siblingPath = _tempDir + "-evil" + Path.DirectorySeparatorChar + "saved.png";
+        var siblingSave = await ParseAsync(Tools.InvoiceAttachment(
+            invoice.Id.ToString(), save_path: siblingPath));
+        Assert.False(siblingSave.GetProperty("ok").GetBoolean());
+        Assert.Contains("百花数据目录", siblingSave.GetProperty("error").GetString());
+        Assert.False(File.Exists(siblingPath));
     }
 
     [Fact]
@@ -268,9 +336,13 @@ public class BaihuaCompanyInvoiceMcpToolsTests : IDisposable
         Assert.Equal(tx.GetProperty("id").GetGuid(),
             convertRoot.GetProperty("invoice").GetProperty("transactionId").GetGuid());
 
+        var txCountBeforeDup = (await Svc.GetTransactionsAsync()).Count;
         var dup = await ParseAsync(Tools.ConvertInvoiceToTransaction(invoice.Id.ToString(), confirm: true));
-        Assert.False(dup.GetProperty("ok").GetBoolean());
-        Assert.Contains("已关联流水", dup.GetProperty("error").GetString());
+        Assert.True(dup.GetProperty("ok").GetBoolean());
+        Assert.True(dup.GetProperty("alreadyLinked").GetBoolean());
+        Assert.Equal(tx.GetProperty("id").GetGuid(),
+            dup.GetProperty("invoice").GetProperty("transactionId").GetGuid());
+        Assert.Equal(txCountBeforeDup, (await Svc.GetTransactionsAsync()).Count);
 
         var linkedSuggestions = await ParseAsync(Tools.InvoiceTransactionSuggestions(invoice.Id.ToString()));
         Assert.True(linkedSuggestions.GetProperty("ok").GetBoolean());
@@ -367,6 +439,14 @@ public class BaihuaCompanyInvoiceMcpToolsTests : IDisposable
         var fileRoot = await ParseAsync(Tools.RecognizeInvoice(file_path: xmlPath, direction: "input"));
         Assert.True(fileRoot.GetProperty("ok").GetBoolean());
         Assert.Equal("销售方公司", fileRoot.GetProperty("result").GetProperty("counterpartyName").GetString());
+
+        var upperInput = await ParseAsync(Tools.RecognizeInvoice(file_path: xmlPath, direction: " Input "));
+        Assert.True(upperInput.GetProperty("ok").GetBoolean());
+        Assert.Equal("销售方公司", upperInput.GetProperty("result").GetProperty("counterpartyName").GetString());
+
+        var badDirection = await ParseAsync(Tools.RecognizeInvoice(file_path: xmlPath, direction: "进项"));
+        Assert.False(badDirection.GetProperty("ok").GetBoolean());
+        Assert.Contains("direction", badDirection.GetProperty("error").GetString());
 
         var pdf = Encoding.ASCII.GetBytes("%PDF-1.4\nfake invoice\n").Concat(new byte[32]).ToArray();
         var pdfRoot = await ParseAsync(Tools.RecognizeInvoice(

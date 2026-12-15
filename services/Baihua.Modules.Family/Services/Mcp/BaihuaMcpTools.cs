@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Globalization;
 using System.Text.Json;
 using Baihua.Contracts.Budget;
 using Baihua.Core.Modules;
@@ -207,8 +206,10 @@ public sealed class BaihuaFamilyTools
             var normalizedCategory = (category ?? "").Trim();
             if (normalizedCategory.Length == 0)
                 return JsonSerializer.Serialize(new { ok = false, error = "category 不能为空（请选择分类）" }, JsonOpts);
-            if (!TryParseDateArg(date, out var parsedDate))
+            if (!DateArgParser.TryParse(date, out var parsedDate))
                 return JsonSerializer.Serialize(new { ok = false, error = "date 格式无法识别（请用 yyyy-MM-dd 或 ISO8601）" }, JsonOpts);
+            if (parsedDate.HasValue && (parsedDate.Value.Year < 2000 || parsedDate.Value.Year > 2100))
+                return JsonSerializer.Serialize(new { ok = false, error = "日期年份超出合理范围（2000-2100）" }, JsonOpts);
 
             var tx = await _budget.AddAsync(new BudgetCreateRequest
             {
@@ -224,17 +225,6 @@ public sealed class BaihuaFamilyTools
         {
             return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
         }
-    }
-
-    private static bool TryParseDateArg(string? raw, out DateTime? date)
-    {
-        date = null;
-        if (string.IsNullOrWhiteSpace(raw)) return true;
-        if (!DateTimeOffset.TryParse(raw.Trim(), CultureInfo.InvariantCulture,
-                DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeLocal, out var parsed))
-            return false;
-        date = DateTime.SpecifyKind(parsed.Date, DateTimeKind.Local);
-        return true;
     }
 
     [McpServerTool(Name = "baihua_tasks_list"), Description("查看百花家庭任务/待办列表（标题/状态/时间）。status 可选筛选状态，limit 限制返回数量（默认 50，最大 200）。")]

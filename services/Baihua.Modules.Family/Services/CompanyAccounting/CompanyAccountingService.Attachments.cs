@@ -10,6 +10,8 @@ public partial class CompanyAccountingService
 {
     public sealed record CompanyInvoiceAttachmentContent(byte[] Content, string FileName, string ContentType);
 
+    public sealed record CompanyInvoiceAttachmentStreamContent(Stream Content, string FileName, string ContentType);
+
     public async Task<CompanyInvoiceDto> UploadInvoiceAttachmentAsync(
         Guid invoiceId, CompanyInvoiceAttachmentRequest req, CancellationToken ct = default)
     {
@@ -94,6 +96,38 @@ public partial class CompanyAccountingService
 
         return new CompanyInvoiceAttachmentContent(
             content, entity.AttachmentFileName, entity.AttachmentContentType ?? "application/octet-stream");
+    }
+
+    public async Task<CompanyInvoiceAttachmentStreamContent> OpenInvoiceAttachmentStreamAsync(
+        Guid invoiceId, CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var book = await EnsureDefaultBookAsync(db, ct);
+        var entity = await db.CompanyInvoices.AsNoTracking()
+            .FirstOrDefaultAsync(i => i.Id == invoiceId && i.BookId == book.Id, ct)
+            ?? throw new KeyNotFoundException("发票不存在");
+        if (string.IsNullOrEmpty(entity.AttachmentStoredName) || string.IsNullOrEmpty(entity.AttachmentFileName))
+            throw new KeyNotFoundException("该发票没有发票原件附件");
+
+        var path = ResolveAttachmentPath(book.Id, entity.AttachmentStoredName)
+            ?? throw new KeyNotFoundException("发票原件文件路径无效");
+        if (!File.Exists(path))
+            throw new KeyNotFoundException("发票原件文件不存在（可能已被移动或清理）");
+
+        FileStream stream;
+        try
+        {
+            stream = new FileStream(
+                path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new KeyNotFoundException("发票原件文件不存在（可能已被移动或清理）", ex);
+        }
+
+        return new CompanyInvoiceAttachmentStreamContent(
+            stream, entity.AttachmentFileName, entity.AttachmentContentType ?? "application/octet-stream");
     }
 
     public async Task<CompanyInvoiceDto> DeleteInvoiceAttachmentAsync(Guid invoiceId, CancellationToken ct = default)
