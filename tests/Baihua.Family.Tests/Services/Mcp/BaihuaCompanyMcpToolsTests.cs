@@ -206,7 +206,7 @@ public class BaihuaCompanyMcpToolsTests : IDisposable
         });
 
         var incomeRoot = await ParseAsync(Tools.AddTransaction(
-            type: "income", amount: 113m, category: "主营业务收入", date: new DateTime(2026, 4, 3),
+            type: "income", amount: 113m, category: "主营业务收入", date: "2026-04-03",
             counterparty: "客户甲", account: "对公账户", note: "首笔收入"));
         Assert.True(incomeRoot.GetProperty("ok").GetBoolean());
         var tx = incomeRoot.GetProperty("transaction");
@@ -251,6 +251,11 @@ public class BaihuaCompanyMcpToolsTests : IDisposable
         var badAmount = await ParseAsync(Tools.AddTransaction(type: "income", amount: 0m, category: "主营业务收入"));
         Assert.False(badAmount.GetProperty("ok").GetBoolean());
         Assert.False(string.IsNullOrWhiteSpace(badAmount.GetProperty("error").GetString()));
+
+        var badDate = await ParseAsync(Tools.AddTransaction(
+            type: "income", amount: 10m, category: "主营业务收入", date: "not-a-date"));
+        Assert.False(badDate.GetProperty("ok").GetBoolean());
+        Assert.Contains("date", badDate.GetProperty("error").GetString());
     }
 
     [Fact]

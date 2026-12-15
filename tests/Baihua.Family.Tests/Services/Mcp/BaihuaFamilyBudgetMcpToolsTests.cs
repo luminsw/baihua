@@ -65,18 +65,19 @@ public class BaihuaFamilyBudgetMcpToolsTests : IDisposable
         var tools = CreateTools();
 
         var addExpense = ParseJson(await tools.BudgetAddTransaction(
-            "expense", 35.5m, "餐饮", new DateTime(2026, 12, 15), "午饭"));
+            "expense", 35.5m, "餐饮", "2026-12-15", "午饭"));
         Assert.True(addExpense.GetProperty("ok").GetBoolean());
         Assert.Equal("expense", addExpense.GetProperty("transaction").GetProperty("type").GetString());
         Assert.Equal(35.5m, addExpense.GetProperty("transaction").GetProperty("amount").GetDecimal());
+        Assert.StartsWith("2026-12-15", addExpense.GetProperty("transaction").GetProperty("date").GetString());
 
         var addIncome = ParseJson(await tools.BudgetAddTransaction(
-            "INCOME", 1000m, "工资", new DateTime(2026, 12, 1)));
+            "INCOME", 1000m, "工资", "2026-12-01T00:00:00+08:00"));
         Assert.True(addIncome.GetProperty("ok").GetBoolean());
         Assert.Equal("income", addIncome.GetProperty("transaction").GetProperty("type").GetString());
 
         var addNov = ParseJson(await tools.BudgetAddTransaction(
-            "expense", 20m, "交通", new DateTime(2026, 11, 20)));
+            "expense", 20m, "交通", "2026-11-20T00:00:00"));
         Assert.True(addNov.GetProperty("ok").GetBoolean());
 
         // 全量：日期倒序
@@ -136,7 +137,45 @@ public class BaihuaFamilyBudgetMcpToolsTests : IDisposable
         var emptyCategory = ParseJson(await tools.BudgetAddTransaction("expense", 10m, "  "));
         Assert.False(emptyCategory.GetProperty("ok").GetBoolean());
 
+        var badDate = ParseJson(await tools.BudgetAddTransaction("expense", 10m, "餐饮", date: "not-a-date"));
+        Assert.False(badDate.GetProperty("ok").GetBoolean());
+        Assert.Contains("date", badDate.GetProperty("error").GetString());
+
         var list = ParseJson(await tools.BudgetListTransactions());
         Assert.Equal(0, list.GetProperty("total").GetInt32());
+    }
+
+    [Fact]
+    public async Task List_MonthOnlyDefaultsToCurrentYear_AndRejectsInvalidPeriod()
+    {
+        var tools = CreateTools();
+        var currentYear = DateTime.Today.Year;
+        await tools.BudgetAddTransaction("expense", 10m, "餐饮", $"{currentYear}-03-05");
+        await tools.BudgetAddTransaction("expense", 20m, "餐饮", $"{currentYear - 1}-03-06");
+        await tools.BudgetAddTransaction("expense", 30m, "餐饮", $"{currentYear}-04-07");
+
+        var marchOnly = ParseJson(await tools.BudgetListTransactions(month: 3));
+        Assert.True(marchOnly.GetProperty("ok").GetBoolean());
+        Assert.Equal(1, marchOnly.GetProperty("total").GetInt32());
+        Assert.Equal(10m, marchOnly.GetProperty("transactions")[0].GetProperty("amount").GetDecimal());
+
+        var fullYear = ParseJson(await tools.BudgetListTransactions(year: currentYear));
+        Assert.Equal(2, fullYear.GetProperty("total").GetInt32());
+
+        var badMonth = ParseJson(await tools.BudgetListTransactions(month: 13));
+        Assert.False(badMonth.GetProperty("ok").GetBoolean());
+        Assert.Contains("月份", badMonth.GetProperty("error").GetString());
+
+        var badYear = ParseJson(await tools.BudgetListTransactions(year: 1999));
+        Assert.False(badYear.GetProperty("ok").GetBoolean());
+        Assert.Contains("年份", badYear.GetProperty("error").GetString());
+
+        var badSummaryMonth = ParseJson(await tools.BudgetSummary(month: 13));
+        Assert.False(badSummaryMonth.GetProperty("ok").GetBoolean());
+        Assert.Contains("月份", badSummaryMonth.GetProperty("error").GetString());
+
+        var badSummaryYear = ParseJson(await tools.BudgetSummary(year: 2101));
+        Assert.False(badSummaryYear.GetProperty("ok").GetBoolean());
+        Assert.Contains("年份", badSummaryYear.GetProperty("error").GetString());
     }
 }

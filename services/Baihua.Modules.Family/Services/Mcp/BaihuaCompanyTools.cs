@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Text.Json;
 using Baihua.Contracts.CompanyAccounting;
 using Baihua.Modules.Family.Services.CompanyAccounting;
@@ -65,9 +66,9 @@ public sealed class BaihuaCompanyTools
         }
     }
 
-    [McpServerTool(Name = "baihua_company_add_transaction"), Description("为百花「公司记账」（一人公司账本，独立于家庭记账）记一笔收入或支出。type 必填：income(收入) / expense(支出)；amount 金额（大于 0）；category 分类（如 主营业务收入 / 云服务与软件）；date 日期（默认今天）；counterparty 对方可选；account 账户名可选（须与 WebUI 已建账户同名，留空=未分配账户）；note 备注可选；requires_invoice 是否需要发票（默认 true，决定是否进入待开票/缺成本票清单）。只新增流水；内部转账、删除/修改、发票与税务参数请到 WebUI 操作。")]
+    [McpServerTool(Name = "baihua_company_add_transaction"), Description("为百花「公司记账」（一人公司账本，独立于家庭记账）记一笔收入或支出。type 必填：income(收入) / expense(支出)；amount 金额（大于 0）；category 分类（如 主营业务收入 / 云服务与软件）；date 日期（yyyy-MM-dd 或 ISO8601，默认今天）；counterparty 对方可选；account 账户名可选（须与 WebUI 已建账户同名，留空=未分配账户）；note 备注可选；requires_invoice 是否需要发票（默认 true，决定是否进入待开票/缺成本票清单）。只新增流水；内部转账、删除/修改、发票与税务参数请到 WebUI 操作。")]
     public async Task<string> AddTransaction(
-        string type, decimal amount, string category, DateTime? date = null,
+        string type, decimal amount, string category, string? date = null,
         string? counterparty = null, string? account = null, string? note = null,
         bool requires_invoice = true, CancellationToken ct = default)
     {
@@ -76,6 +77,8 @@ public sealed class BaihuaCompanyTools
             var normalizedType = (type ?? "").Trim().ToLowerInvariant();
             if (normalizedType is not (CompanyTransactionTypes.Income or CompanyTransactionTypes.Expense))
                 return JsonSerializer.Serialize(new { ok = false, error = "type 只能是 income 或 expense（内部转账请到 WebUI 操作）" }, JsonOpts);
+            if (!TryParseDateArg(date, out var parsedDate))
+                return JsonSerializer.Serialize(new { ok = false, error = "date 格式无法识别（请用 yyyy-MM-dd 或 ISO8601）" }, JsonOpts);
 
             Guid? accountId = null;
             if (!string.IsNullOrWhiteSpace(account))
@@ -96,7 +99,7 @@ public sealed class BaihuaCompanyTools
             {
                 Type = normalizedType,
                 Amount = amount,
-                Date = date ?? DateTime.Today,
+                Date = parsedDate ?? DateTime.Today,
                 Category = category,
                 Counterparty = counterparty,
                 AccountId = accountId,
@@ -152,5 +155,16 @@ public sealed class BaihuaCompanyTools
         {
             return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
         }
+    }
+
+    private static bool TryParseDateArg(string? raw, out DateTime? date)
+    {
+        date = null;
+        if (string.IsNullOrWhiteSpace(raw)) return true;
+        if (!DateTimeOffset.TryParse(raw.Trim(), CultureInfo.InvariantCulture,
+                DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeLocal, out var parsed))
+            return false;
+        date = DateTime.SpecifyKind(parsed.Date, DateTimeKind.Local);
+        return true;
     }
 }

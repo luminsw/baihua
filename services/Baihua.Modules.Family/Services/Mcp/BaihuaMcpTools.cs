@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Text.Json;
 using Baihua.Contracts.Budget;
 using Baihua.Core.Modules;
@@ -147,6 +148,10 @@ public sealed class BaihuaFamilyTools
     {
         try
         {
+            if (month.HasValue && (month.Value < 1 || month.Value > 12))
+                return JsonSerializer.Serialize(new { ok = false, error = "月份必须在 1 到 12 之间" }, JsonOpts);
+            if (year.HasValue && (year.Value < 2000 || year.Value > 2100))
+                return JsonSerializer.Serialize(new { ok = false, error = "年份超出合理范围" }, JsonOpts);
             var summary = await _budget.GetSummaryAsync(year, month);
             return JsonSerializer.Serialize(summary, JsonOpts);
         }
@@ -156,11 +161,16 @@ public sealed class BaihuaFamilyTools
         }
     }
 
-    [McpServerTool(Name = "baihua_budget_list_transactions"), Description("查询百花家庭记账（独立于公司记账 baihua_company_list_transactions）的收支流水，按日期倒序返回。year 年份，month 月份 1-12（可只传 year 筛全年；都不传返回全部），limit 返回条数上限（默认 50，最大 200）。")]
+    [McpServerTool(Name = "baihua_budget_list_transactions"), Description("查询百花家庭记账（独立于公司记账 baihua_company_list_transactions）的收支流水，按日期倒序返回。year 年份，month 月份 1-12（可只传 year 筛全年；只传 month 默认当年；都不传返回全部），limit 返回条数上限（默认 50，最大 200）。")]
     public async Task<string> BudgetListTransactions(int? year = null, int? month = null, int limit = DefaultTransactionLimit)
     {
         try
         {
+            if (month.HasValue && (month.Value < 1 || month.Value > 12))
+                return JsonSerializer.Serialize(new { ok = false, error = "月份必须在 1 到 12 之间" }, JsonOpts);
+            if (year.HasValue && (year.Value < 2000 || year.Value > 2100))
+                return JsonSerializer.Serialize(new { ok = false, error = "年份超出合理范围" }, JsonOpts);
+            if (month.HasValue && !year.HasValue) year = DateTime.Today.Year;
             var all = await _budget.GetTransactionsAsync(null, null);
             IEnumerable<BudgetTransaction> filtered = all;
             if (year.HasValue) filtered = filtered.Where(t => t.Date.Year == year.Value);
@@ -183,9 +193,9 @@ public sealed class BaihuaFamilyTools
         }
     }
 
-    [McpServerTool(Name = "baihua_budget_add_transaction"), Description("为百花家庭记账（独立于公司记账 baihua_company_add_transaction）记一笔收入或支出。type 必填：income(收入) / expense(支出)；amount 金额（大于 0）；category 分类（预置支出：餐饮/交通/购物/居住/水电/教育/医疗/娱乐/人情/宠物/其他；预置收入：工资/奖金/理财/兼职/红包/其他）；date 日期（默认今天）；note 备注可选。只新增流水，删除/修改请到 WebUI 操作。")]
+    [McpServerTool(Name = "baihua_budget_add_transaction"), Description("为百花家庭记账（独立于公司记账 baihua_company_add_transaction）记一笔收入或支出。type 必填：income(收入) / expense(支出)；amount 金额（大于 0）；category 分类（预置支出：餐饮/交通/购物/居住/水电/教育/医疗/娱乐/人情/宠物/其他；预置收入：工资/奖金/理财/兼职/红包/其他）；date 日期（yyyy-MM-dd 或 ISO8601，默认今天）；note 备注可选。只新增流水，删除/修改请到 WebUI 操作。")]
     public async Task<string> BudgetAddTransaction(
-        string type, decimal amount, string category, DateTime? date = null, string? note = null)
+        string type, decimal amount, string category, string? date = null, string? note = null)
     {
         try
         {
@@ -197,6 +207,8 @@ public sealed class BaihuaFamilyTools
             var normalizedCategory = (category ?? "").Trim();
             if (normalizedCategory.Length == 0)
                 return JsonSerializer.Serialize(new { ok = false, error = "category 不能为空（请选择分类）" }, JsonOpts);
+            if (!TryParseDateArg(date, out var parsedDate))
+                return JsonSerializer.Serialize(new { ok = false, error = "date 格式无法识别（请用 yyyy-MM-dd 或 ISO8601）" }, JsonOpts);
 
             var tx = await _budget.AddAsync(new BudgetCreateRequest
             {
@@ -204,7 +216,7 @@ public sealed class BaihuaFamilyTools
                 Amount = amount,
                 Category = normalizedCategory,
                 Note = note,
-                Date = date
+                Date = parsedDate
             });
             return JsonSerializer.Serialize(new { ok = true, transaction = tx }, JsonOpts);
         }
@@ -212,6 +224,17 @@ public sealed class BaihuaFamilyTools
         {
             return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
         }
+    }
+
+    private static bool TryParseDateArg(string? raw, out DateTime? date)
+    {
+        date = null;
+        if (string.IsNullOrWhiteSpace(raw)) return true;
+        if (!DateTimeOffset.TryParse(raw.Trim(), CultureInfo.InvariantCulture,
+                DateTimeStyles.AllowWhiteSpaces | DateTimeStyles.AssumeLocal, out var parsed))
+            return false;
+        date = DateTime.SpecifyKind(parsed.Date, DateTimeKind.Local);
+        return true;
     }
 
     [McpServerTool(Name = "baihua_tasks_list"), Description("查看百花家庭任务/待办列表（标题/状态/时间）。status 可选筛选状态，limit 限制返回数量（默认 50，最大 200）。")]
