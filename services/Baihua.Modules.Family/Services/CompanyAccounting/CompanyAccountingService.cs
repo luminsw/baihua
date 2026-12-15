@@ -47,12 +47,25 @@ public partial class CompanyAccountingService
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var book = await EnsureDefaultBookAsync(db, ct);
-        book.Name = name;
-        book.CompanyName = companyName;
-        book.TaxNo = taxNo;
-        book.Note = note;
-        book.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
+
+        // 与 CreateBookAsync 共用同一把锁 + 同名检查：账套名唯一，重名返回 409。
+        await _bookInitLock.WaitAsync(ct);
+        try
+        {
+            if (await db.CompanyBooks.AnyAsync(b => b.Name == name && b.Id != book.Id, ct))
+                throw new CompanyConflictException($"账套名已存在：{name}");
+
+            book.Name = name;
+            book.CompanyName = companyName;
+            book.TaxNo = taxNo;
+            book.Note = note;
+            book.UpdatedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+        }
+        finally
+        {
+            _bookInitLock.Release();
+        }
         return ToDto(book);
     }
 
@@ -286,7 +299,8 @@ public partial class CompanyAccountingService
     {
         var name = NormalizeRequired(req.Name, "账户名称", 100);
         var kind = NormalizeAccountKind(req.Kind);
-        RequireAmountRange(req.OpeningBalance, "期初余额", allowNegative: true);
+        var openingBalance = RoundMoney(req.OpeningBalance);
+        RequireAmountRange(openingBalance, "期初余额", allowNegative: true);
         var note = NormalizeOptional(req.Note, "备注", 500) ?? "";
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
@@ -309,7 +323,7 @@ public partial class CompanyAccountingService
             BookId = book.Id,
             Name = name,
             Kind = kind,
-            OpeningBalance = req.OpeningBalance,
+            OpeningBalance = openingBalance,
             SortOrder = sortOrder,
             IsArchived = req.IsArchived,
             Note = note,
@@ -333,7 +347,8 @@ public partial class CompanyAccountingService
     {
         var name = NormalizeRequired(req.Name, "账户名称", 100);
         var kind = NormalizeAccountKind(req.Kind);
-        RequireAmountRange(req.OpeningBalance, "期初余额", allowNegative: true);
+        var openingBalance = RoundMoney(req.OpeningBalance);
+        RequireAmountRange(openingBalance, "期初余额", allowNegative: true);
         var note = NormalizeOptional(req.Note, "备注", 500) ?? "";
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
@@ -350,7 +365,7 @@ public partial class CompanyAccountingService
         }
 
         entity.Kind = kind;
-        entity.OpeningBalance = req.OpeningBalance;
+        entity.OpeningBalance = openingBalance;
         if (req.SortOrder > 0) entity.SortOrder = req.SortOrder;
         entity.IsArchived = req.IsArchived;
         entity.Note = note;
@@ -442,6 +457,8 @@ public partial class CompanyAccountingService
         if (value < -1_000_000_000_000m || value > 1_000_000_000_000m)
             throw new ArgumentException($"{fieldName}超出合理范围");
     }
+
+    private static decimal RoundMoney(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 
     private static CompanyBookDto ToDto(CompanyBook b) => new()
     {

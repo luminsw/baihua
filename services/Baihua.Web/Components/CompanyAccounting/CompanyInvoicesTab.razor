@@ -708,9 +708,9 @@ else
 
     private void ApplyOcrResult(CompanyInvoiceOcrResultDto r)
     {
-        _formKind = r.Kind is CompanyInvoiceKinds.Special or CompanyInvoiceKinds.General or CompanyInvoiceKinds.Other
-            ? r.Kind
-            : CompanyInvoiceKinds.General;
+        // 只覆盖识别到的字段：票种未识别时保留表单原值（服务端 Kind 未识别会回落为 general）
+        if (r.KindRecognized && r.Kind is CompanyInvoiceKinds.Special or CompanyInvoiceKinds.General or CompanyInvoiceKinds.Other)
+            _formKind = r.Kind;
         // 未识别出的文字字段保留原值（如从待办清单预填的对方与金额），识别到的才覆盖
         if (!string.IsNullOrWhiteSpace(r.Number)) _formNumber = r.Number.Trim();
         if (!string.IsNullOrWhiteSpace(r.InvoiceCode)) _formCode = r.InvoiceCode.Trim();
@@ -719,12 +719,9 @@ else
         if (!string.IsNullOrWhiteSpace(r.CounterpartyTaxNo)) _formTaxNo = r.CounterpartyTaxNo.Trim();
         if (!string.IsNullOrWhiteSpace(r.ItemName)) _formItemName = r.ItemName.Trim();
         if (r.TaxRate.HasValue) _formTaxRate = r.TaxRate.Value;
-        if (r.AmountExclTax.HasValue || r.TaxAmount.HasValue || r.TotalAmount.HasValue)
-        {
-            _formExcl = r.AmountExclTax;
-            _formTax = r.TaxAmount;
-            _formTotal = r.TotalAmount;
-        }
+        if (r.AmountExclTax.HasValue) _formExcl = r.AmountExclTax;
+        if (r.TaxAmount.HasValue) _formTax = r.TaxAmount;
+        if (r.TotalAmount.HasValue) _formTotal = r.TotalAmount;
     }
 
     private void PrefillFromPending(CompanyTransactionDto t, string direction)

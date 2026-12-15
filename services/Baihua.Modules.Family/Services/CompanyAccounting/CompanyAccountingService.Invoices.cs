@@ -294,8 +294,6 @@ public partial class CompanyAccountingService
         return (e, t, tt);
     }
 
-    private static decimal RoundMoney(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
-
     private static string NormalizeInvoiceDirection(string? direction)
     {
         var d = (direction ?? "").Trim().ToLowerInvariant();

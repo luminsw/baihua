@@ -445,8 +445,8 @@ public static class BankStatementCsvParser
                 error = $"支出金额无法识别：{expenseRaw}";
                 return RowOutcome.Error;
             }
-            income = Math.Abs(income);
-            expense = Math.Abs(expense);
+            income = RoundMoney(Math.Abs(income));
+            expense = RoundMoney(Math.Abs(expense));
             if (income > 0 && expense > 0)
             {
                 error = "收入与支出同时有金额，无法判断方向";
@@ -493,6 +493,13 @@ public static class BankStatementCsvParser
                 type = signed < 0 ? CompanyTransactionTypes.Expense : CompanyTransactionTypes.Income;
                 amount = Math.Abs(signed);
             }
+        }
+
+        amount = RoundMoney(amount);
+        if (amount == 0m)
+        {
+            error = "金额不能为 0";
+            return RowOutcome.Error;
         }
 
         if (amount > 1_000_000_000_000m)
@@ -621,4 +628,6 @@ public static class BankStatementCsvParser
         }
         return false;
     }
+
+    private static decimal RoundMoney(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 }

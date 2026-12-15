@@ -144,6 +144,24 @@ public class CompanyAccountingAccountTests : IDisposable
     }
 
     [Fact]
+    public async Task AccountOpeningBalance_RoundsToCents_OnCreateAndUpdate()
+    {
+        var bank = await Svc.CreateAccountAsync(new CompanyAccountRequest
+        {
+            Name = "对公账户", OpeningBalance = 100.005m
+        });
+        Assert.Equal(100.01m, bank.OpeningBalance);
+        Assert.Equal(100.01m, bank.Balance);
+
+        var updated = await Svc.UpdateAccountAsync(bank.Id, new CompanyAccountRequest
+        {
+            Name = "对公账户", Kind = CompanyAccountKinds.Bank, OpeningBalance = -0.004m
+        });
+        Assert.Equal(0m, updated.OpeningBalance);
+        Assert.Equal(0m, updated.Balance);
+    }
+
+    [Fact]
     public async Task AccountBalances_ReflectIncomeExpenseAndTransfer()
     {
         var book = (await Svc.GetBookAsync()).Book;

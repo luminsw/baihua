@@ -353,6 +353,11 @@ public class CompanyInvoiceOcrResultDto
 {
     public string Direction { get; set; } = CompanyInvoiceDirections.Output;
     public string Kind { get; set; } = CompanyInvoiceKinds.General;
+    /// <summary>
+    /// 模型是否明确识别出票种。未识别时 Kind 仍为默认 general（兼容旧调用方），
+    /// 前端应据此保留表单原有票种而不是用默认值覆盖。
+    /// </summary>
+    public bool KindRecognized { get; set; }
     public string Number { get; set; } = "";
     public string? InvoiceCode { get; set; }
     public DateTime? IssueDate { get; set; }

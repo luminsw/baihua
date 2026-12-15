@@ -321,7 +321,9 @@ public partial class CompanyAccountingService
     private static NormalizedTransaction ValidateTransactionRequest(CompanyTransactionRequest req)
     {
         var type = ValidateTransactionType(req.Type);
-        RequireAmountRange(req.Amount, "金额");
+        // 金额统一到分，避免存 3 位小数导致界面/导出显示与余额/汇总不一致
+        var amount = RoundMoney(req.Amount);
+        RequireAmountRange(amount, "金额");
         var date = (req.Date ?? DateTime.Today).Date;
         if (date.Year < 2000 || date.Year > 2100) throw new ArgumentException("日期超出合理范围");
 
@@ -351,7 +353,7 @@ public partial class CompanyAccountingService
             requiresInvoice = req.RequiresInvoice;
         }
 
-        return new NormalizedTransaction(type, req.Amount, date, category, counterparty, accountId, toAccountId, requiresInvoice, note);
+        return new NormalizedTransaction(type, amount, date, category, counterparty, accountId, toAccountId, requiresInvoice, note);
     }
 
     private static string ValidateTransactionType(string? type)

@@ -181,11 +181,13 @@ public sealed class CompanyInvoiceOcrService
             var isInput = direction == CompanyInvoiceDirections.Input;
             var counterpartyName = (isInput ? sellerName : buyerName) ?? "";
             var counterpartyTaxNo = isInput ? sellerTaxNo : buyerTaxNo;
+            var rawKind = ReadText(props, "kind", "invoiceKind", "type", "invoiceType");
 
             return new CompanyInvoiceOcrResultDto
             {
                 Direction = direction,
-                Kind = NormalizeKind(ReadText(props, "kind", "invoiceKind", "type", "invoiceType")),
+                Kind = NormalizeKind(rawKind),
+                KindRecognized = IsKindRecognized(rawKind),
                 Number = Truncate(ReadText(props, "number", "invoiceNumber", "invoiceNo", "发票号码"), 40) ?? "",
                 InvoiceCode = NullIfEmpty(Truncate(ReadText(props, "invoiceCode", "code", "发票代码"), 40)),
                 IssueDate = ParseDate(ReadText(props, "issueDate", "date", "billingDate", "开票日期")),
@@ -285,6 +287,16 @@ public sealed class CompanyInvoiceOcrService
         if (text.Contains("普通") || text.Contains("普票") || text.Contains("general") || text == "2")
             return CompanyInvoiceKinds.General;
         return CompanyInvoiceKinds.Other;
+    }
+
+    /// <summary>模型给出的票种文本是否可明确归入专票/普票/其他（未识别或乱码返回 false）。</summary>
+    internal static bool IsKindRecognized(string? raw)
+    {
+        var text = (raw ?? "").Trim().ToLowerInvariant();
+        if (text.Length == 0) return false;
+        return text.Contains("专用") || text.Contains("专票") || text.Contains("special") || text == "1"
+            || text.Contains("普通") || text.Contains("普票") || text.Contains("general") || text == "2"
+            || text.Contains("其他") || text.Contains("other") || text == "3";
     }
 
     internal static DateTime? ParseDate(string? raw)

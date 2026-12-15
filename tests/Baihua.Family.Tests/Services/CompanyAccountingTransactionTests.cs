@@ -329,6 +329,18 @@ public class CompanyAccountingTransactionTests : IDisposable
         await Assert.ThrowsAsync<KeyNotFoundException>(() => Svc.DeleteTransactionAsync(otherTxId));
     }
 
+    [Fact]
+    public async Task CreateTransaction_RoundsAmountToCents_AndRejectsZeroAfterRounding()
+    {
+        var rounded = await Svc.CreateTransactionAsync(Req(amount: 12.345m));
+        Assert.Equal(12.35m, rounded.Amount);
+
+        var half = await Svc.CreateTransactionAsync(Req(amount: 0.005m));
+        Assert.Equal(0.01m, half.Amount);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => Svc.CreateTransactionAsync(Req(amount: 0.004m)));
+    }
+
     private async Task<CompanyAccountDto> AddAccount(string name, string kind = CompanyAccountKinds.Bank, decimal opening = 0m)
         => await Svc.CreateAccountAsync(new CompanyAccountRequest { Name = name, Kind = kind, OpeningBalance = opening });
 

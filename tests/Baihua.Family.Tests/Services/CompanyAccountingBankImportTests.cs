@@ -175,6 +175,28 @@ public class CompanyAccountingBankImportTests : IDisposable
     }
 
     [Fact]
+    public void Parse_RoundsAmountsToCents_AndRejectsZeroAfterRounding()
+    {
+        var csv = """
+            日期,对方,备注,金额
+            2026-02-01,某客户,货款,12.345
+            2026-02-02,某供应商,采购,-0.005
+            """;
+
+        var result = BankStatementCsvParser.Parse(Encoding.UTF8.GetBytes(csv));
+
+        Assert.Empty(result.Errors);
+        Assert.Equal(2, result.Rows.Count);
+        Assert.Equal(12.35m, result.Rows[0].Amount);
+        Assert.Equal(0.01m, result.Rows[1].Amount);
+        Assert.Equal(CompanyTransactionTypes.Expense, result.Rows[1].Type);
+
+        var tiny = BankStatementCsvParser.Parse(Encoding.UTF8.GetBytes("日期,金额\n2026-02-01,0.004\n"));
+        Assert.Empty(tiny.Rows);
+        Assert.Contains("金额不能为 0", Assert.Single(tiny.Errors).Message);
+    }
+
+    [Fact]
     public void Parse_CollectsRowErrors_WithLineNumbers()
     {
         var csv = """

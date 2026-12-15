@@ -60,6 +60,25 @@ public class CompanyAccountingMultiBookTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateBook_RejectsDuplicateName_ButAllowsOwnName()
+    {
+        var defaultBook = (await Svc.GetBookAsync()).Book;
+        await Svc.CreateBookAsync(new CompanyBookCreateRequest { Name = "第二家公司" });
+
+        // 改成其他账套已用的名称 → 409
+        var dup = await Assert.ThrowsAsync<CompanyConflictException>(() =>
+            Svc.UpdateBookAsync(new CompanyBookUpdateRequest { Name = " 第二家公司 " }));
+        Assert.Contains("已存在", dup.Message);
+        Assert.Equal("我的公司", (await Svc.GetBookAsync()).Book.Name);
+
+        // 改成自己当前名字、以及未被占用的新名字 → 正常
+        var same = await Svc.UpdateBookAsync(new CompanyBookUpdateRequest { Name = defaultBook.Name });
+        Assert.Equal(defaultBook.Name, same.Name);
+        var renamed = await Svc.UpdateBookAsync(new CompanyBookUpdateRequest { Name = "改名后的公司" });
+        Assert.Equal("改名后的公司", renamed.Name);
+    }
+
+    [Fact]
     public async Task ActivateBook_KeepsSingleDefaultAndReturnsBookWithTaxSettings()
     {
         var defaultBook = (await Svc.GetBookAsync()).Book;

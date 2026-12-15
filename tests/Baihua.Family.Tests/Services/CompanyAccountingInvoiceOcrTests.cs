@@ -147,6 +147,30 @@ public class CompanyAccountingInvoiceOcrTests
     }
 
     [Fact]
+    public void ParseModelOutput_ReportsWhetherKindWasRecognized()
+    {
+        var decided = CompanyInvoiceOcrService.ParseModelOutput(
+            """{"kind":"增值税专用发票"}""", CompanyInvoiceDirections.Output);
+        Assert.True(decided.KindRecognized);
+        Assert.Equal(CompanyInvoiceKinds.Special, decided.Kind);
+
+        // 未识别票种：KindRecognized=false，Kind 仍保持旧默认值 general 兼容旧调用方
+        var missing = CompanyInvoiceOcrService.ParseModelOutput(
+            """{"number":"1"}""", CompanyInvoiceDirections.Output);
+        Assert.False(missing.KindRecognized);
+        Assert.Equal(CompanyInvoiceKinds.General, missing.Kind);
+
+        var garbled = CompanyInvoiceOcrService.ParseModelOutput(
+            """{"kind":"看不懂"}""", CompanyInvoiceDirections.Output);
+        Assert.False(garbled.KindRecognized);
+
+        var other = CompanyInvoiceOcrService.ParseModelOutput(
+            """{"kind":"其他凭证"}""", CompanyInvoiceDirections.Input);
+        Assert.True(other.KindRecognized);
+        Assert.Equal(CompanyInvoiceKinds.Other, other.Kind);
+    }
+
+    [Fact]
     public void ParseModelOutput_TruncatesLongTextFields()
     {
         var result = CompanyInvoiceOcrService.ParseModelOutput(
