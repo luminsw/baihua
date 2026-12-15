@@ -7,7 +7,7 @@ using Microsoft.Extensions.Options;
 namespace Baihua.Modules.Family.Services.CompanyAccounting;
 
 /// <summary>
-/// 发票 OCR 辅助识别（I12）：把发票图片交给本机 OVMS 视觉模型抽取字段，仅返回结果用于表单预填，
+/// 发票 OCR 辅助识别（I12）：把发票图片交给已配置的视觉模型端点抽取字段，仅返回结果用于表单预填，
 /// 不读写数据库、不自动保存。模型输出按严格 JSON 解析，字段缺失时返回 null/空值由用户补齐。
 /// </summary>
 public sealed class CompanyInvoiceOcrService
@@ -34,10 +34,10 @@ public sealed class CompanyInvoiceOcrService
         var direction = NormalizeDirection(req.Direction);
         var bytes = DecodeImageContent(req.ContentBase64);
 
-        string text;
+        VisionDescribeResult described;
         try
         {
-            text = await _vision.DescribeAsync(InvoicePrompt, [bytes], ct);
+            described = await _vision.DescribeDetailedAsync(InvoicePrompt, [bytes], ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -46,26 +46,39 @@ public sealed class CompanyInvoiceOcrService
         catch (TaskCanceledException ex)
         {
             throw new InvalidOperationException(
-                $"识别超时：本地视觉模型（{_options.VisionModel}）长时间未返回结果", ex);
+                $"识别超时：本地视觉模型（{DescribeTargets()}）长时间未返回结果", ex);
         }
         catch (HttpRequestException ex)
         {
             throw new InvalidOperationException(
-                $"无法连接本地视觉模型服务（OVMS {_options.OvmsUrl}，模型 {_options.VisionModel}），请确认服务已启动", ex);
+                $"无法连接本地视觉模型服务（{DescribeTargets()}），请确认服务已启动", ex);
         }
         catch (InvalidOperationException ex)
         {
             throw new InvalidOperationException($"视觉模型调用失败：{ex.Message}", ex);
         }
 
-        if (string.IsNullOrWhiteSpace(text))
+        if (string.IsNullOrWhiteSpace(described.Text))
             throw new InvalidOperationException("视觉模型未返回识别结果，请换一张更清晰的发票图片重试");
 
         _logger.LogInformation(
-            "发票 OCR 识别完成（方向 {Direction}，模型 {Model}，文本长度 {Length}）",
-            direction, _options.VisionModel, text.Length);
+            "发票 OCR 识别完成（方向 {Direction}，端点 {Endpoint}，模型 {Model}，文本长度 {Length}）",
+            direction, described.Endpoint.DisplayName, described.Endpoint.Model, described.Text.Length);
 
-        return ParseModelOutput(text, direction);
+        return ParseModelOutput(described.Text, direction);
+    }
+
+    private string DescribeTargets()
+    {
+        try
+        {
+            var endpoints = VisionEndpointResolver.Resolve(_options);
+            return string.Join("；", endpoints.Select(e => e.Target));
+        }
+        catch (InvalidOperationException)
+        {
+            return $"OVMS {_options.OvmsUrl}，模型 {_options.VisionModel}";
+        }
     }
 
     internal const string InvoicePrompt = """

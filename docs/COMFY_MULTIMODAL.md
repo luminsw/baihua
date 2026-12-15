@@ -256,11 +256,11 @@ OVMS 保持 wslc 容器运行。既有 A/B 测试显示它与 Windows native 的
   - **负面词作用有限**：Turbo 节点 `cfg=1.0` 时不做负向预测（tooltip: "Higher CFG enables a second, negative prediction each step and is an experiment"），画质主要靠正向描述+分辨率，负面词只作兜底（已从模板里清掉残留的蜘蛛侠专用负面词）。
 | 文生视频 | `wan21-t2v.json` | ComfyUI :8189 |
 | 图生视频 | `wan22-i2v.json` | ComfyUI :8189（seed=42） |
-| 图生文 / 视频生文 | OVMS `/v1/chat/completions` | OVMS :8000（`qwen3-vl-4b`） |
+| 图生文 / 视频生文 | 视觉端点 `/v1/chat/completions` | 按平台路由：macOS 优先 MLX-VLM :8011，Windows/Linux 用 OVMS :8000（失败按优先级回退） |
 
 后端 API 统一挂在 `/api/studio/*`（status / generate / task / upload / results / gallery / presets / service），契约定义在 `Baihua.Contracts.Draw.StudioDtos.cs`，前后端共用。
 
-配置在 `appsettings.json` 的 `ComfyStudio` 节：两个 ComfyUI 地址、OVMS 地址与模型名、启动脚本路径、资源/数据目录、任务超时。工作流与灵感库资源位于 `services/Baihua.Core/ComfyStudio/`，模型文件名变动时通过 `ModelOverrides` 覆盖，不改工作流 JSON。
+配置在 `appsettings.json` 的 `ComfyStudio` 节：两个 ComfyUI 地址、视觉端点（`VisionEndpoints` 或 `OvmsUrl`/`MlxVisionUrl` 默认推导）、启动脚本路径、资源/数据目录、任务超时。工作流与灵感库资源位于 `services/Baihua.Core/ComfyStudio/`，模型文件名变动时通过 `ModelOverrides` 覆盖，不改工作流 JSON。
 
 **服务启停不再互斥**：启动 :8188 或 :8189 时不会停止另一个实例（本机实测可以同开）。但任务队列保持单 worker 串行，避免同时提交多个 GPU 重任务。服务页面的「启动 / 停止」按钮调用 `start-comfy-*.ps1` 与 `bh ovms`；未配置脚本时按钮会立即报错（不再"假装启动"），启动脚本秒退时会把退出码与输出回给页面，脚本输出同时落到 `comfy-studio/logs/studio-service-*.log` 便于排查。
 
@@ -329,10 +329,22 @@ comfy-studio\
 
 ## 13. 服务启停策略（按需启动）
 
-ComfyStudio 把三个后端服务（文生图 :8188、图生图/视频 :8189、视觉 OVMS :8000）当作可按需拉起的资源：
+ComfyStudio 把三个后端服务（文生图 :8188、图生图/视频 :8189、视觉理解端点）当作可按需拉起的资源：
 
 - **按需自动启动**（`ComfyStudio:AutoStartServices`，默认 true）：任务执行前探测目标服务，未就绪则自动拉起并轮询等待就绪（`AutoStartWaitSeconds`，默认 600 秒）。**所以用图生图/视频不需要先手动点启动**——任务会自己把 :8189 拉起来，任务卡片会显示"正在自动启动 … 已等待 N 秒"；页面轮询同时刷新服务状态。探测→启动在 `_serviceLock` 内串行，多个任务同时到来不会重复启动同一个服务。注意显存：:8188、:8189、OVMS 三者同开可能 OOM（届时任务会给出"显存不足"提示，建议先停掉不用的服务）。
-- **手动启停**：生成工作室页顶部的服务面板**按后端实例**展示——共 3 张卡：文生图（:8188）、**图生图 / 视频生成（:8189，同一个 ComfyUI，一张卡一个按钮）**、视觉理解（:8000）。点启动后按钮显示"启动中 Ns"、面板下方出现进度条（已等待秒数 / 就绪耗时 / 失败原因），并每 3 秒刷新状态（ComfyUI 冷加载需 1-4 分钟）；手动点「刷新」会绕过 2 秒缓存并显示更新时间/耗时。手工停止某个实例时，正在使用它的任务会一起中断（避免任务继续轮询、状态面板还显示就绪）。也可通过 MCP `baihua_studio_service` 或 API `POST /api/studio/service/{name}/start` / `POST /api/studio/service/{name}/stop` 操作。
+- **手动启停**：生成工作室页顶部的服务面板**按后端实例**展示——共 3 张卡：文生图（:8188）、**图生图 / 视频生成（:8189，同一个 ComfyUI，一张卡一个按钮）**、视觉理解（端口与分组取当前平台的主视觉端点：macOS 默认 `:8011` / `mlx-vlm`，Windows/Linux 默认 `:8000` / `ovms`）。点启动后按钮显示"启动中 Ns"、面板下方出现进度条（已等待秒数 / 就绪耗时 / 失败原因），并每 3 秒刷新状态（ComfyUI 冷加载需 1-4 分钟）；手动点「刷新」会绕过 2 秒缓存并显示更新时间/耗时。手工停止某个实例时，正在使用它的任务会一起中断（避免任务继续轮询、状态面板还显示就绪）。也可通过 MCP `baihua_studio_service` 或 API `POST /api/studio/service/{name}/start` / `POST /api/studio/service/{name}/stop` 操作。
   > 路由注意：属性路由里 `{action}` 是保留 token（按动作名匹配），**不要**写成 `service/{name}/{action}`，否则 /start /stop 一律 404（`StudioRoutesTests` 有回归锁）。
 - **同开不互斥**：启动 :8188 不会停止 :8189（本机实测可共存），任务队列仍单 worker 串行，避免同时提交多个 GPU 重任务。共享 :8189 的 edit 与 video 停其一会同时停止该端口的服务。
-- **配置**：`StartOvScript` / `StartMainScript` 指向 `~\.baihua\comfyui-integration\start-comfy-*.ps1`（已按本机路径写入 appsettings）；`BhScript` 留空时自动查找 `%BAIHUA_HOME%\bin\bh.ps1` 或从程序集目录向上找仓库 `tools\bh\bh.ps1`，用于 `bh ovms start/stop`。脚本缺失时按需启动会失败并在任务错误中提示，不会静默挂起。
+- **配置**：`StartOvScript` / `StartMainScript` 指向 `~\.baihua\comfyui-integration\start-comfy-*.ps1`（已按本机路径写入 appsettings）；`BhScript` 留空时自动查找 `%BAIHUA_HOME%\bin\bh.ps1` 或从程序集目录向上找仓库 `tools\bh\bh.ps1`（macOS/Linux 找 `bh.sh` 并用 `/bin/bash` 执行），用于 `bh ovms start/stop` / `bh mlx-vlm start/stop`。脚本缺失时按需启动会失败并在任务错误中提示，不会静默挂起。
+
+### 13.1 多平台视觉端点（macOS / Windows / Linux）
+
+视觉理解与发票 OCR 共用 `ComfyStudioVisionClient`，端点由 `VisionEndpointResolver`（`services/Baihua.Core/Services/ComfyStudioVisionEndpoints.cs`）解析：
+
+- **`VisionEndpoints` 非空时优先**：只保留 `Enabled=true`、`Platforms` 匹配当前系统、`BaseUrl`/`Model` 非空的条目；按 `Priority` 升序（同优先级按配置顺序）调用，失败自动回退下一个。无匹配条目时抛出可读错误（提示检查 Enabled / Platforms / BaseUrl / Model）。`Platforms` 为空或 `*` 表示全平台；平台别名 `macos/mac/osx/darwin`、`windows/win/win32/win64`、`linux` 自动归一化。
+- **留空则推导默认**：macOS 先加 MLX-VLM（`MlxVisionUrl` / `MlxVisionModel`，默认 `http://127.0.0.1:8011` / `mlx-community/Qwen3-VL-4B-Instruct-4bit`，优先级 10），再加 OVMS（`OvmsUrl` / `VisionModel`，默认 `http://127.0.0.1:8000` / `qwen3-vl-4b`，优先级 20）；Windows/Linux 只有 OVMS。`MlxVisionUrl=""` 可在 macOS 上关掉默认 MLX 端点。
+- **端点字段**：`Id`（也作为状态分组，如 `mlx-vlm`/`ovms`）、`Label`（日志/错误里的展示名）、`BaseUrl`（带不带 `/v1` 均可，自动拼成 `/v1/chat/completions`）、`Model`、`Enabled`、`Platforms`、`Priority`、`Runtime`、`ApiKey`（可选 Bearer，远程服务用）、`TimeoutMinutes`（0 = 沿用 `VisionTimeoutMinutes`）。`Runtime` 留空时按 `Id` 推导（`mlx`/`mlx-vlm` → `mlx-vlm`，`ovms` → `ovms`）。
+- **调用与报错**：每次请求按解析顺序依次尝试；连接失败 / HTTP 错误 / 超时 / 响应缺字段都回退下一个；单个端点失败保留原异常，全部失败汇总为一条错误并列出每个端点的地址、模型与失败原因。调用方取消不会继续尝试后续端点。成功结果带实际命中的端点，OCR 日志会记录端点与模型。
+- **启停与探测**：服务状态里的视觉端口/分组取**主端点**（优先级最高）；`POST /api/studio/service/vision/start|stop` 只会对本机且 `Runtime` 为 `mlx-vlm` 或 `ovms` 的端点执行对应 `bh` 命令（远程地址或未配置受支持运行时报可读错误），探测也只看主端点。`bh.sh` 在 macOS/Linux 用 `/bin/bash` 执行，Windows/`.ps1` 走 `pwsh`。
+- **默认配置**：`services/Baihua.Server/appsettings.json` 里的 `VisionEndpoints` 已列出 macOS 的 `mlx-vlm` 与全平台的 `ovms`；新增远程 OpenAI 兼容视觉服务时追加一条 endpoint 即可（例如 `Platforms: ["*"]`、`Priority: 1`、`ApiKey`、`TimeoutMinutes`），无需改代码。
+- **平台准备**：macOS 用 `bh mlx-vlm install` 准备 MLX-VLM（见 `docs/MACOS_NATIVE.md`）；Windows/Linux 用 OVMS（`bh ovms install`）。某个视觉端点不可用时，发票 OCR 与工作台会返回明确的失败提示，不影响其它功能。

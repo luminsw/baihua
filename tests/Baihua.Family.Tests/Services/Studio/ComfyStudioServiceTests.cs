@@ -674,8 +674,10 @@ public sealed class ComfyStudioServiceTests
         };
         using var host = new StudioHost();
         // 假启动脚本：立刻正常退出（测试里绝不允许真的拉起 ComfyUI）；随后测试把探测翻成就绪
-        var scriptPath = Path.Combine(host.DataDir, "fake-start.ps1");
-        File.WriteAllText(scriptPath, "Start-Sleep -Milliseconds 200\nexit 0\n");
+        var scriptPath = Path.Combine(host.DataDir, OperatingSystem.IsWindows() ? "fake-start.ps1" : "fake-start.sh");
+        File.WriteAllText(scriptPath, OperatingSystem.IsWindows()
+            ? "Start-Sleep -Milliseconds 200\nexit 0\n"
+            : "#!/bin/bash\nsleep 0.2\nexit 0\n");
 
         host.Options.ComfyOvUrl = comfy.BaseUrl;
         host.Options.StartOvScript = scriptPath;
@@ -1525,8 +1527,10 @@ public sealed class ComfyStudioServiceTests
     public async Task StartService_ScriptFailsImmediately_ReportsExitCodeAndOutput()
     {
         using var host = new StudioHost();
-        var scriptPath = Path.Combine(host.DataDir, "failing-start.ps1");
-        File.WriteAllText(scriptPath, "Write-Output 'boom from start script'\nexit 3\n");
+        var scriptPath = Path.Combine(host.DataDir, OperatingSystem.IsWindows() ? "failing-start.ps1" : "failing-start.sh");
+        File.WriteAllText(scriptPath, OperatingSystem.IsWindows()
+            ? "Write-Output 'boom from start script'\nexit 3\n"
+            : "#!/bin/bash\necho 'boom from start script'\nexit 3\n");
         host.Options.StartOvScript = scriptPath;
         var svc = host.CreateService();
 

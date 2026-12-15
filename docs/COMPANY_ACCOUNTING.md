@@ -322,13 +322,13 @@ public class CompanyTaxEstimate
 ### 7.12 发票 OCR 辅助识别（P2 / I12）
 
 - 定位：仅做「上传发票图片 → 模型抽取字段 → 预填发票表单」，识别结果必须由用户核对后手动保存；不自动建票、不落库、不读写账套数据。
-- 模型：复用本机 OVMS 视觉模型（`ComfyStudioOptions.OvmsUrl` / `VisionModel`，默认 `http://127.0.0.1:8000` / `qwen3-vl-4b`）；OVMS 不可用时返回明确提示，不影响手工录票。
+- 模型：通过百花视觉端点调用 OpenAI 兼容视觉模型（`ComfyStudio:VisionEndpoints`；留空时按平台推导默认值）。默认配置下 macOS 优先本机 MLX-VLM（`http://127.0.0.1:8011` / `mlx-community/Qwen3-VL-4B-Instruct-4bit`，`bh mlx-vlm install`），Windows/Linux 用 OVMS（`http://127.0.0.1:8000` / `qwen3-vl-4b`），失败按优先级自动回退；全部不可用时返回明确提示并列出各端点，不影响手工录票。
 - 输入限制：仅支持 JPG / PNG / WebP / GIF 图片（按文件头校验，不支持 PDF）；≤ 8 MB；Base64 传输；方向 `output` / `input` 决定「对方」取购买方还是销售方。
 - 识别字段：票种（专票/普票/其他）、发票号码、发票代码、开票日期、销售方/购买方名称与税号、项目名称、不含税金额、税率、税额、价税合计；缺失或无法识别的字段返回 null/空，由用户补齐。
 - 解析规则：提示模型只输出 JSON；服务端截取第一个完整 JSON 对象（忽略 `<think>` 块、Markdown 代码围栏与前后解释文字）；税率兼容 `13%`、`0.13`、`13`（> 1 按百分数折算，免税/不征税按 0），金额去除货币符号/千分位逗号/括号负数；日期兼容 `yyyy-MM-dd`、`yyyy/M/d`、`yyyy.MM.dd`、`yyyy年M月d日`、`yyyyMMdd`；文本超长按发票字段上限（号码/代码/税号 40、名称/项目 100）截断。
 - 接口：`POST /api/company-accounting/invoices/ocr`，请求 `{ direction, fileName?, contentBase64 }`，返回 `CompanyInvoiceOcrResultDto`（`direction/kind/number/invoiceCode/issueDate/counterpartyName/counterpartyTaxNo/seller*/buyer*/itemName/amountExclTax/taxRate/taxAmount/totalAmount/rawText`）；请求校验失败 400，模型/服务不可用 500 并返回可读错误。
 - 联动：发票页签「新增 / 编辑发票」表单顶部增加可选图片选择（识别中提示、完成/失败提示）；识别成功只覆盖识别到的字段，保留未识别字段原值（如从待办清单预填的对方、合计），不改备注与关联流水，不自动保存。
-- 说明：仅 macOS 且只部署 MLX 文本模型时无视觉模型，该功能不可用，属可选增强；启用 OVMS 视觉模型后可用。
+- 说明：该功能依赖可用的视觉模型端点，属可选增强；macOS 需先执行 `bh mlx-vlm install`（或配置 OVMS / 远程 OpenAI 兼容视觉端点），Windows/Linux 需部署 OVMS。端点配置与回退规则见 `docs/COMFY_MULTIMODAL.md` §13.1 与 `docs/MACOS_NATIVE.md`。
 
 ---
 
@@ -479,7 +479,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | POST | `/invoices` | 新增发票（金额自动补齐/校验、唯一号检查） |
 | PUT | `/invoices/{id}` | 修改发票（含作废/恢复、改关联流水） |
 | DELETE | `/invoices/{id}` | 删除误录发票（仅未关联流水时允许；已开票建议作废） |
-| POST | `/invoices/ocr` | 发票图片 OCR 辅助识别（返回预填字段，不落库；需本机 OVMS 视觉模型） |
+| POST | `/invoices/ocr` | 发票图片 OCR 辅助识别（返回预填字段，不落库；需可用的视觉模型端点，默认 macOS MLX-VLM / 其它平台 OVMS） |
 | GET | `/pending-invoices` | 待开票收入 / 缺成本票支出清单（含笔数金额） |
 | GET | `/tax-estimate?year=&quarter=` | 季度税费估算（含参数快照与 notes） |
 | GET | `/export/transactions.csv?year=&quarter=` 或 `?from=&to=` | 导出流水 CSV（UTF-8 BOM） |
@@ -565,7 +565,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
   - CSV：UTF-8 BOM、逗号/引号/换行转义、空值处理；
   - 银行流水 CSV 导入：银行/支付宝（GB18030）/微信（UTF-8 BOM）格式解析、表头定位、配对列/方向列/正负号规则、跳过行与错误行行号、分类与需票建议；预览统计与校验、勾选与覆盖导入后余额/汇总更新、重复导入跳过、同文件完全相同两笔按 occurrence 判重、编辑后指纹保留、手工流水不冲突、账套/账户隔离；老库 `CompanyTransactions` 补 `ImportHash` 列幂等；
   - 自定义分类：预置 `Id=null`/`IsPreset=true`、自定义合并顺序、空名/超长/非法类型/保留分类/同类型重名校验、不同类型同名允许、删除后历史流水与汇总保留原分类、跨账套隔离；`CompanyCategories` 建表与 `(BookId, Type, Name)` 唯一索引；
-  - 发票 OCR：图片头/大小/方向/非 PDF 校验，模型 JSON 提取（think 块、Markdown 围栏、嵌套花括号、非 JSON），金额/税率/日期解析，销项/进项对方映射，超长截断，OVMS 成功/HTTP 错误/不可达/超时/空返回；
+  - 发票 OCR：图片头/大小/方向/非 PDF 校验，模型 JSON 提取（think 块、Markdown 围栏、嵌套花括号、非 JSON），金额/税率/日期解析，销项/进项对方映射，超长截断，视觉端点成功/HTTP 错误/不可达/超时/空返回，以及多端点按优先级回退、全部失败汇总报错；
   - 账套隔离：不同 `BookId` 的数据互不可见。
 - 每项交付前：`dotnet build services/BaiHua.slnx -c Release` + `dotnet test tests/Baihua.Family.Tests`（涉及 WebUI 再加颜色校验）。
 
@@ -581,7 +581,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | 预置分类不够用 | 已支持按账套自定义分类（I11，见 §7.11），流水/导入下拉同步；历史流水按原分类文字保留 |
 | 是否需要多账套 | 数据模型从第一天带 `BookId` 并做隔离测试；切换界面放 P2 |
 | 默认税参数字段较多 | 税务页签提供「恢复默认」按钮，恢复上表默认值 |
-| 发票 OCR 识别不准或视觉服务未启动 | 仅作可选预填辅助、绝不自动保存；OVMS 不可用时给出明确提示，不影响手工录票；不支持 PDF |
+| 发票 OCR 识别不准或视觉服务未启动 | 仅作可选预填辅助、绝不自动保存；视觉端点不可用时给出明确提示（列出已尝试端点），不影响手工录票；不支持 PDF |
 
 ---
 

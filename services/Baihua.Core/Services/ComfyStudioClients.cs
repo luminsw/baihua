@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.WebSockets;
 using System.Text;
@@ -329,7 +330,10 @@ public sealed record ComfyProgressSnapshot(int Step, int Max, string PromptId, s
 public sealed record StudioComfyFile(string Filename, string Subfolder, string Type);
 public sealed record StudioComfyResult(bool IsError, List<StudioComfyFile> Files, string? Error);
 
-/// <summary> OVMS OpenAI 兼容视觉客户端：图生文 / 视频生文（多帧图片）。</summary>
+/// <summary>
+/// OpenAI 兼容视觉客户端（多平台路由）：按 <see cref="VisionEndpointResolver"/> 解析出的
+/// 端点顺序依次尝试（macOS 默认 MLX-VLM → OVMS，Windows/Linux 默认 OVMS），失败自动回退。
+/// </summary>
 public sealed class ComfyStudioVisionClient
 {
     private readonly IHttpClientFactory _factory;
@@ -348,25 +352,100 @@ public sealed class ComfyStudioVisionClient
 
     public async Task<bool> ProbeAsync(CancellationToken ct = default)
     {
+        List<VisionEndpoint> endpoints;
         try
         {
-            using var client = _factory.CreateClient();
-            client.BaseAddress = new Uri(_options.OvmsUrl.TrimEnd('/') + "/");
-            client.Timeout = TimeSpan.FromSeconds(3);
-            using var resp = await client.GetAsync("/v1/models", ct);
-            return resp.IsSuccessStatusCode;
+            endpoints = VisionEndpointResolver.Resolve(_options);
         }
         catch (Exception ex)
         {
-            _logger.LogDebug("OVMS 探测失败: {Message}", ex.Message);
+            _logger.LogWarning(ex, "视觉端点配置无效，无法探测");
+            return false;
+        }
+
+        foreach (var endpoint in endpoints)
+        {
+            try
+            {
+                if (await ProbeEndpointAsync(endpoint, ct)) return true;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    internal async Task<bool> ProbeEndpointAsync(VisionEndpoint endpoint, CancellationToken ct = default)
+    {
+        try
+        {
+            using var client = CreateClient(endpoint, TimeSpan.FromSeconds(3));
+            using var resp = await client.GetAsync(endpoint.RelativePath("models"), ct);
+            return resp.IsSuccessStatusCode;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug("{Endpoint} 探测失败: {Message}", endpoint.DisplayName, ex.Message);
             return false;
         }
     }
 
     public async Task<string> DescribeAsync(string question, IReadOnlyList<byte[]> images, CancellationToken ct = default)
+        => (await DescribeDetailedAsync(question, images, ct)).Text;
+
+    public async Task<VisionDescribeResult> DescribeDetailedAsync(
+        string question, IReadOnlyList<byte[]> images, CancellationToken ct = default)
     {
         if (images.Count == 0) throw new ArgumentException("视觉理解需要至少一张图片", nameof(images));
 
+        var endpoints = VisionEndpointResolver.Resolve(_options);
+        var content = BuildContent(question, images);
+        var failures = new List<(VisionEndpoint Endpoint, Exception Error)>();
+
+        foreach (var endpoint in endpoints)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                using var client = CreateClient(endpoint, endpoint.Timeout);
+                using var resp = await client.PostAsJsonAsync(endpoint.RelativePath("chat/completions"), new
+                {
+                    model = endpoint.Model,
+                    messages = new[] { new { role = "user", content } },
+                    max_tokens = 1024
+                }, JsonOptions, ct);
+                var body = await resp.Content.ReadAsStringAsync(ct);
+                if (!resp.IsSuccessStatusCode)
+                    throw new InvalidOperationException($"{endpoint.DisplayName} 返回 {(int)resp.StatusCode}: {Truncate(body, 400)}");
+                var text = ParseContent(body, endpoint.DisplayName);
+                if (failures.Count > 0)
+                    _logger.LogWarning("视觉端点回退成功：{Endpoint}（先前失败 {Count} 个）", endpoint.Target, failures.Count);
+                return new VisionDescribeResult(text, endpoint);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // 单端点保持旧行为（原异常类型/消息不变）；多端点聚合失败原因，避免只剩最后一个端点掩盖前因
+                if (endpoints.Count == 1) throw;
+                failures.Add((endpoint, ex));
+                _logger.LogWarning(ex, "视觉端点 {Endpoint} 调用失败，尝试下一个", endpoint.Target);
+            }
+        }
+
+        throw new InvalidOperationException(BuildAllFailedMessage(failures));
+    }
+
+    private static List<object> BuildContent(string question, IReadOnlyList<byte[]> images)
+    {
         var content = new List<object>();
         if (images.Count > 1)
             content.Add(new { type = "text", text = "以下图片按时间顺序来自同一段视频，请把它们理解为连续画面，而不是无关场景。" });
@@ -377,27 +456,38 @@ public sealed class ComfyStudioVisionClient
             var dataUrl = $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
             content.Add(new { type = "image_url", image_url = new { url = dataUrl } });
         }
-
-        using var client = _factory.CreateClient();
-        client.BaseAddress = new Uri(_options.OvmsUrl.TrimEnd('/') + "/");
-        client.Timeout = TimeSpan.FromMinutes(_options.VisionTimeoutMinutes);
-        using var resp = await client.PostAsJsonAsync("/v1/chat/completions", new
-        {
-            model = _options.VisionModel,
-            messages = new[] { new { role = "user", content } },
-            max_tokens = 1024
-        }, JsonOptions, ct);
-        var body = await resp.Content.ReadAsStringAsync(ct);
-        if (!resp.IsSuccessStatusCode)
-            throw new InvalidOperationException($"OVMS 返回 {(int)resp.StatusCode}: {Truncate(body, 400)}");
-        return ParseContent(body);
+        return content;
     }
+
+    private HttpClient CreateClient(VisionEndpoint endpoint, TimeSpan timeout)
+    {
+        var client = _factory.CreateClient();
+        client.BaseAddress = new Uri(endpoint.BaseUrl.TrimEnd('/') + "/");
+        client.Timeout = timeout;
+        if (!string.IsNullOrWhiteSpace(endpoint.ApiKey))
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", endpoint.ApiKey);
+        return client;
+    }
+
+    private static string BuildAllFailedMessage(List<(VisionEndpoint Endpoint, Exception Error)> failures)
+    {
+        var details = failures.Select(f => $"{f.Endpoint.Target}：{DescribeFailure(f.Error)}");
+        return "所有视觉模型端点均调用失败：" + string.Join("；", details);
+    }
+
+    private static string DescribeFailure(Exception ex) => ex switch
+    {
+        TaskCanceledException => "请求超时",
+        TimeoutException => "请求超时",
+        HttpRequestException hre => $"无法连接（{hre.Message}）",
+        _ => ex.Message
+    };
 
     /// <summary>
     /// 解析 OpenAI 兼容响应。用 GetProperty 链会抛 KeyNotFoundException（用户只看到
     /// "The given key was not present"），这里改成带响应体摘要的可读错误。
     /// </summary>
-    internal static string ParseContent(string body)
+    internal static string ParseContent(string body, string source = "OVMS")
     {
         try
         {
@@ -418,7 +508,7 @@ public sealed class ComfyStudioVisionClient
         }
         catch (JsonException) { }
 
-        throw new InvalidOperationException($"OVMS 响应缺少 choices[0].message.content: {Truncate(body, 400)}");
+        throw new InvalidOperationException($"{source} 响应缺少 choices[0].message.content: {Truncate(body, 400)}");
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };

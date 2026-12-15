@@ -399,6 +399,8 @@ internal sealed class StudioHost : IDisposable
             ComfyOvUrl = "http://127.0.0.1:1",
             ComfyMainUrl = "http://127.0.0.1:1",
             OvmsUrl = "http://127.0.0.1:1",
+            // 测试默认只测 OVMS 单端点；需要多平台的用例自行配置 VisionEndpoints / MlxVisionUrl
+            MlxVisionUrl = "",
             TaskTimeoutMinutes = 30,
             VisionTimeoutMinutes = 10,
             RetentionDays = 30,

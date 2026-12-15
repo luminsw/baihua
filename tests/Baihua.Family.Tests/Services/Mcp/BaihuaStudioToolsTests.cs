@@ -36,7 +36,9 @@ public sealed class BaihuaStudioToolsTests : IDisposable
             // 指向不存在的脚本：测试里绝不允许真的拉起 ComfyUI / bh
             StartOvScript = Path.Combine(_dataDir, "no-such-ov.ps1"),
             StartMainScript = Path.Combine(_dataDir, "no-such-main.ps1"),
-            BhScript = Path.Combine(_dataDir, "no-such-bh.ps1")
+            BhScript = Path.Combine(_dataDir, "no-such-bh.ps1"),
+            OvmsUrl = "http://127.0.0.1:1",
+            MlxVisionUrl = ""
         });
 
         var factory = new Mock<IHttpClientFactory>();

@@ -359,12 +359,89 @@ public class CompanyAccountingInvoiceOcrTests
         Assert.Contains("未能从模型输出中解析", nonJson.Message);
     }
 
+    [Fact]
+    public async Task RecognizeAsync_FallsBackAcrossVisionEndpoints_AndUsesWinner()
+    {
+        var (svc, handler) = CreateService(o =>
+        {
+            o.VisionEndpoints =
+            [
+                new VisionEndpointOption
+                {
+                    Id = "mlx-vlm", Label = "MLX 视觉模型", BaseUrl = "http://127.0.0.1:8011",
+                    Model = "mlx-vl", Priority = 10, Runtime = "mlx-vlm"
+                },
+                new VisionEndpointOption
+                {
+                    Id = "ovms", Label = "OVMS", BaseUrl = "http://127.0.0.1:8000",
+                    Model = "qwen3-vl-4b", Priority = 20, Runtime = "ovms"
+                }
+            ];
+        });
+        handler.Handler = (request, _) =>
+        {
+            if (request.RequestUri!.Port == 8011)
+                throw new HttpRequestException("Connection refused");
+            return Json(HttpStatusCode.OK, Completion("""
+                {"kind":"special","number":"123","sellerName":"销售方","buyerName":"购买方","totalAmount":"106.00"}
+                """));
+        };
+
+        var result = await svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+        {
+            Direction = CompanyInvoiceDirections.Output,
+            ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng())
+        });
+
+        Assert.Equal("123", result.Number);
+        Assert.Equal("购买方", result.CounterpartyName);
+        Assert.Equal(106.00m, result.TotalAmount);
+        Assert.Equal(2, handler.Requests.Count);
+        using var first = JsonDocument.Parse(handler.RequestBodies[0]!);
+        Assert.Equal("mlx-vl", first.RootElement.GetProperty("model").GetString());
+        using var second = JsonDocument.Parse(handler.RequestBodies[1]!);
+        Assert.Equal("qwen3-vl-4b", second.RootElement.GetProperty("model").GetString());
+    }
+
+    [Fact]
+    public async Task RecognizeAsync_AllEndpointsUnreachable_ReportsAllTargets()
+    {
+        var (svc, handler) = CreateService(o =>
+        {
+            o.VisionEndpoints =
+            [
+                new VisionEndpointOption
+                {
+                    Id = "mlx-vlm", Label = "MLX 视觉模型", BaseUrl = "http://127.0.0.1:8011",
+                    Model = "mlx-vl", Priority = 10, Runtime = "mlx-vlm"
+                },
+                new VisionEndpointOption
+                {
+                    Id = "ovms", Label = "OVMS", BaseUrl = "http://127.0.0.1:8000",
+                    Model = "qwen3-vl-4b", Priority = 20, Runtime = "ovms"
+                }
+            ];
+        });
+        handler.Handler = (_, _) => throw new HttpRequestException("Connection refused");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+            {
+                ContentBase64 = Convert.ToBase64String(StudioHost.TinyJpeg())
+            }));
+
+        Assert.Contains("视觉模型调用失败", ex.Message);
+        Assert.Contains("MLX 视觉模型", ex.Message);
+        Assert.Contains("OVMS", ex.Message);
+        Assert.Contains("无法连接", ex.Message);
+    }
+
     // ---------------- 辅助 ----------------
 
     private static (CompanyInvoiceOcrService Service, StubHttpHandler Handler) CreateService(
         Action<ComfyStudioOptions>? configure = null)
     {
-        var options = new ComfyStudioOptions();
+        var options = new ComfyStudioOptions { MlxVisionUrl = "" };
         configure?.Invoke(options);
         var handler = new StubHttpHandler();
         var vision = new ComfyStudioVisionClient(

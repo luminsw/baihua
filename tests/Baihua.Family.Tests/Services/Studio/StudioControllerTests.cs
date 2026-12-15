@@ -41,7 +41,9 @@ public sealed class StudioControllerTests
             Assert.Contains("text2image", status.Services.Keys);
             Assert.Equal(8188, status.Services["text2image"].Port);
             Assert.Equal(8189, status.Services["video"].Port);
-            Assert.Equal(8000, status.Services["vision"].Port);
+            // 视觉端口来自主视觉端点配置（StudioHost 指向 http://127.0.0.1:1）
+            Assert.Equal(1, status.Services["vision"].Port);
+            Assert.Equal("ovms", status.Services["vision"].Group);
         }
     }
 

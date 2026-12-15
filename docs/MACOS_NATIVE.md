@@ -267,6 +267,40 @@ bh mlx stop                  # 停止（venv 与模型缓存保留）
 - **数据与卸载**：venv 在 `$BAIHUA_HOME/mlx/venv`，模型缓存在 `~/.cache/huggingface`（受 HF_ENDPOINT 影响），
   launchd 单元 `~/Library/LaunchAgents/com.baihua.mlx.plist`。`bh mlx stop` 只停服务不删数据。
 
+### MLX-VLM（视觉理解，:8011）
+
+`mlx_lm` 只做文本，不能读图；发票 OCR、生成工作室的「图生文 / 视频生文」需要视觉模型时，
+macOS arm64 用 **MLX-VLM**（`mlx-vlm` 包，模型默认 `mlx-community/Qwen3-VL-4B-Instruct-4bit`，
+4bit 约 3.1GB）。它与文本 MLX（:8010）是两个独立服务，不必装文本模型才能用视觉理解。
+
+```bash
+bh mlx-vlm install              # 装 mlx-vlm + 下载模型 + 离线 HF 缓存 + launchd 托管（:8011）
+bh mlx-vlm status               # RUNNING / 未安装 / 已安装未运行
+bh mlx-vlm logs 100             # 看启动、模型加载与请求日志
+bh mlx-vlm start|stop|restart
+```
+
+- **要求**：macOS arm64 + Python ≥3.10；已有 venv 时直接复用，不要求系统 `python3` 达标。
+  首次创建 venv 会按 `python3.14 … python3.10 → python3` 找到第一个合规解释器；
+  也可用 `BAIHUA_MLX_VL_PYTHON=/path/to/python3` 指定。venv 在 `$BAIHUA_HOME/mlx-vl/venv`。
+- **端口与配置**：默认 `:8011`、绑 `0.0.0.0`；`BAIHUA_MLX_VL_PORT` / `BAIHUA_MLX_VL_HOST` /
+  `BAIHUA_MLX_VL_MODEL` / `BAIHUA_MLX_VL_HF_ENDPOINT` 可覆盖。`BAIHUA_MLX_VL_UPGRADE=1 bh mlx-vlm install`
+  可在已安装时强制升级 `mlx-vlm`。
+- **模型下载**：文件放在 `$BAIHUA_HOME/mlx-vl/model`，`install` 优先从 **ModelScope** 拉取
+  （逐文件校验大小与 SHA-256），失败再回退 HuggingFace 镜像（默认 `https://hf-mirror.com`）。
+  目录已有 `config.json` 与 `*.safetensors` 时跳过下载；中断后重跑会只补缺失/校验不通过的文件。
+- **离线 HF 缓存（重要）**：`mlx_vlm.server` 按 `--model` 字符串精确识别模型；若启动参数是本地路径、
+  请求却带 repo id，它会尝试重新联网下载。`install`/`start` 会把模型文件软链到
+  `$BAIHUA_HOME/mlx-vl/hf-cache/models--<org>--<repo>/{refs/main,snapshots/<commit>}`，
+  启动时传 repo id 并设置 `HF_HUB_OFFLINE=1`，因此启动和识别都不依赖网络。
+  改 `BAIHUA_MLX_VL_MODEL` 或改 `ComfyStudio:MlxVisionModel` 时，两边必须一致且模型文件已就位。
+- **就绪判定**：以 `GET /health` 返回 `"model_ready":true` 为准（不是端口一开就算就绪）；
+  首次加载约 2 秒。launchd 单元 `~/Library/LaunchAgents/com.baihua.mlx-vlm.plist`，
+  加载失败时回退后台进程（pid `$BAIHUA_HOME/mlx-vl/mlx-vlm.pid`），日志在 `$BAIHUA_HOME/logs/mlx-vlm.log`。
+- **接入百花**：`services/Baihua.Server/appsettings.json` 的 `ComfyStudio:VisionEndpoints` 默认已包含
+  macOS 的 `mlx-vlm`（优先级 10，`:8011`）与全平台的 `ovms`（优先级 20，`:8000`）；
+  于是 macOS 上发票 OCR 与视觉理解默认走本机 MLX-VLM，失败自动回退 OVMS。`bh mlx-vlm stop` 只停服务不删 venv/模型。
+
 ## 与 Linux 实现的差异
 
 | 能力 | Linux | macOS |

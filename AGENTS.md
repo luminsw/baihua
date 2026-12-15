@@ -279,6 +279,7 @@ dotnet build services/BaiHua.slnx -c Release
 | Baihua.Web | 5177 | HTTP Blazor Server（仍是独立进程） |
 | OVMS（本地推理） | 8000 | OpenAI 兼容；Windows 为 wslc 容器 `ovms-gpu`，Linux 用 compose `--profile inference` 的 `openvino` 容器或自行部署。**Apple Silicon 用不了 OVMS/OpenVINO**，改用 :8010 的 MLX |
 | MLX（Apple Silicon 本地推理） | 8010 | **仅 macOS arm64**：`bh mlx install` 装 mlx-lm + 下载模型，OpenAI 兼容 `/v1`，launchd（失败时回退后台进程）托管；替代 Windows 的 OVMS。见 `docs/MACOS_NATIVE.md` |
+| MLX-VLM（Apple Silicon 视觉理解） | 8011 | **仅 macOS arm64**：`bh mlx-vlm install` 装 mlx-vlm + 下载 Qwen3-VL-4B-Instruct-4bit（ModelScope 优先、离线 HF 缓存）+ launchd 托管，OpenAI 兼容 `/v1`；发票 OCR / 视觉理解默认端点（失败回退 OVMS）。见 `docs/MACOS_NATIVE.md` |
 | Open WebUI | 8080 | AI 对话页（独立应用，**可选**）：Windows 统一为 wslc 容器 `bh-open-webui`（数据卷 `bh-openwebui-data`，镜像固定 v0.13.5）；Linux 不在默认部署里，Web 的 `/open-webui` 是入口页（打开链接 + 部署步骤），需要时自行 docker run |
 | OpenObserve（观测） | 5082 | 指标/日志后端（**可选**，缺失仅观测降级）：Windows 为 wslc 容器 `bh-openobserve`（数据卷 `bh-openobserve-data`，容器内 5080 → 宿主回环 5082），`bh openobserve start/stop/status/logs` 管理 |
 | ComfyUI OpenVINO（本机多模态） | 8188 | Windows 文生图；仅按需启动，见 `docs/COMFY_MULTIMODAL.md` |

@@ -455,7 +455,7 @@ public sealed class ComfyStudioVisionClientTests
     private static (ComfyStudioVisionClient Client, StubHttpHandler Handler) CreateClient(
         Action<ComfyStudioOptions>? configure = null)
     {
-        var options = new ComfyStudioOptions();
+        var options = new ComfyStudioOptions { MlxVisionUrl = "" };
         configure?.Invoke(options);
         var handler = new StubHttpHandler();
         var client = new ComfyStudioVisionClient(

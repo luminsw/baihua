@@ -556,6 +556,7 @@ public sealed class ComfyStudioService : BackgroundService
         await Task.WhenAll(ovTask, mainTask, visionTask);
 
         var runningTask = _tasks.Values.FirstOrDefault(t => t.Status == "running");
+        var primaryVision = TryResolvePrimaryVisionEndpoint();
         var status = new StudioStatusDto
         {
             Queue = Volatile.Read(ref _queueDepth),
@@ -565,7 +566,14 @@ public sealed class ComfyStudioService : BackgroundService
         status.Services["text2image"] = new StudioServiceStatusDto { Key = "text2image", Label = "文生图", Port = 8188, Ready = await ovTask, Group = "comfy-ov" };
         status.Services["edit"] = new StudioServiceStatusDto { Key = "edit", Label = "图生图", Port = 8189, Ready = await mainTask, Group = "comfy-main" };
         status.Services["video"] = new StudioServiceStatusDto { Key = "video", Label = "视频生成", Port = 8189, Ready = await mainTask, Group = "comfy-main" };
-        status.Services["vision"] = new StudioServiceStatusDto { Key = "vision", Label = "视觉理解", Port = 8000, Ready = await visionTask, Group = "ovms" };
+        status.Services["vision"] = new StudioServiceStatusDto
+        {
+            Key = "vision",
+            Label = "视觉理解",
+            Port = primaryVision?.TryGetPort() ?? 0,
+            Ready = await visionTask,
+            Group = primaryVision?.Id ?? "ovms"
+        };
         MarkRunningServiceReady(status, runningTask);
 
         _statusCache = status;
@@ -819,13 +827,58 @@ public sealed class ComfyStudioService : BackgroundService
     private static bool IsValidService(string name) => name is "text2image" or "edit" or "video" or "vision";
 
     /// <summary>统一就绪探测：按服务名探测对应后端（不读缓存，用于启停判定）。</summary>
-    private Task<bool> ProbeServiceAsync(string name, CancellationToken ct) => name switch
+    private async Task<bool> ProbeServiceAsync(string name, CancellationToken ct)
     {
-        "text2image" => _comfy.ProbeAsync(_options.ComfyOvUrl, ct),
-        "edit" or "video" => _comfy.ProbeAsync(_options.ComfyMainUrl, ct),
-        "vision" => _vision.ProbeAsync(ct),
-        _ => Task.FromResult(false)
-    };
+        switch (name)
+        {
+            case "text2image":
+                return await _comfy.ProbeAsync(_options.ComfyOvUrl, ct);
+            case "edit":
+            case "video":
+                return await _comfy.ProbeAsync(_options.ComfyMainUrl, ct);
+            case "vision":
+                // 启停针对主端点（优先级最高），避免回退端点还活着导致「已停止」永远等不到
+                return await _vision.ProbeEndpointAsync(RequirePrimaryVisionEndpoint(), ct);
+            default:
+                return false;
+        }
+    }
+
+    private VisionEndpoint RequirePrimaryVisionEndpoint()
+    {
+        var endpoints = VisionEndpointResolver.Resolve(_options);
+        if (endpoints.Count == 0)
+            throw new InvalidOperationException("未配置可用的视觉端点");
+        return endpoints[0];
+    }
+
+    private VisionEndpoint? TryResolvePrimaryVisionEndpoint()
+    {
+        try
+        {
+            return VisionEndpointResolver.Resolve(_options).FirstOrDefault();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string[] VisionRuntimeArgs(VisionEndpoint endpoint, string action)
+    {
+        var verb = action == "start" ? "启动" : "停止";
+        if (!endpoint.IsLocal)
+            throw new InvalidOperationException(
+                $"视觉端点 {endpoint.Target} 不是本机地址，无法自动{verb}；请手工管理该服务");
+        var command = endpoint.Runtime switch
+        {
+            VisionEndpointResolver.RuntimeMlxVlm => "mlx-vlm",
+            VisionEndpointResolver.RuntimeOvms => "ovms",
+            _ => throw new InvalidOperationException(
+                $"视觉端点 {endpoint.Target} 未配置受支持的本地运行时（Runtime 支持 mlx-vlm / ovms），无法自动{verb}")
+        };
+        return [command, action];
+    }
 
     /// <summary>
     /// 按需启动：任务执行前若目标服务未就绪且开启了 AutoStartServices，则自动拉起并等待就绪。
@@ -901,7 +954,7 @@ public sealed class ComfyStudioService : BackgroundService
                 // full load 占满 16GB，采样时 fp8 反量化必 OOM。改用 --novram 分块加载。
                 await SpawnAsync(_options.StartMainScript, new[] { "-NoVram", "-CpuVae" }, "comfy-main"); break;
             case "vision":
-                await SpawnAsync(_options.BhScript, new[] { "ovms", "start" }, "vision"); break;
+                await SpawnAsync(_options.BhScript, VisionRuntimeArgs(RequirePrimaryVisionEndpoint(), "start"), "vision"); break;
             default:
                 throw new ArgumentException($"未知服务: {name}");
         }
@@ -955,8 +1008,8 @@ public sealed class ComfyStudioService : BackgroundService
                 case "text2image": StopPort(8188); break;
                 case "edit":
                 case "video": StopPort(8189); break;
-                default:
-                    await SpawnAsync(_options.BhScript, new[] { "ovms", "stop" }, "vision-stop");
+                case "vision":
+                    await SpawnAsync(_options.BhScript, VisionRuntimeArgs(RequirePrimaryVisionEndpoint(), "stop"), "vision-stop");
                     // 容器 stop 是异步的：等它真的不可达再返回。否则页面刚看到"未启动"就点"启动"，
                     // start 会和仍在进行的 stop 打架（实机：视觉服务自此再也没起来）。
                     await WaitUntilNotReadyAsync(name, TimeSpan.FromSeconds(60), ct);
@@ -984,17 +1037,27 @@ public sealed class ComfyStudioService : BackgroundService
 
         var psi = new ProcessStartInfo
         {
-            FileName = "pwsh",
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        psi.ArgumentList.Add("-NoProfile");
-        psi.ArgumentList.Add("-ExecutionPolicy");
-        psi.ArgumentList.Add("Bypass");
-        psi.ArgumentList.Add("-File");
-        psi.ArgumentList.Add(resolved);
+        var isWindows = OperatingSystem.IsWindows();
+        if (resolved.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) || isWindows)
+        {
+            psi.FileName = "pwsh";
+            psi.ArgumentList.Add("-NoProfile");
+            psi.ArgumentList.Add("-ExecutionPolicy");
+            psi.ArgumentList.Add("Bypass");
+            psi.ArgumentList.Add("-File");
+            psi.ArgumentList.Add(resolved);
+        }
+        else
+        {
+            // macOS / Linux 的 bh 入口是 shell 脚本（tools/bh/bh.sh 等）
+            psi.FileName = "/bin/bash";
+            psi.ArgumentList.Add(resolved);
+        }
         foreach (var arg in args) psi.ArgumentList.Add(arg);
 
         var proc = Process.Start(psi);
@@ -1281,16 +1344,47 @@ public sealed class ComfyStudioService : BackgroundService
 
         var candidates = new List<string>();
         var homeDir = Environment.GetEnvironmentVariable("BAIHUA_HOME");
+        var scriptNames = OperatingSystem.IsWindows()
+            ? new[] { "bh.ps1", "bh.cmd" }
+            : new[] { "bh.sh", "bh" };
         if (!string.IsNullOrWhiteSpace(homeDir))
         {
-            candidates.Add(Path.Combine(homeDir, "bin", "bh.ps1"));
-            candidates.Add(Path.Combine(homeDir, "bh.ps1"));
+            foreach (var name in scriptNames)
+            {
+                candidates.Add(Path.Combine(homeDir, "bin", name));
+                candidates.Add(Path.Combine(homeDir, name));
+            }
+            // 已部署的 server 不在仓库内：优先读 bh install 写下的仓库标记（见 tools/bh/locator.sh）
+            try
+            {
+                var marker = Path.Combine(homeDir, "config", "repo");
+                if (File.Exists(marker))
+                {
+                    var repo = File.ReadLines(marker).FirstOrDefault()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(repo))
+                    {
+                        foreach (var name in scriptNames)
+                            candidates.Add(Path.Combine(repo, "tools", "bh", name));
+                    }
+                }
+            }
+            catch
+            {
+                // 标记不可读时继续走其它候选
+            }
         }
-        // 从程序集目录向上找仓库的 tools/bh/bh.ps1（开发环境）
+        if (!OperatingSystem.IsWindows())
+        {
+            var userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(userHome))
+                candidates.Add(Path.Combine(userHome, ".local", "bin", "bh"));
+        }
+        // 从程序集目录向上找仓库的 tools/bh/（开发环境）
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
         while (dir != null)
         {
-            candidates.Add(Path.Combine(dir.FullName, "tools", "bh", "bh.ps1"));
+            foreach (var name in scriptNames)
+                candidates.Add(Path.Combine(dir.FullName, "tools", "bh", name));
             dir = dir.Parent;
         }
         return candidates.FirstOrDefault(File.Exists) ?? "";

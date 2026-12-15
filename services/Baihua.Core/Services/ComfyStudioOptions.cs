@@ -20,11 +20,23 @@ public class ComfyStudioOptions
     /// <summary>容器内无法访问 127.0.0.1 时的回退地址。</summary>
     public string FallbackHost { get; set; } = "172.30.208.1";
 
-    /// <summary>OVMS 视觉模型服务。</summary>
+    /// <summary>OVMS 视觉模型服务（Windows/Linux；macOS 上为可选回退）。</summary>
     public string OvmsUrl { get; set; } = "http://127.0.0.1:8000";
 
     /// <summary>OVMS 视觉模型 ID。</summary>
     public string VisionModel { get; set; } = "qwen3-vl-4b";
+
+    /// <summary>macOS Apple Silicon 的 MLX-VLM 视觉模型服务（留空则 macOS 默认不启用）。</summary>
+    public string MlxVisionUrl { get; set; } = "http://127.0.0.1:8011";
+
+    /// <summary>MLX-VLM 视觉模型 ID（需与 mlx_vlm.server 的 --model 完全一致）。</summary>
+    public string MlxVisionModel { get; set; } = "mlx-community/Qwen3-VL-4B-Instruct-4bit";
+
+    /// <summary>
+    /// 多平台视觉端点列表。非空时优先生效（按 Platforms 匹配当前系统并按 Priority 排序，
+    /// 调用失败自动回退到下一个）；留空则由 OvmsUrl / MlxVisionUrl 推导默认端点。
+    /// </summary>
+    public List<VisionEndpointOption> VisionEndpoints { get; set; } = new();
 
     /// <summary>
     /// 图生图参考图最长边（像素）。FLUX Kontext 的 FluxKontextImageScale 会把任意输入放大到
@@ -52,7 +64,7 @@ public class ComfyStudioOptions
     /// <summary>启动 :8189 的脚本（留空则不支持页面内启动）。</summary>
     public string StartMainScript { get; set; } = "";
 
-    /// <summary>bh CLI 路径，用于 ovms start/stop（留空则不尝试）。</summary>
+    /// <summary>bh CLI 路径，用于 ovms / mlx-vlm 的 start/stop（留空则自动查找）。</summary>
     public string BhScript { get; set; } = "";
 
     /// <summary>工作流与灵感库资源目录（留空则用 ContentRootPath/ComfyStudioResources）。</summary>

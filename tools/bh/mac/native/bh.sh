@@ -58,6 +58,9 @@ tag()  { TAG="$1"; }
 # Apple Silicon 本地推理（MLX），仅 macOS arm64 可用；与容器组件一样按需安装。
 # shellcheck source=../../shared/mlx.sh
 [ -f "$ROOT/tools/bh/shared/mlx.sh" ] && . "$ROOT/tools/bh/shared/mlx.sh"
+# Apple Silicon 视觉理解（MLX-VLM），按需安装；OpenAI 兼容 :8011。
+# shellcheck source=../../shared/mlx-vlm.sh
+[ -f "$ROOT/tools/bh/shared/mlx-vlm.sh" ] && . "$ROOT/tools/bh/shared/mlx-vlm.sh"
 
 # ---------- .NET SDK 解析 ----------
 # 仓库 TFM 统一是 net11.0：构建要 SDK >= 11，运行要 11.x 运行时。
@@ -183,6 +186,9 @@ Apple Silicon 本地推理（仅 M 系列 mac，替代 Windows 的 OVMS）
   bh mlx start|stop|restart|status
   bh mlx logs [n]            查看推理服务日志（含模型下载进度）
   bh mlx model <name>        切换模型（默认 mlx-community/Qwen3-4B-4bit）
+  bh mlx-vlm install         装 mlx-vlm + 下载视觉模型 + launchd 托管（OpenAI 兼容 :8011）
+  bh mlx-vlm start|stop|restart|status
+  bh mlx-vlm logs [n]        查看视觉推理日志（含模型下载进度）
 
 Windows 专有（macOS 上明确报错，避免误以为未实现）
   bh lan on|off              局域网 :80 入口 —— macOS 用 bh proxy install 或路由器端口映射
@@ -1192,6 +1198,7 @@ case "${1:-help}" in
     open-webui)   tag open-webui;   ct_invoke open-webui   "${2:-status}" "${3:-}" ;;
     openobserve)  tag openobserve;  ct_invoke openobserve  "${2:-status}" "${3:-}" ;;
     mlx)          tag mlx;          mlx_invoke "${2:-status}" "${3:-}" ;;
+    mlx-vlm)      tag mlx-vlm;      mlx_vlm_invoke "${2:-status}" "${3:-}" ;;
     dashboard) open_dashboard ;;
     update)    update_all ;;
     lan|autostart)
