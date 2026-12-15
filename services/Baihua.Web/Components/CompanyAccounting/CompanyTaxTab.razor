@@ -1,0 +1,517 @@
+@using Baihua.Contracts.CompanyAccounting
+@inject Baihua.Web.Services.IApiService ApiService
+@inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
+
+@if (_loading)
+{
+    <div class="loading-spinner">@L["CompanyAccounting_Loading"]</div>
+}
+else if (_loadError != null)
+{
+    <div class="alert alert-warning d-flex align-items-center justify-content-between gap-2">
+        <span>@L["CompanyAccounting_LoadFailed", _loadError]</span>
+        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => LoadEstimateAsync(true)">@L["CompanyAccounting_Retry"]</button>
+    </div>
+}
+else if (_estimate != null)
+{
+    @if (_flash != null)
+    {
+        <div class="alert alert-info py-2 small">@_flash</div>
+    }
+    @if (_actionError != null)
+    {
+        <div class="alert alert-warning py-2 small">@_actionError</div>
+    }
+
+    <div class="alert alert-warning py-2 small mb-3 ca-tax-disclaimer">
+        @L["CompanyAccounting_TaxDisclaimer"]
+    </div>
+
+    <!-- 期间选择与申报截止日提示 -->
+    <div class="card mb-3">
+        <div class="card-body">
+            <div class="row g-2 align-items-end">
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1" for="ca-tax-year">@L["CompanyAccounting_FilterYear"]</label>
+                    <select id="ca-tax-year" class="form-select form-select-sm" @bind="_year" @bind:after="ReloadAsync" disabled="@_refreshing">
+                        @foreach (var y in _yearOptions)
+                        {
+                            <option value="@y">@y</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1" for="ca-tax-quarter">@L["CompanyAccounting_FilterQuarter"]</label>
+                    <select id="ca-tax-quarter" class="form-select form-select-sm" @bind="_quarter" @bind:after="ReloadAsync" disabled="@_refreshing">
+                        @for (var q = 1; q <= 4; q++)
+                        {
+                            <option value="@q">@L["CompanyAccounting_FilterQuarterOption", q]</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-12 col-md-auto">
+                    <button id="ca-tax-refresh" type="button" class="btn btn-sm btn-outline-primary" disabled="@_refreshing" @onclick="ReloadAsync">
+                        @L["CompanyAccounting_TaxRefresh"]
+                    </button>
+                </div>
+                <div class="col-12 col-md">
+                    <div class="small text-muted">@L["CompanyAccounting_TaxDeadlinePrefix", DeadlineText()]</div>
+                    <div class="small text-muted">@L["CompanyAccounting_TaxDeadlineHint"]</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 估算结果卡 -->
+    <div class="ca-tax-cards mb-3">
+        <div class="ca-tax-metric">
+            <div class="ca-tax-metric-label">@L["CompanyAccounting_TaxVat"]</div>
+            <div class="ca-tax-metric-value" id="ca-tax-vat">@_estimate.VatPayable.ToString("N2")</div>
+        </div>
+        <div class="ca-tax-metric">
+            <div class="ca-tax-metric-label">@L["CompanyAccounting_TaxSurtax"]</div>
+            <div class="ca-tax-metric-value" id="ca-tax-surtax">@_estimate.SurtaxPayable.ToString("N2")</div>
+        </div>
+        <div class="ca-tax-metric">
+            <div class="ca-tax-metric-label">@L["CompanyAccounting_TaxIncomeTax"]</div>
+            <div class="ca-tax-metric-value" id="ca-tax-income-tax">@_estimate.IncomeTaxPayable.ToString("N2")</div>
+        </div>
+        <div class="ca-tax-metric ca-tax-metric-total">
+            <div class="ca-tax-metric-label">@L["CompanyAccounting_TaxTotal"]</div>
+            <div class="ca-tax-metric-value" id="ca-tax-total">@_estimate.TotalPayable.ToString("N2")</div>
+        </div>
+    </div>
+
+    <div class="row g-3 mb-3">
+        <!-- 计算明细 -->
+        <div class="col-12 col-lg-6">
+            <div class="card h-100">
+                <div class="card-header">@L["CompanyAccounting_TaxInputTitle"]</div>
+                <div class="card-body">
+                    <div class="ca-tax-kv">
+                        <div>
+                            <div class="ca-tax-k">@L["CompanyAccounting_TaxInputSpecialSales"]</div>
+                            <div class="ca-tax-v" id="ca-tax-special-sales">@_estimate.SpecialSales.ToString("N2")</div>
+                        </div>
+                        <div>
+                            <div class="ca-tax-k">@L["CompanyAccounting_TaxInputOtherSales"]</div>
+                            <div class="ca-tax-v" id="ca-tax-other-sales">@_estimate.OtherSales.ToString("N2")</div>
+                        </div>
+                        <div>
+                            <div class="ca-tax-k">@L["CompanyAccounting_TaxInputUninvoicedIncome"]</div>
+                            <div class="ca-tax-v" id="ca-tax-uninvoiced-income">@_estimate.UninvoicedIncome.ToString("N2")</div>
+                        </div>
+                        <div>
+                            <div class="ca-tax-k">@L["CompanyAccounting_TaxInputUninvoicedSales"]</div>
+                            <div class="ca-tax-v" id="ca-tax-uninvoiced-sales">@_estimate.UninvoicedSalesExTax.ToString("N2")</div>
+                        </div>
+                        @if (_estimate.Parameters.TaxpayerType == CompanyTaxpayerTypes.General)
+                        {
+                            <div>
+                                <div class="ca-tax-k">@L["CompanyAccounting_TaxInputOutputTax"]</div>
+                                <div class="ca-tax-v" id="ca-tax-output-tax">@_estimate.OutputTax.ToString("N2")</div>
+                            </div>
+                            <div>
+                                <div class="ca-tax-k">@L["CompanyAccounting_TaxInputDeductible"]</div>
+                                <div class="ca-tax-v" id="ca-tax-deductible-input">@_estimate.DeductibleInputTax.ToString("N2")</div>
+                            </div>
+                        }
+                        <div>
+                            <div class="ca-tax-k">@L["CompanyAccounting_TaxInputYtdIncome"]</div>
+                            <div class="ca-tax-v" id="ca-tax-ytd-income">@_estimate.YtdIncome.ToString("N2")</div>
+                        </div>
+                        <div>
+                            <div class="ca-tax-k">@L["CompanyAccounting_TaxInputYtdExpense"]</div>
+                            <div class="ca-tax-v" id="ca-tax-ytd-expense">@_estimate.YtdExpense.ToString("N2")</div>
+                        </div>
+                        <div>
+                            <div class="ca-tax-k">@L["CompanyAccounting_TaxInputTaxable"]</div>
+                            <div class="ca-tax-v" id="ca-tax-taxable">@_estimate.TaxableIncome.ToString("N2")</div>
+                        </div>
+                    </div>
+                    @if (_estimate.Parameters.TaxpayerType == CompanyTaxpayerTypes.General)
+                    {
+                        <div class="small text-muted mt-2">@L["CompanyAccounting_TaxGeneralOnlyHint"]</div>
+                    }
+                </div>
+            </div>
+        </div>
+
+        <!-- 口径提示 -->
+        <div class="col-12 col-lg-6">
+            <div class="card h-100">
+                <div class="card-header">@L["CompanyAccounting_TaxNotesTitle"]</div>
+                <div class="card-body">
+                    <ul class="ca-tax-notes mb-0">
+                        @for (var i = 0; i < _estimate.Notes.Count; i++)
+                        {
+                            <li id="ca-tax-note-@i">@_estimate.Notes[i]</li>
+                        }
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 参数快照 + 编辑 -->
+    <div class="card">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <span>@L["CompanyAccounting_TaxParamsTitle"]</span>
+            <button id="ca-tax-toggle-params" type="button" class="btn btn-sm btn-outline-primary" @onclick="() => _showParams = !_showParams">
+                @(_showParams ? L["CompanyAccounting_TaxParamsCollapse"] : L["CompanyAccounting_TaxParamsEdit"])
+            </button>
+        </div>
+        <div class="card-body">
+            <div class="ca-tax-kv ca-tax-kv-params">
+                <div>
+                    <div class="ca-tax-k">@L["CompanyAccounting_TaxParamTaxpayerType"]</div>
+                    <div class="ca-tax-v">@TaxpayerLabel(_estimate.Parameters.TaxpayerType)</div>
+                </div>
+                <div>
+                    <div class="ca-tax-k">@L["CompanyAccounting_TaxParamIncomeTaxKind"]</div>
+                    <div class="ca-tax-v">@IncomeTaxKindLabel(_estimate.Parameters.IncomeTaxKind)</div>
+                </div>
+                <div>
+                    <div class="ca-tax-k">@L["CompanyAccounting_TaxParamVatRate"]</div>
+                    <div class="ca-tax-v">@FormatRate(_estimate.Parameters.VatRate)</div>
+                </div>
+                <div>
+                    <div class="ca-tax-k">@L["CompanyAccounting_TaxParamVatQuarterExempt"]</div>
+                    <div class="ca-tax-v">@_estimate.Parameters.VatQuarterExempt.ToString("N2")</div>
+                </div>
+                <div>
+                    <div class="ca-tax-k">@L["CompanyAccounting_TaxParamSurtaxRate"]</div>
+                    <div class="ca-tax-v">@FormatRate(_estimate.Parameters.SurtaxRate)</div>
+                </div>
+                <div>
+                    <div class="ca-tax-k">@L["CompanyAccounting_TaxParamSurtaxHalved"]</div>
+                    <div class="ca-tax-v">@(_estimate.Parameters.SurtaxHalved ? L["CompanyAccounting_TaxParamYes"] : L["CompanyAccounting_TaxParamNo"])</div>
+                </div>
+                <div>
+                    <div class="ca-tax-k">@L["CompanyAccounting_TaxParamCorpThreshold"]</div>
+                    <div class="ca-tax-v">@_estimate.Parameters.CorpSmallProfitThreshold.ToString("N2")</div>
+                </div>
+                <div>
+                    <div class="ca-tax-k">@L["CompanyAccounting_TaxParamCorpSmallRate"]</div>
+                    <div class="ca-tax-v">@FormatRate(_estimate.Parameters.CorpSmallProfitRate)</div>
+                </div>
+                <div>
+                    <div class="ca-tax-k">@L["CompanyAccounting_TaxParamCorpStandardRate"]</div>
+                    <div class="ca-tax-v">@FormatRate(_estimate.Parameters.CorpStandardRate)</div>
+                </div>
+                <div>
+                    <div class="ca-tax-k">@L["CompanyAccounting_TaxParamOwnerDeduction"]</div>
+                    <div class="ca-tax-v">@_estimate.Parameters.OwnerDeductionMonthly.ToString("N2")</div>
+                </div>
+            </div>
+
+            @if (_showParams)
+            {
+                <hr class="ca-tax-sep" />
+                <div class="ca-tax-form">
+                    <div class="row g-2">
+                        <div class="col-12 col-md-4">
+                            <label class="form-label small mb-1" for="ca-tax-taxpayer-type">@L["CompanyAccounting_TaxParamTaxpayerType"]</label>
+                            <select id="ca-tax-taxpayer-type" class="form-select form-select-sm" @bind="_form.TaxpayerType">
+                                <option value="@CompanyTaxpayerTypes.SmallScale">@L["CompanyAccounting_TaxParamSmallScale"]</option>
+                                <option value="@CompanyTaxpayerTypes.General">@L["CompanyAccounting_TaxParamGeneral"]</option>
+                            </select>
+                        </div>
+                        <div class="col-12 col-md-4">
+                            <label class="form-label small mb-1" for="ca-tax-income-kind">@L["CompanyAccounting_TaxParamIncomeTaxKind"]</label>
+                            <select id="ca-tax-income-kind" class="form-select form-select-sm" @bind="_form.IncomeTaxKind">
+                                <option value="@CompanyIncomeTaxKinds.Corporate">@L["CompanyAccounting_TaxParamCorporate"]</option>
+                                <option value="@CompanyIncomeTaxKinds.Operating">@L["CompanyAccounting_TaxParamOperating"]</option>
+                            </select>
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <label class="form-label small mb-1" for="ca-tax-vat-rate">@L["CompanyAccounting_TaxParamVatRateValue"]</label>
+                            <input id="ca-tax-vat-rate" type="number" step="0.001" min="0" max="1" class="form-control form-control-sm" @bind="_form.VatRate" />
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <label class="form-label small mb-1" for="ca-tax-vat-exempt">@L["CompanyAccounting_TaxParamVatQuarterExempt"]</label>
+                            <input id="ca-tax-vat-exempt" type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_form.VatQuarterExempt" />
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <label class="form-label small mb-1" for="ca-tax-surtax-rate">@L["CompanyAccounting_TaxParamSurtaxRateValue"]</label>
+                            <input id="ca-tax-surtax-rate" type="number" step="0.001" min="0" max="1" class="form-control form-control-sm" @bind="_form.SurtaxRate" />
+                        </div>
+                        <div class="col-6 col-md-4 d-flex align-items-end">
+                            <div class="form-check mb-1">
+                                <input id="ca-tax-surtax-halved" type="checkbox" class="form-check-input" @bind="_form.SurtaxHalved" />
+                                <label class="form-check-label small" for="ca-tax-surtax-halved">@L["CompanyAccounting_TaxParamSurtaxHalved"]</label>
+                            </div>
+                        </div>
+                        <div class="col-12 col-md-4">
+                            <label class="form-label small mb-1" for="ca-tax-corp-threshold">@L["CompanyAccounting_TaxParamCorpThreshold"]</label>
+                            <input id="ca-tax-corp-threshold" type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_form.CorpSmallProfitThreshold" />
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <label class="form-label small mb-1" for="ca-tax-corp-small-rate">@L["CompanyAccounting_TaxParamCorpSmallRateValue"]</label>
+                            <input id="ca-tax-corp-small-rate" type="number" step="0.001" min="0" max="1" class="form-control form-control-sm" @bind="_form.CorpSmallProfitRate" />
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <label class="form-label small mb-1" for="ca-tax-corp-standard-rate">@L["CompanyAccounting_TaxParamCorpStandardRateValue"]</label>
+                            <input id="ca-tax-corp-standard-rate" type="number" step="0.001" min="0" max="1" class="form-control form-control-sm" @bind="_form.CorpStandardRate" />
+                        </div>
+                        <div class="col-6 col-md-4">
+                            <label class="form-label small mb-1" for="ca-tax-owner-deduction">@L["CompanyAccounting_TaxParamOwnerDeduction"]</label>
+                            <input id="ca-tax-owner-deduction" type="number" step="0.01" min="0" class="form-control form-control-sm" @bind="_form.OwnerDeductionMonthly" />
+                        </div>
+                    </div>
+                    <div class="small text-muted mt-2">@L["CompanyAccounting_TaxParamRateHint"]</div>
+                    <div class="d-flex flex-wrap gap-2 mt-3">
+                        <button id="ca-tax-save" type="button" class="btn btn-sm btn-primary" disabled="@_saving" @onclick="SaveParamsAsync">
+                            @L["CompanyAccounting_TaxParamsSave"]
+                        </button>
+                        <button id="ca-tax-reset-defaults" type="button" class="btn btn-sm btn-outline-secondary" disabled="@_saving" @onclick="ResetDefaultsAsync">
+                            @L["CompanyAccounting_TaxParamsResetDefaults"]
+                        </button>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+}
+
+<style>
+    .ca-tax-disclaimer {
+        border-radius: var(--bh-radius);
+    }
+
+    .ca-tax-cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+        gap: 0.75rem;
+    }
+
+    .ca-tax-metric {
+        padding: 0.8rem 1rem;
+        background: var(--bh-surface);
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+        box-shadow: var(--bh-shadow-xs);
+    }
+
+    .ca-tax-metric-total {
+        background: var(--bh-brand-50);
+        border-color: var(--bh-brand-300);
+    }
+
+    .ca-tax-metric-label {
+        font-size: 0.78rem;
+        color: var(--bh-ink-500);
+        margin-bottom: 0.25rem;
+    }
+
+    .ca-tax-metric-value {
+        font-size: 1.35rem;
+        font-weight: 650;
+        color: var(--bh-ink-900);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .ca-tax-metric-total .ca-tax-metric-value {
+        color: var(--bh-brand-700);
+    }
+
+    .ca-tax-kv {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+        gap: 0.6rem 1rem;
+    }
+
+    .ca-tax-kv-params {
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    }
+
+    .ca-tax-k {
+        font-size: 0.76rem;
+        color: var(--bh-ink-500);
+        margin-bottom: 0.1rem;
+    }
+
+    .ca-tax-v {
+        font-size: 0.9rem;
+        font-weight: 550;
+        color: var(--bh-ink-900);
+        font-variant-numeric: tabular-nums;
+        word-break: break-word;
+    }
+
+    .ca-tax-notes {
+        padding-left: 1.1rem;
+        font-size: 0.84rem;
+        color: var(--bh-ink-700);
+        line-height: 1.65;
+    }
+
+    .ca-tax-notes li + li {
+        margin-top: 0.3rem;
+    }
+
+    .ca-tax-sep {
+        border-color: var(--bh-border);
+        opacity: 1;
+    }
+</style>
+
+@code {
+    private readonly int[] _yearOptions =
+        Enumerable.Range(2000, DateTime.Today.Year + 2 - 2000).Reverse().ToArray();
+
+    private bool _loading = true;
+    private bool _refreshing;
+    private bool _saving;
+    private bool _formSynced;
+    private string? _loadError;
+    private string? _flash;
+    private string? _actionError;
+    private int _year = DateTime.Today.Year;
+    private int _quarter = (DateTime.Today.Month - 1) / 3 + 1;
+    private bool _showParams;
+    private CompanyTaxEstimateDto? _estimate;
+    private CompanyTaxSettingUpdateRequest _form = new();
+
+    protected override Task OnInitializedAsync() => LoadEstimateAsync(true);
+
+    private async Task ReloadAsync()
+    {
+        _flash = null;
+        _actionError = null;
+        await LoadEstimateAsync(false);
+    }
+
+    private async Task LoadEstimateAsync(bool syncForm)
+    {
+        _loadError = null;
+        if (!_formSynced) _loading = true;
+        _refreshing = true;
+        try
+        {
+            var est = await ApiService.GetCompanyTaxEstimateAsync(_year, _quarter);
+            _estimate = est;
+            if (syncForm || !_formSynced)
+            {
+                FillForm(est.Parameters);
+                _formSynced = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+            _refreshing = false;
+        }
+    }
+
+    private void FillForm(CompanyTaxSettingDto p)
+    {
+        _form = new CompanyTaxSettingUpdateRequest
+        {
+            TaxpayerType = p.TaxpayerType,
+            IncomeTaxKind = p.IncomeTaxKind,
+            VatRate = p.VatRate,
+            VatQuarterExempt = p.VatQuarterExempt,
+            SurtaxRate = p.SurtaxRate,
+            SurtaxHalved = p.SurtaxHalved,
+            CorpSmallProfitThreshold = p.CorpSmallProfitThreshold,
+            CorpSmallProfitRate = p.CorpSmallProfitRate,
+            CorpStandardRate = p.CorpStandardRate,
+            OwnerDeductionMonthly = p.OwnerDeductionMonthly
+        };
+    }
+
+    private bool IsFormValid()
+        => _form.VatRate >= 0m && _form.VatRate <= 1m
+           && _form.SurtaxRate >= 0m && _form.SurtaxRate <= 1m
+           && _form.CorpSmallProfitRate >= 0m && _form.CorpSmallProfitRate <= 1m
+           && _form.CorpStandardRate >= 0m && _form.CorpStandardRate <= 1m
+           && _form.VatQuarterExempt >= 0m
+           && _form.CorpSmallProfitThreshold >= 0m
+           && _form.OwnerDeductionMonthly >= 0m;
+
+    private async Task SaveParamsAsync()
+    {
+        _flash = null;
+        _actionError = null;
+        if (!IsFormValid())
+        {
+            _actionError = L["CompanyAccounting_TaxParamsInvalid"];
+            return;
+        }
+        _saving = true;
+        try
+        {
+            await ApiService.UpdateCompanyTaxSettingsAsync(_form);
+            await LoadEstimateAsync(true);
+            if (_loadError == null)
+                _flash = L["CompanyAccounting_TaxParamsSaved"];
+        }
+        catch (Exception ex)
+        {
+            _actionError = L["CompanyAccounting_SaveFailed", ex.Message];
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task ResetDefaultsAsync()
+    {
+        _flash = null;
+        _actionError = null;
+        _saving = true;
+        try
+        {
+            await ApiService.UpdateCompanyTaxSettingsAsync(new CompanyTaxSettingUpdateRequest
+            {
+                TaxpayerType = CompanyTaxDefaults.TaxpayerType,
+                IncomeTaxKind = CompanyTaxDefaults.IncomeTaxKind,
+                VatRate = CompanyTaxDefaults.VatRate,
+                VatQuarterExempt = CompanyTaxDefaults.VatQuarterExempt,
+                SurtaxRate = CompanyTaxDefaults.SurtaxRate,
+                SurtaxHalved = CompanyTaxDefaults.SurtaxHalved,
+                CorpSmallProfitThreshold = CompanyTaxDefaults.CorpSmallProfitThreshold,
+                CorpSmallProfitRate = CompanyTaxDefaults.CorpSmallProfitRate,
+                CorpStandardRate = CompanyTaxDefaults.CorpStandardRate,
+                OwnerDeductionMonthly = CompanyTaxDefaults.OwnerDeductionMonthly
+            });
+            await LoadEstimateAsync(true);
+            if (_loadError == null)
+                _flash = L["CompanyAccounting_TaxParamsResetDone"];
+        }
+        catch (Exception ex)
+        {
+            _actionError = L["CompanyAccounting_SaveFailed", ex.Message];
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private string DeadlineText()
+    {
+        var deadline = _quarter == 4
+            ? new DateTime(_year + 1, 1, 15)
+            : new DateTime(_year, _quarter * 3 + 1, 15);
+        return deadline.ToString("yyyy-MM-dd");
+    }
+
+    private string TaxpayerLabel(string value) => value == CompanyTaxpayerTypes.General
+        ? L["CompanyAccounting_TaxParamGeneral"]
+        : L["CompanyAccounting_TaxParamSmallScale"];
+
+    private string IncomeTaxKindLabel(string value) => value == CompanyIncomeTaxKinds.Operating
+        ? L["CompanyAccounting_TaxParamOperating"]
+        : L["CompanyAccounting_TaxParamCorporate"];
+
+    private static string FormatRate(decimal rate)
+        => (rate * 100m).ToString("0.##") + "%（" + rate.ToString("0.####") + "）";
+}

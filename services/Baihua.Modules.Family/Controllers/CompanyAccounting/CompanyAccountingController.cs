@@ -47,6 +47,13 @@ public partial class CompanyAccountingController : ControllerBase
     public Task<IActionResult> UpdateTaxSettings([FromBody] CompanyTaxSettingUpdateRequest request, CancellationToken ct)
         => RunAsync(async () => Ok(await _service.UpdateTaxSettingsAsync(request, ct)), "更新税务参数失败");
 
+    /// <summary>季度税费估算（内部测算，附参数快照与口径提示）</summary>
+    [HttpGet("tax-estimate")]
+    [ProducesResponseType(typeof(CompanyTaxEstimateDto), 200)]
+    public Task<IActionResult> GetTaxEstimate(
+        [FromQuery] int? year = null, [FromQuery] int? quarter = null, CancellationToken ct = default)
+        => RunAsync(async () => Ok(await _service.GetTaxEstimateAsync(year, quarter, ct)), "税费估算失败");
+
     // ---------------- 资金账户 ----------------
 
     /// <summary>账户列表（含实时余额；includeArchived=true 时包含归档账户）</summary>

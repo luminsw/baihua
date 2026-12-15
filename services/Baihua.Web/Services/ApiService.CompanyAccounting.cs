@@ -115,6 +115,20 @@ public partial class ApiService
     public async Task<CompanyPendingInvoicesDto> GetCompanyPendingInvoicesAsync(CancellationToken cancellationToken = default)
         => await GetCompanyJsonAsync<CompanyPendingInvoicesDto>("/api/company-accounting/pending-invoices", cancellationToken);
 
+    public async Task<CompanyTaxEstimateDto> GetCompanyTaxEstimateAsync(
+        int? year = null, int? quarter = null, CancellationToken cancellationToken = default)
+    {
+        var query = new List<string>();
+        if (year.HasValue) query.Add($"year={year.Value}");
+        if (quarter.HasValue) query.Add($"quarter={quarter.Value}");
+        var endpoint = "/api/company-accounting/tax-estimate" + (query.Count > 0 ? "?" + string.Join("&", query) : "");
+        return await GetCompanyJsonAsync<CompanyTaxEstimateDto>(endpoint, cancellationToken);
+    }
+
+    public async Task<CompanyTaxSettingDto> UpdateCompanyTaxSettingsAsync(
+        CompanyTaxSettingUpdateRequest request, CancellationToken cancellationToken = default)
+        => await PutCompanyJsonAsync<CompanyTaxSettingDto>("/api/company-accounting/tax-settings", request, cancellationToken);
+
     private async Task<T> GetCompanyJsonAsync<T>(string endpoint, CancellationToken cancellationToken)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);

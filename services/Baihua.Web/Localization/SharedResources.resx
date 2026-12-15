@@ -8117,4 +8117,154 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="CompanyAccounting_InvoiceDeleteHint" xml:space="preserve">
     <value>已关联流水的发票不能删除，请改为作废；删除后不可恢复。</value>
   </data>
+  <data name="CompanyAccounting_TabTax" xml:space="preserve">
+    <value>税务估算</value>
+  </data>
+  <data name="CompanyAccounting_TaxDisclaimer" xml:space="preserve">
+    <value>以下税费结果仅为内部经营测算（估算），不构成申报依据；税率、优惠政策与申报口径请以主管税务机关要求和代账会计意见为准。</value>
+  </data>
+  <data name="CompanyAccounting_TaxRefresh" xml:space="preserve">
+    <value>刷新估算</value>
+  </data>
+  <data name="CompanyAccounting_TaxDeadlinePrefix" xml:space="preserve">
+    <value>最近申报截止日（默认季/月 15 日）：{0}</value>
+  </data>
+  <data name="CompanyAccounting_TaxDeadlineHint" xml:space="preserve">
+    <value>遇节假日顺延，以税务局通知为准，本工具不做日历推断。</value>
+  </data>
+  <data name="CompanyAccounting_TaxVat" xml:space="preserve">
+    <value>增值税（估算）</value>
+  </data>
+  <data name="CompanyAccounting_TaxSurtax" xml:space="preserve">
+    <value>附加税（估算）</value>
+  </data>
+  <data name="CompanyAccounting_TaxIncomeTax" xml:space="preserve">
+    <value>所得税（估算）</value>
+  </data>
+  <data name="CompanyAccounting_TaxTotal" xml:space="preserve">
+    <value>合计（估算）</value>
+  </data>
+  <data name="CompanyAccounting_TaxInputTitle" xml:space="preserve">
+    <value>计算明细（本季增值税 / 截至季末所得税）</value>
+  </data>
+  <data name="CompanyAccounting_TaxInputSpecialSales" xml:space="preserve">
+    <value>专票销售额（不含税）</value>
+  </data>
+  <data name="CompanyAccounting_TaxInputOtherSales" xml:space="preserve">
+    <value>其他销售额（普票/其他 + 未开票换算）</value>
+  </data>
+  <data name="CompanyAccounting_TaxInputUninvoicedIncome" xml:space="preserve">
+    <value>未开票收入（含税）</value>
+  </data>
+  <data name="CompanyAccounting_TaxInputUninvoicedSales" xml:space="preserve">
+    <value>未开票收入换算（不含税）</value>
+  </data>
+  <data name="CompanyAccounting_TaxInputOutputTax" xml:space="preserve">
+    <value>销项税额合计（票面）</value>
+  </data>
+  <data name="CompanyAccounting_TaxInputDeductible" xml:space="preserve">
+    <value>可抵扣进项税额（专票）</value>
+  </data>
+  <data name="CompanyAccounting_TaxInputYtdIncome" xml:space="preserve">
+    <value>年度累计收入（含税流水）</value>
+  </data>
+  <data name="CompanyAccounting_TaxInputYtdExpense" xml:space="preserve">
+    <value>年度累计支出（含税流水）</value>
+  </data>
+  <data name="CompanyAccounting_TaxInputTaxable" xml:space="preserve">
+    <value>年度累计应纳税所得额（估算）</value>
+  </data>
+  <data name="CompanyAccounting_TaxGeneralOnlyHint" xml:space="preserve">
+    <value>一般纳税人按本季票面销项 − 可抵扣进项估算；未开票收入未计入销项税额，请按实际申报口径确认。</value>
+  </data>
+  <data name="CompanyAccounting_TaxNotesTitle" xml:space="preserve">
+    <value>口径提示</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamsTitle" xml:space="preserve">
+    <value>税务参数（本次口径快照）</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamsEdit" xml:space="preserve">
+    <value>编辑税务参数</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamsCollapse" xml:space="preserve">
+    <value>收起参数编辑</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamTaxpayerType" xml:space="preserve">
+    <value>增值税身份</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamSmallScale" xml:space="preserve">
+    <value>小规模纳税人</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamGeneral" xml:space="preserve">
+    <value>一般纳税人</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamIncomeTaxKind" xml:space="preserve">
+    <value>所得税主体</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamCorporate" xml:space="preserve">
+    <value>有限责任公司（企业所得税）</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamOperating" xml:space="preserve">
+    <value>个人独资/个体户（经营所得）</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamVatRate" xml:space="preserve">
+    <value>小规模征收率</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamVatRateValue" xml:space="preserve">
+    <value>小规模征收率（小数）</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamVatQuarterExempt" xml:space="preserve">
+    <value>小规模季度免征额（不含税销售额）</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamSurtaxRate" xml:space="preserve">
+    <value>附加税合计税率</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamSurtaxRateValue" xml:space="preserve">
+    <value>附加税合计税率（小数）</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamSurtaxHalved" xml:space="preserve">
+    <value>六税两费减半</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamYes" xml:space="preserve">
+    <value>是</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamNo" xml:space="preserve">
+    <value>否</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamCorpThreshold" xml:space="preserve">
+    <value>小型微利年应纳税所得额上限</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamCorpSmallRate" xml:space="preserve">
+    <value>小型微利实际税负</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamCorpSmallRateValue" xml:space="preserve">
+    <value>小型微利实际税负（小数）</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamCorpStandardRate" xml:space="preserve">
+    <value>企业所得税标准税率</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamCorpStandardRateValue" xml:space="preserve">
+    <value>企业所得税标准税率（小数）</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamOwnerDeduction" xml:space="preserve">
+    <value>投资者减除费用（元/月）</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamRateHint" xml:space="preserve">
+    <value>税率/税负填小数，如 0.01 表示 1%、0.13 表示 13%；修改后点保存即时重算。</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamsSave" xml:space="preserve">
+    <value>保存参数并重算</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamsResetDefaults" xml:space="preserve">
+    <value>恢复默认参数</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamsInvalid" xml:space="preserve">
+    <value>请填写有效参数：税率/税负需在 0 到 1 之间，金额类参数不能为负。</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamsSaved" xml:space="preserve">
+    <value>税务参数已保存，估算已按新参数重算</value>
+  </data>
+  <data name="CompanyAccounting_TaxParamsResetDone" xml:space="preserve">
+    <value>已恢复默认税务参数并重算</value>
+  </data>
 </root>

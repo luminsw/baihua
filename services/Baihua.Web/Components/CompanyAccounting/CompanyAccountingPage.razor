@@ -23,6 +23,10 @@
                 class="ca-tab @(_tab == "invoices" ? "active" : "")" @onclick='() => _tab = "invoices"'>
             @L["CompanyAccounting_TabInvoices"]
         </button>
+        <button type="button" role="tab" aria-selected="@(_tab == "tax")"
+                class="ca-tab @(_tab == "tax" ? "active" : "")" @onclick='() => _tab = "tax"'>
+            @L["CompanyAccounting_TabTax"]
+        </button>
     </div>
 
     @if (_tab == "accounts")
@@ -32,6 +36,10 @@
     else if (_tab == "invoices")
     {
         <CompanyInvoicesTab />
+    }
+    else if (_tab == "tax")
+    {
+        <CompanyTaxTab />
     }
     else
     {
