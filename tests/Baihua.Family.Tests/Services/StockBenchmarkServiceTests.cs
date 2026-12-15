@@ -81,7 +81,12 @@ public class StockBenchmarkServiceTests
         var factory = await NewDbAsync();
         var svc = NewService(factory);
 
-        var result = await svc.CaptureAsync(DateTime.Today.AddDays(3));
+        // 取今天之后第一个工作日，稳定命中“未来日期”分支，避免 +3 天在周三/周四落到周末
+        var futureDate = DateTime.Today.AddDays(1);
+        while (futureDate.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
+            futureDate = futureDate.AddDays(1);
+
+        var result = await svc.CaptureAsync(futureDate);
 
         Assert.Equal(0, result.Captured);
         Assert.Contains(result.Notes, n => n.Contains("未来"));
