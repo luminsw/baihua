@@ -34,7 +34,9 @@ public partial class CompanyAccountingService
         foreach (var r in parse.Rows)
         {
             var hash = NextImportHash(req.AccountId, r, occurrences);
-            var category = BankStatementCsvParser.SuggestCategory(r.Type, r.Counterparty, r.Note);
+            var category = string.IsNullOrWhiteSpace(r.Category)
+                ? BankStatementCsvParser.SuggestCategory(r.Type, r.Counterparty, r.Note)
+                : r.Category!;
             var isDuplicate = existingHashes.Contains(hash);
             if (isDuplicate) duplicateCount++;
             if (r.Type == CompanyTransactionTypes.Income) incomeAmount += r.Amount;
@@ -118,7 +120,9 @@ public partial class CompanyAccountingService
             }
 
             overridesByLine.TryGetValue(r.LineNumber, out var ov);
-            var defaultCategory = r.Type == CompanyTransactionTypes.Income ? incomeDefault : expenseDefault;
+            var defaultCategory = string.IsNullOrWhiteSpace(r.Category)
+                ? (r.Type == CompanyTransactionTypes.Income ? incomeDefault : expenseDefault)
+                : NormalizeRequired(r.Category, "分类", 50);
             var category = string.IsNullOrWhiteSpace(ov?.Category)
                 ? defaultCategory
                 : NormalizeRequired(ov!.Category, "分类", 50);

@@ -88,6 +88,25 @@ public class CompanyAccountingBankImportTests : IDisposable
     }
 
     [Fact]
+    public void Parse_CombinesSummaryAndRemark_AndMapsCategoryColumn()
+    {
+        var csv = """
+            日期,对方户名,摘要,备注,分类,金额,方向
+            2026-10-21,客户B,服务费摘要,服务费备注,自定义分类X,123.45,收入
+            2026-10-22,供应商C,采购摘要,,自定义分类Y,67.89,支出
+            """;
+
+        var result = BankStatementCsvParser.Parse(Encoding.UTF8.GetBytes(csv));
+
+        Assert.Empty(result.Errors);
+        Assert.Equal(2, result.Rows.Count);
+        Assert.Equal("服务费摘要；服务费备注", result.Rows[0].Note);
+        Assert.Equal("自定义分类X", result.Rows[0].Category);
+        Assert.Equal("采购摘要", result.Rows[1].Note);
+        Assert.Equal("自定义分类Y", result.Rows[1].Category);
+    }
+
+    [Fact]
     public void Parse_AlipayGbk_WithYuanSignAndSkipRows()
     {
         var csv = """
@@ -413,6 +432,53 @@ public class CompanyAccountingBankImportTests : IDisposable
         var bankFee = preview.Rows[2];
         Assert.Equal("银行手续费", bankFee.SuggestedCategory);
         Assert.False(bankFee.SuggestedRequiresInvoice);
+    }
+
+    [Fact]
+    public async Task Preview_AndCommit_UseCsvCategory_AndKeepSummaryAndRemark()
+    {
+        const string csv = """
+            日期,对方户名,摘要,备注,分类,金额,方向
+            2026-10-21,客户B,服务费摘要,服务费备注,自定义分类X,123.45,收入
+            2026-10-22,供应商C,采购摘要,采购备注,自定义分类Y,67.89,支出
+            """;
+        var account = await CreateBankAccountAsync();
+
+        var preview = await Svc.PreviewBankImportAsync(new CompanyBankImportPreviewRequest
+        {
+            ContentBase64 = ToBase64(csv),
+            AccountId = account.Id
+        });
+
+        Assert.Empty(preview.Errors);
+        Assert.Equal(2, preview.Rows.Count);
+        Assert.Equal("服务费摘要；服务费备注", preview.Rows[0].Note);
+        Assert.Equal("自定义分类X", preview.Rows[0].SuggestedCategory);
+        Assert.Equal("采购摘要；采购备注", preview.Rows[1].Note);
+        Assert.Equal("自定义分类Y", preview.Rows[1].SuggestedCategory);
+
+        var committed = await Svc.CommitBankImportAsync(new CompanyBankImportCommitRequest
+        {
+            ContentBase64 = ToBase64(csv),
+            AccountId = account.Id,
+            SelectedLineNumbers = [2, 3]
+        });
+        Assert.Equal(2, committed.ImportedCount);
+
+        var transactions = await Svc.GetTransactionsAsync();
+        var income = transactions.Single(t => t.Counterparty == "客户B");
+        Assert.Equal("自定义分类X", income.Category);
+        Assert.Equal("服务费摘要；服务费备注", income.Note);
+        var expense = transactions.Single(t => t.Counterparty == "供应商C");
+        Assert.Equal("自定义分类Y", expense.Category);
+        Assert.Equal("采购摘要；采购备注", expense.Note);
+
+        var again = await Svc.PreviewBankImportAsync(new CompanyBankImportPreviewRequest
+        {
+            ContentBase64 = ToBase64(csv),
+            AccountId = account.Id
+        });
+        Assert.Equal(2, again.DuplicateCount);
     }
 
     // ---------------- 服务：确认导入 ----------------

@@ -177,7 +177,7 @@ else
                                                     aria-label="@L["CompanyAccounting_ImportRowCategory", row.Source.LineNumber]"
                                                     @bind="row.Category"
                                                     disabled="@(row.Source.IsDuplicate || _previewing || _committing)">
-                                                @foreach (var c in RowCategories(row.Source.Type))
+                                                @foreach (var c in RowCategories(row))
                                                 {
                                                     <option value="@c">@c</option>
                                                 }
@@ -533,11 +533,16 @@ else
         }
     }
 
-    private string[] RowCategories(string type)
+    private string[] RowCategories(ImportRow row)
     {
+        var type = row.Source.Type;
         var list = type == CompanyTransactionTypes.Income ? _categories.Income : _categories.Expense;
-        if (list.Count > 0) return list.Select(c => c.Name).ToArray();
-        return type == CompanyTransactionTypes.Income ? IncomeCategories : ExpenseCategories;
+        var names = list.Count > 0
+            ? list.Select(c => c.Name).ToList()
+            : (type == CompanyTransactionTypes.Income ? IncomeCategories : ExpenseCategories).ToList();
+        if (!string.IsNullOrWhiteSpace(row.Category) && !names.Contains(row.Category, StringComparer.Ordinal))
+            names.Add(row.Category);
+        return names.ToArray();
     }
 
     private bool AllSelectableSelected

@@ -8745,7 +8745,7 @@ Shift+Enter 换行，Enter 发送</value>
     <value>下载 CSV 模板</value>
   </data>
   <data name="CompanyAccounting_ImportGuideFields" xml:space="preserve">
-    <value>最少需要 3 列：日期、金额、方向（填“收入”或“支出”）。可选加 对方户名、摘要、备注、分类。日期支持 2026-10-08 这类写法；金额填数字；也支持「收入」「支出」两列分别填金额。</value>
+    <value>最少需要 3 列：日期、金额、方向（填“收入”或“支出”）。可选加 对方户名、摘要、备注、分类；同时提供摘要和备注时会合并为「摘要；备注」，分类列会作为预览行的默认分类（可逐行修改）。日期支持 2026-10-08 这类写法；金额填数字；也支持「收入」「支出」两列分别填金额。</value>
   </data>
   <data name="CompanyAccounting_ImportGoAccounts" xml:space="preserve">
     <value>去「账户」页签创建账户</value>

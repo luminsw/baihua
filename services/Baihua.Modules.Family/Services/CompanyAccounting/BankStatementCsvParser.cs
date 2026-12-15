@@ -7,7 +7,8 @@ namespace Baihua.Modules.Family.Services.CompanyAccounting;
 
 /// <summary>解析出的一条银行/支付平台流水（尚未入账）。</summary>
 public sealed record BankStatementRow(
-    int LineNumber, DateTime Date, string Type, decimal Amount, string? Counterparty, string? Note);
+    int LineNumber, DateTime Date, string Type, decimal Amount, string? Counterparty, string? Note,
+    string? Category = null);
 
 public sealed record BankStatementRowError(int LineNumber, string Message);
 
@@ -25,6 +26,7 @@ public static class BankStatementCsvParser
     public const int MaxRows = 5000;
     public const int MaxCounterpartyLength = 100;
     public const int MaxNoteLength = 500;
+    public const int MaxCategoryLength = 50;
 
     private const int HeaderScanLimit = 60;
     private const int DelimiterScanChars = 16000;
@@ -42,6 +44,9 @@ public static class BankStatementCsvParser
     private static readonly string[] NoteKeywords =
         ["商品说明", "商品名称", "商品", "摘要", "用途", "附言", "交易说明", "交易类型", "交易备注", "备注", "说明"];
 
+    private static readonly string[] RemarkKeywords = ["交易备注", "备注"];
+    private static readonly string[] CategoryKeywords = ["分类"];
+
     private static readonly string[] StatusSkipKeywords =
         ["关闭", "失败", "取消", "撤销", "未支付", "等待付款", "待付款"];
 
@@ -53,6 +58,8 @@ public static class BankStatementCsvParser
         int DirectionColumn,
         int CounterpartyColumn,
         int NoteColumn,
+        int RemarkColumn,
+        int CategoryColumn,
         int StatusColumn);
 
     private sealed record CsvRecord(int LineNumber, List<string> Fields);
@@ -335,11 +342,17 @@ public static class BankStatementCsvParser
         if (usePaired && incomeCol < 0 && expenseCol < 0) return false;
 
         var statusCol = names.FindIndex(n => n.Length > 0 && n.Contains("状态"));
-        var counterpartyCol = FindFirst(names, CounterpartyKeywords,
+        var categoryCol = FindFirst(names, CategoryKeywords,
             i => i != dateCol && i != directionCol && i != singleCol && i != incomeCol && i != expenseCol && i != statusCol);
+        var counterpartyCol = FindFirst(names, CounterpartyKeywords,
+            i => i != dateCol && i != directionCol && i != singleCol && i != incomeCol && i != expenseCol &&
+                 i != statusCol && i != categoryCol);
         var noteCol = FindFirst(names, NoteKeywords,
             i => i != dateCol && i != directionCol && i != singleCol && i != incomeCol && i != expenseCol &&
-                 i != statusCol && i != counterpartyCol);
+                 i != statusCol && i != counterpartyCol && i != categoryCol);
+        var remarkCol = FindFirst(names, RemarkKeywords,
+            i => i != dateCol && i != directionCol && i != singleCol && i != incomeCol && i != expenseCol &&
+                 i != statusCol && i != counterpartyCol && i != noteCol && i != categoryCol);
 
         map = new ColumnMap(
             DateColumn: dateCol,
@@ -349,6 +362,8 @@ public static class BankStatementCsvParser
             DirectionColumn: directionCol,
             CounterpartyColumn: counterpartyCol,
             NoteColumn: noteCol,
+            RemarkColumn: remarkCol,
+            CategoryColumn: categoryCol,
             StatusColumn: statusCol);
         return true;
     }
@@ -375,6 +390,15 @@ public static class BankStatementCsvParser
             }
         }
         return -1;
+    }
+
+    private static string? CombineNote(string? note, string? remark)
+    {
+        var primary = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        var extra = string.IsNullOrWhiteSpace(remark) ? null : remark.Trim();
+        if (primary is null) return extra;
+        if (extra is null || string.Equals(primary, extra, StringComparison.Ordinal)) return primary;
+        return $"{primary}；{extra}";
     }
 
     // ---------------- 逐行解析 ----------------
@@ -517,11 +541,15 @@ public static class BankStatementCsvParser
         if (string.IsNullOrWhiteSpace(counterparty)) counterparty = null;
         else if (counterparty.Length > MaxCounterpartyLength) counterparty = counterparty[..MaxCounterpartyLength];
 
-        var note = Cell(map.NoteColumn);
+        var note = CombineNote(Cell(map.NoteColumn), Cell(map.RemarkColumn));
         if (string.IsNullOrWhiteSpace(note)) note = null;
         else if (note.Length > MaxNoteLength) note = note[..MaxNoteLength];
 
-        row = new BankStatementRow(rec.LineNumber, date, type, amount, counterparty, note);
+        var category = Cell(map.CategoryColumn);
+        if (string.IsNullOrWhiteSpace(category)) category = null;
+        else if (category.Length > MaxCategoryLength) category = category[..MaxCategoryLength];
+
+        row = new BankStatementRow(rec.LineNumber, date, type, amount, counterparty, note, category);
         return RowOutcome.Row;
     }
 
