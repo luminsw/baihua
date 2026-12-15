@@ -82,14 +82,14 @@
 ### 5.2 明确不做（Non-goals）
 
 - 不复式记账、不生成记账凭证、不做资产负债表 / 现金流量表 / 正式利润表
-- 不接税控盘、不做发票 OCR、不做自动报税、不做银行账单自动导入
+- 不接税控盘、不做发票 OCR、不做自动报税、不做银行直连/账单自动同步（银行流水通过 CSV 手工导入，见 §5.2 / §7.10）
 - 不做多币种与汇兑损益（仅 CNY）
 - 不做工资个税明细、社保公积金核算
 - 不做地方性优惠自动判定、分红个税测算（核定应税所得率征收估算已作为 P2 实现，见 I10b）
 - 不做多人协作与权限分离（沿用现有局域网单用户模型）
 - 不内置节假日日历（申报截止按 15 日提示，文案注明「以税务局通知为准」）
 - 不另做 JSON 备份（数据在 SQLite 单库，随现有备份体系；CSV 只用于给会计 / 存档）
-- 多账套切换界面（已实现，见 I10a）、核定征收估算（已实现，见 I10b）、发票 OCR、银行流水 CSV 导入 → P2（模型已预留）
+- 多账套切换界面（已实现，见 I10a）、核定征收估算（已实现，见 I10b）、银行流水 CSV 导入（已实现，见 I10c）、发票 OCR → P2
 
 ---
 
@@ -282,6 +282,33 @@ public class CompanyTaxEstimate
 - 所有工具作用于当前激活（默认）账套；多账套切换在 WebUI 进行。
 - 与现有 `baihua_budget_summary`（家庭记账）并存，命名与描述里明确区分「公司记账」。
 
+### 7.10 银行流水 CSV 导入（P2 / I10c）
+
+- 入口：公司记账页面新增「导入流水」页签（`CompanyImportTab.razor`）。选择导入到的资金账户（默认选中 `bank` 类型账户）→ 选择 CSV 文件 → 自动预览 → 勾选要导入的流水、逐行改分类/需票 → 确认导入。
+- 文件限制：≤ 2 MB；数据行 ≤ 5000 行；分隔符自动识别（逗号 / 制表符 / 分号）；编码自动识别（UTF-8 含/不含 BOM、UTF-16 BOM、GB18030 回退）。
+- 表头识别：在前 60 行内扫描表头（跳过银行/支付宝/微信导出的说明行与 `----` 分隔线）。需要「日期」列（`交易日期`/`记账日期`/`入账日期`/`发生日期`/`付款时间`/`交易时间`/`日期` 等）和以下任一金额形态：
+  - **收支两列**：`收入`/`贷方`/`存入`/`转入`/`进账` 与 `支出`/`借方`/`支取`/`转出`/`出账`；
+  - **单金额列 + 方向列**（`收/支`、`借贷标志`、`交易方向` 等，值含 `收入`/`支出`/`借`/`贷`/`+`/`-`）；
+  - **单金额列无方向列**：按正负号判定（正 = 收入，负 = 支出）。
+- 支持常见导出格式：银行对公明细（收支两列 / 交易金额 + 借贷标志）、支付宝交易明细（GBK/GB18030，`收/支` + `金额（元）` 带 `¥`）、微信支付账单（UTF-8 BOM，`交易时间`/`收/支`/`金额(元)`）。
+- 行解析规则：
+  - 日期支持 `yyyy-MM-dd`、`yyyy/MM/dd`、`yyyy.MM.dd`、`yyyy年M月d日`、`yyyyMMdd`（可带时间）；年份限定 2000–2100。
+  - 金额去掉 `¥`/`￥`/`$`/`CNY`/`RMB`/`元`/千分位逗号/空格，支持括号负数；金额须 > 0 且 ≤ 1e12。
+  - 跳过：空行、重复表头、`合计`/`总计`/`小计` 汇总行、状态为 `关闭`/`失败`/`取消`/`撤销`/`未支付`/`待付款` 的行、方向为 `不计收支`/`/`/`其他` 的行。
+  - 错误行（日期/金额/方向无法识别、收支同时有金额、金额为 0 等）不阻塞其它行；预览中按「第 N 行：原因」列在 `errors` 里，不导入。
+  - 对方户名 / 备注超长截断（100 / 500）；备注列优先取 `商品说明`/`商品名称`/`摘要`/`用途`/`交易说明`/`备注`。
+- 分类建议：按对方与备注关键词推断（如 `利息`/`结息` → `利息收入`，`补贴`/`财政` → `政府补贴`，`云服务`/`阿里云`/`服务器` → `云服务与软件`，`手续费`/`账户管理费`/`年费` → `银行手续费`，`工资`/`社保` → `工资社保`，`税` → `税费`，`房租`/`物业` → `房租物业`，`差旅`/`机票`/`酒店` → `差旅费`，…），仅作默认值，预览可逐行改分类；`需票` 默认按分类给出（利息收入 / 银行手续费 / 税费 / 工资社保 为否，其余为是），同样可逐行改。
+- 去重：每笔导入流水写入 `ImportHash = SHA-256(accountId | date | type | amount(0.00) | counterparty | note | occurrenceIndex)`（小写十六进制，64 位）。
+  - 指纹含导入账户 ID：同一文件导入不同账户不算重复；账套间天然隔离。
+  - `occurrenceIndex` 是该行键在整份 CSV（全部解析成功的行，按文件顺序）中的第几次出现，因此同文件内两笔完全相同的流水会得到不同指纹；只勾选其中一笔也能稳定判重。
+  - 预览时与当前账套已存在的 `ImportHash` 比对，命中行标「已导入过」、默认不勾选且不可勾选；提交时再次校验，已存在的跳过（`skippedDuplicateCount`）。
+  - 手工记账流水不带 `ImportHash`，不参与判重；导入后的流水再编辑分类/备注也不改 `ImportHash`，重复文件仍能判重。
+- 确认导入：仅把勾选行（非重复）按选择的账户写入流水表，逐行分类/需票覆盖请求里的默认 `incomeCategory`/`expenseCategory`/`requiresInvoice`；通过服务层既有口径更新账户余额与汇总；返回导入笔数、导入金额合计与跳过重复数。
+- 老库兼容：`DatabaseInitializer` 启动时幂等为 `CompanyTransactions` 补 `ImportHash TEXT NULL` 列（`EnsureCompanyTransactionColumnsAsync`）。
+- 接口：
+  - `POST /api/company-accounting/import/bank-csv/preview`：请求 `{ fileName?, contentBase64, accountId }`，返回 `{ fileName, rows[], errors[], totalRows, skippedCount, duplicateCount, incomeAmount, expenseAmount }`；`rows[]` 每行含 `lineNumber/date/type/amount/counterparty/note/suggestedCategory/suggestedRequiresInvoice/isDuplicate`。
+  - `POST /api/company-accounting/import/bank-csv/commit`：请求 `{ fileName?, contentBase64, accountId, incomeCategory, expenseCategory, requiresInvoice, selectedLineNumbers[], overrides[{ lineNumber, category?, requiresInvoice? }] }`，返回 `{ importedCount, skippedDuplicateCount, incomeAmount, expenseAmount }`。
+
 ---
 
 ## 八、数据模型（SQLite，`FamilyDbContext` 自动建表）
@@ -349,6 +376,7 @@ public class CompanyTransaction
     public Guid? ToAccountId { get; set; }                 // 仅 transfer
     public bool RequiresInvoice { get; set; } = true;      // 需开票 / 需收票
     public string? Note { get; set; }
+    public string? ImportHash { get; set; }                // 银行流水导入指纹（SHA-256；手工记账为空）
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
 }
@@ -419,6 +447,8 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | GET | `/tax-estimate?year=&quarter=` | 季度税费估算（含参数快照与 notes） |
 | GET | `/export/transactions.csv?year=&quarter=` 或 `?from=&to=` | 导出流水 CSV（UTF-8 BOM） |
 | GET | `/export/invoices.csv?year=&quarter=` 或 `?from=&to=` | 导出发票 CSV（UTF-8 BOM） |
+| POST | `/import/bank-csv/preview` | 银行流水 CSV 预览（解析、分类/需票建议、判重），不落库 |
+| POST | `/import/bank-csv/commit` | 按勾选行批量导入流水（跳过重复，逐行分类/需票覆盖） |
 
 ---
 
@@ -435,6 +465,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
   5. **发票**：销项/进项切换、筛选、新增/编辑表单（金额联动）、列表（作废/恢复、关联流水选择）、待办清单。
   6. **税务**：季度选择、参数编辑（可折叠）、估算结果卡（增值税/附加税/所得税/合计 + 口径说明 + 免责声明）、下次申报截止日提示。
   7. **导出**：按所选季度下载流水/发票 CSV（链接带上 year/quarter）。
+  8. **导入流水**：选择账户与 CSV → 预览统计（识别/跳过/重复/错误）+ 可编辑表格（勾选、逐行分类、需票；重复行标「已导入过」不可勾选）→ 确认导入并提示结果。
 - i18n：`Localization/SharedResources.resx` 新增 `CompanyAccounting_*` 与 `Nav_CompanyAccounting` 文案（中文）。
 - 颜色：遵守 `AGENTS.md` 约定，只用 `var(--bh-*)` 与主题语义类，提交前跑 `pwsh scripts/check-webui-colors.ps1`。
 - API 客户端：`Services/ApiService` 增加对应方法（可新建 partial 文件 `ApiService.CompanyAccounting.cs`，`using Baihua.Contracts.CompanyAccounting`；用 `GetFromJsonAsync` / `PostAsJsonAsync` / `JsonContent.Create`，不裸 `JsonSerializer.Deserialize`）。
@@ -471,6 +502,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | **I10** | （P2，可选）多账套切换、发票 OCR、银行流水导入、核定征收估算 | — | 另行立项 |
 | **I10a** | （P2）多账套切换：`GET/POST /books`、`POST /books/{id}/activate` + 页面账套选择器/新建 + 单测 | `CompanyAccountingService.cs`、`CompanyAccountingController.cs`、`ApiService.CompanyAccounting.cs`、`CompanyAccountingPage.razor`、`CompanyAccountingMultiBookTests.cs` | 默认账套幂等；列表/新建/重名 409/切换只留一个默认；切换后各账套资料、税务参数、账户、流水、发票、导出隔离测试全绿；浏览器实测切换与新建 |
 | **I10b** | （P2）核定应税所得率征收估算：`IncomeTaxCollectionMode`（`audit`/`deemed`）+ `DeemedProfitRate`（默认 0.10），应纳税所得额 = 收入流水累计 × 应税所得率（不扣成本费用与投资者减除费用），老库启动幂等补列；税务页签快照/表单增加征收方式与应税所得率；单测 + 文档 | `CompanyAccountingDtos.cs`、`CompanyAccountingEntities.cs`、`FamilyDbContext.cs`、`DatabaseInitializer.cs`、`CompanyAccountingService.cs`、`CompanyTaxCalculator.cs`、`CompanyTaxTab.razor`、`SharedResources.resx`、`CompanyAccountingDeemedTaxTests.cs`、`CompanyAccountingSchemaTests.cs` | 默认查账；核定下公司/经营所得口径、小微全额切换、四舍五入、零收入测试全绿；参数校验拒绝非法征收方式与越界应税所得率；老库 `CompanyTaxSettings` 补列幂等测试全绿；浏览器实测切换征收方式保存后估算/快照更新 |
+| **I10c** | （P2）银行流水 CSV 导入：解析器 `BankStatementCsvParser`（银行/支付宝/微信 CSV、GB18030/UTF-8 编码识别、表头与方向/金额/日期规则、分类与需票建议、`ImportHash` 指纹）+ 预览/确认导入服务与 API（判重、勾选/逐行覆盖导入、老库启动幂等补 `ImportHash` 列）+ 「导入流水」页签 + 单测 + 文档 | `CompanyAccountingDtos.cs`、`CompanyAccountingEntities.cs`、`FamilyDbContext.cs`、`DatabaseInitializer.cs`、`BankStatementCsvParser.cs`、`CompanyAccountingService.Import.cs`、`CompanyAccountingController.Import.cs`、`ApiService.cs`、`ApiService.CompanyAccounting.cs`、`CompanyImportTab.razor`、`CompanyAccountingPage.razor`、`SharedResources.resx`、`CompanyAccountingBankImportTests.cs`、`CompanyAccountingSchemaTests.cs` | 解析口径（配对列/方向列/正负号、跳过与错误行号、GB18030 与 UTF-8 BOM、分类建议）测试全绿；预览校验与统计、覆盖导入后余额/汇总更新、重复导入判重跳过、同文件相同两笔 occurrence 判重、编辑后指纹保留、手工流水不冲突、账套/账户隔离测试全绿；老库 `CompanyTransactions` 补列幂等测试全绿；浏览器实测上传→预览→取消勾选/改分类→导入→重复预览标已导入 |
 
 ---
 
@@ -491,6 +523,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
   - 企业所得税：≤ 300 万按 5%、超过按 25%（按档全额切换，与附录口径一致）；
   - 经营所得：五级累进每个档位边界与速算扣除数；投资者减除费用按季末月数（Q1=3、Q4=12）；
   - CSV：UTF-8 BOM、逗号/引号/换行转义、空值处理；
+  - 银行流水 CSV 导入：银行/支付宝（GB18030）/微信（UTF-8 BOM）格式解析、表头定位、配对列/方向列/正负号规则、跳过行与错误行行号、分类与需票建议；预览统计与校验、勾选与覆盖导入后余额/汇总更新、重复导入跳过、同文件完全相同两笔按 occurrence 判重、编辑后指纹保留、手工流水不冲突、账套/账户隔离；老库 `CompanyTransactions` 补 `ImportHash` 列幂等；
   - 账套隔离：不同 `BookId` 的数据互不可见。
 - 每项交付前：`dotnet build services/BaiHua.slnx -c Release` + `dotnet test tests/Baihua.Family.Tests`（涉及 WebUI 再加颜色校验）。
 

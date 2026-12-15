@@ -76,6 +76,7 @@ public static class DatabaseInitializer
                 if (contextType == typeof(FamilyDbContext))
                 {
                     await EnsureCompanyTaxColumnsAsync(context, logger, cancellationToken);
+                    await EnsureCompanyTransactionColumnsAsync(context, logger, cancellationToken);
                 }
 
                 var tables = context.Model.GetEntityTypes()
@@ -268,10 +269,38 @@ public static class DatabaseInitializer
     /// IncomeTaxCollectionMode（默认 audit）与 DeemedProfitRate（默认 0.1）两列（幂等）。
     /// 表不存在时跳过（新库由 EF 按新模型直接建表）。
     /// </summary>
-    public static async Task EnsureCompanyTaxColumnsAsync(
+    public static Task EnsureCompanyTaxColumnsAsync(
         DbContext context,
         ILogger logger,
         CancellationToken cancellationToken = default)
+        => EnsureCompanySqliteColumnsAsync(context, logger, "CompanyTaxSettings",
+        [
+            ("IncomeTaxCollectionMode",
+                "ALTER TABLE \"CompanyTaxSettings\" ADD COLUMN \"IncomeTaxCollectionMode\" TEXT NOT NULL DEFAULT 'audit';"),
+            ("DeemedProfitRate",
+                "ALTER TABLE \"CompanyTaxSettings\" ADD COLUMN \"DeemedProfitRate\" TEXT NOT NULL DEFAULT '0.1';")
+        ], cancellationToken);
+
+    /// <summary>
+    /// 公司记账 P2 银行流水 CSV 导入：为老库的 CompanyTransactions 补 ImportHash 列（可空、幂等）。
+    /// 表不存在时跳过（新库由 EF 按新模型直接建表）。
+    /// </summary>
+    public static Task EnsureCompanyTransactionColumnsAsync(
+        DbContext context,
+        ILogger logger,
+        CancellationToken cancellationToken = default)
+        => EnsureCompanySqliteColumnsAsync(context, logger, "CompanyTransactions",
+        [
+            ("ImportHash",
+                "ALTER TABLE \"CompanyTransactions\" ADD COLUMN \"ImportHash\" TEXT NULL;")
+        ], cancellationToken);
+
+    private static async Task EnsureCompanySqliteColumnsAsync(
+        DbContext context,
+        ILogger logger,
+        string table,
+        (string Name, string AlterSql)[] columns,
+        CancellationToken cancellationToken)
     {
         if (!context.Database.IsSqlite()) return;
 
@@ -294,29 +323,22 @@ public static class DatabaseInitializer
         }
 
         var hasTable = await ScalarAsync(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='CompanyTaxSettings';") > 0;
+            $"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='{table}';") > 0;
         if (!hasTable) return;
 
-        (string Name, string AlterSql)[] columns =
-        [
-            ("IncomeTaxCollectionMode",
-                "ALTER TABLE \"CompanyTaxSettings\" ADD COLUMN \"IncomeTaxCollectionMode\" TEXT NOT NULL DEFAULT 'audit';"),
-            ("DeemedProfitRate",
-                "ALTER TABLE \"CompanyTaxSettings\" ADD COLUMN \"DeemedProfitRate\" TEXT NOT NULL DEFAULT '0.1';")
-        ];
         foreach (var (name, alterSql) in columns)
         {
             if (await ScalarAsync(
-                    $"SELECT COUNT(*) FROM pragma_table_info('CompanyTaxSettings') WHERE name='{name}';") > 0)
+                    $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name='{name}';") > 0)
                 continue;
             try
             {
                 await context.Database.ExecuteSqlRawAsync(alterSql, cancellationToken);
-                logger.LogInformation("公司记账：CompanyTaxSettings 已补 {Column} 列", name);
+                logger.LogInformation("公司记账：{Table} 已补 {Column} 列", table, name);
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "公司记账：CompanyTaxSettings 补 {Column} 列失败（继续，稍后可重试）", name);
+                logger.LogWarning(ex, "公司记账：{Table} 补 {Column} 列失败（继续，稍后可重试）", table, name);
             }
         }
     }

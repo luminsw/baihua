@@ -809,6 +809,7 @@ public class FamilyDbContext : DbContext
             entity.Property(e => e.Category).HasMaxLength(50).IsRequired().HasDefaultValue("");
             entity.Property(e => e.Counterparty).HasMaxLength(100);
             entity.Property(e => e.Note).HasMaxLength(500);
+            entity.Property(e => e.ImportHash).HasMaxLength(64);
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });

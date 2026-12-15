@@ -174,6 +174,26 @@ public partial class ApiService
         return await DownloadCompanyCsvAsync(endpoint, "company-invoices.csv", cancellationToken);
     }
 
+    public async Task<CompanyBankImportPreviewDto> PreviewCompanyBankImportAsync(
+        CompanyBankImportPreviewRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync(
+            "/api/company-accounting/import/bank-csv/preview", JsonContent.Create(request), linked.Token);
+        return await ReadCompanyJsonAsync<CompanyBankImportPreviewDto>(response, linked.Token);
+    }
+
+    public async Task<CompanyBankImportResultDto> CommitCompanyBankImportAsync(
+        CompanyBankImportCommitRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync(
+            "/api/company-accounting/import/bank-csv/commit", JsonContent.Create(request), linked.Token);
+        return await ReadCompanyJsonAsync<CompanyBankImportResultDto>(response, linked.Token);
+    }
+
     private async Task<CompanyCsvDownload> DownloadCompanyCsvAsync(
         string endpoint, string fallbackName, CancellationToken cancellationToken)
     {

@@ -136,6 +136,9 @@ public class CompanyTransaction
 
     public string? Note { get; set; }
 
+    /// <summary>银行流水 CSV 导入指纹（SHA-256，用于去重；手工记账为空）</summary>
+    public string? ImportHash { get; set; }
+
     public DateTime CreatedAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }

@@ -8333,4 +8333,121 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="CompanyAccounting_BookLoadFailed" xml:space="preserve">
     <value>加载账套失败：{0}</value>
   </data>
+  <data name="CompanyAccounting_TabImport" xml:space="preserve">
+    <value>导入流水</value>
+  </data>
+  <data name="CompanyAccounting_ImportHeader" xml:space="preserve">
+    <value>银行流水 CSV 导入</value>
+  </data>
+  <data name="CompanyAccounting_ImportHint" xml:space="preserve">
+    <value>支持常见网银导出（含抬头 / 页脚）、支付宝账单、微信支付账单；自动识别 UTF-8 / GBK 编码与逗号 / 制表符分隔。上传后先预览，勾选并确认后才写入流水；按「日期 + 收支 + 金额 + 对方 + 备注」去重，同一账户重复导入不会产生重复流水。单文件不超过 2 MB、最多 5000 行。</value>
+  </data>
+  <data name="CompanyAccounting_ImportNoAccounts" xml:space="preserve">
+    <value>还没有资金账户：请先到「账户」页签创建一个账户（如对公银行），再回来导入流水。</value>
+  </data>
+  <data name="CompanyAccounting_ImportAccount" xml:space="preserve">
+    <value>导入到账户</value>
+  </data>
+  <data name="CompanyAccounting_ImportAccountRequired" xml:space="preserve">
+    <value>请选择导入到的资金账户</value>
+  </data>
+  <data name="CompanyAccounting_ImportFile" xml:space="preserve">
+    <value>选择银行流水 CSV 文件</value>
+  </data>
+  <data name="CompanyAccounting_ImportFileTooLarge" xml:space="preserve">
+    <value>文件过大（最多 {0} MB）</value>
+  </data>
+  <data name="CompanyAccounting_ImportFileEmpty" xml:space="preserve">
+    <value>CSV 文件为空</value>
+  </data>
+  <data name="CompanyAccounting_ImportReadFailed" xml:space="preserve">
+    <value>读取文件失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_ImportPreviewing" xml:space="preserve">
+    <value>正在解析并预览…</value>
+  </data>
+  <data name="CompanyAccounting_ImportPreviewFailed" xml:space="preserve">
+    <value>解析失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_ImportClear" xml:space="preserve">
+    <value>清空文件</value>
+  </data>
+  <data name="CompanyAccounting_ImportSummaryRows" xml:space="preserve">
+    <value>识别流水 {0} 笔</value>
+  </data>
+  <data name="CompanyAccounting_ImportSummaryDuplicate" xml:space="preserve">
+    <value>疑似重复 {0} 笔</value>
+  </data>
+  <data name="CompanyAccounting_ImportSummarySkipped" xml:space="preserve">
+    <value>已跳过 {0} 行（交易关闭 / 不计收支 / 页脚）</value>
+  </data>
+  <data name="CompanyAccounting_ImportSummaryErrors" xml:space="preserve">
+    <value>无法识别 {0} 行</value>
+  </data>
+  <data name="CompanyAccounting_ImportSummaryIncome" xml:space="preserve">
+    <value>收入合计 {0}</value>
+  </data>
+  <data name="CompanyAccounting_ImportSummaryExpense" xml:space="preserve">
+    <value>支出合计 {0}</value>
+  </data>
+  <data name="CompanyAccounting_ImportErrorsTitle" xml:space="preserve">
+    <value>无法识别的行（不会导入）</value>
+  </data>
+  <data name="CompanyAccounting_ImportErrorLine" xml:space="preserve">
+    <value>第 {0} 行：{1}</value>
+  </data>
+  <data name="CompanyAccounting_ImportPreviewTitle" xml:space="preserve">
+    <value>导入预览</value>
+  </data>
+  <data name="CompanyAccounting_ImportSelectedSummary" xml:space="preserve">
+    <value>已选 {0} 笔 · 收入 {1} · 支出 {2}</value>
+  </data>
+  <data name="CompanyAccounting_ImportSelectAll" xml:space="preserve">
+    <value>全选可导入行</value>
+  </data>
+  <data name="CompanyAccounting_ImportSelectRow" xml:space="preserve">
+    <value>选择第 {0} 行</value>
+  </data>
+  <data name="CompanyAccounting_ImportRowCategory" xml:space="preserve">
+    <value>第 {0} 行分类</value>
+  </data>
+  <data name="CompanyAccounting_ImportRowInvoice" xml:space="preserve">
+    <value>第 {0} 行是否需要发票</value>
+  </data>
+  <data name="CompanyAccounting_ImportColLine" xml:space="preserve">
+    <value>行</value>
+  </data>
+  <data name="CompanyAccounting_ImportColInvoice" xml:space="preserve">
+    <value>需票</value>
+  </data>
+  <data name="CompanyAccounting_ImportColStatus" xml:space="preserve">
+    <value>状态</value>
+  </data>
+  <data name="CompanyAccounting_ImportDuplicateBadge" xml:space="preserve">
+    <value>已导入过</value>
+  </data>
+  <data name="CompanyAccounting_ImportRowNew" xml:space="preserve">
+    <value>新流水</value>
+  </data>
+  <data name="CompanyAccounting_ImportCommit" xml:space="preserve">
+    <value>导入所选流水</value>
+  </data>
+  <data name="CompanyAccounting_ImportCommitting" xml:space="preserve">
+    <value>正在导入…</value>
+  </data>
+  <data name="CompanyAccounting_ImportCommitHint" xml:space="preserve">
+    <value>仅导入勾选的行；标记「已导入过」的行不可勾选，如需重新导入请先在流水页签删除原记录。</value>
+  </data>
+  <data name="CompanyAccounting_ImportNothingSelected" xml:space="preserve">
+    <value>请至少勾选一笔要导入的流水</value>
+  </data>
+  <data name="CompanyAccounting_ImportDone" xml:space="preserve">
+    <value>已导入 {0} 笔流水（收入 {1}，支出 {2}），跳过重复 {3} 笔</value>
+  </data>
+  <data name="CompanyAccounting_ImportFailed" xml:space="preserve">
+    <value>导入失败：{0}</value>
+  </data>
+  <data name="CompanyAccounting_ImportNoRows" xml:space="preserve">
+    <value>文件里没有可导入的流水（可能全部被跳过或无法识别）。</value>
+  </data>
 </root>

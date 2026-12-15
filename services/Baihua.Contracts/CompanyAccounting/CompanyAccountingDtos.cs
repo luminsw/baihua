@@ -334,6 +334,85 @@ public class CompanyPendingInvoicesDto
     public decimal MissingExpenseInvoiceAmount { get; set; }
 }
 
+// ---------------- 银行流水 CSV 导入 ----------------
+
+/// <summary>银行流水 CSV 预览请求（内容用 Base64 传输，服务端限制 2MB）</summary>
+public class CompanyBankImportPreviewRequest
+{
+    public string? FileName { get; set; }
+    public string ContentBase64 { get; set; } = "";
+    public Guid AccountId { get; set; }
+}
+
+public class CompanyBankImportRowDto
+{
+    /// <summary>CSV 物理行号（从 1 开始，用于勾选与逐行覆盖）</summary>
+    public int LineNumber { get; set; }
+    public DateTime Date { get; set; }
+    /// <summary>income / expense</summary>
+    public string Type { get; set; } = CompanyTransactionTypes.Expense;
+    public decimal Amount { get; set; }
+    public string? Counterparty { get; set; }
+    public string? Note { get; set; }
+    /// <summary>按关键字推断的建议分类，可逐行覆盖</summary>
+    public string SuggestedCategory { get; set; } = "";
+    public bool SuggestedRequiresInvoice { get; set; } = true;
+    /// <summary>该账户下已导入过同一笔流水（按 ImportHash 判重）</summary>
+    public bool IsDuplicate { get; set; }
+}
+
+public class CompanyBankImportRowErrorDto
+{
+    public int LineNumber { get; set; }
+    public string Message { get; set; } = "";
+}
+
+public class CompanyBankImportPreviewDto
+{
+    public string FileName { get; set; } = "";
+    public List<CompanyBankImportRowDto> Rows { get; set; } = new();
+    public List<CompanyBankImportRowErrorDto> Errors { get; set; } = new();
+    /// <summary>数据行总数（可导入 + 跳过 + 错误）</summary>
+    public int TotalRows { get; set; }
+    /// <summary>按状态/收支方向静默跳过的行数（交易关闭、不计收支等）</summary>
+    public int SkippedCount { get; set; }
+    public int DuplicateCount { get; set; }
+    public decimal IncomeAmount { get; set; }
+    public decimal ExpenseAmount { get; set; }
+}
+
+public class CompanyBankImportRowOverride
+{
+    public int LineNumber { get; set; }
+    public string? Category { get; set; }
+    public bool? RequiresInvoice { get; set; }
+}
+
+public class CompanyBankImportCommitRequest
+{
+    public string? FileName { get; set; }
+    public string ContentBase64 { get; set; } = "";
+    public Guid AccountId { get; set; }
+    /// <summary>未逐行指定分类时，收入行使用的默认分类</summary>
+    public string IncomeCategory { get; set; } = "主营业务收入";
+    /// <summary>未逐行指定分类时，支出行使用的默认分类</summary>
+    public string ExpenseCategory { get; set; } = "其他支出";
+    /// <summary>未逐行覆盖时，是否需票的默认值</summary>
+    public bool RequiresInvoice { get; set; } = true;
+    /// <summary>勾选导入的 CSV 行号（来自预览的 LineNumber）</summary>
+    public List<int> SelectedLineNumbers { get; set; } = new();
+    /// <summary>逐行覆盖的分类 / 是否需票（可选）</summary>
+    public List<CompanyBankImportRowOverride> Overrides { get; set; } = new();
+}
+
+public class CompanyBankImportResultDto
+{
+    public int ImportedCount { get; set; }
+    public int SkippedDuplicateCount { get; set; }
+    public decimal IncomeAmount { get; set; }
+    public decimal ExpenseAmount { get; set; }
+}
+
 // ---------------- 税务估算 ----------------
 
 public class CompanyTaxEstimateDto

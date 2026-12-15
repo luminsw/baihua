@@ -1,0 +1,483 @@
+@using Microsoft.AspNetCore.Components.Forms
+@inject Baihua.Web.Services.IApiService ApiService
+@inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
+
+@if (_loadingAccounts)
+{
+    <div class="loading-spinner">@L["CompanyAccounting_Loading"]</div>
+}
+else if (_loadError != null)
+{
+    <div class="alert alert-warning d-flex align-items-center justify-content-between gap-2">
+        <span>@L["CompanyAccounting_LoadFailed", _loadError]</span>
+        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="LoadAccountsAsync">@L["CompanyAccounting_Retry"]</button>
+    </div>
+}
+else
+{
+    <div class="card mb-3">
+        <div class="card-header">@L["CompanyAccounting_ImportHeader"]</div>
+        <div class="card-body">
+            <div class="small text-muted mb-2">@L["CompanyAccounting_ImportHint"]</div>
+
+            @if (_accounts.Count == 0)
+            {
+                <div class="alert alert-info py-2 small mb-0" id="ca-import-no-accounts">@L["CompanyAccounting_ImportNoAccounts"]</div>
+            }
+            else
+            {
+                <div class="row g-2 align-items-end">
+                    <div class="col-12 col-md-4">
+                        <label class="form-label small mb-1" for="ca-import-account">@L["CompanyAccounting_ImportAccount"]</label>
+                        <select id="ca-import-account" class="form-select form-select-sm"
+                                @bind="_accountId" @bind:after="OnAccountChangedAsync" disabled="@(_previewing || _committing)">
+                            @foreach (var a in _accounts)
+                            {
+                                <option value="@a.Id">@a.Name</option>
+                            }
+                        </select>
+                    </div>
+                    <div class="col-12 col-md-5">
+                        <label class="form-label small mb-1" for="ca-import-file">@L["CompanyAccounting_ImportFile"]</label>
+                        <InputFile id="ca-import-file" @key="_fileVersion" OnChange="OnFileSelectedAsync"
+                                   accept=".csv,text/csv" class="form-control form-control-sm" disabled="@(_previewing || _committing)" />
+                    </div>
+                    <div class="col-12 col-md-3">
+                        @if (_hasFile)
+                        {
+                            <button id="ca-import-clear" type="button" class="btn btn-sm btn-outline-secondary"
+                                    disabled="@(_previewing || _committing)" @onclick="ClearFile">
+                                @L["CompanyAccounting_ImportClear"]
+                            </button>
+                        }
+                    </div>
+                </div>
+                @if (_hasFile)
+                {
+                    <div id="ca-import-file-name" class="small text-muted mt-1">@_fileName</div>
+                }
+                @if (_previewing)
+                {
+                    <div id="ca-import-previewing" class="small text-muted mt-2">@L["CompanyAccounting_ImportPreviewing"]</div>
+                }
+                @if (_previewMessage != null)
+                {
+                    <div id="ca-import-preview-error" class="ca-error small mt-2">@_previewMessage</div>
+                }
+                @if (_resultMessage != null)
+                {
+                    <div id="ca-import-result" class="small mt-2 @(_resultOk ? "text-muted" : "ca-error")">@_resultMessage</div>
+                }
+            }
+        </div>
+    </div>
+
+    @if (_preview != null)
+    {
+        <div id="ca-import-summary-card" class="card mb-3">
+            <div class="card-body">
+                <div class="d-flex flex-wrap gap-3 small">
+                    <span id="ca-import-summary-rows">@L["CompanyAccounting_ImportSummaryRows", _preview.Rows.Count]</span>
+                    <span id="ca-import-summary-duplicates">@L["CompanyAccounting_ImportSummaryDuplicate", _preview.DuplicateCount]</span>
+                    <span id="ca-import-summary-skipped">@L["CompanyAccounting_ImportSummarySkipped", _preview.SkippedCount]</span>
+                    <span id="ca-import-summary-errors" class="@(_preview.Errors.Count > 0 ? "ca-error" : "")">@L["CompanyAccounting_ImportSummaryErrors", _preview.Errors.Count]</span>
+                    <span class="ca-income">@L["CompanyAccounting_ImportSummaryIncome", _preview.IncomeAmount.ToString("N2")]</span>
+                    <span class="ca-expense">@L["CompanyAccounting_ImportSummaryExpense", _preview.ExpenseAmount.ToString("N2")]</span>
+                </div>
+                @if (_preview.Errors.Count > 0)
+                {
+                    <div id="ca-import-errors" class="mt-2">
+                        <div class="small fw-semibold">@L["CompanyAccounting_ImportErrorsTitle"]</div>
+                        <ul class="small ca-error mb-0">
+                            @foreach (var err in _preview.Errors)
+                            {
+                                <li>@L["CompanyAccounting_ImportErrorLine", err.LineNumber, err.Message]</li>
+                            }
+                        </ul>
+                    </div>
+                }
+            </div>
+        </div>
+
+        @if (_rows.Count == 0)
+        {
+            <div id="ca-import-empty" class="alert alert-info py-2 small mb-0">@L["CompanyAccounting_ImportNoRows"]</div>
+        }
+        else
+        {
+            <div class="card">
+                <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <span>@L["CompanyAccounting_ImportPreviewTitle"]</span>
+                    <span id="ca-import-selected-summary" class="small text-muted">
+                        @L["CompanyAccounting_ImportSelectedSummary", SelectedCount, SelectedIncome.ToString("N2"), SelectedExpense.ToString("N2")]
+                    </span>
+                </div>
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <table id="ca-import-preview" class="table table-sm align-middle ca-import-table">
+                            <thead>
+                                <tr>
+                                    <th class="ca-import-check">
+                                        <input id="ca-import-select-all" type="checkbox" class="form-check-input"
+                                               aria-label="@L["CompanyAccounting_ImportSelectAll"]"
+                                               checked="@AllSelectableSelected" @onchange="OnToggleAll"
+                                               disabled="@(_previewing || _committing)" />
+                                    </th>
+                                    <th>@L["CompanyAccounting_ImportColLine"]</th>
+                                    <th>@L["CompanyAccounting_ColDate"]</th>
+                                    <th>@L["CompanyAccounting_ColType"]</th>
+                                    <th class="text-end">@L["CompanyAccounting_ColAmount"]</th>
+                                    <th>@L["CompanyAccounting_ColCounterparty"]</th>
+                                    <th>@L["CompanyAccounting_ColNote"]</th>
+                                    <th>@L["CompanyAccounting_ColCategory"]</th>
+                                    <th class="text-center">@L["CompanyAccounting_ImportColInvoice"]</th>
+                                    <th>@L["CompanyAccounting_ImportColStatus"]</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var row in _rows)
+                                {
+                                    var isIncome = row.Source.Type == CompanyTransactionTypes.Income;
+                                    <tr class="@(row.Source.IsDuplicate ? "ca-import-dup" : "")">
+                                        <td class="ca-import-check">
+                                            <input type="checkbox" class="form-check-input" aria-label="@L["CompanyAccounting_ImportSelectRow", row.Source.LineNumber]"
+                                                   @bind="row.Selected"
+                                                   disabled="@(row.Source.IsDuplicate || _previewing || _committing)" />
+                                        </td>
+                                        <td class="small text-muted">@row.Source.LineNumber</td>
+                                        <td class="text-nowrap">@row.Source.Date.ToString("yyyy-MM-dd")</td>
+                                        <td>
+                                            <span class="ca-pill @(isIncome ? "ca-pill-income" : "ca-pill-expense")">@(isIncome ? L["CompanyAccounting_TypeIncome"].Value : L["CompanyAccounting_TypeExpense"].Value)</span>
+                                        </td>
+                                        <td class="text-end text-nowrap fw-semibold @(isIncome ? "ca-income" : "ca-expense")">
+                                            @(isIncome ? "+" : "-")@row.Source.Amount.ToString("N2")
+                                        </td>
+                                        <td class="small">@(string.IsNullOrEmpty(row.Source.Counterparty) ? "—" : row.Source.Counterparty)</td>
+                                        <td class="small">@(string.IsNullOrEmpty(row.Source.Note) ? "—" : row.Source.Note)</td>
+                                        <td>
+                                            <select class="form-select form-select-sm ca-import-cat"
+                                                    aria-label="@L["CompanyAccounting_ImportRowCategory", row.Source.LineNumber]"
+                                                    @bind="row.Category"
+                                                    disabled="@(row.Source.IsDuplicate || _previewing || _committing)">
+                                                @foreach (var c in RowCategories(row.Source.Type))
+                                                {
+                                                    <option value="@c">@c</option>
+                                                }
+                                            </select>
+                                        </td>
+                                        <td class="text-center">
+                                            <input type="checkbox" class="form-check-input"
+                                                   aria-label="@L["CompanyAccounting_ImportRowInvoice", row.Source.LineNumber]"
+                                                   @bind="row.RequiresInvoice"
+                                                   disabled="@(row.Source.IsDuplicate || _previewing || _committing)" />
+                                        </td>
+                                        <td>
+                                            @if (row.Source.IsDuplicate)
+                                            {
+                                                <span class="ca-pill ca-pill-warn">@L["CompanyAccounting_ImportDuplicateBadge"]</span>
+                                            }
+                                            else
+                                            {
+                                                <span class="text-muted small">@L["CompanyAccounting_ImportRowNew"]</span>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+                        <button id="ca-import-commit" type="button" class="btn btn-sm btn-primary"
+                                disabled="@(_committing || _previewing || SelectedCount == 0)" @onclick="CommitAsync">
+                            @(_committing ? L["CompanyAccounting_ImportCommitting"] : L["CompanyAccounting_ImportCommit"])
+                        </button>
+                        <span class="small text-muted">@L["CompanyAccounting_ImportCommitHint"]</span>
+                    </div>
+                </div>
+            </div>
+        }
+    }
+}
+
+<style>
+    .ca-import-table .ca-import-check {
+        width: 2.2rem;
+    }
+
+    .ca-import-table .ca-import-cat {
+        min-width: 8.5rem;
+    }
+
+    .ca-import-table tr.ca-import-dup {
+        opacity: 0.55;
+    }
+</style>
+
+@code {
+    private const int MaxFileBytes = 2 * 1024 * 1024;
+
+    private static readonly string[] IncomeCategories = CompanyAccountingCategories.Income;
+    private static readonly string[] ExpenseCategories = CompanyAccountingCategories.Expense;
+
+    private sealed class ImportRow
+    {
+        public CompanyBankImportRowDto Source { get; init; } = null!;
+        public bool Selected { get; set; }
+        public string Category { get; set; } = "";
+        public bool RequiresInvoice { get; set; }
+    }
+
+    private bool _loadingAccounts = true;
+    private string? _loadError;
+    private List<CompanyAccountDto> _accounts = new();
+    private string _accountId = "";
+
+    private string _fileName = "";
+    private string _fileBase64 = "";
+    private bool _hasFile;
+    private int _fileVersion;
+
+    private bool _previewing;
+    private string? _previewMessage;
+    private CompanyBankImportPreviewDto? _preview;
+    private List<ImportRow> _rows = new();
+
+    private bool _committing;
+    private bool _resultOk;
+    private string? _resultMessage;
+
+    protected override async Task OnInitializedAsync() => await LoadAccountsAsync();
+
+    private async Task LoadAccountsAsync()
+    {
+        _loadingAccounts = true;
+        _loadError = null;
+        try
+        {
+            _accounts = await ApiService.GetCompanyAccountsAsync();
+            if (_accounts.Count > 0)
+            {
+                var preferred = _accounts.FirstOrDefault(a => a.Kind == CompanyAccountKinds.Bank) ?? _accounts[0];
+                _accountId = preferred.Id.ToString();
+            }
+            else
+            {
+                _accountId = "";
+            }
+        }
+        catch (Exception ex)
+        {
+            _accounts = new();
+            _loadError = ex.Message;
+        }
+        finally
+        {
+            _loadingAccounts = false;
+        }
+    }
+
+    private async Task OnAccountChangedAsync()
+    {
+        if (_hasFile && _accountId.Length > 0)
+            await PreviewAsync();
+    }
+
+    private async Task OnFileSelectedAsync(InputFileChangeEventArgs e)
+    {
+        if (_previewing || _committing) return;
+
+        _preview = null;
+        _rows.Clear();
+        _previewMessage = null;
+        _resultMessage = null;
+        _hasFile = false;
+        _fileName = "";
+        _fileBase64 = "";
+
+        try
+        {
+            if (_accounts.Count == 0)
+            {
+                _previewMessage = L["CompanyAccounting_ImportNoAccounts"];
+                return;
+            }
+            if (!Guid.TryParse(_accountId, out _))
+            {
+                _previewMessage = L["CompanyAccounting_ImportAccountRequired"];
+                return;
+            }
+
+            var file = e.File;
+            if (file.Size == 0)
+            {
+                _previewMessage = L["CompanyAccounting_ImportFileEmpty"];
+                return;
+            }
+            if (file.Size > MaxFileBytes)
+            {
+                _previewMessage = L["CompanyAccounting_ImportFileTooLarge", MaxFileBytes / 1024 / 1024];
+                return;
+            }
+
+            using var stream = file.OpenReadStream(MaxFileBytes);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            _fileBase64 = Convert.ToBase64String(ms.ToArray());
+            _fileName = file.Name;
+            _hasFile = true;
+            await PreviewAsync();
+        }
+        catch (Exception ex)
+        {
+            _previewMessage = L["CompanyAccounting_ImportReadFailed", ex.Message];
+        }
+        finally
+        {
+            // 换一个 InputFile 实例：否则再次选择同一个文件不会触发 change
+            _fileVersion++;
+        }
+    }
+
+    private async Task PreviewAsync()
+    {
+        if (!_hasFile) return;
+        if (!Guid.TryParse(_accountId, out var accountId))
+        {
+            _previewMessage = L["CompanyAccounting_ImportAccountRequired"];
+            return;
+        }
+
+        _previewing = true;
+        _previewMessage = null;
+        _preview = null;
+        _rows.Clear();
+        StateHasChanged();
+        try
+        {
+            var preview = await ApiService.PreviewCompanyBankImportAsync(new CompanyBankImportPreviewRequest
+            {
+                FileName = _fileName,
+                ContentBase64 = _fileBase64,
+                AccountId = accountId
+            });
+            _preview = preview;
+            _rows = preview.Rows.Select(r => new ImportRow
+            {
+                Source = r,
+                Selected = !r.IsDuplicate,
+                Category = r.SuggestedCategory,
+                RequiresInvoice = r.SuggestedRequiresInvoice
+            }).ToList();
+        }
+        catch (Exception ex)
+        {
+            _previewMessage = L["CompanyAccounting_ImportPreviewFailed", ex.Message];
+            _preview = null;
+            _rows.Clear();
+        }
+        finally
+        {
+            _previewing = false;
+        }
+    }
+
+    private void ClearFile()
+    {
+        if (_previewing || _committing) return;
+        _preview = null;
+        _rows.Clear();
+        _fileName = "";
+        _fileBase64 = "";
+        _hasFile = false;
+        _previewMessage = null;
+        _fileVersion++;
+    }
+
+    private void OnToggleAll(ChangeEventArgs e)
+    {
+        if (_previewing || _committing) return;
+        var select = e.Value is true;
+        foreach (var row in _rows)
+        {
+            if (!row.Source.IsDuplicate) row.Selected = select;
+        }
+    }
+
+    private async Task CommitAsync()
+    {
+        if (_committing || _previewing || _preview == null) return;
+        if (!Guid.TryParse(_accountId, out var accountId))
+        {
+            _resultOk = false;
+            _resultMessage = L["CompanyAccounting_ImportAccountRequired"];
+            return;
+        }
+        var selected = _rows.Where(r => r.Selected && !r.Source.IsDuplicate).ToList();
+        if (selected.Count == 0)
+        {
+            _resultOk = false;
+            _resultMessage = L["CompanyAccounting_ImportNothingSelected"];
+            return;
+        }
+
+        _committing = true;
+        _resultMessage = null;
+        StateHasChanged();
+        try
+        {
+            var result = await ApiService.CommitCompanyBankImportAsync(new CompanyBankImportCommitRequest
+            {
+                FileName = _fileName,
+                ContentBase64 = _fileBase64,
+                AccountId = accountId,
+                SelectedLineNumbers = selected.Select(r => r.Source.LineNumber).ToList(),
+                Overrides = selected.Select(r => new CompanyBankImportRowOverride
+                {
+                    LineNumber = r.Source.LineNumber,
+                    Category = r.Category,
+                    RequiresInvoice = r.RequiresInvoice
+                }).ToList()
+            });
+            _resultOk = true;
+            _resultMessage = L["CompanyAccounting_ImportDone", result.ImportedCount,
+                result.IncomeAmount.ToString("N2"), result.ExpenseAmount.ToString("N2"),
+                result.SkippedDuplicateCount];
+
+            // 导入成功后清空文件与预览，等待下一份对账单
+            _preview = null;
+            _rows.Clear();
+            _fileName = "";
+            _fileBase64 = "";
+            _hasFile = false;
+            _previewMessage = null;
+            _fileVersion++;
+        }
+        catch (Exception ex)
+        {
+            _resultOk = false;
+            _resultMessage = L["CompanyAccounting_ImportFailed", ex.Message];
+        }
+        finally
+        {
+            _committing = false;
+            StateHasChanged();
+        }
+    }
+
+    private static string[] RowCategories(string type)
+        => type == CompanyTransactionTypes.Income ? IncomeCategories : ExpenseCategories;
+
+    private bool AllSelectableSelected
+        => _rows.Any(r => !r.Source.IsDuplicate) && _rows.Where(r => !r.Source.IsDuplicate).All(r => r.Selected);
+
+    private int SelectedCount => _rows.Count(r => r.Selected && !r.Source.IsDuplicate);
+
+    private decimal SelectedIncome
+        => _rows.Where(r => r.Selected && !r.Source.IsDuplicate && r.Source.Type == CompanyTransactionTypes.Income)
+            .Sum(r => r.Source.Amount);
+
+    private decimal SelectedExpense
+        => _rows.Where(r => r.Selected && !r.Source.IsDuplicate && r.Source.Type == CompanyTransactionTypes.Expense)
+            .Sum(r => r.Source.Amount);
+}

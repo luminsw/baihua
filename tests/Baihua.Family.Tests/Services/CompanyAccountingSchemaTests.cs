@@ -182,6 +182,69 @@ public class CompanyAccountingSchemaTests : IDisposable
         await DatabaseInitializer.EnsureCompanyTaxColumnsAsync(ctx, NullLogger.Instance);
     }
 
+    [Fact]
+    public async Task EnsureCompanyTransactionColumns_AddsImportHashToLegacyTable_Idempotently()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+        using (var cmd = conn.CreateCommand())
+        {
+            // 老库（I10c 之前）的 CompanyTransactions：没有 ImportHash
+            cmd.CommandText = """
+                CREATE TABLE "CompanyTransactions" (
+                    "Id" TEXT NOT NULL CONSTRAINT "PK_CompanyTransactions" PRIMARY KEY,
+                    "BookId" TEXT NOT NULL,
+                    "Type" TEXT NOT NULL DEFAULT 'expense',
+                    "Amount" TEXT NOT NULL,
+                    "Date" TEXT NOT NULL,
+                    "Category" TEXT NOT NULL DEFAULT '',
+                    "Counterparty" TEXT NULL,
+                    "AccountId" TEXT NULL,
+                    "ToAccountId" TEXT NULL,
+                    "RequiresInvoice" INTEGER NOT NULL,
+                    "Note" TEXT NULL,
+                    "CreatedAt" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP),
+                    "UpdatedAt" TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
+                );
+                INSERT INTO "CompanyTransactions"
+                    ("Id", "BookId", "Type", "Amount", "Date", "Category", "RequiresInvoice")
+                VALUES ('22222222-2222-2222-2222-222222222222', '11111111-1111-1111-1111-111111111111',
+                        'expense', '100.5', '2026-01-05 00:00:00', '办公费', 1);
+                """;
+            cmd.ExecuteNonQuery();
+        }
+
+        var options = new DbContextOptionsBuilder<FamilyDbContext>().UseSqlite(conn).Options;
+        using var ctx = new FamilyDbContext(options);
+
+        await DatabaseInitializer.EnsureCompanyTransactionColumnsAsync(ctx, NullLogger.Instance);
+        await DatabaseInitializer.EnsureCompanyTransactionColumnsAsync(ctx, NullLogger.Instance); // 幂等
+
+        var columns = ctx.Database
+            .SqlQueryRaw<string>(
+                "SELECT name AS \"Value\" FROM pragma_table_info('CompanyTransactions')")
+            .ToList();
+        Assert.Contains("ImportHash", columns);
+
+        var row = ctx.CompanyTransactions.AsNoTracking()
+            .Single(t => t.Id == Guid.Parse("22222222-2222-2222-2222-222222222222"));
+        Assert.Null(row.ImportHash);
+        Assert.Equal(100.5m, row.Amount);
+        Assert.Equal(new DateTime(2026, 1, 5), row.Date);
+        Assert.Equal("办公费", row.Category);
+    }
+
+    [Fact]
+    public async Task EnsureCompanyTransactionColumns_MissingTable_IsNoOp()
+    {
+        using var conn = new SqliteConnection("DataSource=:memory:");
+        conn.Open();
+        var options = new DbContextOptionsBuilder<FamilyDbContext>().UseSqlite(conn).Options;
+        using var ctx = new FamilyDbContext(options);
+
+        await DatabaseInitializer.EnsureCompanyTransactionColumnsAsync(ctx, NullLogger.Instance);
+    }
+
     private static CompanyInvoice NewInvoice(Guid bookId, string direction, string number) => new()
     {
         BookId = bookId,

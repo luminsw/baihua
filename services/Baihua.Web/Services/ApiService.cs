@@ -358,6 +358,8 @@ namespace Baihua.Web.Services
         Task<CompanyTaxSettingDto> UpdateCompanyTaxSettingsAsync(CompanyTaxSettingUpdateRequest request, CancellationToken cancellationToken = default);
         Task<CompanyCsvDownload> DownloadCompanyTransactionsCsvAsync(int? year = null, int? quarter = null, DateTime? from = null, DateTime? to = null, CancellationToken cancellationToken = default);
         Task<CompanyCsvDownload> DownloadCompanyInvoicesCsvAsync(int? year = null, int? quarter = null, CancellationToken cancellationToken = default);
+        Task<CompanyBankImportPreviewDto> PreviewCompanyBankImportAsync(CompanyBankImportPreviewRequest request, CancellationToken cancellationToken = default);
+        Task<CompanyBankImportResultDto> CommitCompanyBankImportAsync(CompanyBankImportCommitRequest request, CancellationToken cancellationToken = default);
     }
 
 
