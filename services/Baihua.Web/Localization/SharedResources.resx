@@ -7901,4 +7901,220 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="CompanyAccounting_ProfileSaveFailed" xml:space="preserve">
     <value>保存资料失败：{0}</value>
   </data>
+  <data name="CompanyAccounting_TabInvoices" xml:space="preserve">
+    <value>发票</value>
+  </data>
+  <data name="CompanyAccounting_DirectionOutput" xml:space="preserve">
+    <value>销项发票</value>
+  </data>
+  <data name="CompanyAccounting_DirectionInput" xml:space="preserve">
+    <value>进项发票</value>
+  </data>
+  <data name="CompanyAccounting_KindSpecial" xml:space="preserve">
+    <value>专票（含数电专票）</value>
+  </data>
+  <data name="CompanyAccounting_KindGeneral" xml:space="preserve">
+    <value>普票（含数电普票）</value>
+  </data>
+  <data name="CompanyAccounting_KindOther" xml:space="preserve">
+    <value>其他凭证</value>
+  </data>
+  <data name="CompanyAccounting_StatusValid" xml:space="preserve">
+    <value>有效</value>
+  </data>
+  <data name="CompanyAccounting_StatusVoid" xml:space="preserve">
+    <value>已作废</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAddHeader" xml:space="preserve">
+    <value>新增发票</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceEditHeader" xml:space="preserve">
+    <value>编辑发票</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceDirection" xml:space="preserve">
+    <value>方向</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceKind" xml:space="preserve">
+    <value>票种</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceNumber" xml:space="preserve">
+    <value>发票号码</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceNumberPlaceholder" xml:space="preserve">
+    <value>如 26332000000012345678</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceCode" xml:space="preserve">
+    <value>发票代码（选填）</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceCodePlaceholder" xml:space="preserve">
+    <value>数电票可空</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceIssueDate" xml:space="preserve">
+    <value>开票日期</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceCounterpartyName" xml:space="preserve">
+    <value>对方名称</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceCounterpartyPlaceholder" xml:space="preserve">
+    <value>客户 / 供应商名称</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceCounterpartyTaxNo" xml:space="preserve">
+    <value>对方税号（选填）</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceItemName" xml:space="preserve">
+    <value>项目名称（选填）</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceTaxRate" xml:space="preserve">
+    <value>税率</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceTaxRatePlaceholder" xml:space="preserve">
+    <value>如 0.13</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAmountExclTax" xml:space="preserve">
+    <value>不含税金额</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceTaxAmount" xml:space="preserve">
+    <value>税额</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceTotalAmount" xml:space="preserve">
+    <value>价税合计</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAmountHint" xml:space="preserve">
+    <value>三项至少填一项：填一项按税率补齐其余，填两项推第三项，三项都填自动校验 ±0.01；红冲请填负数。</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceDeductible" xml:space="preserve">
+    <value>可抵扣（进项专票）</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceStatus" xml:space="preserve">
+    <value>状态</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceLinkTransaction" xml:space="preserve">
+    <value>关联流水（选填）</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceLinkNone" xml:space="preserve">
+    <value>不关联流水</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceLinkHint" xml:space="preserve">
+    <value>销项票只能关联收入流水、进项票只能关联支出流水；一笔流水可挂多张票。</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceNumberRequired" xml:space="preserve">
+    <value>请填写发票号码</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceCounterpartyRequired" xml:space="preserve">
+    <value>请填写对方名称</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAmountRequired" xml:space="preserve">
+    <value>不含税金额、税额、价税合计至少填写一项</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceTaxRateInvalid" xml:space="preserve">
+    <value>税率需在 0 到 1 之间（如 0.13 表示 13%）</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceSaved" xml:space="preserve">
+    <value>发票已保存</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceVoided" xml:space="preserve">
+    <value>发票已作废</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceRestored" xml:space="preserve">
+    <value>发票已恢复有效</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceDeleted" xml:space="preserve">
+    <value>发票已删除</value>
+  </data>
+  <data name="CompanyAccounting_InvoicePrefilled" xml:space="preserve">
+    <value>已按待办流水预填，请核对票号与金额后保存</value>
+  </data>
+  <data name="CompanyAccounting_PendingListTitle" xml:space="preserve">
+    <value>待办清单</value>
+  </data>
+  <data name="CompanyAccounting_PendingListClear" xml:space="preserve">
+    <value>待开票收入与缺成本票支出都已清空</value>
+  </data>
+  <data name="CompanyAccounting_PendingShowDetail" xml:space="preserve">
+    <value>展开明细</value>
+  </data>
+  <data name="CompanyAccounting_PendingHideDetail" xml:space="preserve">
+    <value>收起明细</value>
+  </data>
+  <data name="CompanyAccounting_PendingRegisterOutput" xml:space="preserve">
+    <value>登记销项票</value>
+  </data>
+  <data name="CompanyAccounting_PendingRegisterInput" xml:space="preserve">
+    <value>登记进项票</value>
+  </data>
+  <data name="CompanyAccounting_FilterYear" xml:space="preserve">
+    <value>年份</value>
+  </data>
+  <data name="CompanyAccounting_FilterQuarter" xml:space="preserve">
+    <value>季度</value>
+  </data>
+  <data name="CompanyAccounting_FilterAllQuarters" xml:space="preserve">
+    <value>全年</value>
+  </data>
+  <data name="CompanyAccounting_FilterQuarterOption" xml:space="preserve">
+    <value>第 {0} 季度</value>
+  </data>
+  <data name="CompanyAccounting_FilterStatus" xml:space="preserve">
+    <value>状态</value>
+  </data>
+  <data name="CompanyAccounting_FilterAllStatuses" xml:space="preserve">
+    <value>全部状态</value>
+  </data>
+  <data name="CompanyAccounting_FilterInvoiceKeyword" xml:space="preserve">
+    <value>搜号码 / 对方 / 项目 / 备注</value>
+  </data>
+  <data name="CompanyAccounting_InvoicesCount" xml:space="preserve">
+    <value>共 {0} 张</value>
+  </data>
+  <data name="CompanyAccounting_NoInvoices" xml:space="preserve">
+    <value>当前条件下没有发票</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceColDate" xml:space="preserve">
+    <value>开票日期</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceColKind" xml:space="preserve">
+    <value>票种</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceColNumber" xml:space="preserve">
+    <value>发票号码 / 项目</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceColCounterparty" xml:space="preserve">
+    <value>对方名称 / 税号</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceColExcl" xml:space="preserve">
+    <value>不含税</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceColTaxRate" xml:space="preserve">
+    <value>税率</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceColTax" xml:space="preserve">
+    <value>税额</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceColTotal" xml:space="preserve">
+    <value>价税合计</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceColStatus" xml:space="preserve">
+    <value>状态</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceColLink" xml:space="preserve">
+    <value>关联流水 / 备注</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceLinkedNone" xml:space="preserve">
+    <value>未关联</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceVoidAction" xml:space="preserve">
+    <value>作废</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceRestoreAction" xml:space="preserve">
+    <value>恢复</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConfirmDeleteTitle" xml:space="preserve">
+    <value>删除发票</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceConfirmDeleteMessage" xml:space="preserve">
+    <value>确定删除这张误录的发票吗？</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceDeleteHint" xml:space="preserve">
+    <value>已关联流水的发票不能删除，请改为作废；删除后不可恢复。</value>
+  </data>
 </root>

@@ -346,6 +346,11 @@ namespace Baihua.Web.Services
         Task<CompanyTransactionDto> UpdateCompanyTransactionAsync(Guid id, CompanyTransactionRequest request, CancellationToken cancellationToken = default);
         Task DeleteCompanyTransactionAsync(Guid id, CancellationToken cancellationToken = default);
         Task<CompanySummaryDto> GetCompanySummaryAsync(int? year = null, int? month = null, int? quarter = null, CancellationToken cancellationToken = default);
+        Task<List<CompanyInvoiceDto>> GetCompanyInvoicesAsync(int? year = null, int? quarter = null, string? direction = null, string? status = null, string? keyword = null, CancellationToken cancellationToken = default);
+        Task<CompanyInvoiceDto> CreateCompanyInvoiceAsync(CompanyInvoiceRequest request, CancellationToken cancellationToken = default);
+        Task<CompanyInvoiceDto> UpdateCompanyInvoiceAsync(Guid id, CompanyInvoiceRequest request, CancellationToken cancellationToken = default);
+        Task DeleteCompanyInvoiceAsync(Guid id, CancellationToken cancellationToken = default);
+        Task<CompanyPendingInvoicesDto> GetCompanyPendingInvoicesAsync(CancellationToken cancellationToken = default);
     }
 
 

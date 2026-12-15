@@ -79,6 +79,42 @@ public partial class ApiService
         return await GetCompanyJsonAsync<CompanySummaryDto>(endpoint, cancellationToken);
     }
 
+    public async Task<List<CompanyInvoiceDto>> GetCompanyInvoicesAsync(
+        int? year = null, int? quarter = null, string? direction = null, string? status = null,
+        string? keyword = null, CancellationToken cancellationToken = default)
+    {
+        var query = new List<string>();
+        if (year.HasValue) query.Add($"year={year.Value}");
+        if (quarter.HasValue) query.Add($"quarter={quarter.Value}");
+        if (!string.IsNullOrWhiteSpace(direction)) query.Add($"direction={Uri.EscapeDataString(direction.Trim())}");
+        if (!string.IsNullOrWhiteSpace(status)) query.Add($"status={Uri.EscapeDataString(status.Trim())}");
+        if (!string.IsNullOrWhiteSpace(keyword)) query.Add($"keyword={Uri.EscapeDataString(keyword.Trim())}");
+        var endpoint = "/api/company-accounting/invoices" + (query.Count > 0 ? "?" + string.Join("&", query) : "");
+        return await GetCompanyJsonAsync<List<CompanyInvoiceDto>>(endpoint, cancellationToken);
+    }
+
+    public async Task<CompanyInvoiceDto> CreateCompanyInvoiceAsync(CompanyInvoiceRequest request, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await PostWithMetricsAsync("/api/company-accounting/invoices", JsonContent.Create(request), linked.Token);
+        return await ReadCompanyJsonAsync<CompanyInvoiceDto>(response, linked.Token);
+    }
+
+    public async Task<CompanyInvoiceDto> UpdateCompanyInvoiceAsync(Guid id, CompanyInvoiceRequest request, CancellationToken cancellationToken = default)
+        => await PutCompanyJsonAsync<CompanyInvoiceDto>($"/api/company-accounting/invoices/{id}", request, cancellationToken);
+
+    public async Task DeleteCompanyInvoiceAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await DeleteWithMetricsAsync($"/api/company-accounting/invoices/{id}", linked.Token);
+        await EnsureCompanySuccessAsync(response);
+    }
+
+    public async Task<CompanyPendingInvoicesDto> GetCompanyPendingInvoicesAsync(CancellationToken cancellationToken = default)
+        => await GetCompanyJsonAsync<CompanyPendingInvoicesDto>("/api/company-accounting/pending-invoices", cancellationToken);
+
     private async Task<T> GetCompanyJsonAsync<T>(string endpoint, CancellationToken cancellationToken)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);

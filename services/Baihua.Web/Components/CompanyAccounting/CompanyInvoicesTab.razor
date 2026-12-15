@@ -1,0 +1,860 @@
+@using Baihua.Contracts.CompanyAccounting
+@inject Baihua.Web.Services.IApiService ApiService
+@inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
+
+@if (_loading)
+{
+    <div class="loading-spinner">@L["CompanyAccounting_Loading"]</div>
+}
+else if (_loadError != null)
+{
+    <div class="alert alert-warning d-flex align-items-center justify-content-between gap-2">
+        <span>@L["CompanyAccounting_LoadFailed", _loadError]</span>
+        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="LoadInitialAsync">@L["CompanyAccounting_Retry"]</button>
+    </div>
+}
+else
+{
+    <div class="d-flex flex-wrap align-items-center gap-2 ca-inv-bar">
+        <div class="btn-group ca-inv-dir-group" role="group">
+            <button type="button" class="btn btn-sm @(_direction == CompanyInvoiceDirections.Output ? "active ca-inv-dir-output" : "")"
+                    @onclick='() => SetDirectionAsync(CompanyInvoiceDirections.Output)'>@L["CompanyAccounting_DirectionOutput"]</button>
+            <button type="button" class="btn btn-sm @(_direction == CompanyInvoiceDirections.Input ? "active ca-inv-dir-input" : "")"
+                    @onclick='() => SetDirectionAsync(CompanyInvoiceDirections.Input)'>@L["CompanyAccounting_DirectionInput"]</button>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-primary ms-auto" disabled="@_refreshing" @onclick="RefreshAsync">@L["CompanyAccounting_Refresh"]</button>
+    </div>
+
+    @if (_flash != null)
+    {
+        <div class="alert alert-info py-2 small ca-flash">@_flash</div>
+    }
+    @if (_actionError != null)
+    {
+        <div class="alert alert-warning py-2 small ca-flash">@_actionError</div>
+    }
+
+    <!-- 待办清单：待开票收入 / 缺成本票支出 -->
+    <div class="card mb-3">
+        <div class="card-header">@L["CompanyAccounting_PendingListTitle"]</div>
+        <div class="card-body">
+            @if (_pending.UninvoicedIncomes.Count == 0 && _pending.MissingExpenseInvoices.Count == 0)
+            {
+                <div class="ca-pending-clear">@L["CompanyAccounting_PendingListClear"]</div>
+            }
+            else
+            {
+                @if (_pending.UninvoicedIncomes.Count > 0)
+                {
+                    <div class="ca-pending-block">
+                        <div class="ca-pending-head">
+                            <span class="ca-pending-item">
+                                @L["CompanyAccounting_UninvoicedIncome"]
+                                <b>@L["CompanyAccounting_PendingCount", _pending.UninvoicedIncomes.Count, _pending.UninvoicedIncomeAmount.ToString("N2")]</b>
+                            </span>
+                            <button type="button" class="btn btn-sm btn-link p-0" @onclick="() => _showPendingIncome = !_showPendingIncome">
+                                @(_showPendingIncome ? L["CompanyAccounting_PendingHideDetail"] : L["CompanyAccounting_PendingShowDetail"])
+                            </button>
+                        </div>
+                        @if (_showPendingIncome)
+                        {
+                            <div class="table-responsive">
+                                <table class="table table-sm align-middle mb-0">
+                                    <tbody>
+                                        @foreach (var t in _pending.UninvoicedIncomes)
+                                        {
+                                            <tr>
+                                                <td class="text-nowrap">@t.Date.ToString("yyyy-MM-dd")</td>
+                                                <td>@t.Category</td>
+                                                <td>@(string.IsNullOrEmpty(t.Counterparty) ? "—" : t.Counterparty)</td>
+                                                <td class="text-end text-nowrap fw-semibold ca-income">+@t.Amount.ToString("N2")</td>
+                                                <td class="text-end text-nowrap">
+                                                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1"
+                                                            @onclick="() => PrefillFromPending(t, CompanyInvoiceDirections.Output)">@L["CompanyAccounting_PendingRegisterOutput"]</button>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    </div>
+                }
+                @if (_pending.MissingExpenseInvoices.Count > 0)
+                {
+                    <div class="ca-pending-block">
+                        <div class="ca-pending-head">
+                            <span class="ca-pending-item">
+                                @L["CompanyAccounting_MissingExpenseInvoice"]
+                                <b>@L["CompanyAccounting_PendingCount", _pending.MissingExpenseInvoices.Count, _pending.MissingExpenseInvoiceAmount.ToString("N2")]</b>
+                            </span>
+                            <button type="button" class="btn btn-sm btn-link p-0" @onclick="() => _showPendingExpense = !_showPendingExpense">
+                                @(_showPendingExpense ? L["CompanyAccounting_PendingHideDetail"] : L["CompanyAccounting_PendingShowDetail"])
+                            </button>
+                        </div>
+                        @if (_showPendingExpense)
+                        {
+                            <div class="table-responsive">
+                                <table class="table table-sm align-middle mb-0">
+                                    <tbody>
+                                        @foreach (var t in _pending.MissingExpenseInvoices)
+                                        {
+                                            <tr>
+                                                <td class="text-nowrap">@t.Date.ToString("yyyy-MM-dd")</td>
+                                                <td>@t.Category</td>
+                                                <td>@(string.IsNullOrEmpty(t.Counterparty) ? "—" : t.Counterparty)</td>
+                                                <td class="text-end text-nowrap fw-semibold ca-expense">-@t.Amount.ToString("N2")</td>
+                                                <td class="text-end text-nowrap">
+                                                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1"
+                                                            @onclick="() => PrefillFromPending(t, CompanyInvoiceDirections.Input)">@L["CompanyAccounting_PendingRegisterInput"]</button>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    </div>
+                }
+            }
+        </div>
+    </div>
+
+    <!-- 新增 / 编辑发票 -->
+    <div class="card mb-3">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <span>@(_editingId.HasValue ? L["CompanyAccounting_InvoiceEditHeader"] : L["CompanyAccounting_InvoiceAddHeader"])</span>
+            @if (_editingId.HasValue)
+            {
+                <button type="button" class="btn btn-sm btn-link p-0" @onclick="CancelEdit">@L["CompanyAccounting_CancelEdit"]</button>
+            }
+        </div>
+        <div class="card-body">
+            <div class="row g-2">
+                <div class="col-12 col-md-3">
+                    <label class="form-label small mb-1" for="ca-inv-dir-output">@L["CompanyAccounting_InvoiceDirection"]</label>
+                    <div class="btn-group w-100 ca-inv-form-dir" role="group">
+                        <button type="button" id="ca-inv-dir-output" class="btn btn-sm @(_formDirection == CompanyInvoiceDirections.Output ? "active ca-inv-dir-output" : "")"
+                                @onclick='() => SetFormDirection(CompanyInvoiceDirections.Output)'>@L["CompanyAccounting_DirectionOutput"]</button>
+                        <button type="button" id="ca-inv-dir-input" class="btn btn-sm @(_formDirection == CompanyInvoiceDirections.Input ? "active ca-inv-dir-input" : "")"
+                                @onclick='() => SetFormDirection(CompanyInvoiceDirections.Input)'>@L["CompanyAccounting_DirectionInput"]</button>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label small mb-1" for="ca-inv-kind">@L["CompanyAccounting_InvoiceKind"]</label>
+                    <select id="ca-inv-kind" class="form-select form-select-sm" @bind="_formKind">
+                        <option value="@CompanyInvoiceKinds.General">@L["CompanyAccounting_KindGeneral"]</option>
+                        <option value="@CompanyInvoiceKinds.Special">@L["CompanyAccounting_KindSpecial"]</option>
+                        <option value="@CompanyInvoiceKinds.Other">@L["CompanyAccounting_KindOther"]</option>
+                    </select>
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label small mb-1" for="ca-inv-status">@L["CompanyAccounting_InvoiceStatus"]</label>
+                    <select id="ca-inv-status" class="form-select form-select-sm" @bind="_formStatus">
+                        <option value="@CompanyInvoiceStatuses.Valid">@L["CompanyAccounting_StatusValid"]</option>
+                        <option value="@CompanyInvoiceStatuses.Void">@L["CompanyAccounting_StatusVoid"]</option>
+                    </select>
+                </div>
+                <div class="col-12 col-md-3">
+                    <label class="form-label small mb-1" for="ca-inv-date">@L["CompanyAccounting_InvoiceIssueDate"]</label>
+                    <input id="ca-inv-date" type="date" class="form-control form-control-sm" @bind="_formDate" />
+                </div>
+
+                <div class="col-6 col-md-3">
+                    <label class="form-label small mb-1" for="ca-inv-number">@L["CompanyAccounting_InvoiceNumber"]</label>
+                    <input id="ca-inv-number" class="form-control form-control-sm" maxlength="40"
+                           placeholder="@L["CompanyAccounting_InvoiceNumberPlaceholder"]" @bind="_formNumber" />
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label small mb-1" for="ca-inv-code">@L["CompanyAccounting_InvoiceCode"]</label>
+                    <input id="ca-inv-code" class="form-control form-control-sm" maxlength="40"
+                           placeholder="@L["CompanyAccounting_InvoiceCodePlaceholder"]" @bind="_formCode" />
+                </div>
+                <div class="col-12 col-md-6">
+                    <label class="form-label small mb-1" for="ca-inv-counterparty">@L["CompanyAccounting_InvoiceCounterpartyName"]</label>
+                    <input id="ca-inv-counterparty" class="form-control form-control-sm" maxlength="100"
+                           placeholder="@L["CompanyAccounting_InvoiceCounterpartyPlaceholder"]" @bind="_formCounterparty" />
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label small mb-1" for="ca-inv-taxno">@L["CompanyAccounting_InvoiceCounterpartyTaxNo"]</label>
+                    <input id="ca-inv-taxno" class="form-control form-control-sm" maxlength="40" @bind="_formTaxNo" />
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label small mb-1" for="ca-inv-item">@L["CompanyAccounting_InvoiceItemName"]</label>
+                    <input id="ca-inv-item" class="form-control form-control-sm" maxlength="100" @bind="_formItemName" />
+                </div>
+
+                <div class="col-6 col-md-3">
+                    <label class="form-label small mb-1" for="ca-inv-taxrate">@L["CompanyAccounting_InvoiceTaxRate"]</label>
+                    <input id="ca-inv-taxrate" type="number" step="0.01" min="0" max="1" class="form-control form-control-sm"
+                           placeholder="@L["CompanyAccounting_InvoiceTaxRatePlaceholder"]" @bind="_formTaxRate" />
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label small mb-1" for="ca-inv-excl">@L["CompanyAccounting_InvoiceAmountExclTax"]</label>
+                    <input id="ca-inv-excl" type="number" step="0.01" class="form-control form-control-sm"
+                           placeholder="@L["CompanyAccounting_AmountPlaceholder"]" @bind="_formExcl" />
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label small mb-1" for="ca-inv-tax">@L["CompanyAccounting_InvoiceTaxAmount"]</label>
+                    <input id="ca-inv-tax" type="number" step="0.01" class="form-control form-control-sm"
+                           placeholder="@L["CompanyAccounting_AmountPlaceholder"]" @bind="_formTax" />
+                </div>
+                <div class="col-6 col-md-3">
+                    <label class="form-label small mb-1" for="ca-inv-total">@L["CompanyAccounting_InvoiceTotalAmount"]</label>
+                    <input id="ca-inv-total" type="number" step="0.01" class="form-control form-control-sm"
+                           placeholder="@L["CompanyAccounting_AmountPlaceholder"]" @bind="_formTotal" />
+                </div>
+
+                <div class="col-12">
+                    <div class="form-text small">@L["CompanyAccounting_InvoiceAmountHint"]</div>
+                </div>
+
+                <div class="col-12 col-md-6">
+                    <label class="form-label small mb-1" for="ca-inv-txn">@L["CompanyAccounting_InvoiceLinkTransaction"]</label>
+                    <select id="ca-inv-txn" class="form-select form-select-sm" @bind="_formTransactionId">
+                        <option value="">@L["CompanyAccounting_InvoiceLinkNone"]</option>
+                        @foreach (var t in LinkableTransactions)
+                        {
+                            <option value="@t.Id">@LinkOptionLabel(t)</option>
+                        }
+                    </select>
+                    <div class="form-text small">@L["CompanyAccounting_InvoiceLinkHint"]</div>
+                </div>
+                <div class="col-12 col-md-6">
+                    <label class="form-label small mb-1" for="ca-inv-note">@L["CompanyAccounting_Note"]</label>
+                    <input id="ca-inv-note" class="form-control form-control-sm" maxlength="500"
+                           placeholder="@L["CompanyAccounting_NotePlaceholder"]" @bind="_formNote" />
+                </div>
+
+                <div class="col-12">
+                    <div class="form-check">
+                        <input id="ca-inv-deductible" type="checkbox" class="form-check-input" @bind="_formDeductible" />
+                        <label class="form-check-label small" for="ca-inv-deductible">@L["CompanyAccounting_InvoiceDeductible"]</label>
+                    </div>
+                </div>
+            </div>
+
+            @if (_formError != null)
+            {
+                <div class="ca-error small mt-2">@_formError</div>
+            }
+
+            <div class="d-flex gap-2 align-items-center mt-3">
+                <button type="button" class="btn btn-primary btn-sm" disabled="@_saving" @onclick="SaveAsync">
+                    @(_saving ? L["CompanyAccounting_Saving"] : L["CompanyAccounting_Save"])
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 发票列表 -->
+    <div class="card">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <span>@(_direction == CompanyInvoiceDirections.Input ? L["CompanyAccounting_DirectionInput"] : L["CompanyAccounting_DirectionOutput"])</span>
+            <span class="small text-muted">@L["CompanyAccounting_InvoicesCount", _invoices.Count]</span>
+        </div>
+        <div class="card-body">
+            <div class="row g-2 mb-3 align-items-end">
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1" for="ca-inv-filter-year">@L["CompanyAccounting_FilterYear"]</label>
+                    <input id="ca-inv-filter-year" type="number" min="2000" max="2100" class="form-control form-control-sm" @bind="_year" />
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1" for="ca-inv-filter-quarter">@L["CompanyAccounting_FilterQuarter"]</label>
+                    <select id="ca-inv-filter-quarter" class="form-select form-select-sm" @bind="_quarter">
+                        <option value="0">@L["CompanyAccounting_FilterAllQuarters"]</option>
+                        <option value="1">@L["CompanyAccounting_FilterQuarterOption", 1]</option>
+                        <option value="2">@L["CompanyAccounting_FilterQuarterOption", 2]</option>
+                        <option value="3">@L["CompanyAccounting_FilterQuarterOption", 3]</option>
+                        <option value="4">@L["CompanyAccounting_FilterQuarterOption", 4]</option>
+                    </select>
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label small mb-1" for="ca-inv-filter-status">@L["CompanyAccounting_FilterStatus"]</label>
+                    <select id="ca-inv-filter-status" class="form-select form-select-sm" @bind="_filterStatus">
+                        <option value="">@L["CompanyAccounting_FilterAllStatuses"]</option>
+                        <option value="@CompanyInvoiceStatuses.Valid">@L["CompanyAccounting_StatusValid"]</option>
+                        <option value="@CompanyInvoiceStatuses.Void">@L["CompanyAccounting_StatusVoid"]</option>
+                    </select>
+                </div>
+                <div class="col-12 col-md-3">
+                    <label class="form-label small mb-1" for="ca-inv-filter-keyword">@L["CompanyAccounting_FilterKeywordLabel"]</label>
+                    <input id="ca-inv-filter-keyword" class="form-control form-control-sm"
+                           placeholder="@L["CompanyAccounting_FilterInvoiceKeyword"]" @bind="_filterKeyword" />
+                </div>
+                <div class="col-12 col-md-3 d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-primary" disabled="@_listLoading" @onclick="ApplyFiltersAsync">@L["CompanyAccounting_FilterApply"]</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@_listLoading" @onclick="ResetFiltersAsync">@L["CompanyAccounting_FilterReset"]</button>
+                </div>
+            </div>
+
+            @if (_listError != null)
+            {
+                <div class="ca-error small mb-2">@_listError</div>
+            }
+
+            @if (_invoices.Count == 0)
+            {
+                <div class="bh-empty">@L["CompanyAccounting_NoInvoices"]</div>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle">
+                        <thead>
+                            <tr>
+                                <th>@L["CompanyAccounting_InvoiceColDate"]</th>
+                                <th>@L["CompanyAccounting_InvoiceColKind"]</th>
+                                <th>@L["CompanyAccounting_InvoiceColNumber"]</th>
+                                <th>@L["CompanyAccounting_InvoiceColCounterparty"]</th>
+                                <th class="text-end">@L["CompanyAccounting_InvoiceColExcl"]</th>
+                                <th class="text-end">@L["CompanyAccounting_InvoiceColTaxRate"]</th>
+                                <th class="text-end">@L["CompanyAccounting_InvoiceColTax"]</th>
+                                <th class="text-end">@L["CompanyAccounting_InvoiceColTotal"]</th>
+                                <th>@L["CompanyAccounting_InvoiceColStatus"]</th>
+                                <th>@L["CompanyAccounting_InvoiceColLink"]</th>
+                                <th class="text-end">@L["CompanyAccounting_ColActions"]</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var i in _invoices)
+                            {
+                                var isVoid = i.Status == CompanyInvoiceStatuses.Void;
+                                <tr class="@(isVoid ? "ca-void-row" : "")">
+                                    <td class="text-nowrap">@i.IssueDate.ToString("yyyy-MM-dd")</td>
+                                    <td>
+                                        <span class="ca-pill @(i.Kind == CompanyInvoiceKinds.Special ? "ca-pill-transfer" : "")">@KindLabel(i.Kind)</span>
+                                    </td>
+                                    <td>
+                                        <div class="fw-semibold">@i.Number</div>
+                                        @if (!string.IsNullOrEmpty(i.InvoiceCode))
+                                        {
+                                            <div class="small text-muted">@i.InvoiceCode</div>
+                                        }
+                                        @if (!string.IsNullOrEmpty(i.ItemName))
+                                        {
+                                            <div class="small text-muted">@i.ItemName</div>
+                                        }
+                                    </td>
+                                    <td>
+                                        <div>@i.CounterpartyName</div>
+                                        @if (!string.IsNullOrEmpty(i.CounterpartyTaxNo))
+                                        {
+                                            <div class="small text-muted">@i.CounterpartyTaxNo</div>
+                                        }
+                                    </td>
+                                    <td class="text-end text-nowrap">@i.AmountExclTax.ToString("N2")</td>
+                                    <td class="text-end text-nowrap">@TaxRateLabel(i.TaxRate)</td>
+                                    <td class="text-end text-nowrap">@i.TaxAmount.ToString("N2")</td>
+                                    <td class="text-end text-nowrap fw-semibold">@i.TotalAmount.ToString("N2")</td>
+                                    <td>
+                                        @if (isVoid)
+                                        {
+                                            <span class="ca-pill">@L["CompanyAccounting_StatusVoid"]</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="ca-pill ca-pill-income">@L["CompanyAccounting_StatusValid"]</span>
+                                        }
+                                    </td>
+                                    <td class="small">
+                                        @if (!string.IsNullOrEmpty(i.TransactionInfo))
+                                        {
+                                            <div>@i.TransactionInfo</div>
+                                        }
+                                        else
+                                        {
+                                            <div class="text-muted">@L["CompanyAccounting_InvoiceLinkedNone"]</div>
+                                        }
+                                        @if (!string.IsNullOrEmpty(i.Note))
+                                        {
+                                            <div class="text-muted">@i.Note</div>
+                                        }
+                                    </td>
+                                    <td class="text-end text-nowrap">
+                                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-1" @onclick="() => StartEdit(i)">@L["CompanyAccounting_Edit"]</button>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 ms-1" @onclick="() => ToggleVoidAsync(i)">
+                                            @(isVoid ? L["CompanyAccounting_InvoiceRestoreAction"] : L["CompanyAccounting_InvoiceVoidAction"])
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-outline-danger py-0 px-1 ms-1" @onclick="() => _pendingDelete = i">@L["CompanyAccounting_Delete"]</button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+
+    @if (_pendingDelete != null)
+    {
+        <div class="ca-modal-overlay" @onclick="CancelDelete">
+            <div class="ca-modal" @onclick:stopPropagation="true" role="dialog" aria-modal="true">
+                <h3>@L["CompanyAccounting_InvoiceConfirmDeleteTitle"]</h3>
+                <p class="mb-1">@L["CompanyAccounting_InvoiceConfirmDeleteMessage"]</p>
+                <p class="small text-muted mb-2">
+                    [@KindLabel(_pendingDelete.Kind)] @_pendingDelete.Number · @_pendingDelete.CounterpartyName · @_pendingDelete.TotalAmount.ToString("N2") · @_pendingDelete.IssueDate.ToString("yyyy-MM-dd")
+                </p>
+                <p class="ca-expense small">@L["CompanyAccounting_InvoiceDeleteHint"]</p>
+                <div class="ca-modal-actions">
+                    <button type="button" class="btn btn-secondary btn-sm" @onclick="CancelDelete">@L["CompanyAccounting_Cancel"]</button>
+                    <button type="button" class="btn btn-danger btn-sm" @onclick="ConfirmDeleteAsync">@L["CompanyAccounting_ConfirmDelete"]</button>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+<style>
+    .ca-page .ca-inv-bar { margin-bottom: 0.75rem; }
+    .ca-page .ca-flash { border-radius: var(--bh-radius); }
+
+    .ca-page .ca-inv-dir-group .btn,
+    .ca-page .ca-inv-form-dir .btn {
+        background: var(--bh-surface-2);
+        border: 1px solid var(--bh-border-strong);
+        color: var(--bh-ink-500);
+        font-size: 0.82rem;
+    }
+
+    .ca-page .ca-inv-dir-group .btn:hover,
+    .ca-page .ca-inv-form-dir .btn:hover {
+        color: var(--bh-ink-900);
+        background: var(--bh-surface-3);
+    }
+
+    .ca-page .ca-inv-dir-group .btn.active.ca-inv-dir-output,
+    .ca-page .ca-inv-form-dir .btn.active.ca-inv-dir-output {
+        background: var(--bh-success-bg);
+        border-color: var(--bh-success);
+        color: var(--bh-success-ink);
+        font-weight: 650;
+    }
+
+    .ca-page .ca-inv-dir-group .btn.active.ca-inv-dir-input,
+    .ca-page .ca-inv-form-dir .btn.active.ca-inv-dir-input {
+        background: var(--bh-danger-bg);
+        border-color: var(--bh-danger);
+        color: var(--bh-danger);
+        font-weight: 650;
+    }
+
+    .ca-page .ca-pending-clear { font-size: 0.85rem; color: var(--bh-ink-400); }
+
+    .ca-page .ca-pending-block + .ca-pending-block {
+        margin-top: 0.6rem;
+        padding-top: 0.6rem;
+        border-top: 1px solid var(--bh-border);
+    }
+
+    .ca-page .ca-pending-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.6rem;
+    }
+
+    .ca-page .ca-pending-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.22rem 0.65rem;
+        border-radius: 999px;
+        background: var(--bh-warning-bg);
+        color: var(--bh-warning-ink);
+        font-size: 0.82rem;
+    }
+
+    .ca-page .ca-pending-item b { color: inherit; font-weight: 650; }
+
+    .ca-page .ca-void-row td { opacity: 0.62; }
+</style>
+
+@code {
+    private bool _loading = true;
+    private bool _refreshing;
+    private bool _listLoading;
+    private string? _loadError;
+    private string? _listError;
+    private string? _flash;
+    private string? _actionError;
+
+    private string _direction = CompanyInvoiceDirections.Output;
+    private List<CompanyInvoiceDto> _invoices = new();
+    private CompanyPendingInvoicesDto _pending = new();
+    private List<CompanyTransactionDto> _transactions = new();
+
+    private int _year = DateTime.Today.Year;
+    private int _quarter;
+    private string _filterStatus = "";
+    private string _filterKeyword = "";
+
+    private bool _showPendingIncome;
+    private bool _showPendingExpense;
+
+    private Guid? _editingId;
+    private string _formDirection = CompanyInvoiceDirections.Output;
+    private string _formKind = CompanyInvoiceKinds.General;
+    private string _formNumber = "";
+    private string _formCode = "";
+    private DateTime _formDate = DateTime.Today;
+    private string _formCounterparty = "";
+    private string _formTaxNo = "";
+    private string _formItemName = "";
+    private decimal _formTaxRate = CompanyTaxDefaults.VatRate;
+    private decimal? _formExcl;
+    private decimal? _formTax;
+    private decimal? _formTotal;
+    private bool _formDeductible;
+    private string _formStatus = CompanyInvoiceStatuses.Valid;
+    private string _formTransactionId = "";
+    private string _formNote = "";
+    private bool _saving;
+    private string? _formError;
+
+    private CompanyInvoiceDto? _pendingDelete;
+
+    private IEnumerable<CompanyTransactionDto> LinkableTransactions => _transactions.Where(t =>
+        _formDirection == CompanyInvoiceDirections.Output
+            ? t.Type == CompanyTransactionTypes.Income
+            : t.Type == CompanyTransactionTypes.Expense);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadInitialAsync();
+    }
+
+    private async Task LoadInitialAsync()
+    {
+        _loading = true;
+        _loadError = null;
+        StateHasChanged();
+        try
+        {
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadAllAsync()
+    {
+        var invoicesTask = LoadInvoicesCoreAsync();
+        var pendingTask = ApiService.GetCompanyPendingInvoicesAsync();
+        var transactionsTask = ApiService.GetCompanyTransactionsAsync();
+        await Task.WhenAll(invoicesTask, pendingTask, transactionsTask);
+        _invoices = await invoicesTask;
+        _pending = await pendingTask;
+        _transactions = await transactionsTask;
+    }
+
+    private Task<List<CompanyInvoiceDto>> LoadInvoicesCoreAsync()
+        => ApiService.GetCompanyInvoicesAsync(
+            _year, _quarter == 0 ? null : _quarter, _direction,
+            NullIfEmpty(_filterStatus), NullIfEmpty(_filterKeyword));
+
+    private async Task RefreshAsync()
+    {
+        _flash = null;
+        _actionError = null;
+        _refreshing = true;
+        StateHasChanged();
+        try
+        {
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _actionError = L["CompanyAccounting_LoadFailed", ex.Message];
+        }
+        finally
+        {
+            _refreshing = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task SetDirectionAsync(string direction)
+    {
+        if (_direction == direction) return;
+        _direction = direction;
+        _flash = null;
+        _actionError = null;
+        if (!_editingId.HasValue)
+        {
+            _formDirection = direction;
+            _formTransactionId = "";
+        }
+        await ApplyFiltersAsync();
+    }
+
+    private async Task ApplyFiltersAsync()
+    {
+        _listError = null;
+        _listLoading = true;
+        StateHasChanged();
+        try
+        {
+            _invoices = await LoadInvoicesCoreAsync();
+        }
+        catch (Exception ex)
+        {
+            _listError = L["CompanyAccounting_LoadFailed", ex.Message];
+        }
+        finally
+        {
+            _listLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ResetFiltersAsync()
+    {
+        _year = DateTime.Today.Year;
+        _quarter = 0;
+        _filterStatus = "";
+        _filterKeyword = "";
+        await ApplyFiltersAsync();
+    }
+
+    private void SetFormDirection(string direction)
+    {
+        if (_formDirection == direction) return;
+        _formDirection = direction;
+        _formTransactionId = "";
+        _formError = null;
+    }
+
+    private void PrefillFromPending(CompanyTransactionDto t, string direction)
+    {
+        ResetForm();
+        _formDirection = direction;
+        _formDate = DateTime.Today;
+        _formCounterparty = t.Counterparty ?? "";
+        _formTotal = t.Amount;
+        _formTransactionId = t.Id.ToString();
+        _flash = L["CompanyAccounting_InvoicePrefilled"];
+        _actionError = null;
+    }
+
+    private void StartEdit(CompanyInvoiceDto i)
+    {
+        _flash = null;
+        _actionError = null;
+        _editingId = i.Id;
+        _formDirection = i.Direction;
+        _formKind = i.Kind;
+        _formNumber = i.Number;
+        _formCode = i.InvoiceCode ?? "";
+        _formDate = i.IssueDate;
+        _formCounterparty = i.CounterpartyName;
+        _formTaxNo = i.CounterpartyTaxNo ?? "";
+        _formItemName = i.ItemName ?? "";
+        _formTaxRate = i.TaxRate;
+        _formExcl = i.AmountExclTax;
+        _formTax = i.TaxAmount;
+        _formTotal = i.TotalAmount;
+        _formDeductible = i.Deductible;
+        _formStatus = i.Status;
+        _formTransactionId = i.TransactionId?.ToString() ?? "";
+        _formNote = i.Note ?? "";
+        _formError = null;
+    }
+
+    private void CancelEdit() => ResetForm();
+
+    private void ResetForm()
+    {
+        _editingId = null;
+        _formDirection = _direction;
+        _formKind = CompanyInvoiceKinds.General;
+        _formNumber = "";
+        _formCode = "";
+        _formDate = DateTime.Today;
+        _formCounterparty = "";
+        _formTaxNo = "";
+        _formItemName = "";
+        _formTaxRate = CompanyTaxDefaults.VatRate;
+        _formExcl = null;
+        _formTax = null;
+        _formTotal = null;
+        _formDeductible = false;
+        _formStatus = CompanyInvoiceStatuses.Valid;
+        _formTransactionId = "";
+        _formNote = "";
+        _formError = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        _formError = null;
+        _flash = null;
+        _actionError = null;
+
+        var number = (_formNumber ?? "").Trim();
+        if (number.Length == 0)
+        {
+            _formError = L["CompanyAccounting_InvoiceNumberRequired"];
+            return;
+        }
+        var counterparty = (_formCounterparty ?? "").Trim();
+        if (counterparty.Length == 0)
+        {
+            _formError = L["CompanyAccounting_InvoiceCounterpartyRequired"];
+            return;
+        }
+        if (_formTaxRate < 0m || _formTaxRate > 1m)
+        {
+            _formError = L["CompanyAccounting_InvoiceTaxRateInvalid"];
+            return;
+        }
+        if (!_formExcl.HasValue && !_formTax.HasValue && !_formTotal.HasValue)
+        {
+            _formError = L["CompanyAccounting_InvoiceAmountRequired"];
+            return;
+        }
+
+        var request = new CompanyInvoiceRequest
+        {
+            Direction = _formDirection,
+            Kind = _formKind,
+            Number = number,
+            InvoiceCode = NullIfEmpty(_formCode),
+            IssueDate = _formDate,
+            CounterpartyName = counterparty,
+            CounterpartyTaxNo = NullIfEmpty(_formTaxNo),
+            ItemName = NullIfEmpty(_formItemName),
+            AmountExclTax = _formExcl,
+            TaxRate = _formTaxRate,
+            TaxAmount = _formTax,
+            TotalAmount = _formTotal,
+            Deductible = _formDeductible,
+            Status = _formStatus,
+            TransactionId = ParseGuid(_formTransactionId),
+            Note = NullIfEmpty(_formNote)
+        };
+
+        _saving = true;
+        StateHasChanged();
+        try
+        {
+            if (_editingId.HasValue)
+            {
+                await ApiService.UpdateCompanyInvoiceAsync(_editingId.Value, request);
+            }
+            else
+            {
+                await ApiService.CreateCompanyInvoiceAsync(request);
+            }
+            ResetForm();
+            _flash = L["CompanyAccounting_InvoiceSaved"];
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _formError = L["CompanyAccounting_SaveFailed", ex.Message];
+        }
+        finally
+        {
+            _saving = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ToggleVoidAsync(CompanyInvoiceDto invoice)
+    {
+        _flash = null;
+        _actionError = null;
+        var nextStatus = invoice.Status == CompanyInvoiceStatuses.Valid
+            ? CompanyInvoiceStatuses.Void
+            : CompanyInvoiceStatuses.Valid;
+        try
+        {
+            await ApiService.UpdateCompanyInvoiceAsync(invoice.Id, RequestFromInvoice(invoice, nextStatus));
+            _flash = nextStatus == CompanyInvoiceStatuses.Void
+                ? L["CompanyAccounting_InvoiceVoided"]
+                : L["CompanyAccounting_InvoiceRestored"];
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _actionError = L["CompanyAccounting_SaveFailed", ex.Message];
+        }
+        StateHasChanged();
+    }
+
+    private void CancelDelete() => _pendingDelete = null;
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (_pendingDelete == null) return;
+        var id = _pendingDelete.Id;
+        _pendingDelete = null;
+        _flash = null;
+        _actionError = null;
+        try
+        {
+            await ApiService.DeleteCompanyInvoiceAsync(id);
+            if (_editingId == id) ResetForm();
+            _flash = L["CompanyAccounting_InvoiceDeleted"];
+            await LoadAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _actionError = L["CompanyAccounting_DeleteFailed", ex.Message];
+        }
+        StateHasChanged();
+    }
+
+    private static CompanyInvoiceRequest RequestFromInvoice(CompanyInvoiceDto i, string status) => new()
+    {
+        Direction = i.Direction,
+        Kind = i.Kind,
+        Number = i.Number,
+        InvoiceCode = i.InvoiceCode,
+        IssueDate = i.IssueDate,
+        CounterpartyName = i.CounterpartyName,
+        CounterpartyTaxNo = i.CounterpartyTaxNo,
+        ItemName = i.ItemName,
+        AmountExclTax = i.AmountExclTax,
+        TaxRate = i.TaxRate,
+        TaxAmount = i.TaxAmount,
+        TotalAmount = i.TotalAmount,
+        Deductible = i.Deductible,
+        Status = status,
+        TransactionId = i.TransactionId,
+        Note = i.Note
+    };
+
+    private string KindLabel(string kind) => kind switch
+    {
+        CompanyInvoiceKinds.Special => L["CompanyAccounting_KindSpecial"].Value,
+        CompanyInvoiceKinds.General => L["CompanyAccounting_KindGeneral"].Value,
+        CompanyInvoiceKinds.Other => L["CompanyAccounting_KindOther"].Value,
+        _ => kind
+    };
+
+    private static string TaxRateLabel(decimal rate)
+        => (rate * 100m).ToString("0.##") + "%";
+
+    private static string LinkOptionLabel(CompanyTransactionDto t)
+    {
+        var text = $"{t.Date:yyyy-MM-dd} · {t.Category} · {t.Amount:N2}";
+        if (!string.IsNullOrWhiteSpace(t.Counterparty)) text += $" · {t.Counterparty}";
+        return text;
+    }
+
+    private static string? NullIfEmpty(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static Guid? ParseGuid(string? value)
+        => Guid.TryParse(value, out var id) ? id : null;
+}
