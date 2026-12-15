@@ -3,6 +3,7 @@
 > 日期：2026-12-15　范围：`CompanyAccountingService`（6 个 partial）/ `BankStatementCsvParser` / `CompanyTaxCalculator` / `CompanyInvoiceOcrService` / 控制器 / Contracts / 实体与建表补列 / WebUI 五个页签 / `BaihuaCompanyTools`（MCP）
 > 验证：`dotnet test tests/Baihua.Family.Tests --filter "FullyQualifiedName~Company"` → **155 通过 / 0 失败**
 > 判定：未发现算错钱的核心逻辑缺陷；**有 1 处会丢数据的导入 bug**、1 处待办失真、1 处口径自相矛盾，其余为状态码/UI 健壮性/性能问题。按 S1 → S2 → S3 顺序修，S4~S8 可一并处理。
+> 处理状态：**S1–S8 已全部修复**（2026-12-15），回归测试 157 通过 / 0 失败；处理决定与口径同步见 `docs/COMPANY_ACCOUNTING.md` §14。
 
 本文每条都给出「位置 / 现状 / 后果 / 建议修法 / 验收」，可直接按条执行。行号基于 `13103fa`，改动后需按符号重新定位。
 

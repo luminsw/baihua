@@ -168,9 +168,11 @@ public class CompanyAccountingTransactionTests : IDisposable
         Assert.Equal([t2.Id], (await Svc.GetTransactionsAsync(keyword: "云厂商")).Select(t => t.Id));
         Assert.Equal([t4.Id], (await Svc.GetTransactionsAsync(keyword: "办公")).Select(t => t.Id));
         Assert.Equal([t2.Id, t1.Id], (await Svc.GetTransactionsAsync(2026)).Where(t => t.Type != CompanyTransactionTypes.Transfer).Select(t => t.Id));
+        Assert.Equal([t3.Id, t2.Id], (await Svc.GetTransactionsAsync(limit: 2)).Select(t => t.Id));
 
         await Assert.ThrowsAsync<ArgumentException>(() => Svc.GetTransactionsAsync(2026, 13));
         await Assert.ThrowsAsync<ArgumentException>(() => Svc.GetTransactionsAsync(type: "unknown"));
+        await Assert.ThrowsAsync<ArgumentException>(() => Svc.GetTransactionsAsync(limit: 0));
     }
 
     [Fact]

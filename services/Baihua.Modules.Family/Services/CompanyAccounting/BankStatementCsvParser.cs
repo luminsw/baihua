@@ -149,7 +149,7 @@ public static class BankStatementCsvParser
 
     /// <summary>该分类默认是否需票（利息、手续费、税费、工资社保不需要）。</summary>
     public static bool SuggestRequiresInvoice(string category)
-        => category is not ("利息收入" or "银行手续费" or "税费" or "工资社保" or CompanyAccountingCategories.Transfer);
+        => CompanyAccountingCategories.SuggestRequiresInvoice(category);
 
     /// <summary>去重键的公共部分（不含同批次内重复笔序号）。</summary>
     public static string ImportKey(Guid accountId, DateTime date, string type, decimal amount, string? counterparty, string? note)
@@ -435,12 +435,12 @@ public static class BankStatementCsvParser
             var expenseRaw = Cell(map.ExpenseColumn);
             var income = 0m;
             var expense = 0m;
-            if (!string.IsNullOrWhiteSpace(incomeRaw) && !TryParseAmount(incomeRaw, out income))
+            if (!string.IsNullOrWhiteSpace(incomeRaw) && !IsPlaceholderAmount(incomeRaw) && !TryParseAmount(incomeRaw, out income))
             {
                 error = $"收入金额无法识别：{incomeRaw}";
                 return RowOutcome.Error;
             }
-            if (!string.IsNullOrWhiteSpace(expenseRaw) && !TryParseAmount(expenseRaw, out expense))
+            if (!string.IsNullOrWhiteSpace(expenseRaw) && !IsPlaceholderAmount(expenseRaw) && !TryParseAmount(expenseRaw, out expense))
             {
                 error = $"支出金额无法识别：{expenseRaw}";
                 return RowOutcome.Error;
@@ -466,6 +466,11 @@ public static class BankStatementCsvParser
             if (string.IsNullOrWhiteSpace(amountRaw))
             {
                 error = "金额为空";
+                return RowOutcome.Error;
+            }
+            if (IsPlaceholderAmount(amountRaw))
+            {
+                error = "金额为空或为 0";
                 return RowOutcome.Error;
             }
             if (!TryParseAmount(amountRaw, out var signed))
@@ -585,6 +590,9 @@ public static class BankStatementCsvParser
         }
         return false;
     }
+
+    private static bool IsPlaceholderAmount(string raw)
+        => raw.Trim() is "-" or "—" or "–" or "－" or "/" or "／" or "N/A" or "n/a" or "无";
 
     private static bool TryParseAmount(string raw, out decimal amount)
     {

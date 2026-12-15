@@ -7997,6 +7997,9 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="CompanyAccounting_InvoiceLinkHint" xml:space="preserve">
     <value>销项票只能关联收入流水、进项票只能关联支出流水；一笔流水可挂多张票。</value>
   </data>
+  <data name="CompanyAccounting_InvoiceLinkedFallback" xml:space="preserve">
+    <value>已关联流水（不在最近 200 条内）</value>
+  </data>
   <data name="CompanyAccounting_InvoiceNumberRequired" xml:space="preserve">
     <value>请填写发票号码</value>
   </data>
@@ -8044,6 +8047,9 @@ Shift+Enter 换行，Enter 发送</value>
   </data>
   <data name="CompanyAccounting_FilterYear" xml:space="preserve">
     <value>年份</value>
+  </data>
+  <data name="CompanyAccounting_FilterAllYears" xml:space="preserve">
+    <value>全部年份</value>
   </data>
   <data name="CompanyAccounting_FilterQuarter" xml:space="preserve">
     <value>季度</value>
@@ -8151,7 +8157,7 @@ Shift+Enter 换行，Enter 发送</value>
     <value>专票销售额（不含税）</value>
   </data>
   <data name="CompanyAccounting_TaxInputOtherSales" xml:space="preserve">
-    <value>其他销售额（普票/其他 + 未开票换算）</value>
+    <value>其他销售额（普票/其他；小规模含未开票换算）</value>
   </data>
   <data name="CompanyAccounting_TaxInputUninvoicedIncome" xml:space="preserve">
     <value>未开票收入（含税）</value>
@@ -8175,7 +8181,7 @@ Shift+Enter 换行，Enter 发送</value>
     <value>年度累计应纳税所得额（估算）</value>
   </data>
   <data name="CompanyAccounting_TaxGeneralOnlyHint" xml:space="preserve">
-    <value>一般纳税人按本季票面销项 − 可抵扣进项估算；未开票收入未计入销项税额，请按实际申报口径确认。</value>
+    <value>一般纳税人按本季票面销项 − 可抵扣进项估算；未开票收入未计入销项税额，请按实际申报口径确认；若已收款未开票，请按适用税率（6%/13% 等）另行申报。</value>
   </data>
   <data name="CompanyAccounting_TaxNotesTitle" xml:space="preserve">
     <value>口径提示</value>

@@ -130,7 +130,7 @@ else
                         {
                             <div class="col-12">
                                 <label class="form-label small mb-1" for="ca-category">@L["CompanyAccounting_Category"]</label>
-                                <select id="ca-category" class="form-select form-select-sm" @bind="_formCategory">
+                                <select id="ca-category" class="form-select form-select-sm" @bind="_formCategory" @bind:after="OnCategoryChanged">
                                     <option value="">@L["CompanyAccounting_CategorySelect"]</option>
                                     @foreach (var c in FormCategories)
                                     {
@@ -141,7 +141,7 @@ else
                                 @if (_formCategory == CustomCategorySentinel)
                                 {
                                     <input class="form-control form-control-sm mt-2" maxlength="50"
-                                           placeholder="@L["CompanyAccounting_CategoryCustomPlaceholder"]" @bind="_formCustomCategory" />
+                                           placeholder="@L["CompanyAccounting_CategoryCustomPlaceholder"]" @bind="_formCustomCategory" @bind:after="OnCustomCategoryChanged" />
                                 }
                             </div>
                             <div class="col-12">
@@ -161,7 +161,7 @@ else
                             </div>
                             <div class="col-12">
                                 <div class="form-check">
-                                    <input id="ca-requires-invoice" type="checkbox" class="form-check-input" @bind="_formRequiresInvoice" />
+                                    <input id="ca-requires-invoice" type="checkbox" class="form-check-input" @bind="_formRequiresInvoice" @bind:after="OnRequiresInvoiceChanged" />
                                     <label class="form-check-label small" for="ca-requires-invoice">@L["CompanyAccounting_RequiresInvoice"]</label>
                                 </div>
                             </div>
@@ -641,6 +641,7 @@ else
     private string _formAccountId = "";
     private string _formToAccountId = "";
     private bool _formRequiresInvoice = true;
+    private bool _requiresInvoiceTouched;
     private string _formNote = "";
     private bool _saving;
     private string? _formError;
@@ -790,6 +791,7 @@ else
         _formCustomCategory = "";
         _formToAccountId = "";
         _formRequiresInvoice = true;
+        _requiresInvoiceTouched = false;
         _formError = null;
     }
 
@@ -804,6 +806,7 @@ else
         _formAccountId = t.AccountId?.ToString() ?? "";
         _formToAccountId = t.ToAccountId?.ToString() ?? "";
         _formRequiresInvoice = t.RequiresInvoice;
+        _requiresInvoiceTouched = true;
         _formCounterparty = t.Counterparty ?? "";
         _formNote = t.Note ?? "";
         if (t.Type == CompanyTransactionTypes.Transfer)
@@ -838,9 +841,30 @@ else
         _formAccountId = "";
         _formToAccountId = "";
         _formRequiresInvoice = true;
+        _requiresInvoiceTouched = false;
         _formNote = "";
         _formError = null;
     }
+
+    private void OnCategoryChanged()
+    {
+        var category = _formCategory == CustomCategorySentinel ? _formCustomCategory : _formCategory;
+        ApplyCategoryInvoiceSuggestion(category);
+    }
+
+    private void OnCustomCategoryChanged()
+    {
+        if (_formCategory != CustomCategorySentinel) return;
+        ApplyCategoryInvoiceSuggestion(_formCustomCategory);
+    }
+
+    private void ApplyCategoryInvoiceSuggestion(string? category)
+    {
+        if (_requiresInvoiceTouched || string.IsNullOrWhiteSpace(category)) return;
+        _formRequiresInvoice = CompanyAccountingCategories.SuggestRequiresInvoice(category.Trim());
+    }
+
+    private void OnRequiresInvoiceChanged() => _requiresInvoiceTouched = true;
 
     private async Task SaveAsync()
     {

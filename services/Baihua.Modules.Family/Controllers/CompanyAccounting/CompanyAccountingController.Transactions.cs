@@ -11,8 +11,9 @@ public partial class CompanyAccountingController
     [ProducesResponseType(typeof(List<CompanyTransactionDto>), 200)]
     public Task<IActionResult> GetTransactions(
         [FromQuery] int? year = null, [FromQuery] int? month = null, [FromQuery] string? type = null,
-        [FromQuery] Guid? accountId = null, [FromQuery] string? keyword = null, CancellationToken ct = default)
-        => RunAsync(async () => Ok(await _service.GetTransactionsAsync(year, month, type, accountId, keyword, ct)),
+        [FromQuery] Guid? accountId = null, [FromQuery] string? keyword = null, [FromQuery] int? limit = null,
+        CancellationToken ct = default)
+        => RunAsync(async () => Ok(await _service.GetTransactionsAsync(year, month, type, accountId, keyword, limit, ct)),
             "获取公司流水失败");
 
     /// <summary>新增流水</summary>

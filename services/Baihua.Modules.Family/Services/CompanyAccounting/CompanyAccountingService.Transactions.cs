@@ -12,10 +12,12 @@ public partial class CompanyAccountingService
 
     public async Task<List<CompanyTransactionDto>> GetTransactionsAsync(
         int? year = null, int? month = null, string? type = null,
-        Guid? accountId = null, string? keyword = null, CancellationToken ct = default)
+        Guid? accountId = null, string? keyword = null, int? limit = null, CancellationToken ct = default)
     {
         if (month.HasValue && (month < 1 || month > 12))
             throw new ArgumentException("月份必须在 1 到 12 之间");
+        if (limit.HasValue && limit.Value <= 0)
+            throw new ArgumentException("limit 必须大于 0");
         // 只指定月份时按当年处理，避免月份筛选被静默忽略（与 GetSummaryAsync 口径一致）
         if (month.HasValue && !year.HasValue) year = DateTime.Today.Year;
         if (year.HasValue && (year < 2000 || year > 2100))
@@ -57,9 +59,10 @@ public partial class CompanyAccountingService
                 (t.Note != null && t.Note.Contains(keywordFilter)));
         }
 
-        var rows = await query
-            .OrderByDescending(t => t.Date).ThenByDescending(t => t.CreatedAt)
-            .ToListAsync(ct);
+        IQueryable<CompanyTransaction> ordered = query
+            .OrderByDescending(t => t.Date).ThenByDescending(t => t.CreatedAt);
+        if (limit.HasValue) ordered = ordered.Take(limit.Value);
+        var rows = await ordered.ToListAsync(ct);
         return await MapTransactionsAsync(db, book.Id, rows, ct);
     }
 

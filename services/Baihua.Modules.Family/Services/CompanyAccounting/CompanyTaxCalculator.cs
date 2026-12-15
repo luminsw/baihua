@@ -44,10 +44,11 @@ public static class CompanyTaxCalculator
         var uninvoicedExTax = vatRate == 0m
             ? uninvoicedIncome
             : RoundMoney(uninvoicedIncome / (1m + vatRate));
-        var otherSales = RoundMoney(invoicedOther + uninvoicedExTax);
+        var isGeneral = s.TaxpayerType == CompanyTaxpayerTypes.General;
+        // 一般纳税人销项税额只看发票，未开票收入不并入票面销售额（仅在小规模口径下按征收率换算并入）
+        var otherSales = isGeneral ? invoicedOther : RoundMoney(invoicedOther + uninvoicedExTax);
         var totalSales = RoundMoney(special + otherSales);
 
-        var isGeneral = s.TaxpayerType == CompanyTaxpayerTypes.General;
         decimal outputTax = 0m;
         decimal deductibleInputTax = 0m;
         decimal vatPayable;
@@ -140,7 +141,7 @@ public static class CompanyTaxCalculator
         if (isGeneral)
         {
             notes.Add("一般纳税人按本季票面销项税额 − 可抵扣进项税额估算；进项大于销项时本期按 0 计，留抵结转不在本期计算。");
-            notes.Add("未开票收入未计入一般纳税人销项税额，请按实际申报口径确认。");
+            notes.Add("未开票收入未计入一般纳税人销项税额，请按实际申报口径确认；若已收款未开票，请按适用税率（6%/13% 等）另行申报。");
         }
         else
         {

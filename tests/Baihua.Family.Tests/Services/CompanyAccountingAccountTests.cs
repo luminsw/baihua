@@ -139,8 +139,27 @@ public class CompanyAccountingAccountTests : IDisposable
         await Svc.CreateAccountAsync(new CompanyAccountRequest { Name = "对公账户" });
 
         await Assert.ThrowsAsync<ArgumentException>(() => Svc.CreateAccountAsync(new CompanyAccountRequest { Name = " " }));
-        await Assert.ThrowsAsync<ArgumentException>(() => Svc.CreateAccountAsync(new CompanyAccountRequest { Name = "对公账户" }));
+        await Assert.ThrowsAsync<CompanyConflictException>(() => Svc.CreateAccountAsync(new CompanyAccountRequest { Name = "对公账户" }));
         await Assert.ThrowsAsync<ArgumentException>(() => Svc.CreateAccountAsync(new CompanyAccountRequest { Name = "零钱", Kind = "bitcoin" }));
+    }
+
+    [Fact]
+    public async Task UpdateAccount_AllowsZeroSortOrder_AndNullKeepsExisting()
+    {
+        var bank = await Svc.CreateAccountAsync(new CompanyAccountRequest { Name = "对公账户", SortOrder = 5 });
+        Assert.Equal(5, bank.SortOrder);
+
+        var zero = await Svc.UpdateAccountAsync(bank.Id, new CompanyAccountRequest
+        {
+            Name = "对公账户", Kind = CompanyAccountKinds.Bank, SortOrder = 0
+        });
+        Assert.Equal(0, zero.SortOrder);
+
+        var unchanged = await Svc.UpdateAccountAsync(bank.Id, new CompanyAccountRequest
+        {
+            Name = "对公账户", Kind = CompanyAccountKinds.Bank, OpeningBalance = 10m
+        });
+        Assert.Equal(0, unchanged.SortOrder);
     }
 
     [Fact]

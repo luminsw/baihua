@@ -311,7 +311,7 @@ else
                     Name = name,
                     Kind = _fKind,
                     OpeningBalance = _fOpening,
-                    SortOrder = existing?.SortOrder ?? 0,
+                    SortOrder = existing?.SortOrder,
                     IsArchived = existing?.IsArchived ?? false,
                     Note = string.IsNullOrWhiteSpace(_fNote) ? null : _fNote.Trim()
                 });

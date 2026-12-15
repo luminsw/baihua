@@ -100,7 +100,7 @@
 | 记账基础 | 收付实现制：流水记实际发生的资金收付 |
 | 流水金额 `Amount` | 实际收付的**含税**金额，恒为正数；方向由 `Type` 决定 |
 | 经营结余 | 收入流水合计 − 支出流水合计（现金口径；`transfer` 不计） |
-| 不含税销售额 | 发票取不含税金额；未开票收入取未关联有效销项发票且分类为增值税应税的收入流水，按 `含税流水金额 ÷ (1 + 征收率)` 折算（利息收入、政府补贴、营业外收入及非应税自定义分类不计入） |
+| 不含税销售额 | 发票取不含税金额；未开票收入取未关联有效销项发票且分类为增值税应税的收入流水，按 `含税流水金额 ÷ (1 + 征收率)` 折算（利息收入、政府补贴、营业外收入及非应税自定义分类不计入）。小规模纳税人并入 `其他销售额`；一般纳税人仅票面销项计入销售额，未开票收入单列展示并提示按适用税率另行申报 |
 | 发票金额 | `价税合计 = 不含税金额 + 税额`，允许 ±0.01 舍入误差；红冲用**负数金额**的 `valid` 发票，作废为 `status=void`（不参与任何统计） |
 | 日期 | 一律本地日期，存当天 00:00；按 `Date`/`IssueDate` 归属月份与季度 |
 | 季度 | 自然季度：Q1=1-3 月，Q2=4-6 月，Q3=7-9 月，Q4=10-12 月 |
@@ -122,7 +122,7 @@
 ### 7.2 资金账户
 
 - 类型 `Kind`：`bank` 对公银行 / `alipay` 支付宝 / `wechat` 微信 / `cash` 现金 / `personal_advance` 个人垫付。
-- 字段：名称（账套内唯一）、类型、期初余额 `OpeningBalance`（可为负）、排序 `SortOrder`、归档 `IsArchived`、备注。
+- 字段：名称（账套内唯一，新建/修改重名均返回 409）、类型、期初余额 `OpeningBalance`（可为负）、排序 `SortOrder`、归档 `IsArchived`、备注。请求中的 `SortOrder` 可空：`null` 表示新建自动排序 / 修改保持不变，`0` 是合法排序值。
 - 余额 = 期初余额 + 收入 − 支出 + 转入 − 转出（只算该账户作为 `AccountId` 或 `ToAccountId` 的流水）。
 - 删除规则：没有流水引用（既不是 `AccountId` 也不是 `ToAccountId`）才允许物理删除；否则 400 并提示改用归档。
 - 归档账户不出现在记账下拉里，但历史统计照常。
@@ -139,8 +139,8 @@
   - `transfer`：`AccountId` 与 `ToAccountId` 都必填、都存在、且不能相同；`Category` 强制为空或「内部转账」；
   - 非 `transfer`：不允许填 `ToAccountId`；
   - `income`/`expense` 不要求有账户（允许「未指定」），这类流水计入收支但不计入任何账户余额。
-- 需票标记默认值：收入 `true`（提醒待开票）、支出 `true`（提醒缺成本票）；用户可取消（如银行手续费）。
-- 查询：按年/月、类型、账户、关键字（对方/备注/分类）筛选，日期倒序。
+- 需票标记默认值：收入 `true`（提醒待开票）、支出 `true`（提醒缺成本票）；用户可取消（如银行手续费）。WebUI 手工记账选择分类时，若用户尚未手动改动需票勾选框，会按分类自动联动（`利息收入`、`银行手续费`、`税费`、`工资社保` 为否，其余为是），与 CSV 导入的建议口径一致；手动改动后不再覆盖。
+- 查询：按年/月、类型、账户、关键字（对方/备注/分类）筛选，日期倒序；可选 `limit` 限制返回最近 N 条。
 - 编辑、删除（WebUI 删除二次确认）。
 
 ### 7.4 发票管理
@@ -194,7 +194,10 @@
   - 若 `总销售额 ≤ VatQuarterExempt`：`增值税 = 专票销售额 × VatRate`（专票部分不免税）；
   - 否则：`增值税 = 总销售额 × VatRate`（全额计税）；
 - 一般纳税人：
-  - `增值税 = max(0, 本季 valid 销项税额合计 − 本季 valid 且 Deductible 的进项税额合计)`；进项大于销项时按 0 计（留抵结转不在本期计算）。
+  - `其他销售额` 仅取本季 `valid` 销项且 `kind ∈ {general, other}` 的不含税金额合计，**不并入**未开票收入；
+  - 未开票收入只在 `未开票收入（含税）` / `未开票收入换算（不含税）` 两处单列展示，不计入销项税额与票面销售额；
+  - `增值税 = max(0, 本季 valid 销项税额合计 − 本季 valid 且 Deductible 的进项税额合计)`；进项大于销项时按 0 计（留抵结转不在本期计算）；
+  - 提示中注明：若已收款未开票，请按适用税率（6%/13% 等）另行申报。
 
 **附加税** = `增值税 × SurtaxRate × (SurtaxHalved ? 0.5 : 1)`。
 
@@ -274,7 +277,7 @@ public class CompanyTaxEstimate
 | 工具名 | 读/写 | 作用与参数 |
 |---|---|---|
 | `baihua_company_summary` | 读 | 月度/季度汇总：`year?`, `month?`（不传 = 本月/本季）；返回收支、结余、分类、账户余额、待票计数 |
-| `baihua_company_list_transactions` | 读 | 流水查询：`year?`, `month?`, `type?`, `keyword?`, `limit?`（默认 50，最大 200） |
+| `baihua_company_list_transactions` | 读 | 流水查询：`year?`, `month?`（可单独传，默认按当年）, `type?`, `keyword?`, `limit?`（默认 50，最大 200） |
 | `baihua_company_add_transaction` | 写 | 记一笔收入/支出：`type`（income/expense）, `amount`, `category`, `date?`（默认今天）, `counterparty?`, `account?`（账户名，可选）, `note?`, `requires_invoice?`（默认 true） |
 | `baihua_company_invoices` | 读 | 发票列表 + 待办：`year?`, `quarter?`, `direction?`；同时返回待开票收入 / 缺成本票支出摘要 |
 | `baihua_company_tax_estimate` | 读 | 季度税费估算：`year?`, `quarter?`（默认本季度），附带免责提示 |
@@ -294,7 +297,7 @@ public class CompanyTaxEstimate
 - 支持常见导出格式：银行对公明细（收支两列 / 交易金额 + 借贷标志）、支付宝交易明细（GBK/GB18030，`收/支` + `金额（元）` 带 `¥`）、微信支付账单（UTF-8 BOM，`交易时间`/`收/支`/`金额(元)`）。
 - 行解析规则：
   - 日期支持 `yyyy-MM-dd`、`yyyy/MM/dd`、`yyyy.MM.dd`、`yyyy年M月d日`、`yyyyMMdd`（可带时间）；年份限定 2000–2100。
-  - 金额去掉 `¥`/`￥`/`$`/`CNY`/`RMB`/`元`/千分位逗号/空格，支持括号负数；金额须 > 0 且 ≤ 1e12。
+  - 金额去掉 `¥`/`￥`/`$`/`CNY`/`RMB`/`元`/千分位逗号/空格，支持括号负数；金额须 > 0 且 ≤ 1e12。收支配对列中的占位符 `-`、`—`、`–`、`－`、`/`、`／`、`N/A`、`n/a`、`无` 按该方向无金额（0）处理；单列金额为占位符时按「金额为空或为 0」报错。
   - 跳过：空行、重复表头、`合计`/`总计`/`小计` 汇总行、状态为 `关闭`/`失败`/`取消`/`撤销`/`未支付`/`待付款` 的行、方向为 `不计收支`/`/`/`其他` 的行。
   - 错误行（日期/金额/方向无法识别、收支同时有金额、金额为 0 等）不阻塞其它行；预览中按「第 N 行：原因」列在 `errors` 里，不导入。
   - 对方户名 / 备注超长截断（100 / 500）；备注列优先取 `商品说明`/`商品名称`/`摘要`/`用途`/`交易说明`/`备注`。
@@ -454,7 +457,7 @@ public class CompanyInvoice
 ## 九、API 草案
 
 Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误体 `{ "error": "..." }`。
-参数错误 400、对象不存在 404、发票号重复 409。所有端点沿用 8788 现有管理 API 的访问策略（loopback / `BAIHUA_ADMIN_ALLOWED_NETS`），不新增 `/mg` 公开端点。
+参数错误 400、对象不存在 404、重复冲突（发票号 / 账户名 / 分类名 / 账套名等）409。所有端点沿用 8788 现有管理 API 的访问策略（loopback / `BAIHUA_ADMIN_ALLOWED_NETS`），不新增 `/mg` 公开端点。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -466,13 +469,13 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | GET | `/tax-settings` | 获取税务参数 |
 | PUT | `/tax-settings` | 更新税务参数（校验范围：税率 0–1、金额 ≥ 0） |
 | GET | `/accounts` | 账户列表（含计算余额；`includeArchived=true` 可带归档） |
-| POST | `/accounts` | 新建账户 |
-| PUT | `/accounts/{id}` | 修改账户（名称/类型/期初余额/排序/归档/备注） |
+| POST | `/accounts` | 新建账户（名称重复 409） |
+| PUT | `/accounts/{id}` | 修改账户（名称/类型/期初余额/排序/归档/备注；重名 409，`sortOrder` 传 0 合法、不传不改） |
 | DELETE | `/accounts/{id}` | 删除账户（有流水引用时 400） |
 | GET | `/categories` | 分类列表：预置 + 当前账套自定义（`income[]` / `expense[]`，含 `isVatTaxable`） |
 | POST | `/categories` | 新建自定义分类（`name` / `type` / `isVatTaxable?`；同类型重名 409、保留分类 400） |
 | DELETE | `/categories/{id}` | 删除自定义分类（历史流水保留原分类文字；跨账套/不存在 404） |
-| GET | `/transactions?year=&month=&type=&accountId=&keyword=` | 流水列表（日期倒序） |
+| GET | `/transactions?year=&month=&type=&accountId=&keyword=&limit=` | 流水列表（日期倒序；`month` 可单独传按当年；`limit` 可选限制最近 N 条） |
 | POST | `/transactions` | 新增流水 |
 | PUT | `/transactions/{id}` | 修改流水 |
 | DELETE | `/transactions/{id}` | 删除流水 |
@@ -623,6 +626,21 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 - 导出文件名与流水一致：`company-invoices-2026Q4.csv` / `company-invoices-20260301-20260331.csv` /
   `company-invoices-all.csv`。WebUI 导出按钮仍按年/季度下载，保持不变。
 - 文档 §7.8 已同步为也支持 `from`/`to`，与 §9 一致。
+
+### 2026-12-15 代码评审（S1–S8）处理决定（已实现）
+
+> 评审记录见 `docs/COMPANY_ACCOUNTING_REVIEW_2026-12-15.md`；S1–S8 均已确认需要修复并落地，测试由 155 增至 157 全部通过。
+
+| 编号 | 处理 |
+|---|---|
+| S1 | CSV 配对列金额占位符（`-`/`—`/`–`/`－`/`/`/`／`/`N/A`/`n/a`/`无`）按 0 处理不丢行；单列金额占位符按「金额为空或为 0」报错；保留「收支同时有金额」报错 |
+| S2 | `SuggestRequiresInvoice` 上移至 Contracts 的 `CompanyAccountingCategories`；WebUI 手工记账选分类/自定义分类变更时自动联动需票勾选，用户手动修改后不再覆盖 |
+| S3 | 一般纳税人 `OtherSales` 仅取票面普票/其他，未开票收入不再并入；`UninvoicedSalesExTax` 仍单列展示；notes 增加按适用税率（6%/13% 等）另行申报提示；小规模口径不变 |
+| S4 | 发票页签年份筛选改为可空 `int?` 下拉，增加「全部年份」选项，不再出现清空后 400 |
+| S5 | `CreateAccountAsync` 重名改为抛 `CompanyConflictException`（409），与修改接口一致 |
+| S6 | 流水服务/控制器/Web 客户端新增可选 `limit`；发票页签下拉只取最近 200 条流水，并对不在列表中的已关联流水提供兜底选项，避免编辑丢关联 |
+| S7 | MCP `baihua_company_list_transactions` 移除「month 必须同时传 year」限制，`month` 单独传按当年查询 |
+| S8 | `CompanyAccountRequest.SortOrder` 改为 `int?`：`null` 不改，`0` 为合法排序值 |
 
 ---
 

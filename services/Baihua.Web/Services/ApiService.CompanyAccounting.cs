@@ -57,7 +57,7 @@ public partial class ApiService
 
     public async Task<List<CompanyTransactionDto>> GetCompanyTransactionsAsync(
         int? year = null, int? month = null, string? type = null,
-        Guid? accountId = null, string? keyword = null, CancellationToken cancellationToken = default)
+        Guid? accountId = null, string? keyword = null, int? limit = null, CancellationToken cancellationToken = default)
     {
         var query = new List<string>();
         if (year.HasValue) query.Add($"year={year.Value}");
@@ -65,6 +65,7 @@ public partial class ApiService
         if (!string.IsNullOrWhiteSpace(type)) query.Add($"type={Uri.EscapeDataString(type.Trim())}");
         if (accountId.HasValue) query.Add($"accountId={accountId.Value}");
         if (!string.IsNullOrWhiteSpace(keyword)) query.Add($"keyword={Uri.EscapeDataString(keyword.Trim())}");
+        if (limit.HasValue) query.Add($"limit={limit.Value}");
         var endpoint = "/api/company-accounting/transactions" + (query.Count > 0 ? "?" + string.Join("&", query) : "");
         return await GetCompanyJsonAsync<List<CompanyTransactionDto>>(endpoint, cancellationToken);
     }

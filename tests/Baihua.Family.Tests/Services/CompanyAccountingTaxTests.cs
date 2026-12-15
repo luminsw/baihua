@@ -101,7 +101,7 @@ public class CompanyAccountingTaxTests : IDisposable
         Assert.Equal(99999m, r.UninvoicedIncome);
         Assert.Equal(88494.69m, r.UninvoicedSalesExTax); // 99999 ÷ 1.13
         Assert.Equal(100000m, r.SpecialSales);
-        Assert.Equal(50000m + 88494.69m, r.OtherSales);
+        Assert.Equal(50000m, r.OtherSales); // 一般纳税人未开票不并入票面其他销售额
 
         // 进项大于销项 → 本期按 0，留抵不结转
         var carry = Calc(s, i =>
@@ -124,6 +124,23 @@ public class CompanyAccountingTaxTests : IDisposable
         });
         Assert.Equal(10000m, fullSurtax.VatPayable);
         Assert.Equal(1200m, fullSurtax.SurtaxPayable);
+
+        // 一般纳税人：普票 100000 + 未开票 10100（按 1% 换算 10000）→ 未开票只单列，不并入 OtherSales
+        var general = Calc(Settings(x => x.TaxpayerType = CompanyTaxpayerTypes.General), i =>
+        {
+            i.OutputOtherSalesExTax = 100000m;
+            i.UninvoicedIncome = 10100m;
+            i.OutputTax = 13000m;
+            i.DeductibleInputTax = 3000m;
+        });
+        Assert.Equal(100000m, general.OtherSales);
+        Assert.Equal(0m, general.SpecialSales);
+        Assert.Equal(10100m, general.UninvoicedIncome);
+        Assert.Equal(10000m, general.UninvoicedSalesExTax);
+        Assert.Equal(13000m, general.OutputTax);
+        Assert.Equal(3000m, general.DeductibleInputTax);
+        Assert.Equal(general.OutputTax - general.DeductibleInputTax, general.VatPayable);
+        Assert.Contains(general.Notes, n => n.Contains("6%/13%") && n.Contains("另行申报"));
     }
 
     // ---------------- 纯函数：企业所得税（小微全额切换） ----------------
@@ -630,7 +647,7 @@ public class CompanyAccountingTaxTests : IDisposable
 
         var corporate = await Svc.GetTaxEstimateAsync(2025, 3);
         Assert.Equal(10000m, corporate.SpecialSales);
-        Assert.Equal(1000m + 88495.58m, corporate.OtherSales); // 普票 1000 + 未开票换算 88495.58
+        Assert.Equal(1000m, corporate.OtherSales); // 一般纳税人仅票面普票/其他，未开票不并入
         Assert.Equal(100000m, corporate.UninvoicedIncome);
         Assert.Equal(88495.58m, corporate.UninvoicedSalesExTax); // 100000 ÷ 1.13
         Assert.Equal(1360m, corporate.OutputTax);
@@ -644,6 +661,7 @@ public class CompanyAccountingTaxTests : IDisposable
         Assert.Equal(4390.40m, corporate.TotalPayable);
         Assert.Contains(corporate.Notes, n => n.Contains("留抵"));
         Assert.Contains(corporate.Notes, n => n.Contains("未开票收入未计入一般纳税人"));
+        Assert.Contains(corporate.Notes, n => n.Contains("另行申报"));
 
         // 切到经营所得（个体户/个独）：Q3 累计 9 个月，减除费用 45000
         baseSettings.IncomeTaxKind = CompanyIncomeTaxKinds.Operating;

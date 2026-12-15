@@ -179,14 +179,22 @@ public class BaihuaCompanyMcpToolsTests : IDisposable
         Assert.Equal(1, byNote.GetProperty("total").GetInt32());
         Assert.Equal(30m, byNote.GetProperty("transactions")[0].GetProperty("amount").GetDecimal());
 
-        // 错误入参：非法 type / month 未配 year
+        // 错误入参：非法 type
         var badType = await ParseAsync(Tools.ListTransactions(type: "refund"));
         Assert.False(badType.GetProperty("ok").GetBoolean());
         Assert.Contains("income / expense / transfer", badType.GetProperty("error").GetString());
 
+        // month 可单独传，默认按当年查询
+        var currentMonthTx = await Svc.CreateTransactionAsync(new CompanyTransactionRequest
+        {
+            Type = CompanyTransactionTypes.Income, Amount = 88m,
+            Date = new DateTime(DateTime.Today.Year, 4, 20),
+            Category = "其他业务收入", Note = "按月份查询"
+        });
         var monthOnly = await ParseAsync(Tools.ListTransactions(month: 4));
-        Assert.False(monthOnly.GetProperty("ok").GetBoolean());
-        Assert.Contains("year", monthOnly.GetProperty("error").GetString());
+        Assert.True(monthOnly.GetProperty("ok").GetBoolean());
+        var monthRows = monthOnly.GetProperty("transactions").EnumerateArray().ToList();
+        Assert.Contains(monthRows, r => r.GetProperty("id").GetGuid() == currentMonthTx.Id);
     }
 
     [Fact]

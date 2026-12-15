@@ -40,17 +40,14 @@ public sealed class BaihuaCompanyTools
         }
     }
 
-    [McpServerTool(Name = "baihua_company_list_transactions"), Description("查询百花「公司记账」（一人公司账本，独立于家庭记账）的收支流水，按日期倒序返回。year 年份，month 月份 1-12（传 month 时须同时传 year），type 可选 income(收入)/expense(支出)/transfer(内部转账)，keyword 可选（匹配分类/对方/备注），limit 返回条数上限（默认 50，最大 200）。")]
+    [McpServerTool(Name = "baihua_company_list_transactions"), Description("查询百花「公司记账」（一人公司账本，独立于家庭记账）的收支流水，按日期倒序返回。year 年份，month 月份 1-12（可单独传，默认按当年），type 可选 income(收入)/expense(支出)/transfer(内部转账)，keyword 可选（匹配分类/对方/备注），limit 返回条数上限（默认 50，最大 200）。")]
     public async Task<string> ListTransactions(
         int? year = null, int? month = null, string? type = null, string? keyword = null,
         int limit = DefaultTransactionLimit, CancellationToken ct = default)
     {
         try
         {
-            if (month.HasValue && !year.HasValue)
-                return JsonSerializer.Serialize(new { ok = false, error = "按月份查询时必须同时指定 year" }, JsonOpts);
-
-            var all = await _company.GetTransactionsAsync(year, month, type, accountId: null, keyword, ct);
+            var all = await _company.GetTransactionsAsync(year, month, type, accountId: null, keyword, ct: ct);
             var take = Math.Clamp(limit, 1, MaxTransactionLimit);
             var items = all.Take(take).ToList();
             return JsonSerializer.Serialize(new

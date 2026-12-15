@@ -230,6 +230,10 @@ else
                     <label class="form-label small mb-1" for="ca-inv-txn">@L["CompanyAccounting_InvoiceLinkTransaction"]</label>
                     <select id="ca-inv-txn" class="form-select form-select-sm" @bind="_formTransactionId">
                         <option value="">@L["CompanyAccounting_InvoiceLinkNone"]</option>
+                        @if (ShowLinkedFallback)
+                        {
+                            <option value="@_formLinkedFallbackId">@_formLinkedFallbackLabel</option>
+                        }
                         @foreach (var t in LinkableTransactions)
                         {
                             <option value="@t.Id">@LinkOptionLabel(t)</option>
@@ -274,7 +278,13 @@ else
             <div class="row g-2 mb-3 align-items-end">
                 <div class="col-6 col-md-2">
                     <label class="form-label small mb-1" for="ca-inv-filter-year">@L["CompanyAccounting_FilterYear"]</label>
-                    <input id="ca-inv-filter-year" type="number" min="2000" max="2100" class="form-control form-control-sm" @bind="_year" />
+                    <select id="ca-inv-filter-year" class="form-select form-select-sm" @bind="_year">
+                        <option value="">@L["CompanyAccounting_FilterAllYears"]</option>
+                        @foreach (var y in YearOptions)
+                        {
+                            <option value="@y">@y</option>
+                        }
+                    </select>
                 </div>
                 <div class="col-6 col-md-2">
                     <label class="form-label small mb-1" for="ca-inv-filter-quarter">@L["CompanyAccounting_FilterQuarter"]</label>
@@ -503,7 +513,7 @@ else
     private CompanyPendingInvoicesDto _pending = new();
     private List<CompanyTransactionDto> _transactions = new();
 
-    private int _year = DateTime.Today.Year;
+    private int? _year = DateTime.Today.Year;
     private int _quarter;
     private string _filterStatus = "";
     private string _filterKeyword = "";
@@ -527,6 +537,8 @@ else
     private bool _formDeductible;
     private string _formStatus = CompanyInvoiceStatuses.Valid;
     private string _formTransactionId = "";
+    private Guid? _formLinkedFallbackId;
+    private string? _formLinkedFallbackLabel;
     private string _formNote = "";
     private bool _saving;
     private string? _formError;
@@ -535,6 +547,7 @@ else
     private string? _ocrMessage;
     private bool _ocrOk;
     private const long MaxOcrBytes = 8 * 1024 * 1024;
+    private const int TransactionLinkOptionLimit = 200;
 
     private CompanyInvoiceDto? _pendingDelete;
 
@@ -542,6 +555,14 @@ else
         _formDirection == CompanyInvoiceDirections.Output
             ? t.Type == CompanyTransactionTypes.Income
             : t.Type == CompanyTransactionTypes.Expense);
+
+    private int[] YearOptions
+        => Enumerable.Range(2000, DateTime.Today.Year + 2 - 2000).Reverse().ToArray();
+
+    private bool ShowLinkedFallback =>
+        _formLinkedFallbackId.HasValue &&
+        string.Equals(_formTransactionId, _formLinkedFallbackId.Value.ToString(), StringComparison.OrdinalIgnoreCase) &&
+        !LinkableTransactions.Any(t => t.Id == _formLinkedFallbackId.Value);
 
     protected override async Task OnInitializedAsync()
     {
@@ -572,7 +593,7 @@ else
     {
         var invoicesTask = LoadInvoicesCoreAsync();
         var pendingTask = ApiService.GetCompanyPendingInvoicesAsync();
-        var transactionsTask = ApiService.GetCompanyTransactionsAsync();
+        var transactionsTask = ApiService.GetCompanyTransactionsAsync(limit: TransactionLinkOptionLimit);
         await Task.WhenAll(invoicesTask, pendingTask, transactionsTask);
         _invoices = await invoicesTask;
         _pending = await pendingTask;
@@ -653,6 +674,7 @@ else
         if (_formDirection == direction) return;
         _formDirection = direction;
         _formTransactionId = "";
+        ClearLinkedFallback();
         _formError = null;
         _ocrMessage = null;
         _ocrOk = false;
@@ -732,6 +754,7 @@ else
         _formCounterparty = t.Counterparty ?? "";
         _formTotal = t.Amount;
         _formTransactionId = t.Id.ToString();
+        SetLinkedFallback(t.Id, LinkOptionLabel(t));
         _flash = L["CompanyAccounting_InvoicePrefilled"];
         _actionError = null;
     }
@@ -756,6 +779,10 @@ else
         _formDeductible = i.Deductible;
         _formStatus = i.Status;
         _formTransactionId = i.TransactionId?.ToString() ?? "";
+        SetLinkedFallback(i.TransactionId,
+            string.IsNullOrWhiteSpace(i.TransactionInfo)
+                ? L["CompanyAccounting_InvoiceLinkedFallback"]
+                : i.TransactionInfo);
         _formNote = i.Note ?? "";
         _formError = null;
         _ocrMessage = null;
@@ -782,6 +809,7 @@ else
         _formDeductible = false;
         _formStatus = CompanyInvoiceStatuses.Valid;
         _formTransactionId = "";
+        ClearLinkedFallback();
         _formNote = "";
         _formError = null;
         _ocrMessage = null;
@@ -939,6 +967,24 @@ else
         TransactionId = i.TransactionId,
         Note = i.Note
     };
+
+    private void SetLinkedFallback(Guid? transactionId, string? label)
+    {
+        if (!transactionId.HasValue ||
+            LinkableTransactions.Any(t => t.Id == transactionId.Value))
+        {
+            ClearLinkedFallback();
+            return;
+        }
+        _formLinkedFallbackId = transactionId;
+        _formLinkedFallbackLabel = label ?? L["CompanyAccounting_InvoiceLinkedFallback"];
+    }
+
+    private void ClearLinkedFallback()
+    {
+        _formLinkedFallbackId = null;
+        _formLinkedFallbackLabel = null;
+    }
 
     private string KindLabel(string kind) => kind switch
     {

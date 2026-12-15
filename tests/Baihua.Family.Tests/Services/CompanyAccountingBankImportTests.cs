@@ -156,6 +156,49 @@ public class CompanyAccountingBankImportTests : IDisposable
     }
 
     [Fact]
+    public void Parse_PairedColumns_TreatsPlaceholderAsZero()
+    {
+        var csv = """
+            交易日期,借方,贷方,余额
+            2026-01-05,-,100.00,200.00
+            2026-01-06,/,100.00,300.00
+            2026-01-07,—,100.00,400.00
+            2026-01-08,200.00,-,200.00
+            2026-01-09,200.00,／,0.00
+            2026-01-10,200.00,无,0.00
+            """;
+
+        var result = BankStatementCsvParser.Parse(Encoding.UTF8.GetBytes(csv));
+
+        Assert.Empty(result.Errors);
+        Assert.Equal(6, result.Rows.Count);
+        Assert.Equal(CompanyTransactionTypes.Income, result.Rows[0].Type);
+        Assert.Equal(100.00m, result.Rows[0].Amount);
+        Assert.Equal(CompanyTransactionTypes.Income, result.Rows[1].Type);
+        Assert.Equal(100.00m, result.Rows[1].Amount);
+        Assert.Equal(CompanyTransactionTypes.Income, result.Rows[2].Type);
+        Assert.Equal(100.00m, result.Rows[2].Amount);
+        Assert.Equal(CompanyTransactionTypes.Expense, result.Rows[3].Type);
+        Assert.Equal(200.00m, result.Rows[3].Amount);
+        Assert.Equal(CompanyTransactionTypes.Expense, result.Rows[4].Type);
+        Assert.Equal(200.00m, result.Rows[4].Amount);
+        Assert.Equal(CompanyTransactionTypes.Expense, result.Rows[5].Type);
+        Assert.Equal(200.00m, result.Rows[5].Amount);
+
+        // 两边都有金额仍然报错（占位符修复不影响该规则）
+        var both = BankStatementCsvParser.Parse(Encoding.UTF8.GetBytes(
+            "交易日期,收入,支出\n2026-01-05,100.00,50.00\n"));
+        Assert.Empty(both.Rows);
+        Assert.Contains("收入与支出同时有金额", Assert.Single(both.Errors).Message);
+
+        // 单列金额里的占位符按"无金额"报错，而不是"无法识别"
+        var single = BankStatementCsvParser.Parse(Encoding.UTF8.GetBytes(
+            "日期,金额\n2026-02-01,-\n"));
+        Assert.Empty(single.Rows);
+        Assert.Contains("金额为空或为 0", Assert.Single(single.Errors).Message);
+    }
+
+    [Fact]
     public void Parse_SignedSingleAmountWithoutDirection()
     {
         var csv = """
@@ -264,6 +307,14 @@ public class CompanyAccountingBankImportTests : IDisposable
         Assert.Equal("房租物业", BankStatementCsvParser.SuggestCategory("expense", "某物业", "物业费"));
         Assert.Equal("其他支出", BankStatementCsvParser.SuggestCategory("expense", "某商店", "日用品"));
         Assert.True(BankStatementCsvParser.SuggestRequiresInvoice("其他支出"));
+
+        Assert.False(CompanyAccountingCategories.SuggestRequiresInvoice("利息收入"));
+        Assert.False(CompanyAccountingCategories.SuggestRequiresInvoice("银行手续费"));
+        Assert.False(CompanyAccountingCategories.SuggestRequiresInvoice("税费"));
+        Assert.False(CompanyAccountingCategories.SuggestRequiresInvoice("工资社保"));
+        Assert.False(CompanyAccountingCategories.SuggestRequiresInvoice(CompanyAccountingCategories.Transfer));
+        Assert.True(CompanyAccountingCategories.SuggestRequiresInvoice("主营业务收入"));
+        Assert.True(CompanyAccountingCategories.SuggestRequiresInvoice("其他支出"));
     }
 
     [Fact]

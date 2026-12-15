@@ -306,9 +306,9 @@ public partial class CompanyAccountingService
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var book = await EnsureDefaultBookAsync(db, ct);
         var exists = await db.CompanyAccounts.AnyAsync(a => a.BookId == book.Id && a.Name == name, ct);
-        if (exists) throw new ArgumentException("账户名称已存在");
+        if (exists) throw new CompanyConflictException($"账户名称已存在：{name}");
 
-        var sortOrder = req.SortOrder;
+        var sortOrder = req.SortOrder ?? 0;
         if (sortOrder <= 0)
         {
             var maxSort = await db.CompanyAccounts
@@ -366,7 +366,7 @@ public partial class CompanyAccountingService
 
         entity.Kind = kind;
         entity.OpeningBalance = openingBalance;
-        if (req.SortOrder > 0) entity.SortOrder = req.SortOrder;
+        if (req.SortOrder.HasValue) entity.SortOrder = req.SortOrder.Value;
         entity.IsArchived = req.IsArchived;
         entity.Note = note;
         entity.UpdatedAt = DateTime.UtcNow;

@@ -75,6 +75,10 @@ public static class CompanyAccountingCategories
     /// <summary>预置收入分类是否计入增值税销售额（未开票收入估算口径）</summary>
     public static bool IsPresetIncomeVatTaxable(string name)
         => !NonVatTaxableIncome.Contains(name);
+
+    /// <summary>该分类默认是否需票（利息、手续费、税费、工资社保、内部转账不需要）。</summary>
+    public static bool SuggestRequiresInvoice(string category)
+        => category is not ("利息收入" or "银行手续费" or "税费" or "工资社保" or Transfer);
 }
 
 /// <summary>税务参数默认值（与 docs/COMPANY_ACCOUNTING.md 附录 C 一致）</summary>
@@ -190,7 +194,7 @@ public class CompanyAccountRequest
     public string Name { get; set; } = "";
     public string Kind { get; set; } = CompanyAccountKinds.Bank;
     public decimal OpeningBalance { get; set; }
-    public int SortOrder { get; set; }
+    public int? SortOrder { get; set; }
     public bool IsArchived { get; set; }
     public string? Note { get; set; }
 }
