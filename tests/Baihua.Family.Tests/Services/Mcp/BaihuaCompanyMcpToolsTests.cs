@@ -1,8 +1,12 @@
 using System.Text.Json;
 using Baihua.Contracts.CompanyAccounting;
+using Baihua.Core.Services;
 using Baihua.Family.Tests.Helpers;
+using Baihua.Family.Tests.Services.Studio;
 using Baihua.Modules.Family.Services.CompanyAccounting;
 using Baihua.Modules.Family.Services.Mcp;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using ModelContextProtocol.Server;
 using Xunit;
 
@@ -10,15 +14,28 @@ namespace Baihua.Family.Tests.Services.Mcp;
 
 /// <summary>
 /// 百花 MCP 公司记账工具（供 Agent 查一人公司账本）：
-/// ① 5 个工具注册名齐全；② baihua_company_summary 汇总/分类/余额/待票计数；
+/// ① 工具注册名齐全；② baihua_company_summary 汇总/分类/余额/待票计数；
 /// ③ baihua_company_list_transactions 筛选/limit/错误入参；④ baihua_company_add_transaction 新增与账户名解析；
 /// ⑤ baihua_company_invoices 发票列表 + 待办摘要；⑥ baihua_company_tax_estimate 估算 + 免责提示。
+/// 电子发票原件与转记账工具见 BaihuaCompanyInvoiceMcpToolsTests。
 /// </summary>
 public class BaihuaCompanyMcpToolsTests : IDisposable
 {
     private readonly CompanyAccountingTestHost _host = new();
+    private readonly CompanyInvoiceOcrService _ocr;
     private CompanyAccountingService Svc => _host.Service;
-    private BaihuaCompanyTools Tools => new(_host.Service);
+    private BaihuaCompanyTools Tools => new(_host.Service, _ocr);
+
+    public BaihuaCompanyMcpToolsTests()
+    {
+        var options = new ComfyStudioOptions { MlxVisionUrl = "" };
+        var vision = new ComfyStudioVisionClient(
+            new StubHttpClientFactory(new StubHttpHandler()),
+            NullLogger<ComfyStudioVisionClient>.Instance,
+            Options.Create(options));
+        _ocr = new CompanyInvoiceOcrService(
+            vision, NullLogger<CompanyInvoiceOcrService>.Instance, Options.Create(options));
+    }
 
     public void Dispose() => _host.Dispose();
 
@@ -29,7 +46,7 @@ public class BaihuaCompanyMcpToolsTests : IDisposable
     }
 
     [Fact]
-    public void ToolAttributes_ExposeExpectedFiveTools()
+    public void ToolAttributes_ExposeExpectedTools()
     {
         var names = typeof(BaihuaCompanyTools).GetMethods()
             .SelectMany(m => m.GetCustomAttributes(typeof(McpServerToolAttribute), false))
@@ -41,10 +58,16 @@ public class BaihuaCompanyMcpToolsTests : IDisposable
         Assert.Equal(
             [
                 "baihua_company_add_transaction",
+                "baihua_company_convert_invoice_to_transaction",
+                "baihua_company_delete_invoice_attachment",
+                "baihua_company_invoice_attachment",
+                "baihua_company_invoice_transaction_suggestions",
                 "baihua_company_invoices",
                 "baihua_company_list_transactions",
+                "baihua_company_recognize_invoice",
                 "baihua_company_summary",
-                "baihua_company_tax_estimate"
+                "baihua_company_tax_estimate",
+                "baihua_company_upload_invoice_attachment"
             ],
             names);
     }

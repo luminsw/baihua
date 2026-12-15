@@ -77,7 +77,7 @@
 - 季度税务估算（小规模 / 一般纳税人 × 企业所得税 / 经营所得），参数可编辑
 - WebUI 页面 `/company-accounting`（概览、流水、发票、税务、导出）
 - 流水 / 发票 CSV 导出
-- MCP 工具 5 个（汇总、流水查询、记一笔、发票与待办、税费估算）
+- MCP 工具 11 个（汇总、流水查询、记一笔、发票与待办、税费估算、电子发票原件读取/上传/删除、匹配流水建议、发票转记账、发票识别）
 
 ### 5.2 明确不做（Non-goals）
 
@@ -89,7 +89,7 @@
 - 不做多人协作与权限分离（沿用现有局域网单用户模型）
 - 不内置节假日日历（申报截止按 15 日提示，文案注明「以税务局通知为准」）
 - 不另做 JSON 备份（数据在 SQLite 单库，随现有备份体系；全量备份/恢复已包含公司记账各表与发票原件附件；CSV 只用于给会计 / 存档）
-- 多账套切换界面（已实现，见 I10a）、核定征收估算（已实现，见 I10b）、银行流水 CSV 导入（已实现，见 I10c）、自定义分类管理（已实现，见 I11）、发票 OCR 辅助识别（已实现，见 I12）、电子发票原件存储/预览与半自动转记账（已实现，见 I13）
+- 多账套切换界面（已实现，见 I10a）、核定征收估算（已实现，见 I10b）、银行流水 CSV 导入（已实现，见 I10c）、自定义分类管理（已实现，见 I11）、发票 OCR 辅助识别（已实现，见 I12）、电子发票原件存储/预览与半自动转记账（已实现，见 I13）、电子发票 MCP 工具补齐（已实现，见 I14）
 
 ---
 
@@ -280,10 +280,18 @@ public class CompanyTaxEstimate
 | `baihua_company_summary` | 读 | 月度/季度汇总：`year?`, `month?`（不传 = 本月/本季）；返回收支、结余、分类、账户余额、待票计数 |
 | `baihua_company_list_transactions` | 读 | 流水查询：`year?`, `month?`（可单独传，默认按当年）, `type?`, `keyword?`, `limit?`（默认 50，最大 200） |
 | `baihua_company_add_transaction` | 写 | 记一笔收入/支出：`type`（income/expense）, `amount`, `category`, `date?`（默认今天）, `counterparty?`, `account?`（账户名，可选）, `note?`, `requires_invoice?`（默认 true） |
-| `baihua_company_invoices` | 读 | 发票列表 + 待办：`year?`, `quarter?`, `direction?`；同时返回待开票收入 / 缺成本票支出摘要 |
+| `baihua_company_invoices` | 读 | 发票列表 + 待办：`year?`, `quarter?`, `direction?`；同时返回待开票收入 / 缺成本票支出摘要；已上传原件的发票带附件元信息字段 |
 | `baihua_company_tax_estimate` | 读 | 季度税费估算：`year?`, `quarter?`（默认本季度），附带免责提示 |
+| `baihua_company_invoice_attachment` | 读 | 读取/下载发票原件：`invoice_id`, `save_path?`；不传 `save_path` 返回 `contentBase64` 与元信息，传服务所在机器的绝对路径则落盘并只返回元信息（避免 Base64 进模型上下文） |
+| `baihua_company_upload_invoice_attachment` | 写（confirm） | 上传/替换发票原件：`invoice_id`, `file_path?` 或 `content_base64`（二选一）, `file_name?`, `confirm?`（默认 false 返回预览，true 落盘；≤ 20 MB，类型按内容校验） |
+| `baihua_company_delete_invoice_attachment` | 写（confirm） | 删除发票原件：`invoice_id`, `confirm?`（默认 false 预览，true 删除；无附件时幂等） |
+| `baihua_company_invoice_transaction_suggestions` | 读 | 发票可转记账的已有流水建议：`invoice_id`；作废/已关联/非正金额发票返回空列表 |
+| `baihua_company_convert_invoice_to_transaction` | 写（confirm） | 发票转记账：`invoice_id`, `date?`, `category?`, `account?`（账户名）, `counterparty?`, `note?`, `confirm?`（默认 false 预览，true 创建流水并关联；作废/红冲负数/已关联拒绝） |
+| `baihua_company_recognize_invoice` | 读 | 发票识别（只返回识别结果，不落库）：`file_path?` 或 `content_base64`（二选一）, `file_name?`, `direction?`（默认 output）；图片走视觉模型，XML/OFD 结构化解析，PDF 拒绝，≤ 8 MB |
 
-- 写工具只提供「记一笔流水」，**不提供删除、改税务参数、作废发票**的 MCP 工具（这些操作必须到 WebUI 做，防误操作）。
+- 写工具：`baihua_company_add_transaction` 直接记流水；`baihua_company_upload_invoice_attachment` / `baihua_company_delete_invoice_attachment` / `baihua_company_convert_invoice_to_transaction` 采用 `confirm=false` 预览（dryRun，不落库）、`confirm=true` 才写入的确认模式。
+- 电子发票工具复用服务层与 WebUI/REST 同一套校验（类型/大小/路径穿越/转记账规则）；上传与识别接受服务所在机器的本地绝对路径或 Base64，`save_path` 必须是绝对路径且不能是目录。
+- **不提供新增/编辑/作废发票、删除流水/发票、改税务参数**的 MCP 工具（这些操作必须到 WebUI 做，防误操作）。
 - 所有工具作用于当前激活（默认）账套；多账套切换在 WebUI 进行。
 - 与现有 `baihua_budget_summary`（家庭记账）并存，命名与描述里明确区分「公司记账」。
 
@@ -334,6 +342,7 @@ public class CompanyTaxEstimate
 - 接口：`POST /api/company-accounting/invoices/ocr`，请求 `{ direction, fileName?, contentBase64 }`，返回 `CompanyInvoiceOcrResultDto`（`direction/kind/number/invoiceCode/issueDate/counterpartyName/counterpartyTaxNo/seller*/buyer*/itemName/amountExclTax/taxRate/taxAmount/totalAmount/rawText`）；请求校验失败/PDF 返回 400，模型或服务不可用 500 并返回可读错误。
 - 联动：发票页签「新增 / 编辑发票」表单顶部增加可选文件选择（≤ 20 MB 作为待上传原件附件；识别仅对 ≤ 8 MB 的图片/XML/OFD 执行；识别中提示、完成/失败提示）；识别成功只覆盖识别到的字段，保留未识别字段原值（如从待办清单预填的对方、合计），不改备注与关联流水，不自动保存。
 - 说明：该功能依赖可用的视觉模型端点（XML/OFD 除外），属可选增强；macOS 需先执行 `bh mlx-vlm install`（或配置 OVMS / 远程 OpenAI 兼容视觉端点），Windows/Linux 需部署 OVMS。端点配置与回退规则见 `docs/COMFY_MULTIMODAL.md` §13.1 与 `docs/MACOS_NATIVE.md`。
+- MCP：`baihua_company_recognize_invoice` 复用 `CompanyInvoiceOcrService`，传服务端本地路径或 Base64，只返回识别结果、不读写账本。
 
 ### 7.13 电子发票原件存储、预览与半自动转记账（I13）
 
@@ -351,6 +360,7 @@ public class CompanyTaxEstimate
   - 已有流水建议：同账套、期望方向（销项→`income`，进项→`expense`）、金额完全一致的流水，排除已被有效同向发票关联的流水；评分：金额一致 60，同日或相差 ≤ 3 天 +25、≤ 31 天 +15、≤ 90 天 +8，对方完全一致 +25、包含相近 +15，流水备注含发票号码 +15；按得分、日期接近度、流水日期倒序取最多 10 条，仅作建议。
   - 一键生成并关联：在用户确认的转记账弹窗内提交（可覆盖分类/对方/日期/账户/备注），默认分类销项 `主营业务收入`、进项 `其他支出`，日期取开票日期，对方取发票对方名称，备注 `发票 {Number}`，`RequiresInvoice = true`；复用流水校验与账户校验，在同一数据库保存中创建流水并写入发票 `TransactionId`；金额取发票价税合计，方向按发票方向。
   - 选择建议流水则直接把该流水 ID 写入发票 `TransactionId`（走既有发票更新校验）。
+- MCP（见 §7.9）：附件读取/上传/删除、匹配建议与转记账分别由 `baihua_company_invoice_attachment`、`baihua_company_upload_invoice_attachment`、`baihua_company_delete_invoice_attachment`、`baihua_company_invoice_transaction_suggestions`、`baihua_company_convert_invoice_to_transaction` 暴露，与 WebUI/REST 共用同一服务层与校验；上传/删除附件与转记账默认 dryRun，`confirm=true` 才写入。
 
 ---
 
@@ -554,7 +564,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 - 不接税控、不存银行密码/税局账号等任何凭证。
 - 服务端强校验：金额 > 0（且 ≤ 1e12）、字符串 Trim + 最大长度（名称 100、备注 500、号码 40、税号 40）、枚举白名单校验。
 - 账套隔离：所有表按 `BookId` 过滤，跨账套 ID 一律视为不存在（404）。
-- MCP 写工具仅允许新增流水；删除/作废/改税务参数只允许在 WebUI 操作。
+- MCP 写工具：`baihua_company_add_transaction` 直接记流水；电子发票上传/删除附件与转记账必须显式 `confirm=true`（默认 dryRun 预览）；不提供新增/编辑/作废发票、删除流水/发票、改税务参数的 MCP 工具，这些操作只允许在 WebUI 做。
 
 ---
 
@@ -581,6 +591,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 | **I11** | （P1 补全）自定义分类管理：按账套新增/删除自定义收入/支出分类（预置合并、`CompanyCategory` 表 + 唯一索引、名称/类型/保留/重名校验、删除保留历史流水、账套隔离）+ `GET/POST/DELETE /categories` + 「分类」页签 + 流水/导入下拉同步 + 单测 + 文档 | `CompanyAccountingDtos.cs`、`CompanyAccountingEntities.cs`、`FamilyDbContext.cs`、`CompanyAccountingService.Categories.cs`、`CompanyAccountingController.Categories.cs`、`ApiService.cs`、`ApiService.CompanyAccounting.cs`、`CompanyCategoriesTab.razor`、`CompanyLedgerTab.razor`、`CompanyImportTab.razor`、`CompanyAccountingPage.razor`、`SharedResources.resx`、`CompanyAccountingCategoryTests.cs`、`CompanyAccountingSchemaTests.cs` | 预置 `Id=null`/`IsPreset=true` 与自定义合并排序、空名/超长/非法类型/保留分类/同类型重名（预置与自定义）校验、不同类型同名允许、删除分类保留历史流水与汇总统计、跨账套不可见/不可删测试全绿；`CompanyCategories` 建表与唯一索引测试全绿；浏览器实测新增分类→流水/导入下拉出现→删除分类→历史流水仍在 |
 | **I12** | （P2）发票 OCR 辅助识别：`CompanyInvoiceOcrService`（图片类型/大小/方向校验、只输出 JSON 的提示词、截取 JSON/容错解析/错误转换）+ `POST /invoices/ocr` + 发票表单上传图片预填（不自动保存）+ 单测 + 文档 | `CompanyAccountingDtos.cs`、`CompanyInvoiceOcrService.cs`、`CompanyAccountingController.cs`、`CompanyAccountingController.Ocr.cs`、`FamilyModule.cs`、`ApiService.cs`、`ApiService.CompanyAccounting.cs`、`CompanyInvoicesTab.razor`、`SharedResources.resx`、`CompanyAccountingInvoiceOcrTests.cs` | 图片头/大小/方向/非 PDF 校验、模型输出提取（think 块、Markdown 围栏、嵌套花括号、非 JSON）、金额/税率/日期解析、销项/进项对方映射、超长截断、OVMS 成功/HTTP 错误/不可达/超时/空返回测试全绿；浏览器实测选择图片失败提示友好且不产生数据；颜色校验通过 |
 | **I13** | 电子发票原件存储/预览与半自动转记账：发票附件元信息列（老库幂等补列）、附件上传/读取/删除、XML/OFD 结构化解析（PDF 明确不支持自动识别）、匹配流水建议与一键转记账、发票页签附件与转记账 UI、全量备份/恢复纳入公司记账表与附件 + 单测 + 文档 | `CompanyAccountingStorage.cs`、`CompanyAccountingDtos.cs`、`CompanyAccountingEntities.cs`、`FamilyDbContext.cs`、`DatabaseInitializer.cs`、`CompanyInvoiceFileTypes.cs`、`CompanyInvoiceOcrService.cs`、`CompanyAccountingService.Attachments.cs`、`CompanyAccountingService.Conversion.cs`、`CompanyAccountingController.Attachments.cs`、`BackupService.cs`、`RestoreService.cs`、`ApiService.cs`、`ApiService.CompanyAccounting.cs`、`CompanyInvoicesTab.razor`、`download-file.js`、`SharedResources.resx`、`CompanyAccountingInvoiceAttachmentTests.cs`、`CompanyAccountingInvoiceConversionTests.cs`、`CompanyAccountingInvoiceStructuredOcrTests.cs`、`CompanyAccountingBackupTests.cs` | 上传/替换/读取/删除附件与路径穿越、大小/类型/Base64 校验、删除发票清理文件、老库补列幂等、XML/OFD 解析不调用视觉端点与 PDF 拒绝、建议评分/排除已关联、转记账默认值与作废/红冲/已关联拒绝、全量备份恢复附件与旧备份兼容测试全绿；颜色校验通过；浏览器实测附件选择/保存/预览/下载/删除与转记账流程 |
+| **I14** | 电子发票 MCP 工具补齐：`baihua_company_invoice_attachment`（读取/保存原件）、`baihua_company_upload_invoice_attachment` / `baihua_company_delete_invoice_attachment`（默认 dryRun + `confirm=true`）、`baihua_company_invoice_transaction_suggestions`、`baihua_company_convert_invoice_to_transaction`（默认 dryRun + `confirm=true`）、`baihua_company_recognize_invoice`（只读识别）+ 单测 + 文档 | `BaihuaCompanyTools.cs`、`BaihuaCompanyMcpToolsTests.cs`、`BaihuaCompanyInvoiceMcpToolsTests.cs`、`AGENTS.md`、`docs/DSH_INTEGRATION.md` | 工具注册名齐全；原件上传/读取（Base64 与 save_path）/替换/删除、参数/格式/大小/路径校验、匹配建议与转记账预览/确认/拒绝规则、XML 识别与 PDF 拒绝测试全绿；11 个工具单测全部通过 |
 
 ---
 
@@ -605,6 +616,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
   - 自定义分类：预置 `Id=null`/`IsPreset=true`、自定义合并顺序、空名/超长/非法类型/保留分类/同类型重名校验、不同类型同名允许、删除后历史流水与汇总保留原分类、跨账套隔离；`CompanyCategories` 建表与 `(BookId, Type, Name)` 唯一索引；
   - 发票 OCR 与结构化解析：图片头/大小/方向/非 PDF 校验，模型 JSON 提取（think 块、Markdown 围栏、嵌套花括号、非 JSON），金额/税率/日期解析，销项/进项对方映射，超长截断，视觉端点成功/HTTP 错误/不可达/超时/空返回，以及多端点按优先级回退、全部失败汇总报错；XML/OFD 结构化解析（不调用视觉端点）、损坏 XML/OFD 报错、PDF 拒绝；
   - 发票附件与转记账：附件上传/替换/读取/删除与元信息/SHA-256、文件名清洗、空/非法 Base64/不支持类型/超 20 MB/不存在发票校验、路径穿越与缺失文件、发票更新保留附件、删除发票清理文件；老库 `CompanyInvoices` 补 6 列幂等；匹配流水建议评分/排序/排除已关联；转记账默认值与覆盖、作废/红冲负数/已关联/非法账户拒绝；全量备份/恢复公司记账表与附件往返、旧备份不动现有数据；
+  - MCP 公司记账：11 个工具注册名齐全；汇总/流水/记一笔/发票/税费估算；电子发票原件上传（预览/确认/替换/删除）、读取（Base64 与 `save_path`）、参数与格式/大小/路径校验、匹配建议与转记账预览/确认/拒绝规则、XML 识别与 PDF 拒绝；
   - 账套隔离：不同 `BookId` 的数据互不可见。
 - 每项交付前：`dotnet build services/BaiHua.slnx -c Release` + `dotnet test tests/Baihua.Family.Tests`（涉及 WebUI 再加颜色校验）。
 

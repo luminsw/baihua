@@ -397,8 +397,12 @@ Cursor 等）。实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaMcp
   家庭记账（写入口仅记一笔，删除/修改仍在 WebUI）：
   `baihua_budget_summary`（可按年月）/ `baihua_budget_list_transactions`（年月筛选 + limit）/ `baihua_budget_add_transaction`（记一笔收入/支出）
 - 公司记账（一人公司，独立于家庭记账，见 `docs/COMPANY_ACCOUNTING.md` §7.9）：
-  `baihua_company_summary` / `baihua_company_list_transactions` / `baihua_company_add_transaction`（唯一写工具：记一笔收入/支出） /
-  `baihua_company_invoices` / `baihua_company_tax_estimate`（实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaCompanyTools.cs`）
+  `baihua_company_summary` / `baihua_company_list_transactions` / `baihua_company_add_transaction`（记一笔收入/支出） /
+  `baihua_company_invoices` / `baihua_company_tax_estimate`；
+  电子发票：`baihua_company_invoice_attachment`（读取/保存原件）、`baihua_company_upload_invoice_attachment` /
+  `baihua_company_delete_invoice_attachment`（默认 dryRun，`confirm=true` 才写）、`baihua_company_invoice_transaction_suggestions` /
+  `baihua_company_convert_invoice_to_transaction`（默认 dryRun，`confirm=true` 才建流水）、`baihua_company_recognize_invoice`（只读识别）
+  （实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaCompanyTools.cs`）；新增/编辑/作废发票、删除流水/发票、改税务参数仍在 WebUI
 - 调用路径：`vault_list` / `budget_*` / `tasks_list` 直接调 `Baihua.Core` 服务层（零 HTTP 跳，强类型契约）；
   `vault_search` / `vault_read_note` 走 `Baihua.Core.Modules.IVaultQueryService`（知识库模块实现）
   ——**合并后是同进程直调，不再有 k8s 跨 pod HTTP**；检索逻辑（语义 / FTS5 / 文件扫描）与
