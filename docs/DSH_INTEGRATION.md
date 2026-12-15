@@ -394,6 +394,9 @@ Cursor 等）。实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaMcp
 
 - 工具（DSH 侧 `mcp__baihua__*` 前缀，与原独立 MCP server 名称一致无缝切换）：
   `baihua_vault_search` / `baihua_vault_list` / `baihua_vault_read_note` / `baihua_budget_summary` / `baihua_tasks_list`
+- 公司记账（一人公司，独立于家庭记账，见 `docs/COMPANY_ACCOUNTING.md` §7.9）：
+  `baihua_company_summary` / `baihua_company_list_transactions` / `baihua_company_add_transaction`（唯一写工具：记一笔收入/支出） /
+  `baihua_company_invoices` / `baihua_company_tax_estimate`（实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaCompanyTools.cs`）
 - 调用路径：`vault_list` / `budget_summary` / `tasks_list` 直接调 `Baihua.Core` 服务层（零 HTTP 跳，强类型契约）；
   `vault_search` / `vault_read_note` 走 `Baihua.Core.Modules.IVaultQueryService`（知识库模块实现）
   ——**合并后是同进程直调，不再有 k8s 跨 pod HTTP**；检索逻辑（语义 / FTS5 / 文件扫描）与

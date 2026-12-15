@@ -195,7 +195,7 @@ C:\Users\lumin\src\
 |---|---|---|---|
 | `baihua-dsh-plugin` | 百花 Web → DSH | 桥接：agent 会话驱动（HTTP+WS `/dsh-bridge/*`）、`bh_*` 运维工具、`baihua_draw*` 绘图、DSH 设置页「百花服务状态」卡片 | DSH web profile（127.0.0.1:3080），`lanListen 0.0.0.0:3081` 局域网桥 |
 | `baihua-local-ai-dsh-plugin` | DSH → 百花本地 AI | 探测 OVMS/shim/算力池，注册 `baihua-local` LLM provider + `local_ai_small_task` 小任务工具（省线上 token） | DSH web profile |
-| _（百花内置）_ | 百花 → 任意 MCP 客户端 | 标准 MCP（streamable-http `/mcp` 端点，挂在 `Baihua.Server`）：知识库 / 家庭能力（检索/列表/读笔记/创建知识库/写笔记 + 记账/任务），DSH 经 `dsh-mcp-client` 接入（工具名带 `mcp__baihua__` 前缀） | `Baihua.Server:8788/mcp` |
+| _（百花内置）_ | 百花 → 任意 MCP 客户端 | 标准 MCP（streamable-http `/mcp` 端点，挂在 `Baihua.Server`）：知识库 / 家庭能力（检索/列表/读笔记/创建知识库/写笔记 + 记账/任务）/ 公司记账（汇总/流水/记一笔/发票/税费估算），DSH 经 `dsh-mcp-client` 接入（工具名带 `mcp__baihua__` 前缀） | `Baihua.Server:8788/mcp` |
 
 **agent 可直接调用的工具**（由上述插件注册）：
 
@@ -210,6 +210,7 @@ C:\Users\lumin\src\
 - `local_ai_small_task` — 小而有界的文本任务（短摘要/分类/取词/起标题/简短改写）交给本机 AI，省线上 token；**长文档 / 多步推理 / 写代码用远程模型**
 - `mcp__baihua__*` — 百花数据工具：只读（知识库检索/列表/读笔记、记账汇总、任务列表）+ 写（`baihua_vault_create` 建知识库、`baihua_vault_write_note` 写笔记），统一经 `Baihua.Server` 内置 `/mcp` 端点暴露（实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaMcpTools.cs`；`baihua-dsh-plugin` 不再注册数据工具）
 - `mcp__baihua__studio_*` — 六模态生成工作台（文生图/图生图/文生视频/图生视频/图生文/视频生文）：`studio_status`、`studio_generate`（提交返回 task_id）、`studio_task`（轮询结果）、`studio_presets`、`studio_gallery`、`studio_service`（服务启停）。实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaStudioTools.cs`。生成是异步两步，图片传服务端本地路径；存储生命周期与按需启停见 `docs/COMFY_MULTIMODAL.md` 第 11-13 节
+- `mcp__baihua__baihua_company_*` — 一人公司记账（与家庭记账独立，见 `docs/COMPANY_ACCOUNTING.md` §7.9）：`baihua_company_summary`（月度/季度汇总）、`baihua_company_list_transactions`（流水查询）、`baihua_company_add_transaction`（记一笔收入/支出，唯一写工具）、`baihua_company_invoices`（发票列表 + 待开票/缺票摘要）、`baihua_company_tax_estimate`（季度税费估算 + 免责提示）。实现见 `services/Baihua.Modules.Family/Services/Mcp/BaihuaCompanyTools.cs`；删除/改税务参数/作废发票只在 WebUI 操作
 
 > 插件配置在 `~/.dsh/cordis.patch.yml`（token / drawGatewayUrl / drawToken / comfyModelType 等）；
 > 三个自研 DSH 插件已改**本地 link 方式**安装：`~/.dsh/profiles/web/package.json` 依赖为
