@@ -18,6 +18,7 @@
 | [openclaw-openvino-integration.md](openclaw-openvino-integration.md) | OpenClaw 本地 AI（OVMS / llama.cpp / Ollama / LM Studio）集成 |
 | [BAISHI_MASTER_SKILL.md](BAISHI_MASTER_SKILL.md) | 「拜师」AI 导师方法论（出题→批改→落库→跨会话续学），对应 DSH preset `baihua-baishi` + skill `baishi-master` |
 | [CODE_MIRRORING.md](CODE_MIRRORING.md) | 代码镜像到华为云 CodeHub / 阿里云 Codeup（双远程持续同步建议） |
+| [COMPANY_ACCOUNTING.md](COMPANY_ACCOUNTING.md) | 一人公司记账需求与设计（流水 / 发票 / 税务估算 / 导出 / MCP） |
 
 ## 其它文档位置
 

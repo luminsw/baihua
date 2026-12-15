@@ -1,0 +1,528 @@
+# 一人公司记账需求文档
+
+> 状态：需求定稿，待逐项实现　日期：2026-12-15
+> 范围：`Baihua.Data` / `Baihua.Contracts` / `Baihua.Modules.Family` / `Baihua.Web` / 内置 MCP
+> 结论先行：在现有家庭记账旁边新增一套**面向一人有限责任公司 / 个人独资 / 个体户**的独立账本：
+> 公私分开记（含股东垫付）、发票与流水对得上、季度税费可估算、数据能导给代账会计、AI 助手可通过 MCP 查账记账。
+> 家庭记账的数据、接口、页面保持原样，两套账互不混合。
+
+---
+
+## 一、背景与目标
+
+现状只有家庭记账：`FamilyBudgetService`（`$BAIHUA_HOME/budget/transactions.json` 单文件 JSON）+ `/api/budget/*` + `/family-budget` 页面。
+它的模型是「收支 + 分类」，够家庭日常，但装不下公司经营真正需要的东西：发票（销项/进项、专票/普票）、
+对公账户与股东个人垫付、税务口径、给会计的导出、按季度看账。
+
+目标用户：一人公司老板（一人有限责任公司、个人独资企业、个体工商户），自己记账或把原始数据交给代账会计。
+
+按可验收的结果说，目标只有五条：
+
+1. 几秒记一笔公司收支，能区分对公账户 / 支付宝微信 / 现金 / 个人垫付；
+2. 能回答「这季度开了多少票、收了多少进项票、哪些收入还没开票、哪些支出缺成本票」；
+3. 能给出**标明口径与参数**的季度税费估算（增值税 / 附加税 / 所得税），不冒充申报结果；
+4. 一键导出流水、发票 CSV，直接交给代账会计；
+5. 不离开 DSH 也能查公司账、记一笔（MCP 工具）。
+
+---
+
+## 二、与家庭记账的边界
+
+| 维度 | 家庭记账（现有，不改） | 公司记账（新增） |
+|---|---|---|
+| 用途 | 家庭日常收支 | 公司经营账 |
+| 存储 | `budget/transactions.json` | SQLite（`FamilyDbContext` 新表，随现有单库） |
+| 金额 | 收支金额 | 实际收付的含税金额 + 发票的不含税/税额拆分 |
+| 账户 | 无 | 对公银行 / 支付宝 / 微信 / 现金 / 个人垫付，含期初余额 |
+| 发票 | 无 | 销项 / 进项，专票 / 普票，作废 / 红冲，关联流水 |
+| 税务 | 无 | 增值税 + 附加税 + 所得税估算（参数可配） |
+| 导出 | 无 | 流水 CSV / 发票 CSV（UTF-8 BOM） |
+| 代码 | `FamilyBudgetService` / `BudgetController` | `CompanyAccountingService` / `CompanyAccountingController` |
+| 路由 | `/api/budget` | `/api/company-accounting` |
+| 页面 | `/family-budget` | `/company-accounting` |
+| 数据 | 不迁移、不改动、不复用 | 独立表、独立分类（企业科目） |
+
+硬约束：**不修改家庭记账的任何数据文件与接口**；公司账的所有读写只落在自己的表里。
+
+---
+
+## 三、典型场景
+
+1. **客户打款、下月才开票**：对公户收到 5 万，记收入（默认需开票）→ 概览「待开票收入」出现这笔；下月登记销项发票并关联这笔流水 → 待办消失，季度税务估算计入销项。
+2. **老板个人支付宝替公司垫付**：用个人支付宝付云服务器 2,000，记支出、账户选「个人垫付」→ 账户余额变为 -2,000（公司欠老板）；公司报销时记一笔对公户 → 个人垫付的**内部转账**，不重复计入支出。
+3. **季度税前盘点**：选季度 Q4，查看收入/支出/结余、分类占比、待开票与缺成本票金额；税务页签展示本季增值税、附加税、年度所得税估算与全部计算参数（含「估算，不构成申报依据」提示）。
+4. **给代账会计交数据**：一键导出本季流水 CSV、发票 CSV，Excel 直接打开不乱码。
+5. **在 DSH 里问账**：问「这个季度公司赚了多少、大概要交多少税」，MCP 工具返回汇总与税费估算；说「记一笔 2,000 的云服务支出」时通过写工具落一笔流水。
+
+---
+
+## 四、设计原则
+
+1. **单账本、现金口径优先**。流水 = 实际发生的资金收付；不做复式记账、凭证、科目余额表。
+2. **能算的不许让模型猜**。汇总、账户余额、待办、税费全部由后端算出（纯函数优先）；AI/MCP 只读结果或写入原始记录。
+3. **税率、免征额、优惠全是参数，不写死**。政策有期限、地区有差异；界面上贴着结果展示每一个参数。
+4. **估算不冒充申报**。所有税费结论带「估算」标记与免责声明，不出现「应缴」「申报」字样。
+5. **票不物理删除，流水删除要确认**。发票作废/红冲保留痕迹（状态 / 负数），流水删除需二次确认。
+
+---
+
+## 五、范围
+
+### 5.1 本期做（P0 / P1）
+
+- 账套与公司资料（默认账套自动创建；数据模型带 `BookId` 为多账套留隔离）
+- 资金账户 CRUD + 余额
+- 收支流水 CRUD（收入 / 支出 / 内部转账）+ 月度/年度汇总 + 分类统计
+- 发票登记（销项/进项、专票/普票/其他）、作废/红冲、关联流水、待开票/缺成本票清单
+- 季度税务估算（小规模 / 一般纳税人 × 企业所得税 / 经营所得），参数可编辑
+- WebUI 页面 `/company-accounting`（概览、流水、发票、税务、导出）
+- 流水 / 发票 CSV 导出
+- MCP 工具 5 个（汇总、流水查询、记一笔、发票与待办、税费估算）
+
+### 5.2 明确不做（Non-goals）
+
+- 不复式记账、不生成记账凭证、不做资产负债表 / 现金流量表 / 正式利润表
+- 不接税控盘、不做发票 OCR、不做自动报税、不做银行账单自动导入
+- 不做多币种与汇兑损益（仅 CNY）
+- 不做工资个税明细、社保公积金核算
+- 不做核定征收测算、地方性优惠自动判定、分红个税测算
+- 不做多人协作与权限分离（沿用现有局域网单用户模型）
+- 不内置节假日日历（申报截止按 15 日提示，文案注明「以税务局通知为准」）
+- 不另做 JSON 备份（数据在 SQLite 单库，随现有备份体系；CSV 只用于给会计 / 存档）
+- 多账套切换界面、发票 OCR、银行流水 CSV 导入 → P2（模型已预留）
+
+---
+
+## 六、口径定义（先定口径再谈功能）
+
+| 项 | 口径 |
+|---|---|
+| 记账基础 | 收付实现制：流水记实际发生的资金收付 |
+| 流水金额 `Amount` | 实际收付的**含税**金额，恒为正数；方向由 `Type` 决定 |
+| 经营结余 | 收入流水合计 − 支出流水合计（现金口径；`transfer` 不计） |
+| 不含税销售额 | 发票取不含税金额；未开票收入按 `含税流水金额 ÷ (1 + 征收率)` 折算 |
+| 发票金额 | `价税合计 = 不含税金额 + 税额`，允许 ±0.01 舍入误差；红冲用**负数金额**的 `valid` 发票，作废为 `status=void`（不参与任何统计） |
+| 日期 | 一律本地日期，存当天 00:00；按 `Date`/`IssueDate` 归属月份与季度 |
+| 季度 | 自然季度：Q1=1-3 月，Q2=4-6 月，Q3=7-9 月，Q4=10-12 月 |
+| 金额精度 | 全部 `decimal`，输出四舍五入到分（2 位小数） |
+| 币种 | 仅 CNY |
+
+---
+
+## 七、功能需求
+
+### 7.1 账套与公司资料
+
+- 首次访问（`GET /book` 或任何写操作）时幂等创建默认账套「我的公司」（`IsDefault = true`），并发下也不能建出两个默认账套。
+- 字段：账套名 `Name`、公司抬头 `CompanyName`、税号 `TaxNo`、备注 `Note`。
+- 本期界面只操作默认账套；所有业务表带 `BookId`，服务层所有查询/写入按 `BookId` 过滤（为 P2 多账套留好隔离，并有隔离单测）。
+- 税务参数单独存 `CompanyTaxSetting`（1:1），见 7.5。
+
+### 7.2 资金账户
+
+- 类型 `Kind`：`bank` 对公银行 / `alipay` 支付宝 / `wechat` 微信 / `cash` 现金 / `personal_advance` 个人垫付。
+- 字段：名称（账套内唯一）、类型、期初余额 `OpeningBalance`（可为负）、排序 `SortOrder`、归档 `IsArchived`、备注。
+- 余额 = 期初余额 + 收入 − 支出 + 转入 − 转出（只算该账户作为 `AccountId` 或 `ToAccountId` 的流水）。
+- 删除规则：没有流水引用（既不是 `AccountId` 也不是 `ToAccountId`）才允许物理删除；否则 400 并提示改用归档。
+- 归档账户不出现在记账下拉里，但历史统计照常。
+- 「个人垫付」账户就是老板个人卡/支付宝替公司付钱：支出记到该账户（余额变负 = 公司欠老板）；
+  报销时记 `transfer`（从对公户转入个人垫付），**不重复计入费用**。
+
+### 7.3 收支流水
+
+- 类型 `Type`：`income` 收入 / `expense` 支出 / `transfer` 内部转账。
+- 字段：类型、金额、日期、分类、对方单位（选填）、资金账户 `AccountId`（选填）、转入账户 `ToAccountId`（仅 transfer）、需票标记 `RequiresInvoice`、备注。
+- 分类：预置企业科目（见附录 A）；服务端只校验非空并 Trim（不锁死，兼容自定义与历史数据）。
+- 校验：
+  - 金额 > 0 且 ≤ 1e12；日期必填；
+  - `transfer`：`AccountId` 与 `ToAccountId` 都必填、都存在、且不能相同；`Category` 强制为空或「内部转账」；
+  - 非 `transfer`：不允许填 `ToAccountId`；
+  - `income`/`expense` 不要求有账户（允许「未指定」），这类流水计入收支但不计入任何账户余额。
+- 需票标记默认值：收入 `true`（提醒待开票）、支出 `true`（提醒缺成本票）；用户可取消（如银行手续费）。
+- 查询：按年/月、类型、账户、关键字（对方/备注/分类）筛选，日期倒序。
+- 编辑、删除（WebUI 删除二次确认）。
+
+### 7.4 发票管理
+
+- 方向 `Direction`：`output` 销项 / `input` 进项。
+- 票种 `Kind`：`special` 增值税专用发票（含数电专票）/ `general` 增值税普通发票（含数电普票）/ `other` 其他凭证。
+- 字段：方向、票种、发票号码 `Number`、发票代码 `InvoiceCode`（数电票可空）、开票日期 `IssueDate`、对方名称 `CounterpartyName`、对方税号（选填）、项目名称 `ItemName`（选填）、不含税金额 `AmountExclTax`、税率 `TaxRate`、税额 `TaxAmount`、价税合计 `TotalAmount`、可抵扣 `Deductible`、状态 `Status`、关联流水 `TransactionId`（选填）、备注。
+- 金额规则：
+  - 税率存小数（`0.01` = 1%，`0.13` = 13%，0 表示免税/零税率）；
+  - 请求允许只填（不含税 + 税率）或（价税合计 + 税率），服务端补齐第三项（税额 = round(不含税 × 税率, 2)，价税合计 = 不含税 + 税额）；
+  - 三项都填时校验 `|不含税 + 税额 − 价税合计| ≤ 0.01`，否则 400；
+  - 红冲发票允许不含税/税额/价税合计全为负数（或仅价税合计为负时按税率反推），校验按绝对值/同号处理；状态仍为 `valid`。
+- 唯一性：`(BookId, Direction, Number)` 唯一，重复返回 409 并给出明确文案。
+- 作废：`Status` 置 `void`，保留记录，不参与税务估算、不算「已开票/已收票」；可再改回 `valid`。
+- 可抵扣 `Deductible`：仅进项专票且纳税人为一般纳税人时在增值税估算中生效；小规模纳税人估算忽略它。
+- 关联流水：`TransactionId` 指向一笔同方向（销项→income，进项→expense）流水；不要求流水存在时可先录票。一笔流水可以挂多张票；一笔票最多挂一笔流水。
+- 待办视图（`GET /pending-invoices`）：
+  - **待开票收入**：`RequiresInvoice = true` 的 `income` 流水，且不存在关联到它的 `valid` 销项发票；
+  - **缺成本票支出**：`RequiresInvoice = true` 的 `expense` 流水，且不存在关联到它的 `valid` 进项发票；
+  - 返回两组列表 + 各自笔数与金额。
+- 列表筛选：年/季度、方向、状态、关键字（号码/对方/项目/备注）。
+
+### 7.5 税务估算
+
+> 所有税费结果都只是**内部经营测算**，必须带「估算」标记与免责声明；税率/政策以主管税务机关和代账会计为准。
+
+参数全部存在 `CompanyTaxSetting`、可在界面修改，估算结果里附一份「本次口径快照」：
+
+| 参数 | 默认值 | 说明 |
+|---|---|---|
+| `TaxpayerType` | `small_scale` | 增值税身份：`small_scale` 小规模 / `general` 一般纳税人 |
+| `IncomeTaxKind` | `corporate` | 所得税主体：`corporate` 有限责任公司（企业所得税）/ `operating` 个人独资·个体户（经营所得） |
+| `VatRate` | `0.01` | 小规模征收率（3% 减按 1%，政策执行至 2027-12-31；到期请手动改） |
+| `VatQuarterExempt` | `300000` | 小规模季度免征额（不含税销售额） |
+| `SurtaxRate` | `0.12` | 附加税合计：城建 7% + 教育 3% + 地方教育 2%（市区口径） |
+| `SurtaxHalved` | `true` | 六税两费减半（小规模/小微/个体户）默认开 |
+| `CorpSmallProfitThreshold` | `3000000` | 小型微利年应纳税所得额上限 |
+| `CorpSmallProfitRate` | `0.05` | 小型微利实际税负（减按 25% 计入 × 20%，至 2027-12-31） |
+| `CorpStandardRate` | `0.25` | 企业所得税标准税率 |
+| `OwnerDeductionMonthly` | `5000` | 经营所得投资者减除费用（元/月） |
+
+**增值税（按所选季度）：**
+
+- 小规模纳税人：
+  - `专票销售额` = 本季 `valid` 销项且 `kind = special` 的不含税金额合计；
+  - `其他销售额` = 本季 `valid` 销项且 `kind ∈ {general, other}` 的不含税金额合计 + 本季**未开票收入**换算不含税（`含税金额 ÷ (1 + VatRate)`，含税金额取 `income` 流水金额）；
+  - `总销售额` = 专票销售额 + 其他销售额；
+  - 若 `总销售额 ≤ VatQuarterExempt`：`增值税 = 专票销售额 × VatRate`（专票部分不免税）；
+  - 否则：`增值税 = 总销售额 × VatRate`（全额计税）；
+- 一般纳税人：
+  - `增值税 = max(0, 本季 valid 销项税额合计 − 本季 valid 且 Deductible 的进项税额合计)`；进项大于销项时按 0 计（留抵结转不在本期计算）。
+
+**附加税** = `增值税 × SurtaxRate × (SurtaxHalved ? 0.5 : 1)`。
+
+**所得税（按流水口径估算，界面写明）：**
+
+- `年度累计应纳税所得额估算 = max(0, 年初至所选季度末的收入流水合计 − 支出流水合计 − 投资者减除费用)`
+- `operating`（个人独资/个体户）：
+  - 投资者减除费用 = `OwnerDeductionMonthly × 截至季末的月数`（Q4 = 12 个月）；
+  - 套附录 B 的五级超额累进税率表：`税额 = 应纳税所得额 × 税率 − 速算扣除数`。
+- `corporate`（有限责任公司）：
+  - 无投资者减除费用；
+  - 应纳税所得额 ≤ `CorpSmallProfitThreshold` → `× CorpSmallProfitRate`；超过 → `× CorpStandardRate`；
+  - 结果附提示：未考虑以前年度亏损弥补、纳税调整、股东分红个税。
+- 所有金额四舍五入到分；结果 DTO 同时返回输入明细（销售额、销项税额、进项税额、未开票收入、年度累计收支、应纳税所得额）、各税种结果、参数快照与 `notes` 提示数组。
+
+**估算输出示例结构（DTO）：**
+
+```csharp
+public class CompanyTaxEstimate
+{
+    public int Year { get; set; }
+    public int Quarter { get; set; }
+    public CompanyTaxSettingDto Parameters { get; set; } = new();
+    // 增值税输入
+    public decimal SpecialSales { get; set; }
+    public decimal OtherSales { get; set; }
+    public decimal UninvoicedIncome { get; set; }      // 含税
+    public decimal UninvoicedSalesExTax { get; set; }  // 换算不含税
+    public decimal OutputTax { get; set; }             // 一般纳税人用票面
+    public decimal DeductibleInputTax { get; set; }
+    public decimal VatPayable { get; set; }
+    public decimal SurtaxPayable { get; set; }
+    // 所得税输入
+    public decimal YtdIncome { get; set; }
+    public decimal YtdExpense { get; set; }
+    public decimal TaxableIncome { get; set; }
+    public decimal IncomeTaxPayable { get; set; }
+    public decimal TotalPayable { get; set; }          // 增值税 + 附加税 + 所得税
+    public List<string> Notes { get; set; } = new();
+}
+```
+
+**估算不覆盖**：申报表生成、核定征收、地方性优惠自动判定、股东分红个税、工资个税与社保。
+
+### 7.6 报表与视图
+
+- 月度概览卡：本月收入 / 本月支出 / 本月结余；本年累计收入 / 支出 / 结余。
+- 分类统计：按月，支出为主、可切换收入；显示金额、笔数、占比条。
+- 账户余额：所有未归档账户的名称、类型、余额。
+- 待办卡片：待开票收入（笔数/金额）、缺成本票支出（笔数/金额），可点开明细。
+- 月度趋势：按月的收入/支出列表（纯 HTML/CSS 表或进度条，不引入图表库）。
+
+### 7.7 提醒
+
+- 申报截止日提示：在税务页签显示「最近申报截止日（默认季/月 15 日）」，并注明「遇节假日顺延，以税务局通知为准，本工具不做日历推断」。
+- 本期只做页面展示，不发消息、不推送。
+
+### 7.8 导出
+
+- 流水 CSV：`GET /api/company-accounting/export/transactions.csv?year=&quarter=`（也支持 `from`/`to` 日期区间）；
+- 发票 CSV：`GET /api/company-accounting/export/invoices.csv?year=&quarter=`；
+- 编码 UTF-8 **带 BOM**（Excel 直接打开不乱码），逗号分隔，字段按 RFC 4180 转义（含逗号/引号/换行的字段加引号、引号翻倍）；
+- 文件名：`company-transactions-2026Q4.csv`、`company-invoices-2026Q4.csv`；
+- 导出的流水列含账户名、对方、分类、类型、需票标记、是否已关联发票；发票列含方向、票种、号码、日期、对方、不含税、税率、税额、价税合计、可抵扣、状态、关联流水日期/备注。
+
+### 7.9 MCP 工具
+
+在 `Baihua.Modules.Family/Services/Mcp/` 新增 `BaihuaCompanyTools.cs`，注册到 `Baihua.Server/Program.cs` 的 `.WithTools<BaihuaCompanyTools>()`。返回 JSON（camelCase，`JsonSerializerOptions.Web`），异常返回 `{ ok: false, error }`。
+
+| 工具名 | 读/写 | 作用与参数 |
+|---|---|---|
+| `baihua_company_summary` | 读 | 月度/季度汇总：`year?`, `month?`（不传 = 本月/本季）；返回收支、结余、分类、账户余额、待票计数 |
+| `baihua_company_list_transactions` | 读 | 流水查询：`year?`, `month?`, `type?`, `keyword?`, `limit?`（默认 50，最大 200） |
+| `baihua_company_add_transaction` | 写 | 记一笔收入/支出：`type`（income/expense）, `amount`, `category`, `date?`（默认今天）, `counterparty?`, `account?`（账户名，可选）, `note?`, `requires_invoice?`（默认 true） |
+| `baihua_company_invoices` | 读 | 发票列表 + 待办：`year?`, `quarter?`, `direction?`；同时返回待开票收入 / 缺成本票支出摘要 |
+| `baihua_company_tax_estimate` | 读 | 季度税费估算：`year?`, `quarter?`（默认本季度），附带免责提示 |
+
+- 写工具只提供「记一笔流水」，**不提供删除、改税务参数、作废发票**的 MCP 工具（这些操作必须到 WebUI 做，防误操作）。
+- 与现有 `baihua_budget_summary`（家庭记账）并存，命名与描述里明确区分「公司记账」。
+
+---
+
+## 八、数据模型（SQLite，`FamilyDbContext` 自动建表）
+
+新增实体放 `services/Baihua.Data/Entities/Family/CompanyAccountingEntities.cs`（`namespace Baihua.Data.Entities`），
+在 `FamilyDbContext` 加 `DbSet` 并在 `OnModelCreating` 配索引。`DatabaseInitializer` 会为已有库自动补齐缺失的表，**不写迁移脚本**。
+服务层用 `IDbContextFactory<FamilyDbContext>`（与股票模块一致），单例注册。
+
+```csharp
+public class CompanyBook
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "我的公司";         // 账套名
+    public string CompanyName { get; set; } = "";          // 公司抬头
+    public string TaxNo { get; set; } = "";                // 纳税人识别号（选填）
+    public string Note { get; set; } = "";
+    public bool IsDefault { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+/// 税务参数：与账套 1:1，全部可编辑
+public class CompanyTaxSetting
+{
+    public Guid BookId { get; set; }                       // PK / FK -> CompanyBook.Id
+    public string TaxpayerType { get; set; } = "small_scale"; // small_scale | general
+    public string IncomeTaxKind { get; set; } = "corporate";  // corporate | operating
+    public decimal VatRate { get; set; } = 0.01m;
+    public decimal VatQuarterExempt { get; set; } = 300000m;
+    public decimal SurtaxRate { get; set; } = 0.12m;
+    public bool SurtaxHalved { get; set; } = true;
+    public decimal CorpSmallProfitThreshold { get; set; } = 3000000m;
+    public decimal CorpSmallProfitRate { get; set; } = 0.05m;
+    public decimal CorpStandardRate { get; set; } = 0.25m;
+    public decimal OwnerDeductionMonthly { get; set; } = 5000m;
+    public DateTime UpdatedAt { get; set; }
+}
+
+public class CompanyAccount
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BookId { get; set; }
+    public string Name { get; set; } = "";
+    public string Kind { get; set; } = "bank";             // bank | alipay | wechat | cash | personal_advance
+    public decimal OpeningBalance { get; set; }
+    public int SortOrder { get; set; }
+    public bool IsArchived { get; set; }
+    public string Note { get; set; } = "";
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+public class CompanyTransaction
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BookId { get; set; }
+    public string Type { get; set; } = "expense";          // income | expense | transfer
+    public decimal Amount { get; set; }                    // 实际收付（含税），> 0
+    public DateTime Date { get; set; }                     // 本地日期 00:00
+    public string Category { get; set; } = "";
+    public string? Counterparty { get; set; }
+    public Guid? AccountId { get; set; }
+    public Guid? ToAccountId { get; set; }                 // 仅 transfer
+    public bool RequiresInvoice { get; set; } = true;      // 需开票 / 需收票
+    public string? Note { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+public class CompanyInvoice
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid BookId { get; set; }
+    public string Direction { get; set; } = "output";      // output | input
+    public string Kind { get; set; } = "general";          // special | general | other
+    public string Number { get; set; } = "";
+    public string? InvoiceCode { get; set; }
+    public DateTime IssueDate { get; set; }
+    public string CounterpartyName { get; set; } = "";
+    public string? CounterpartyTaxNo { get; set; }
+    public string? ItemName { get; set; }
+    public decimal AmountExclTax { get; set; }
+    public decimal TaxRate { get; set; }
+    public decimal TaxAmount { get; set; }
+    public decimal TotalAmount { get; set; }
+    public bool Deductible { get; set; }                   // 进项可抵扣（仅一般纳税人估算生效）
+    public string Status { get; set; } = "valid";          // valid | void
+    public Guid? TransactionId { get; set; }
+    public string? Note { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+```
+
+索引与约束：
+
+- `CompanyBook(IsDefault)`；`CompanyAccount(BookId, SortOrder)`；`CompanyAccount(BookId, Name)` 唯一；
+- `CompanyTransaction(BookId, Date)`、`CompanyTransaction(BookId, Type)`；
+- `CompanyInvoice(BookId, IssueDate)`、`CompanyInvoice(BookId, Direction)`、`CompanyInvoice(TransactionId)`；
+- `CompanyInvoice(BookId, Direction, Number)` 唯一；
+- `CompanyTaxSetting.BookId` 主键。
+
+---
+
+## 九、API 草案
+
+Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误体 `{ "error": "..." }`。
+参数错误 400、对象不存在 404、发票号重复 409。所有端点沿用 8788 现有管理 API 的访问策略（loopback / `BAIHUA_ADMIN_ALLOWED_NETS`），不新增 `/mg` 公开端点。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/book` | 获取默认账套（不存在则创建）+ 税务参数 |
+| PUT | `/book` | 更新账套资料（账套名、公司抬头、税号、备注） |
+| GET | `/tax-settings` | 获取税务参数 |
+| PUT | `/tax-settings` | 更新税务参数（校验范围：税率 0–1、金额 ≥ 0） |
+| GET | `/accounts` | 账户列表（含计算余额；`includeArchived=true` 可带归档） |
+| POST | `/accounts` | 新建账户 |
+| PUT | `/accounts/{id}` | 修改账户（名称/类型/期初余额/排序/归档/备注） |
+| DELETE | `/accounts/{id}` | 删除账户（有流水引用时 400） |
+| GET | `/transactions?year=&month=&type=&accountId=&keyword=` | 流水列表（日期倒序） |
+| POST | `/transactions` | 新增流水 |
+| PUT | `/transactions/{id}` | 修改流水 |
+| DELETE | `/transactions/{id}` | 删除流水 |
+| GET | `/summary?year=&month=`（也接受 `year=&quarter=`） | 月度/季度汇总：当期收入/支出/结余、本年累计、分类统计、账户余额、待票计数、月度趋势 |
+| GET | `/invoices?year=&quarter=&direction=&status=&keyword=` | 发票列表 |
+| POST | `/invoices` | 新增发票（金额自动补齐/校验、唯一号检查） |
+| PUT | `/invoices/{id}` | 修改发票（含作废/恢复、改关联流水） |
+| DELETE | `/invoices/{id}` | 删除误录发票（仅未关联流水时允许；已开票建议作废） |
+| GET | `/pending-invoices` | 待开票收入 / 缺成本票支出清单（含笔数金额） |
+| GET | `/tax-estimate?year=&quarter=` | 季度税费估算（含参数快照与 notes） |
+| GET | `/export/transactions.csv?year=&quarter=` 或 `?from=&to=` | 导出流水 CSV（UTF-8 BOM） |
+| GET | `/export/invoices.csv?year=&quarter=` 或 `?from=&to=` | 导出发票 CSV（UTF-8 BOM） |
+
+---
+
+## 十、UI 结构
+
+- 页面：`services/Baihua.Web/Pages/CompanyAccounting.razor`，路由 `/company-accounting`，`InteractiveServerRenderMode(prerender: false)`。
+- 导航：`Shared/FamilyNavMenu.razor` 家庭场景（Scene 1）中紧跟家庭记账：
+  `new("company-accounting", "Nav_CompanyAccounting", "bi bi-building", 1)`。
+- 页内结构（用页签/区块，不新开多个路由）：
+  1. **概览**：月份切换（◀ 年月 ▶）+ 刷新；4 张指标卡（本月收入 / 本月支出 / 本月结余 / 本年累计结余）；待办条（待开票收入 x 笔、缺成本票 x 笔）；账户余额卡。
+  2. **记一笔**：收入/支出/转账切换、金额、日期、分类、对方单位、账户、转入账户（转账时）、需票勾选、备注、保存。
+  3. **分类统计**：支出/收入切换，占比条。
+  4. **流水明细**：筛选 + 列表（编辑/删除确认弹窗）。
+  5. **发票**：销项/进项切换、筛选、新增/编辑表单（金额联动）、列表（作废/恢复、关联流水选择）、待办清单。
+  6. **税务**：季度选择、参数编辑（可折叠）、估算结果卡（增值税/附加税/所得税/合计 + 口径说明 + 免责声明）、下次申报截止日提示。
+  7. **导出**：按所选季度下载流水/发票 CSV（链接带上 year/quarter）。
+- i18n：`Localization/SharedResources.resx` 新增 `CompanyAccounting_*` 与 `Nav_CompanyAccounting` 文案（中文）。
+- 颜色：遵守 `AGENTS.md` 约定，只用 `var(--bh-*)` 与主题语义类，提交前跑 `pwsh scripts/check-webui-colors.ps1`。
+- API 客户端：`Services/ApiService` 增加对应方法（可新建 partial 文件 `ApiService.CompanyAccounting.cs`，`using Baihua.Contracts.CompanyAccounting`；用 `GetFromJsonAsync` / `PostAsJsonAsync` / `JsonContent.Create`，不裸 `JsonSerializer.Deserialize`）。
+- 构建验证：WebUI 改动需 `bh build-restart webui`（macOS 为 `./tools/bh/bh.sh build-restart webui`）后在浏览器实际点一遍；`dotnet build` 只验证编译。
+
+---
+
+## 十一、权限与安全
+
+- 所有端点都挂在现有管理 API 下，沿用既有 loopback / 网段白名单策略；不新增对外公开端点。
+- 不接税控、不存银行密码/税局账号等任何凭证。
+- 服务端强校验：金额 > 0（且 ≤ 1e12）、字符串 Trim + 最大长度（名称 100、备注 500、号码 40、税号 40）、枚举白名单校验。
+- 账套隔离：所有表按 `BookId` 过滤，跨账套 ID 一律视为不存在（404）。
+- MCP 写工具仅允许新增流水；删除/作废/改税务参数只允许在 WebUI 操作。
+
+---
+
+## 十二、分项实施清单（逐项提交）
+
+原则：每项独立可构建、可测试、可回滚，单独 commit（消息带 `feat(company):` / `docs(company):` 前缀），前一项验收通过再开下一项。
+
+| 项 | 内容 | 主要文件 | 验收标准 |
+|---|---|---|---|
+| **I0** | 需求文档（本次） | `docs/COMPANY_ACCOUNTING.md`、`docs/README.md` | 文档入库并推送 |
+| **I1** | 数据与契约地基：5 个实体 + DbSet + 索引 + DTO + 分类/枚举常量 | `Baihua.Data/Entities/Family/CompanyAccountingEntities.cs`、`FamilyDbContext.cs`、`Baihua.Contracts/CompanyAccounting/CompanyAccountingDtos.cs` | 方案编译通过；临时 SQLite 建表成功且索引存在 |
+| **I2** | 账套 / 税务参数 / 资金账户：服务 + API + 单测 | `Services/CompanyAccounting/CompanyAccountingService.cs`（或拆 partial）、`Controllers/CompanyAccounting/CompanyAccountingController.cs`、`FamilyModule.cs` | 默认账套幂等；账户 CRUD、余额、删除/归档规则、账套隔离测试全绿 |
+| **I3** | 收支流水 + 月度/季度汇总：服务 + API + 单测 | 同上（transactions / summary 部分） | CRUD、transfer 校验与不计收支、跨月/跨年/跨季边界、账户余额、待票统计测试全绿 |
+| **I4** | WebUI 公司记账主页（概览 + 记一笔 + 流水 + 账户 + 分类统计） | `Pages/CompanyAccounting.razor`、`FamilyNavMenu.razor`、`ApiService.CompanyAccounting.cs`、`SharedResources.resx` | 浏览器实测：记账/删除/切月/筛选正常；颜色校验通过 |
+| **I5** | 发票后端：CRUD + 金额补齐与校验 + 唯一号 + 作废/红冲 + 关联流水 + 待办清单 | 服务 / 控制器 / DTO | 金额容差、重复号 409、作废不计、待开票/缺票口径测试全绿 |
+| **I6** | 发票 UI：发票页签（新增/编辑/作废/关联流水/待办清单） | WebUI 页面与组件 | 浏览器实测开票→关联→待办消失；颜色校验通过 |
+| **I7** | 税务估算：`CompanyTaxCalculator` 纯函数 + 设置/估算 API + 税务页签 | `Services/CompanyAccounting/CompanyTaxCalculator.cs`、服务 / 控制器 / 页面 | 附录公式表驱动单测全绿；UI 显示参数与免责声明 |
+| **I8** | 导出：流水/发票 CSV + UI 下载按钮 + 单测 | 控制器导出端点、页面按钮 | BOM、转义、季度/日期范围正确；浏览器可下载并用 Excel 打开 |
+| **I9** | MCP 与收尾：`BaihuaCompanyTools` 5 个工具 + 注册 + 测试；更新 `AGENTS.md`、`docs/DSH_INTEGRATION.md` 工具清单 | `Services/Mcp/BaihuaCompanyTools.cs`、`Baihua.Server/Program.cs`、文档 | MCP 工具单测/冒烟通过；文档同步 |
+| **I10** | （P2，可选）多账套切换、发票 OCR、银行流水导入、核定征收估算 | — | 另行立项 |
+
+---
+
+## 十三、测试计划
+
+- 服务层测试：每个测试用临时 SQLite 文件（或独立 InMemory 上下文），不碰真实库；测试结束删除。
+- 税费计算：`CompanyTaxCalculator` 纯函数，表驱动断言到分（0.01 容差）。
+- 必测用例：
+  - 默认账套幂等（并发/重复调用只建一个）；
+  - 账户余额：期初 + 收入 − 支出 + transfer 转入/转出；归档不影响历史；有引用不能删；
+  - transfer 不计入收支、不计分类统计、不产生待票；
+  - 月度/季度/年度边界（12→1 月、Q4→次年 Q1、闰年 2 月）；
+  - 发票金额三项联动、±0.01 容差、非法组合 400、同方向同号 409、红冲负数、作废不计税务与待办；
+  - 待开票收入：无票在列、挂上作废票仍在列、挂上有效票消失；缺成本票同理；
+  - 小规模增值税：总销售额 = 免征额 → 仅专票部分计税；超 1 元 → 全额计税；全普票且未超 → 0；未开票收入按 `÷(1+征收率)` 折算；
+  - 一般纳税人：销项 − 可抵扣进项；不可抵扣进项不计；留抵按 0 不为负；
+  - 附加税减半 / 不减半；
+  - 企业所得税：≤ 300 万按 5%、超过按 25%（按档全额切换，与附录口径一致）；
+  - 经营所得：五级累进每个档位边界与速算扣除数；投资者减除费用按季末月数（Q1=3、Q4=12）；
+  - CSV：UTF-8 BOM、逗号/引号/换行转义、空值处理；
+  - 账套隔离：不同 `BookId` 的数据互不可见。
+- 每项交付前：`dotnet build services/BaiHua.slnx -c Release` + `dotnet test tests/Baihua.Family.Tests`（涉及 WebUI 再加颜色校验）。
+
+---
+
+## 十四、风险与待确认
+
+| 风险 / 待定 | 处理 |
+|---|---|
+| 税收政策有期限、有地区差异（小规模 1%、小微 5%、六税两费减半等） | 全部做成可编辑参数并在界面展示默认值与口径；文案注明「以最新政策和主管税务机关为准」 |
+| 所得税按流水口径估算，与汇算清缴口径有差异 | UI 显著标注「估算」与未考虑项（亏损弥补、纳税调整、分红个税） |
+| 发票与流水弱关联（一笔流水可能多张票，一张票可能对应多笔收款） | 本期一笔票挂一笔流水、一笔流水可挂多张票；待票判断以「是否存在任一有效票」为准；不做核销分摊 |
+| 预置分类不够用 | 服务端不锁分类，界面可后续加自动补全/自定义管理 |
+| 是否需要多账套 | 数据模型从第一天带 `BookId` 并做隔离测试；切换界面放 P2 |
+| 默认税参数字段较多 | 税务页签提供「恢复默认」按钮，恢复上表默认值 |
+
+---
+
+## 十五、附录
+
+### A. 预置分类
+
+**收入（`CompanyAccountingCategories.Income`）**：
+`主营业务收入`、`其他业务收入`、`利息收入`、`政府补贴`、`营业外收入`、`其他收入`
+
+**支出（`CompanyAccountingCategories.Expense`）**：
+`营业成本`、`外包服务`、`云服务与软件`、`办公费`、`差旅费`、`市场推广`、`房租物业`、`水电网络`、`工资社保`、`银行手续费`、`税费`、`咨询服务`、`业务招待`、`其他支出`
+
+**内部转账（`transfer`）**：分类固定为 `内部转账`，不计入收支统计。
+
+### B. 经营所得个人所得税税率表（年度）
+
+| 全年应纳税所得额 | 税率 | 速算扣除数 |
+|---|---|---|
+| 不超过 30,000 元 | 5% | 0 |
+| 30,000 – 90,000 元 | 10% | 1,500 |
+| 90,000 – 300,000 元 | 20% | 10,500 |
+| 300,000 – 500,000 元 | 30% | 40,500 |
+| 超过 500,000 元 | 35% | 65,500 |
+
+### C. 默认税务参数速查
+
+| 参数 | 默认 |
+|---|---|
+| 增值税身份 | 小规模纳税人 |
+| 所得税主体 | 有限责任公司（企业所得税） |
+| 小规模征收率 | 1%（3% 减按 1%，至 2027-12-31） |
+| 季度免征额 | 300,000 元（不含税） |
+| 附加税合计 / 减半 | 12% / 减半（实际 6%） |
+| 企业所得税（小微） | 应纳税所得额 ≤ 300 万 → 实际 5%；否则 25% |
+| 经营所得投资者减除费用 | 5,000 元/月 |
+
+> 免责声明（UI 与 MCP 输出均带）：以上为内部经营测算的默认口径，税率与优惠政策可能调整，且地方执行口径存在差异；实际申报请以主管税务机关要求和代账会计意见为准。
