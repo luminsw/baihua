@@ -8267,4 +8267,22 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="CompanyAccounting_TaxParamsResetDone" xml:space="preserve">
     <value>已恢复默认税务参数并重算</value>
   </data>
+  <data name="CompanyAccounting_ExportHeader" xml:space="preserve">
+    <value>导出 CSV（给代账会计）</value>
+  </data>
+  <data name="CompanyAccounting_ExportTransactions" xml:space="preserve">
+    <value>导出流水 CSV</value>
+  </data>
+  <data name="CompanyAccounting_ExportInvoices" xml:space="preserve">
+    <value>导出发票 CSV</value>
+  </data>
+  <data name="CompanyAccounting_ExportHint" xml:space="preserve">
+    <value>UTF-8 带 BOM，Excel 可直接打开；按所选年份与季度导出（选「全年」导出整年）。</value>
+  </data>
+  <data name="CompanyAccounting_ExportDone" xml:space="preserve">
+    <value>已导出 {0}（{1} 字节）</value>
+  </data>
+  <data name="CompanyAccounting_ExportFailed" xml:space="preserve">
+    <value>导出失败：{0}</value>
+  </data>
 </root>

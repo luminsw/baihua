@@ -1,3 +1,5 @@
+@inject Baihua.Web.Services.IApiService ApiService
+@inject IJSRuntime JSRuntime
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 
 <PageTitle>@L["CompanyAccounting_PageTitle"]</PageTitle>
@@ -45,6 +47,47 @@
     {
         <CompanyLedgerTab />
     }
+
+    <!-- 导出 CSV（给代账会计） -->
+    <div class="card mt-3">
+        <div class="card-header">@L["CompanyAccounting_ExportHeader"]</div>
+        <div class="card-body">
+            <div class="d-flex flex-wrap align-items-end gap-2">
+                <div>
+                    <label class="form-label small mb-1" for="ca-export-year">@L["CompanyAccounting_FilterYear"]</label>
+                    <select id="ca-export-year" class="form-select form-select-sm" @bind="_exportYear">
+                        @foreach (var y in _exportYears)
+                        {
+                            <option value="@y">@y</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label class="form-label small mb-1" for="ca-export-quarter">@L["CompanyAccounting_FilterQuarter"]</label>
+                    <select id="ca-export-quarter" class="form-select form-select-sm" @bind="_exportQuarter">
+                        <option value="0">@L["CompanyAccounting_FilterAllQuarters"]</option>
+                        @for (var q = 1; q <= 4; q++)
+                        {
+                            <option value="@q">@L["CompanyAccounting_FilterQuarterOption", q]</option>
+                        }
+                    </select>
+                </div>
+                <button id="ca-export-transactions" type="button" class="btn btn-sm btn-outline-primary" disabled="@_exporting"
+                        @onclick="() => ExportCsvAsync(true)">
+                    @L["CompanyAccounting_ExportTransactions"]
+                </button>
+                <button id="ca-export-invoices" type="button" class="btn btn-sm btn-outline-primary" disabled="@_exporting"
+                        @onclick="() => ExportCsvAsync(false)">
+                    @L["CompanyAccounting_ExportInvoices"]
+                </button>
+                @if (_exportMessage != null)
+                {
+                    <span id="ca-export-message" class="small @(_exportOk ? "text-muted" : "ca-export-error")">@_exportMessage</span>
+                }
+            </div>
+            <div class="small text-muted mt-2">@L["CompanyAccounting_ExportHint"]</div>
+        </div>
+    </div>
 </div>
 
 <style>
@@ -107,6 +150,7 @@
     .ca-page .ca-pill-warn { background: var(--bh-warning-bg); color: var(--bh-warning-ink); }
 
     .ca-page .ca-error { color: var(--bh-danger); }
+    .ca-page .ca-export-error { color: var(--bh-danger); }
 
     .ca-page .ca-modal-overlay {
         position: fixed;
@@ -145,5 +189,39 @@
 </style>
 
 @code {
+    private readonly int[] _exportYears =
+        Enumerable.Range(2000, DateTime.Today.Year + 2 - 2000).Reverse().ToArray();
+
     private string _tab = "ledger";
+    private int _exportYear = DateTime.Today.Year;
+    private int _exportQuarter = (DateTime.Today.Month - 1) / 3 + 1;
+    private bool _exporting;
+    private bool _exportOk;
+    private string? _exportMessage;
+
+    private async Task ExportCsvAsync(bool transactions)
+    {
+        _exporting = true;
+        _exportMessage = null;
+        _exportOk = false;
+        try
+        {
+            int? quarter = _exportQuarter == 0 ? null : _exportQuarter;
+            var file = transactions
+                ? await ApiService.DownloadCompanyTransactionsCsvAsync(_exportYear, quarter)
+                : await ApiService.DownloadCompanyInvoicesCsvAsync(_exportYear, quarter);
+            await JSRuntime.InvokeVoidAsync("downloadBlob", file.FileName,
+                Convert.ToBase64String(file.Bytes), "text/csv;charset=utf-8");
+            _exportOk = true;
+            _exportMessage = L["CompanyAccounting_ExportDone", file.FileName, file.Bytes.Length];
+        }
+        catch (Exception ex)
+        {
+            _exportMessage = L["CompanyAccounting_ExportFailed", ex.Message];
+        }
+        finally
+        {
+            _exporting = false;
+        }
+    }
 }

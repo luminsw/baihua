@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Json;
 using Baihua.Contracts.CompanyAccounting;
 
@@ -129,6 +130,49 @@ public partial class ApiService
         CompanyTaxSettingUpdateRequest request, CancellationToken cancellationToken = default)
         => await PutCompanyJsonAsync<CompanyTaxSettingDto>("/api/company-accounting/tax-settings", request, cancellationToken);
 
+    public async Task<CompanyCsvDownload> DownloadCompanyTransactionsCsvAsync(
+        int? year = null, int? quarter = null, DateTime? from = null, DateTime? to = null,
+        CancellationToken cancellationToken = default)
+    {
+        var query = new List<string>();
+        if (year.HasValue) query.Add($"year={year.Value}");
+        if (quarter.HasValue) query.Add($"quarter={quarter.Value}");
+        if (from.HasValue) query.Add($"from={from.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}");
+        if (to.HasValue) query.Add($"to={to.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}");
+        var endpoint = "/api/company-accounting/export/transactions.csv"
+                       + (query.Count > 0 ? "?" + string.Join("&", query) : "");
+        return await DownloadCompanyCsvAsync(endpoint, "company-transactions.csv", cancellationToken);
+    }
+
+    public async Task<CompanyCsvDownload> DownloadCompanyInvoicesCsvAsync(
+        int? year = null, int? quarter = null, CancellationToken cancellationToken = default)
+    {
+        var query = new List<string>();
+        if (year.HasValue) query.Add($"year={year.Value}");
+        if (quarter.HasValue) query.Add($"quarter={quarter.Value}");
+        var endpoint = "/api/company-accounting/export/invoices.csv"
+                       + (query.Count > 0 ? "?" + string.Join("&", query) : "");
+        return await DownloadCompanyCsvAsync(endpoint, "company-invoices.csv", cancellationToken);
+    }
+
+    private async Task<CompanyCsvDownload> DownloadCompanyCsvAsync(
+        string endpoint, string fallbackName, CancellationToken cancellationToken)
+    {
+        using var quick = new CancellationTokenSource(QuickCallTimeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+        var response = await GetWithMetricsAsync(endpoint, linked.Token);
+        if (!response.IsSuccessStatusCode)
+        {
+            var error = await TryGetErrorMessageAsync(response);
+            throw new InvalidOperationException(error ?? $"导出失败（HTTP {(int)response.StatusCode}）");
+        }
+        var bytes = await response.Content.ReadAsByteArrayAsync(linked.Token);
+        var disposition = response.Content.Headers.ContentDisposition;
+        var fileName = disposition?.FileNameStar ?? disposition?.FileName?.Trim('"');
+        if (string.IsNullOrWhiteSpace(fileName)) fileName = fallbackName;
+        return new CompanyCsvDownload(bytes, fileName);
+    }
+
     private async Task<T> GetCompanyJsonAsync<T>(string endpoint, CancellationToken cancellationToken)
     {
         using var quick = new CancellationTokenSource(QuickCallTimeout);
@@ -164,3 +208,6 @@ public partial class ApiService
         throw new InvalidOperationException(error ?? $"请求失败（HTTP {(int)response.StatusCode}）");
     }
 }
+
+/// <summary>公司记账 CSV 下载结果（字节 + 服务端文件名）。</summary>
+public sealed record CompanyCsvDownload(byte[] Bytes, string FileName);
