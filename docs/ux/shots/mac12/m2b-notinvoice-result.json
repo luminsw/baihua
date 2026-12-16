@@ -1,0 +1,26 @@
+{
+  "image": "/tmp/bh-test-images/not-invoice.png",
+  "prefix": "m2b-notinvoice",
+  "done": true,
+  "elapsedSec": "4.1",
+  "notice": {
+    "text": "这张图片看起来不是可识别的发票，请核对文件是否正确并换一张发票图片，或手工填写下方表单后保存。",
+    "role": "alert",
+    "cls": "small mb-2 ca-error"
+  },
+  "fields": {
+    "ca-inv-number": "",
+    "ca-inv-counterparty": "",
+    "ca-inv-kind": "general",
+    "ca-inv-date": "2026-12-16",
+    "ca-inv-excl": "",
+    "ca-inv-tax": "",
+    "ca-inv-total": "",
+    "ca-inv-taxrate": "0.01",
+    "ca-inv-item": ""
+  },
+  "errors": [],
+  "screenshot": "/Users/yanglumin/Developer/baihua/docs/ux/shots/mac12/m2b-notinvoice-result.png",
+  "at": "2026-12-16T11:28:32.776Z",
+  "commit": "1942d70"
+}
