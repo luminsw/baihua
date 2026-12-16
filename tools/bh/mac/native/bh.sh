@@ -1160,16 +1160,23 @@ configure_proxy() {
     mkdir -p "$servers_dir"
 
     # macOS 默认没有 envsubst（gettext），用 sed 替换同样的三个变量
+    # 服务未启动时的说明页：模板里写死 /etc/nginx/baihua-offline，
+    # macOS 没有该目录，改指到 $DATA_HOME/offline（用户可写，无需 sudo）。
+    local offline_dir="$DATA_HOME/offline"
+    mkdir -p "$offline_dir" || warn "无法创建 $offline_dir"
     local temp
     temp="$(mktemp)"
     sed -e 's|\${BAIHUA_NGINX_PORT}|80|g' \
         -e 's|\${BAIHUA_WEBUI_PREFIX}||g' \
         -e 's|\${BAIHUA_NGINX_CLIENT_MAX_BODY_SIZE}|100M|g' \
         -e "s|/etc/nginx/server-proxy-headers.conf|$conf_dir/server-proxy-headers.conf|g" \
+        -e "s|/etc/nginx/baihua-offline|$offline_dir|g" \
         < "$template" > "$temp" || { rm -f "$temp"; die "渲染 nginx 配置失败"; }
 
     cp "$temp" "$servers_dir/baihua.conf" || die "无法写入 $servers_dir/baihua.conf"
     cp "$headers" "$conf_dir/server-proxy-headers.conf" || true
+    cp "$ROOT/docker/nginx/bh-offline.html" "$offline_dir/bh-offline.html" \
+        || warn "复制「服务未启动」说明页失败（WebUI 停服时仍会看到裸 502）：$offline_dir"
     rm -f "$temp"
 
     # Homebrew 默认 nginx.conf 自带一个 listen 8080 的欢迎页 server，会和

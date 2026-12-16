@@ -1,7 +1,9 @@
 @using Baihua.Contracts.CompanyAccounting
 @using Microsoft.AspNetCore.Components.Forms
 @using System.Text
+@using System.Threading
 @using Baihua.Web.Services
+@implements IDisposable
 @inject Baihua.Web.Services.IApiService ApiService
 @inject IJSRuntime JSRuntime
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
@@ -143,7 +145,13 @@ else
                            disabled="@(_ocrBusy || _saving)" />
                 @if (_ocrBusy)
                 {
-                    <span id="ca-inv-ocr-busy" class="small text-muted">@L["CompanyAccounting_InvoiceOcrBusy"]</span>
+                    <span class="spinner-border spinner-border-sm text-muted" role="status" aria-hidden="true"></span>
+                    <span id="ca-inv-ocr-busy" class="small text-muted">
+                        @(_ocrElapsed < 3
+                            ? L["CompanyAccounting_InvoiceOcrStageUpload"]
+                            : L["CompanyAccounting_InvoiceOcrStageModel"])
+                    </span>
+                    <span id="ca-inv-ocr-elapsed" class="small text-muted">@L["CompanyAccounting_InvoiceOcrElapsed", _ocrElapsed]</span>
                 }
             </div>
             <div class="form-text small mb-2">@L["CompanyAccounting_InvoiceOcrHint"]</div>
@@ -840,6 +848,8 @@ else
     private string? _formError;
     private bool _ocrBusy;
     private int _ocrFileVersion;
+    private int _ocrElapsed;
+    private System.Threading.Timer? _ocrTimer;
     private string? _ocrMessage;
     private bool _ocrOk;
     private const long MaxOcrImageBytes = 8 * 1024 * 1024;
@@ -1115,6 +1125,7 @@ else
             }
 
             _ocrBusy = true;
+            StartOcrProgress();
             StateHasChanged();
             var result = await ApiService.RecognizeCompanyInvoiceAsync(new CompanyInvoiceOcrRequest
             {
@@ -1143,6 +1154,7 @@ else
         }
         finally
         {
+            StopOcrProgress();
             _ocrBusy = false;
             _ocrFileVersion++;
             StateHasChanged();
@@ -1240,6 +1252,29 @@ else
 
     private static decimal RoundMoney(decimal? value) =>
         value.HasValue ? Math.Round(value.Value, 2, MidpointRounding.AwayFromZero) : 0m;
+
+    /// <summary>
+    /// OCR 实测 12–30 秒。纯静态的「识别中，请稍候…」看不出是在跑还是卡死，
+    /// 这里每秒 +1 已用秒数并重渲染，文案按已用时间切「解析图片 / 调用视觉模型」两段。
+    /// </summary>
+    private void StartOcrProgress()
+    {
+        _ocrElapsed = 0;
+        StopOcrProgress();
+        _ocrTimer = new System.Threading.Timer(_ =>
+        {
+            _ocrElapsed++;
+            _ = InvokeAsync(StateHasChanged);
+        }, null, 1000, 1000);
+    }
+
+    private void StopOcrProgress()
+    {
+        _ocrTimer?.Dispose();
+        _ocrTimer = null;
+    }
+
+    public void Dispose() => StopOcrProgress();
 
     private void PrefillFromPending(CompanyTransactionDto t, string direction)
     {

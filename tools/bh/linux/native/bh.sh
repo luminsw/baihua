@@ -935,6 +935,13 @@ configure_proxy() {
     [ -d "$target_dir" ] || target_dir="/etc/nginx/conf.d"
     as_root install -D -m 0644 "$temp" "$target_dir/baihua.conf"
     as_root install -D -m 0644 "$headers" /etc/nginx/server-proxy-headers.conf
+    # 服务未启动时的说明页（模板里 error_page 指向 /etc/nginx/baihua-offline/bh-offline.html）
+    if [ -f "$ROOT/docker/nginx/bh-offline.html" ]; then
+        as_root install -D -m 0644 "$ROOT/docker/nginx/bh-offline.html" /etc/nginx/baihua-offline/bh-offline.html \
+            || warn "安装「服务未启动」说明页失败（WebUI 停服时仍会看到裸 502）"
+    else
+        warn "缺少 docker/nginx/bh-offline.html，跳过安装停服说明页"
+    fi
     if [ -d /etc/nginx/sites-enabled ]; then
         # 老版本装的是 sites-enabled/baihua（无 .conf），留着会和 baihua.conf 争 :80
         as_root rm -f /etc/nginx/sites-enabled/baihua

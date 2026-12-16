@@ -8534,6 +8534,15 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="CompanyAccounting_InvoiceOcrDone" xml:space="preserve">
     <value>已识别并填入表单，请核对后保存；所选原件将随发票一起保存（不会自动保存）</value>
   </data>
+  <data name="CompanyAccounting_InvoiceOcrStageUpload" xml:space="preserve">
+    <value>正在上传并解析发票图片…</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceOcrStageModel" xml:space="preserve">
+    <value>正在调用本机视觉模型识别文字（通常 10–30 秒）…</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceOcrElapsed" xml:space="preserve">
+    <value>已等待 {0} 秒</value>
+  </data>
   <data name="CompanyAccounting_InvoiceOcrDoneNotBalanced" xml:space="preserve">
     <value>已识别并填入表单，但金额不自洽：{0} + {1} ≠ {2}。识别模型可能读错了小数，请核对金额后再保存（清空其中一项可让系统推算）</value>
   </data>

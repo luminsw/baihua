@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>百花 · 本地服务未启动</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --bg2: #1e293b;
+    --ink: #e2e8f0;
+    --muted: #94a3b8;
+    --brand: #34d399;
+    --card: #111c33;
+    --border: #24344f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: radial-gradient(circle at 20% 10%, #16324a 0%, var(--bg) 55%, #080d17 100%);
+    color: var(--ink);
+    font: 16px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  }
+  main {
+    width: 100%;
+    max-width: 640px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 32px 28px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, .45);
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    letter-spacing: .08em;
+    color: var(--brand);
+    font-size: 14px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; }
+  h1 { font-size: 24px; margin: 14px 0 6px; line-height: 1.35; }
+  .lead { color: var(--muted); margin: 0 0 22px; }
+  ol { margin: 0 0 18px; padding-left: 22px; }
+  li { margin-bottom: 12px; }
+  b { color: #fff; }
+  code {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1px 7px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13.5px;
+    color: #a7f3d0;
+  }
+  .hint { color: var(--muted); font-size: 13.5px; margin: 0 0 20px; }
+  button {
+    appearance: none;
+    border: 0;
+    border-radius: 8px;
+    padding: 10px 20px;
+    background: var(--brand);
+    color: #052e21;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { filter: brightness(1.08); }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand"><span class="dot"></span>百 花</div>
+  <h1>本地服务没有运行</h1>
+  <p class="lead">
+    你看到的是 nginx 给出的提示页：入口是通的，但百花的服务进程（WebUI 5177 / 后端 8788）当前不在。
+    数据都存在本机，没有任何东西丢失。
+  </p>
+  <ol>
+    <li><b>双击「百花」图标</b>：在「应用程序」、启动台，或聚焦搜索里输入「百花」。它会自动启动服务并打开首页。</li>
+    <li>打开终端，运行 <code>bh start</code></li>
+    <li>或者运行 <code>bh dashboard</code>：启动服务后直接打开已带登录令牌的首页。</li>
+  </ol>
+  <p class="hint">
+    刚点过启动的话，等 3–5 秒再刷新。反复失败时，在终端执行 <code>bh doctor</code> 查看诊断，或 <code>bh logs webui</code> 看日志。
+  </p>
+  <button type="button" onclick="location.reload()">重新加载</button>
+</main>
+</body>
+</html>

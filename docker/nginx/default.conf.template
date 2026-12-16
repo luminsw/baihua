@@ -112,11 +112,27 @@ server {
     }
 
     # ==============================================================
-    # 4. WebUI 根路径（放最后，最短匹配优先级最低）
+    # 4. 服务未启动时的说明页（error_page 的目标，仅允许内部跳转）
+    #    WebUI 进程没起来时 nginx 会直接返回 "502 Bad Gateway / nginx"，
+    #    用户看不出是百花没启动。这里换成可读的说明页。
+    #    只挂在下面的 WebUI 根路径上：/api/ /mg/ /hubs/ 仍返回真实 502，
+    #    避免移动端与接口调用方拿到 200 + HTML 而误判成功。
+    # ==============================================================
+    location = /bh-offline.html {
+        root /etc/nginx/baihua-offline;
+        internal;
+        add_header Cache-Control "no-store" always;
+    }
+
+    # ==============================================================
+    # 5. WebUI 根路径（放最后，最短匹配优先级最低）
     #    注意：proxy_pass 尾部 / 会自动剥掉 BAIHUA_WEBUI_PREFIX
     # ==============================================================
     location ${BAIHUA_WEBUI_PREFIX}/ {
         proxy_pass http://127.0.0.1:5177/;
+        # 上游没起来时给说明页而不是裸 502；=200 让浏览器正常渲染该页面
+        proxy_intercept_errors on;
+        error_page 502 503 504 =200 /bh-offline.html;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $http_connection;   # Blazor 推荐写法
         include /etc/nginx/server-proxy-headers.conf;
