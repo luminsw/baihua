@@ -889,7 +889,9 @@ else
         _ => "ca-error"
     };
 
-    private string OcrMessageRole => _ocrNotice == OcrNotice.Error ? "alert" : "status";
+    // None 也按 alert：前端本地校验（空文件、格式不支持、超过原件上限）走默认分支显示红字，
+    // 语义上同样是「出错了」，不能只有 ca-error 的颜色而 role 还是 status。
+    private string OcrMessageRole => _ocrNotice is OcrNotice.Ok or OcrNotice.Warn ? "status" : "alert";
 
     private static string? AriaInvalid(InvoiceErrorField current, InvoiceErrorField field)
         => current == field ? "true" : null;
