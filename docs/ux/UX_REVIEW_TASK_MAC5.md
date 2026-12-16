@@ -8,14 +8,30 @@
 ```bash
 export PATH="/opt/homebrew/bin:$HOME/.local/bin:$PATH"
 cd "$HOME/Developer/baihua"
-git rev-parse --short HEAD      # 必须 ≥ cc037bc
+git pull --ff-only               # 先拉到本轮任务书本身
+git rev-parse --short HEAD
 bh status --json
 ```
 
 原样贴出 `bh status --json`，确认：
 
-1. `git.head` == `git rev-parse --short HEAD`，且 **≥ `cc037bc`**；
-2. `server` / `webui` 的 `imageCommit` 都等于 `git.head`，`upToDate` 都为 `true`；
+1. `git.head` == `git rev-parse --short HEAD`，且**包含**提交 `cc037bc`：
+
+   ```bash
+   git merge-base --is-ancestor cc037bc HEAD && echo "head 含本轮修复"
+   ```
+
+2. `server` / `webui` 的 `imageCommit` **也都包含** `cc037bc`（产物里必须有本轮修复）：
+
+   ```bash
+   for c in $(bh status --json | python3 -c "import json,sys;d=json.load(sys.stdin);print(' '.join(s['imageCommit'] for s in d['services']))"); do
+     git merge-base --is-ancestor cc037bc "$c" && echo "$c ok" || echo "$c 缺少本轮修复"
+   done
+   ```
+
+   > `upToDate=false` **允许**：本轮任务书之后只有文档提交，产物落后于 head 是正常的。
+   > 但 `imageCommit` 里缺 `cc037bc` 不允许 —— 那说明跑的还是旧代码，验了也白验。
+
 3. 两项 `phase=running`、`health=1`。
 
 不满足 → `bh deploy` 对齐后再开始；仍不满足 → 停。
