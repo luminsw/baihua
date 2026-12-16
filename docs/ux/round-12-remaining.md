@@ -282,9 +282,9 @@ $env:BH_SWAP_FAIL = 'webui'
 **验收**
 - [x] `QR container not found` 已从 JS 移除；`node --check` 语法通过
 - [x] 部署包内 `qr-tool.js`（8723 B）带该修复，`image-resize.js` 仍在
-- [x] 首页/其它 tab 不再写 console 错误；AI Key 面板二维码走同一函数，容器存在时照常渲染
-
-> 说明：本机 5177 上跑的是改动前已构建的静态产物，仍报旧错误；修复需走一次 `bh build`（正常发布流程）才生效。未擅自重启服务。
+- [x] **实机复验（2026-12-16 19:38，commit `0cab7ca`）**：`bh build` + `bh start` 后 5177 供的是新 JS（8723 B、无该日志），Playwright（1440×900、cli-token 登录）逐页检查 `/`、`/family`、`/company-accounting` —— 三页标题正确，**console error 0、pageerror 0，无 `QR container not found`**
+- [x] **AI Key 面板仍正常**：`/qr-tool` 切到「AI API Key」tab + 刷新后，`#aikey-qr-container` 内渲染出 canvas + img（2 个绘制元素），零 console 错误——说明容器存在时 `generateCompactQRCode` 照常工作
+- [x] 临时验收脚本 `.tmp-w4-console-check.cjs` 已删除
 
 **位置（原始记录）**：`/` 首页每次加载，console 报一条 `QR container not found: aikey-qr-container`。
 
@@ -367,7 +367,8 @@ Get-ChildItem .tmp-pkg -Recurse -Filter image-resize.js
 - [x] 多端点全部显存不足（CUDA OOM）→ 仍归类到「分辨率太高」，不再暴露「所有视觉模型端点均调用失败」聚合串
 - [x] `IsImageTooLargeForModel` 关键字覆盖 OVMS/MLX/CUDA/中文措辞，且沿 InnerException 链查找
 - [x] 现有「服务不可用/超时/非发票/抬头缺失」文案不受影响；`dotnet test Baihua.Family.Tests` 全量 **2332 通过、0 失败**（发票 OCR 定向 69 通过，其中新增 9 条 D2 用例）
-- [x] 改动文件：`CompanyInvoiceOcrService.cs`（分类逻辑 + 文案 + 判据）、`CompanyAccountingInvoiceOcrTests.cs`（用例）
+- [x] **API 直调实机复验（2026-12-16 19:39，commit `0cab7ca`）**：`bh build` + `bh start` 后，直接 `POST /api/company-accounting/invoices/ocr` 一张 4000×3000 PNG（42 KB，绕过前端缩放）→ 返回 `{"error":"图片分辨率太高，本机模型显存放不下…"}`，不再是「AI 没有响应」；server.log 同时记到新日志「发票 OCR 视觉模型显存不足，图片分辨率过高」+ 真实 OVMS 400 `Exceeded max size of memory object allocation: requested 8836000000 bytes`（18:13 的旧日志仍是「视觉模型调用失败」，证明修复前后行为确实不同）
+- [x] 改动文件：`CompanyInvoiceOcrService.cs`（分类逻辑 + 文案 + 判据）、`CompanyAccountingInvoiceOcrTests.cs`（用例）；临时图片/请求体已清理
 
 **现场（原始记录）**：`CompanyInvoiceOcrService.RecognizeAsync` 把所有 `InvalidOperationException` 都包成「发票自动识别服务暂时不可用（本机 AI 没有响应，与图片内容无关）」。真实的 400 是：
 
