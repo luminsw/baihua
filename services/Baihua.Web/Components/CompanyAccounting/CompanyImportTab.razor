@@ -20,6 +20,10 @@ else
         <div class="card-header">@L["CompanyAccounting_ImportHeader"]</div>
         <div class="card-body">
             <div class="small text-muted mb-2">@L["CompanyAccounting_ImportHint"]</div>
+            @if (!string.IsNullOrWhiteSpace(Notice))
+            {
+                <div id="ca-import-notice" class="alert alert-info py-2 small mb-3" role="status">@Notice</div>
+            }
 
             <div class="ca-import-guide mb-3" id="ca-import-guide">
                 <div class="d-flex flex-wrap align-items-center gap-2">
@@ -84,7 +88,16 @@ else
                 }
                 @if (_resultMessage != null)
                 {
-                    <div id="ca-import-result" class="small mt-2 @(_resultOk ? "text-muted" : "ca-error")">@_resultMessage</div>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+                        <div id="ca-import-result" class="small @(_resultOk ? "text-muted" : "ca-error")">@_resultMessage</div>
+                        @if (_resultOk && _importedMonth.HasValue)
+                        {
+                            <button id="ca-import-view-ledger" type="button" class="btn btn-sm btn-primary"
+                                    @onclick="ViewImportedMonthAsync">
+                                @L["CompanyAccounting_ImportViewLedger", _importedMonth.Value.Year, _importedMonth.Value.Month, _importedMonthCount]
+                            </button>
+                        }
+                    </div>
                 }
             }
         </div>
@@ -259,6 +272,9 @@ else
         "2026-10-20,办公用品店,办公用品,458.00,支出\n";
 
     [Parameter] public EventCallback OnGoToAccounts { get; set; }
+    [Parameter] public EventCallback<DateTime> OnImported { get; set; }
+    [Parameter] public EventCallback<DateTime> OnViewLedger { get; set; }
+    [Parameter] public string? Notice { get; set; }
 
     private static readonly string[] IncomeCategories = CompanyAccountingCategories.Income;
     private static readonly string[] ExpenseCategories = CompanyAccountingCategories.Expense;
@@ -290,6 +306,8 @@ else
     private bool _committing;
     private bool _resultOk;
     private string? _resultMessage;
+    private DateTime? _importedMonth;
+    private int _importedMonthCount;
 
     protected override async Task OnInitializedAsync() => await LoadAccountsAsync();
 
@@ -346,6 +364,8 @@ else
         _rows.Clear();
         _previewMessage = null;
         _resultMessage = null;
+        _importedMonth = null;
+        _importedMonthCount = 0;
         _hasFile = false;
         _fileName = "";
         _fileBase64 = "";
@@ -478,6 +498,8 @@ else
 
         _committing = true;
         _resultMessage = null;
+        _importedMonth = null;
+        _importedMonthCount = 0;
         StateHasChanged();
         try
         {
@@ -499,6 +521,21 @@ else
                 result.IncomeAmount.ToString("N2"), result.ExpenseAmount.ToString("N2"),
                 result.SkippedDuplicateCount];
 
+            var importedDates = selected
+                .Select(r => r.Source.Date)
+                .Where(d => d.Year >= 1900)
+                .ToList();
+            var latestMonth = importedDates
+                .Select(d => new DateTime(d.Year, d.Month, 1))
+                .Distinct()
+                .OrderByDescending(d => d)
+                .FirstOrDefault();
+            if (result.ImportedCount > 0 && latestMonth != default)
+            {
+                _importedMonth = latestMonth;
+                _importedMonthCount = importedDates.Count(d => d.Year == latestMonth.Year && d.Month == latestMonth.Month);
+            }
+
             // 导入成功后清空文件与预览，等待下一份对账单
             _preview = null;
             _rows.Clear();
@@ -507,6 +544,8 @@ else
             _hasFile = false;
             _previewMessage = null;
             _fileVersion++;
+            if (_importedMonth.HasValue)
+                await OnImported.InvokeAsync(_importedMonth.Value);
         }
         catch (Exception ex)
         {
@@ -518,6 +557,12 @@ else
             _committing = false;
             StateHasChanged();
         }
+    }
+
+    private async Task ViewImportedMonthAsync()
+    {
+        if (_importedMonth.HasValue)
+            await OnViewLedger.InvokeAsync(_importedMonth.Value);
     }
 
     private async Task<CompanyCategoryListDto> LoadCategoriesBestEffortAsync()

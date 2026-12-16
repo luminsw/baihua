@@ -616,6 +616,9 @@ else
 </style>
 
 @code {
+    [Parameter] public int? InitialYear { get; set; }
+    [Parameter] public int? InitialMonth { get; set; }
+
     private const string CustomCategorySentinel = "__custom__";
 
     private CompanyBookResponse? _book;
@@ -678,6 +681,11 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        if (InitialYear is >= 1900 and <= 2100 && InitialMonth is >= 1 and <= 12)
+        {
+            _year = InitialYear.Value;
+            _month = InitialMonth.Value;
+        }
         await LoadInitialAsync();
     }
 

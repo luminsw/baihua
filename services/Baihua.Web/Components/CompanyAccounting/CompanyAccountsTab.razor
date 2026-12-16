@@ -188,6 +188,7 @@ else
 
 @code {
     [Parameter] public EventCallback<CompanyBookDto> OnBookUpdated { get; set; }
+    [Parameter] public EventCallback<CompanyAccountDto> OnAccountCreated { get; set; }
 
     private static readonly string[] AccountKinds =
     [
@@ -301,6 +302,8 @@ else
 
         _saving = true;
         StateHasChanged();
+        CompanyAccountDto? created = null;
+        var saved = false;
         try
         {
             if (_editingAccountId.HasValue)
@@ -318,7 +321,7 @@ else
             }
             else
             {
-                await ApiService.CreateCompanyAccountAsync(new CompanyAccountRequest
+                created = await ApiService.CreateCompanyAccountAsync(new CompanyAccountRequest
                 {
                     Name = name,
                     Kind = _fKind,
@@ -330,6 +333,7 @@ else
             _flash = L["CompanyAccounting_Saved"];
             _actionError = null;
             await ReloadAccountsAsync();
+            saved = true;
         }
         catch (Exception ex)
         {
@@ -340,6 +344,9 @@ else
             _saving = false;
             StateHasChanged();
         }
+
+        if (saved && created != null)
+            await OnAccountCreated.InvokeAsync(created);
     }
 
     private async Task ToggleArchiveAsync(CompanyAccountDto a)

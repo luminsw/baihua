@@ -70,19 +70,19 @@ public sealed class CompanyInvoiceOcrService
         {
             _logger.LogWarning(ex, "发票 OCR 识别超时（端点 {Targets}）", DescribeTargets());
             throw new InvalidOperationException(
-                "发票自动识别超时，请稍后重试，或手工填写下方表单后保存。", ex);
+                "暂时无法确认这是否为发票，请核对文件是否正确；发票自动识别超时，可稍后重试或手工填写下方表单后保存。", ex);
         }
         catch (HttpRequestException ex)
         {
             _logger.LogWarning(ex, "无法连接发票 OCR 视觉模型服务（端点 {Targets}）", DescribeTargets());
             throw new InvalidOperationException(
-                "发票自动识别服务暂时不可用，请稍后重试（可在终端运行 bh doctor 检查），或手工填写下方表单后保存。", ex);
+                "暂时无法确认这是否为发票，请核对文件是否正确；发票自动识别服务暂时不可用，可稍后重试或手工填写下方表单后保存。", ex);
         }
         catch (InvalidOperationException ex)
         {
             _logger.LogWarning(ex, "发票 OCR 视觉模型调用失败（端点 {Targets}）", DescribeTargets());
             throw new InvalidOperationException(
-                "发票自动识别服务暂时不可用，请稍后重试（可在终端运行 bh doctor 检查），或手工填写下方表单后保存。", ex);
+                "暂时无法确认这是否为发票，请核对文件是否正确；发票自动识别服务暂时不可用，可稍后重试或手工填写下方表单后保存。", ex);
         }
 
         if (string.IsNullOrWhiteSpace(described.Text))
@@ -91,7 +91,7 @@ public sealed class CompanyInvoiceOcrService
                 "发票 OCR 视觉模型未返回文本（端点 {Endpoint}，模型 {Model}）",
                 described.Endpoint.DisplayName, described.Endpoint.Model);
             throw new InvalidOperationException(
-                "这张图片看起来不是可识别的发票，或图片不够清晰。请换一张发票图片重试，或手工填写下方表单后保存。");
+                "这张图片看起来不是可识别的发票，或图片不够清晰，请核对文件是否正确；可换一张发票图片重试，或手工填写下方表单后保存。");
         }
 
         _logger.LogInformation(
@@ -113,7 +113,7 @@ public sealed class CompanyInvoiceOcrService
     }
 
     private const string NonInvoiceMessage =
-        "这张图片看起来不是可识别的发票，请换一张发票图片，或手工填写下方表单后保存。";
+        "这张图片看起来不是可识别的发票，请核对文件是否正确并换一张发票图片，或手工填写下方表单后保存。";
 
     private static bool HasSubstantiveInvoiceFields(CompanyInvoiceOcrResultDto parsed)
         => !string.IsNullOrWhiteSpace(parsed.Number)
@@ -208,7 +208,7 @@ public sealed class CompanyInvoiceOcrService
     {
         var json = ExtractJsonObject(modelText)
             ?? throw new InvalidOperationException(
-                "这张图片看起来不是可识别的发票，或图片不够清晰。请换一张发票图片重试，或手工填写下方表单后保存。");
+                "这张图片看起来不是可识别的发票，或图片不够清晰，请核对文件是否正确；可换一张发票图片重试，或手工填写下方表单后保存。");
 
         JsonDocument doc;
         try

@@ -5715,6 +5715,12 @@
   <data name="Login_CmdHint2" xml:space="preserve">
     <value>，无需 ./ 前缀</value>
   </data>
+  <data name="Login_CmdHintUnix1" xml:space="preserve">
+    <value>在 macOS / Linux 终端（Terminal）直接运行</value>
+  </data>
+  <data name="Login_CmdHintUnix2" xml:space="preserve">
+    <value>即可，无需 ./ 前缀</value>
+  </data>
   <data name="Common_ConfirmTitle" xml:space="preserve">
     <value>操作确认</value>
   </data>
@@ -8529,7 +8535,10 @@ Shift+Enter 换行，Enter 发送</value>
     <value>已识别并填入表单，请核对后保存；所选原件将随发票一起保存（不会自动保存）</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrFailed" xml:space="preserve">
-    <value>发票识别失败（原件已保留，可手工填写后保存）：{0}</value>
+    <value>发票识别未完成（所选文件已暂存为待保存原件，尚未保存；如不是发票请点「移除」）：{0}</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceOcrServiceHint" xml:space="preserve">
+    <value>如果多次识别失败，可在终端运行 bh doctor 检查本机服务。</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrFileEmpty" xml:space="preserve">
     <value>选择的文件为空</value>
@@ -8550,7 +8559,7 @@ Shift+Enter 换行，Enter 发送</value>
     <value>不支持的发票文件格式（支持 JPG / PNG / WebP / GIF / PDF / OFD / XML）</value>
   </data>
   <data name="CompanyAccounting_InvoicePendingAttachment" xml:space="preserve">
-    <value>待保存原件：{0}（{1}）</value>
+    <value>待保存原件（尚未保存）：{0}（{1}）</value>
   </data>
   <data name="CompanyAccounting_InvoicePendingAttachmentReplaceHint" xml:space="preserve">
     <value>保存后将替换当前原件</value>
@@ -8749,5 +8758,11 @@ Shift+Enter 换行，Enter 发送</value>
   </data>
   <data name="CompanyAccounting_ImportGoAccounts" xml:space="preserve">
     <value>去「账户」页签创建账户</value>
+  </data>
+  <data name="CompanyAccounting_ImportViewLedger" xml:space="preserve">
+    <value>查看 {0}年{1}月流水（{2} 笔）</value>
+  </data>
+  <data name="CompanyAccounting_AccountCreatedReturnImport" xml:space="preserve">
+    <value>账户「{0}」已保存，已返回导入流水，请继续选择账户并上传流水文件。</value>
   </data>
 </root>
