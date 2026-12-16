@@ -15,11 +15,11 @@
 | L1 | `bh build` / `bh deploy` 实机验证暂存发布 | Linux（云电脑） | 任意 bot | P0 | 只在 Windows 实机跑过，Linux 只过了 `bash -n` |
 | L2 | `bh status --json` 是否真读产物标记 | Linux | 任意 bot | P1 | 同上 |
 | L3 | `swap_in` 切换失败的回滚 | Linux | 任意 bot | P1 | 注入开关已就绪（D1 完成），差实机跑 |
-| M1 | nginx 交回 launchd 托管 | macOS 192.168.3.19 | **真人** | P0 | 要停 nginx、要重启机器 |
-| M2 | 真发票 + MLX-VLM 复验 OCR | macOS | 任意 bot | P0 | Windows 上验的是 OVMS 的 `qwen3-vl-4b`，mac 用的是另一套模型 |
-| M3 | 抬头守门在真机走一次「非发票」分支 | macOS | 任意 bot | P1 | 两轮真机测试都走的是 `kind=other`，守门逻辑从未真正触发过 |
-| M4 | 对比度审计脚本迁到 mac | macOS | 任意 bot | P2 | 脚本要 Playwright，mac 上没装 |
-| M5 | Safari 下两处配色终检 | macOS | 任意 bot | P2 | Windows 只用 Chromium 验过 |
+| M1 | nginx 交回 launchd 托管 | macOS 192.168.3.19 | **真人** | P0 | **未做**：要停 nginx、要重启机器，等真人 |
+| M2 | 真发票 + MLX-VLM 复验 OCR | macOS | ~~任意 bot~~ | P0 | **已跑：识别通、小数丢失**（`5345` 应为 `5345.54`），见 `reports/mac.md` |
+| M3 | 抬头守门在真机走一次「非发票」分支 | macOS | ~~任意 bot~~ | P1 | **已跑：分支未触发**（模型从印章脑补 seller），表单未被半填 |
+| M4 | 对比度审计脚本迁到 mac | macOS | ~~任意 bot~~ | P2 | **通过**：30 组合 violations = 0 |
+| M5 | Safari 下两处配色终检 | macOS | ~~任意 bot~~ | P2 | **部分通过**：登录卡两主题正确，`.shortcut-arrow` 空态未渲染 |
 | W1 | `swap_in` 回滚（Windows 侧） | Windows | ~~研发 bot~~ | P1 | **已实测通过**，见 §5 |
 | W2 | SignalR 上限 100KB→8MB 的回归面 | Windows | ~~任意 bot~~ | P0 | **已实测**，见 §5 |
 | W3 | 部署包里是否带上新的前端脚本 | Windows | ~~任意 bot~~ | P2 | **已验证通过**，见 §5 |
