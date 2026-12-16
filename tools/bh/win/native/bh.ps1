@@ -289,6 +289,14 @@ function Invoke-Build {
             $movedOld = $true
         }
         try {
+            # 测试钩子：让下面这一步因「源缺失」失败，从而走进真实的回滚分支。
+            # 必须放在 try 内：Rename 自己失败（例如上一次注入的目录还在）时也要回滚，
+            # 否则 live 已被移走、产物目录空缺，服务直接起不来。
+            if ($env:BH_SWAP_FAIL -eq $svc.Name) {
+                $injected = "$stage.injected"
+                if (Test-Path $injected) { Remove-Item $injected -Recurse -Force }
+                Rename-Item -LiteralPath $stage -NewName "$($svc.Name).injected" -Force
+            }
             Move-Item -LiteralPath $stage -Destination $live -Force
         } catch {
             if ($movedOld -and -not (Test-Path $live)) { Move-Item -LiteralPath $old -Destination $live -Force }

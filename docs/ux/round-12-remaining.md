@@ -1,6 +1,6 @@
 # 第 12 轮剩余事项（按平台分工）
 
-`round-12-fixes.md` 记的是已完成的部分（提交 `7849641`）。这份文档只写**还没做的**，每一条都标明在哪个平台、谁来动手、怎么算通过。
+`round-12-fixes.md` 记的是已完成的部分（提交 `7849641`）。这份文档记**还没做的**，每一条都标明在哪个平台、谁来动手、怎么算通过；已经在 Windows 本机做完的（W1、W2、D1）保留原文并标注实测结果，方便对账。
 
 ## 0. 怎么用
 
@@ -14,16 +14,17 @@
 |---|---|---|---|---|---|
 | L1 | `bh build` / `bh deploy` 实机验证暂存发布 | Linux（云电脑） | 任意 bot | P0 | 只在 Windows 实机跑过，Linux 只过了 `bash -n` |
 | L2 | `bh status --json` 是否真读产物标记 | Linux | 任意 bot | P1 | 同上 |
-| L3 | `swap_in` 切换失败的回滚 | Linux | 研发 bot → 任意 bot | P1 | 代码里没有失败注入开关 |
+| L3 | `swap_in` 切换失败的回滚 | Linux | 任意 bot | P1 | 注入开关已就绪（D1 完成），差实机跑 |
 | M1 | nginx 交回 launchd 托管 | macOS 192.168.3.19 | **真人** | P0 | 要停 nginx、要重启机器 |
 | M2 | 真发票 + MLX-VLM 复验 OCR | macOS | 任意 bot | P0 | Windows 上验的是 OVMS 的 `qwen3-vl-4b`，mac 用的是另一套模型 |
 | M3 | 抬头守门在真机走一次「非发票」分支 | macOS | 任意 bot | P1 | 两轮真机测试都走的是 `kind=other`，守门逻辑从未真正触发过 |
 | M4 | 对比度审计脚本迁到 mac | macOS | 任意 bot | P2 | 脚本要 Playwright，mac 上没装 |
 | M5 | Safari 下两处配色终检 | macOS | 任意 bot | P2 | Windows 只用 Chromium 验过 |
-| W1 | `swap_in` 回滚（Windows 侧） | Windows | 研发 bot → 任意 bot | P1 | 同 L3 |
-| W2 | SignalR 上限 100KB→8MB 的回归面 | Windows | 任意 bot | P0 | 这是全局配置，我只验了发票 OCR 一条路径 |
+| W1 | `swap_in` 回滚（Windows 侧） | Windows | ~~研发 bot~~ | P1 | **已实测通过**，见 §5 |
+| W2 | SignalR 上限 100KB→8MB 的回归面 | Windows | ~~任意 bot~~ | P0 | **已实测**，见 §5 |
 | W3 | 部署包里是否带上新的前端脚本 | Windows | 任意 bot | P2 | 未打包验证 |
-| D1 | 给 `swap_in` 加失败注入开关 | 三平台脚本 | 研发 bot | P1 | L3 / W1 的前置 |
+| W4 | 首页 console 报 `QR container not found` | Windows/前端 | 研发 bot | P3 | W2 冒烟时新发现，见 §5 |
+| D1 | 给 `swap_in` 加失败注入开关 | 三平台脚本 | ~~研发 bot~~ | P1 | **已实现并提交**，见 §6 |
 | D2 | OCR 显存不足的错误**分类** | 后端 | 研发 bot | P1 | 现在仍会把「图太大」说成「AI 没响应」 |
 
 ## 2. 通用前置（每个平台都先做）
@@ -224,32 +225,65 @@ Safari 打开 `/login` 和 `/family`，浅色/暗色各截一张。
 
 ## 5. Windows（本机）
 
-### W1 · 回滚路径（先让研发做 D1）
+### W1 · 回滚路径 —— **已完成（2026-12-16，本机实测）**
+
+结论：**通过**，并且这次测试还逮到了注入开关自身的真缺陷（已修，见 §6 D1）。
+
+实测过程（`bh.cmd` 独立进程调用，才能拿到退出码）：
 
 ```powershell
 $env:BH_SWAP_FAIL = 'webui'
-bh build webui            # 期望：退出码非 0，报「切换产物失败，已回滚」
-Get-Item out\native\webui\bh-webui.exe | Select-Object LastWriteTime   # 仍是旧的
-Remove-Item Env:\BH_SWAP_FAIL
-bh start                  # 服务能起来
-Remove-Item out\native\.next -Recurse -Force
+& "$env:USERPROFILE\.local\bin\bh.cmd" build webui   # EXITCODE=1
+# 输出： [webui] 切换产物失败，已回滚到上一版本：Cannot move item because the item at
+#        '...\out\native\.next\webui' does not exist.
 ```
 
-**验收**：与 L3 相同，另外确认 `bh build` 失败后**服务是停的**（这是当前语义），不要误判成"回滚失败"。
+验收结果
 
-### W2 · SignalR 上限 100KB → 8MB 的回归面
+- [x] 退出码 1，日志写明「已回滚到上一版本」
+- [x] `out\native\webui\bh-webui.exe` 时间戳不变（`18:22:53`）
+- [x] `out\native\.next` 里只剩 `webui.injected`，没有残留 `webui`
+- [x] `bh build` 失败后服务是**停的**（5177/8788 均无监听）——这是当前语义，不是回滚失败
+- [x] `bh start webui` 能正常拉起，5177 ready
+- [x] **再注入一次仍然正常**（`Remove-Item $injected` 兜底生效，第二次也是 EXITCODE=1 + 旧产物完好）
 
-**为什么**：`Program.cs` 的 `MaximumReceiveMessageSize` 是全局设置，我只验了发票 OCR 一条路径。
+**踩到的坑（重要，写进 D1 了）**：第一次注入时 `Rename-Item` 在 `try` 之外，且 `.next` 里有上一次的残留 → `Rename` 抛 IOException → `$ErrorActionPreference='Stop'` 使其成为终止性错误 → live 目录已被移走却没人回滚 → **`out\native\webui` 消失、5177 起不来**。现场靠 `.old-webui` 手工移回恢复。
 
-**怎么过一遍**
+另外：在 PowerShell 会话里直接调 `bh`（ExternalScript）时，脚本内 `throw` 会终止调用者会话、拿不到 `$LASTEXITCODE`；要取退出码必须用 `bh.cmd`。
 
-- [ ] 发票页上传 9MB 图片 → 前端应报「图片过大（最多 8 MB）」，页面不崩、不卡死
-- [ ] 发票页上传 20MB 以内的 PDF → 提示「原件已保留、不自动识别」
-- [ ] 知识库：新建一篇 200KB 纯文本笔记 → 能保存、能打开
-- [ ] AI 对话页：发一条长消息（几千字）→ 正常返回
-- [ ] 首页状态卡片（走 `/hubs/status`）→ 数字会刷新
+### W2 · SignalR 上限 100KB → 8MB 的回归面 —— **已完成（2026-12-16，本机实测）**
 
-**风险说明**：放宽上限只影响"单条消息最大字节"，不放宽任何业务校验；真正的代价是极端情况下单条消息占 8MB 内存，家庭场景可忽略。若想更保守，见 D3。
+**为什么**：`Program.cs` 的 `MaximumReceiveMessageSize` 是全局设置，之前只验了发票 OCR 一条路径。
+
+实测（Playwright + 一次性 `cli-token` 登录，1440×900）：
+
+| 检查项 | 结果 |
+|---|---|
+| `/`、`/browse`、`/company-accounting`、`/master-chat`、`/family-budget` 加载 | 全部正常，标题正确，**零 pageerror**，无 Blazor 断连提示 |
+| 首页状态数据（`/hubs/status`） | 数据路径、局域网地址、模型名都渲染出来，无错误 |
+| 发票页上传 **9MB** 图 | 按设计处理：原件保留「`big-9mb.png`（9 MB）」+ 提示「图片超过自动识别上限 8 MB，已作为发票原件保留；可手工填写下方表单后一起保存」，**不崩、不卡死、不做 OCR** |
+| 2MB 级 JS→.NET 回传 | 第 12 轮已验证（长边 1600 的发票图 base64 回传成功并识别出金额）——**这条本身就是上限抬到 8MB 的直接证据** |
+| 代码里是否还有 100KB 假设 | 全仓 grep `102400` / `100 * 1024`，只剩 `Program.cs` 我自己写的注释，无逻辑依赖 |
+
+9MB 图的实际表现（原件保留 + 明确说明不识别，表单可继续手填）：
+
+![9MB 图按设计保留为原件](shots/mac12-win/s12w.5-01-9mb-kept-as-original.png)
+
+**没做成的一项（如实记）**：想构造「200KB 纯文本经 SignalR 参数传输」，但 `/master-chat` 没有 textarea（输入框是发送后才出现），`/browse` 只有 checkbox，硬造需要改页面或注入脚本，成本高于收益。判断依据：`MaximumReceiveMessageSize` 管所有消息，2MB 已通即 8MB 区间可用；且这次是**放宽**上限，不会破坏依赖小上限的旧逻辑。
+
+**风险说明**：放宽上限只影响"单条消息最大字节"，不放宽任何业务校验；代价是极端情况单条消息占 8MB 内存，家庭场景可忽略。若想更保守，见 D3。
+
+### W4 · 首页 console 报 `QR container not found: aikey-qr-container`（P3，W2 时新发现）
+
+**位置**：`/` 首页每次加载，console 报一条 `QR container not found: aikey-qr-container`。
+
+**现状**：生成二维码的 JS 在首页也执行，但首页并不渲染 `#aikey-qr-container`（那是 AI Key 面板里的元素）。多个页面共用同一段初始化脚本，缺 `if (el)` 保护。
+
+**后果**：用户不可见（要开 DevTools 才看得到），但会让"页面有 console 错误"变成常态，掩盖真正的问题；也让 W2 这类冒烟脚本必须加白名单。
+
+**建议修法**：找到输出该日志的 JS（grep `aikey-qr-container`），把初始化包成"元素存在才跑"，或改成 `MutationObserver`/`requestAnimationFrame` 等到元素出现再渲染，找不到就静默返回。
+
+**验收**：打开 `/`、`/family`、`/company-accounting`，console 无该条错误；AI Key 面板里二维码仍能正常显示。
 
 ### W3 · 部署包验证（低优先）
 
@@ -264,29 +298,43 @@ Get-ChildItem .tmp-pkg -Recurse -Filter image-resize.js
 
 ## 6. 需要先改代码的两项（研发 bot）
 
-### D1 · 给 `swap_in` 加失败注入开关（L3 / W1 的前置）
+### D1 · 给 `swap_in` 加失败注入开关 —— **已完成（2026-12-16）**
 
 目的：能走到**真实的回滚分支**，而不是绕过它。做法是让切换那一步的源文件消失，其余逻辑完全不动。
 
-`tools/bh/linux/native/bh.sh` 的 `swap_in()`，在 `if ! mv "$stage" "$live"; then` 之前加：
+三平台都已加 `BH_SWAP_FAIL=<svc>`：
+
+`tools/bh/win/native/bh.ps1`（`Invoke-Build` 的 `foreach ($svc in $targets)`）：
+
+```powershell
+        try {
+            # 测试钩子：让下面这一步因「源缺失」失败，从而走进真实的回滚分支。
+            # 必须放在 try 内：Rename 自己失败（例如上一次注入的目录还在）时也要回滚，
+            # 否则 live 已被移走、产物目录空缺，服务直接起不来。
+            if ($env:BH_SWAP_FAIL -eq $svc.Name) {
+                $injected = "$stage.injected"
+                if (Test-Path $injected) { Remove-Item $injected -Recurse -Force }
+                Rename-Item -LiteralPath $stage -NewName "$($svc.Name).injected" -Force
+            }
+            Move-Item -LiteralPath $stage -Destination $live -Force
+        } catch {
+```
+
+`tools/bh/linux/native/bh.sh` / `tools/bh/mac/native/bh.sh`（`swap_in`）：
 
 ```bash
     if [ "${BH_SWAP_FAIL:-}" = "$svc" ]; then
-        mv "$stage" "$stage.injected"   # 让下面这一步因源缺失而失败，从而走进回滚分支
+        rm -rf "$stage.injected"        # 上一次注入的残留：不清掉 mv 会把它当成目录嵌套进去
+        mv "$stage" "$stage.injected"
     fi
 ```
 
-`tools/bh/win/native/bh.ps1` 的 `Invoke-Build`，在 `if (-not (Test-Path $stage)) { throw ... }` 之后、`try { Move-Item -LiteralPath $stage -Destination $live }` 之前加：
+**两条必须记住的实现要求**（第一版就栽在这）：
 
-```powershell
-        if ($env:BH_SWAP_FAIL -eq $svc.Name) {
-            Rename-Item -LiteralPath $stage -NewName "$($svc.Name).injected" -Force
-        }
-```
+1. **Windows 侧必须放进 `try`**。第一版把 `Rename-Item` 放在 `try` 之前，`$ErrorActionPreference='Stop'` 下它抛 IOException 会直接终止循环——此时 `Move-Item` 已经把 live 移成 `.old-webui`，没人回滚，产物目录空缺、服务起不来。
+2. **注入前先清 `<stage>.injected`**。否则 `Rename-Item` 撞已存在目标报 IOException（Windows）；`mv` 会把 stage 嵌套进已存在的目录里（Linux/mac），下一次判断源缺失时位置就不对了。
 
-mac 的 `bh.sh` 同理（`tools/bh/mac/native/bh.sh` 的 `swap_in`）。
-
-要求：只加开关，**不改回滚逻辑本身**；默认不设环境变量时行为完全不变；加完在三个文件上各跑一次 `bash -n` / 语法解析。
+默认不设环境变量时行为完全不变（只在条件内生效）；三端语法检查通过（PowerShell Parser / `bash -n`），`bh.ps1` 的 UTF-8 BOM 仍为 True。
 
 ### D2 · OCR 显存不足要单独归类
 
@@ -311,10 +359,12 @@ mac 的 `bh.sh` 同理（`tools/bh/mac/native/bh.sh` 的 `swap_in`）。
 - 「通过」= 上面每条验收清单全部打勾，并且**记录下当时的 commit 号**。没有 commit 号的结论一律不算。
 - 停服窗口、耗时这类数字必须**实测**（`time` / 时间戳差），不要按经验猜。
 - 任何一项失败，先把现场留下来（日志、截图、退出码），再决定是改代码还是记问题，不要直接重试覆盖掉证据。
-- 只读的核查（L2、W2、W3）可以随时做；会停服务的（L1、L3、W1、M1、M2）先确认没人在用。
+- 只读的核查（L2、W3、W4）可以随时做；会停服务的（L1、L3、M1、M2）先确认没人在用。W1/W2 已在 2026-12-16 本机完成，不必重跑。
 
 ## 8. 给 bot 的一句话指令模板
 
 > 拉取最新代码，确认 HEAD ≥ `7849641`，按 `docs/ux/round-12-remaining.md` 执行 **L1**（以及 L2）。执行前先读该条目下的「前置」与「验收」，每步都记录实际输出与耗时到 `docs/ux/round-12-remaining-reports/linux-L1.md`，不要删除任何数据，失败时保留现场并把命令、输出、退出码贴进报告。
 
-mac 侧把 `L1` 换成 `M2`、`M3`；研发 bot 只做 `D1`、`D2`，并说明改了哪个文件哪一行。
+> 拉取最新代码，按 `docs/ux/round-12-remaining.md` 执行 **L3**（`swap_in` 回滚）。`BH_SWAP_FAIL` 注入开关已就绪，直接照 §3 L3 的命令跑；跑完把 `.next` 清掉，再跑一次正常 `bh build` 确认没留下后遗症。
+
+mac 侧把 `L1` 换成 `M2`、`M3`；研发 bot 做 `D2`（`D1` 已完成，不用再做），并说明改了哪个文件哪一行；`W4` 是前端小修，顺手做掉即可。

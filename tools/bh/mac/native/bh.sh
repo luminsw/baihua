@@ -754,6 +754,12 @@ swap_in() {
     if [ -d "$live" ]; then
         mv "$live" "$old" || die "无法移走旧产物 ${live}"
     fi
+    # 测试钩子：让下一步因「源缺失」失败，从而走进真实的回滚分支。
+    # 只用于验证回滚路径（BH_SWAP_FAIL=<svc>），不设时行为完全不变。
+    if [ "${BH_SWAP_FAIL:-}" = "$svc" ]; then
+        rm -rf "$stage.injected"        # 上一次注入的残留：不清掉 mv 会把它当成目录嵌套进去
+        mv "$stage" "$stage.injected"
+    fi
     if ! mv "$stage" "$live"; then
         [ -d "$old" ] && mv "$old" "$live"
         die "${svc} 切换产物失败，已回滚到上一版本"
