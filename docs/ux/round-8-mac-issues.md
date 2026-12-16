@@ -48,8 +48,8 @@ done
 
 - `HEAD=164d437` 仅比 `cc037bc` 多任务书文档提交，因此 `upToDate=false` 符合任务书允许项；两个运行产物的 `imageCommit` 均含 `cc037bc`。
 - `server` / `webui` 均 `phase=running`、`health=1`（summary ready 2/2）。
-- 本轮**未执行 `bh deploy`**（按用户覆盖要求，任务书中的 deploy 建议也未运行）；**未执行 `bh proxy install`** 或任何等价代理安装/修改操作。
-- 最终复查 `bh status --json`（2026-12-16T05:34:24Z）服务状态与产物版本不变（server pid 39591 / webui pid 39599，均 running / health=1，imageCommit=cc037bc）。
+- 8.1–8.4 阶段未执行 `bh deploy`；随后按任务书第 6 节（8.5）连续执行两次 `bh deploy` 做耗时实测（见 8.5）。全程**未执行 `bh proxy install`** 或任何等价代理安装/修改操作。
+- 8.5 前复查 `bh status --json`（2026-12-16T05:34:24Z）服务状态与产物版本不变（server pid 39591 / webui pid 39599，均 running / health=1，imageCommit=cc037bc）；8.5 两次部署后的最终状态见 8.5。
 
 ---
 
@@ -287,16 +287,120 @@ done
 
 ---
 
+## 8.5 部署耗时实测
+
+- **机器**：Mac mini M6 16GB（`sysctl -n machdep.cpu.brand_string` = `Apple M6`，`hw.model` = `Mac18,5`，`hw.memsize` = `17179869184` 字节 = 16 GB；macOS 27.2.1）。
+- **操作**：在 8.1–8.4 全部完成后，按任务书在 `bash` 下连续执行两次（以取得 `real/user/sys` 三行）：
+  ```bash
+  { time bh deploy ; } 2>&1 | tail -n 12
+  ```
+  为精确测量停服窗口，部署期间并行运行两个只读观测器：① 对部署输出逐行记录到达时间（不改写输出，最终仍经 `tail -n 12` 打印）；② 每约 50 ms 请求 `http://127.0.0.1:8788/health` 与 `http://127.0.0.1:5177/`，记录首次 DOWN / UP 时间戳。部署命令本身未修改。
+- **三个核心数值**：
+  - **首次 `real` 总耗时：`26.001s`**
+  - **增量（连续第二次）`real` 总耗时：`7.163s`**
+  - **停服窗口**（任务书口径：停止 server 行 → `[start] server: ready` 行）：**首次 `23.634s`，连续第二次 `5.754s`**；实际 HTTP 探针 DOWN→UP 口径为首次 `23.346s`、第二次 `5.518s`。
+
+### 两次 deploy 关键输出（`tail -n 12` 原样）
+
+第 1 次（首次）：
+
+```text
+[install] /Users/yanglumin/.local/bin 已在 ~/.zshrc，无需重复写入
+[install] launchd 单元已写入 /Users/yanglumin/Library/LaunchAgents
+[install] 已创建桌面入口：/Users/yanglumin/Applications/百花.app（可在启动台/聚焦搜索「百花」打开）
+[install] 服务已加载（RunAtLoad）
+[install] 接下来: bh deploy（或 bh start，缺少产物会自动构建）
+[start] server: ready（http://127.0.0.1:8788/health）
+[start] webui: ready（http://127.0.0.1:5177/）
+[start] start 完成：server webui
+
+real	0m26.001s
+user	0m1.201s
+sys	0m0.387s
+```
+
+第 2 次（连续，增量）：
+
+```text
+[install] /Users/yanglumin/.local/bin 已在 ~/.zshrc，无需重复写入
+[install] launchd 单元已写入 /Users/yanglumin/Library/LaunchAgents
+[install] 已创建桌面入口：/Users/yanglumin/Applications/百花.app（可在启动台/聚焦搜索「百花」打开）
+[install] 服务已加载（RunAtLoad）
+[install] 接下来: bh deploy（或 bh start，缺少产物会自动构建）
+[start] server: ready（http://127.0.0.1:8788/health）
+[start] webui: ready（http://127.0.0.1:5177/）
+[start] start 完成：server webui
+
+real	0m7.163s
+user	0m1.119s
+sys	0m0.308s
+```
+
+### 停服窗口定义与实测依据
+
+任务书写作「从 `bh stop` 到 `[start] server: ready`」。macOS 版 `bh deploy` 实际通过 `build_services` 内的 `unload_service server` 停服（无单独 `bh stop` 输出行），因此以部署输出中实际停止动作行 `[build] 停止 server（发布期间不能覆盖运行中的可执行文件）` 为起点、`[start] server: ready（http://127.0.0.1:8788/health）` 为终点；并附 HTTP 探针首次失败→首次恢复的真实不可用窗口作为体验参考：
+
+| 次数 | `[build] 停止 server` 行 | `[start] server: ready` 行 | 停服窗口（行口径） | HTTP 探针 DOWN→UP（体验口径） |
+|---|---|---|---|---|
+| 第 1 次 | 13:37:16.828 | 13:37:40.462 | **23.634s** | 13:37:16.861 → 13:37:40.208 = **23.346s** |
+| 第 2 次 | 13:37:50.968 | 13:37:56.721 | **5.754s** | 13:37:51.016 → 13:37:56.533 = **5.518s** |
+
+差异说明：`[start] server: ready` 行在 `bh` 的 1 秒轮询 `wait_http` 成功后打印，通常比 HTTP 探针首次成功晚约 0.2–0.25s；而停止行打印后端口真正拒绝连接约晚 0.03–0.05s。两者都在同一测量口径内复现，停服窗口约等于「构建发布耗时 + 安装 + server 启动至 health 可访问」。
+
+### 构建阶段耗时分解（逐行时间戳）
+
+| 阶段（相对 deploy 开始） | 第 1 次 | 第 2 次 |
+|---|---|---|
+| `[build] 发布 server` 开始 | 1.374s | 0.276s |
+| `[build] 发布 webui` 开始（server 发布结束） | 12.155s | 1.714s |
+| `[build] 发布完成（commit a15c159）` | 17.593s | 2.468s |
+| `[start] server: ready` | 23.885s | 5.954s |
+| `[start] webui: ready` | 25.959s | 7.136s |
+| `real` 总耗时 | 26.001s | 7.163s |
+
+- 第 1 次 server 发布约 `10.78s`、webui 发布约 `5.44s`（含首次发布完整构建），第 2 次连续运行 server 发布约 `1.44s`、webui 发布约 `0.75s`，增量明显更快；两次最终 commit 均为 `a15c159`。
+
+### 构建消耗（`.build-commit` 的 `builtAt` 与 `age` 之差）
+
+按任务书命令读取并换算（`builtAt` 为 UTC，`age` 为 `ps lstart` 本地 CST 时间，`age` 仅秒级精度，差值为秒级近似）：
+
+```bash
+grep builtAt ~/.baihua/bin/server/.build-commit
+bh status --json | python3 -c "import json,sys;d=json.load(sys.stdin);[print(s['name'],s['age']) for s in d['services']]"
+```
+
+| 次数 | 服务 | `builtAt`（UTC） | `age`（本地 CST） | 差值 |
+|---|---|---|---|---|
+| 第 1 次 | server | `2026-12-16T05:37:28Z` | `Wed Dec 16 13:37:36 2026` | **8.0s** |
+| 第 1 次 | webui | `2026-12-16T05:37:34Z` | `Wed Dec 16 13:37:36 2026` | **2.0s** |
+| 第 2 次 | server | `2026-12-16T05:37:52Z` | `Wed Dec 16 13:37:53 2026` | **1.0s** |
+| 第 2 次 | webui | `2026-12-16T05:37:53Z` | `Wed Dec 16 13:37:53 2026` | **0.0s** |
+
+### 部署后服务恢复状态
+
+两次 deploy 完成后均正常恢复；最终（2026-12-16T05:38:12Z）`bh status --json`：
+
+```json
+{"cell":"native","updatedAt":"2026-12-16T05:38:12Z","git":{"head":"a15c159","branch":"main","dirty":false},"services":[{"name":"server","ready":1,"replicas":1,"image":"a15c159","age":"Wed Dec 16 13:37:53 2026","restarts":1,"phase":"running","imageCommit":"a15c159","upToDate":true,"pid":45469,"health":1},{"name":"webui","ready":1,"replicas":1,"image":"a15c159","age":"Wed Dec 16 13:37:53 2026","restarts":1,"phase":"running","imageCommit":"a15c159","upToDate":true,"pid":45477,"health":1}],"summary":{"ready":2,"total":2},"database":{"path":"/Users/yanglumin/.baihua/db/baihua.db","bytes":798720,"exists":true},"home":"/Users/yanglumin/.baihua"}
+```
+
+- `http://127.0.0.1:8788/health` 返回 `Healthy`；`http://127.0.0.1:5177/` 返回 HTTP `302`（登录跳转）；两项服务 `phase=running`、`health=1`、`upToDate=true`、`imageCommit=a15c159`。
+- **判定**：通过（两次连续部署均成功；首次/增量/停服窗口三数及构建差值已按任务书口径实测记录）。
+- 全程未执行 `bh proxy install`；未修改源码。
+
+---
+
 ## 汇总
 
 | 项目 | 结果 |
 |---|---|
-| 第 0 节版本/产物断言 | 通过（HEAD `164d437` 含 `cc037bc`；server/webui `imageCommit=cc037bc`；running/health=1） |
+| 第 0 节版本/产物断言 | 通过（8.5 前 HEAD `164d437` 含 `cc037bc`；server/webui `imageCommit=cc037bc`；running/health=1） |
 | 8.1 提示三态颜色分级 | 通过（A/B/C 为 `ca-warn` 非 danger；D/E 为 `ca-error` danger 色） |
 | 8.2 校验焦点与 ARIA | 通过（四场景焦点、`aria-invalid`、`aria-describedby`、输出输入均符合；无保存请求；DB 0 行） |
 | 8.3 截图攻击回归 | 通过（红字 `ca-error` +「这张图片看起来不是可识别的发票…」；字段为空；日志 `kind=other`） |
 | 8.4 真发票不误伤 | 通过（成功识别未拒收；销售方/购买方/20 位号码正确；金额警告如实记录） |
-| 未执行项确认 | 未执行 `bh deploy`；未执行 `bh proxy install`；未修改源码；未保存测试发票 |
+| 8.5 部署耗时实测 | 通过（Mac mini M6 16GB；首次 `real 26.001s` / 增量 `real 7.163s`；停服窗口 `23.634s`（首次）/ `5.754s`（第二次）；部署后 running/health=1） |
+| 未执行项确认 | 未执行 `bh proxy install`；未修改源码；未保存测试发票（8.5 按任务书执行两次 `bh deploy`） |
 
 ## 限制与说明
 
