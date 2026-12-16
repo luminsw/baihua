@@ -124,6 +124,8 @@ public sealed class CompanyInvoiceOcrService
                 direction, string.IsNullOrWhiteSpace(parsed.Number) ? "(空)" : parsed.Number);
             throw new InvalidOperationException(NoInvoiceHeadMessage);
         }
+        if (NeedsFocusedAmountRead(parsed))
+            await TryRefocusAmountsAsync(bytes, parsed, ct);
         return parsed;
     }
 
@@ -187,6 +189,79 @@ public sealed class CompanyInvoiceOcrService
             || parsed.TotalAmount.HasValue
             || parsed.AmountExclTax.HasValue
             || parsed.TaxAmount.HasValue;
+
+    private const string FocusedAmountsPrompt = """
+        这是一张增值税发票。只回答下面三个数字，逐位抄录，保留小数点后两位，不要四舍五入，
+        不要加千分位，不要输出任何其他内容。看不清就留空。
+        不含税金额=
+        税额=
+        价税合计=
+        """;
+
+    private static bool NeedsFocusedAmountRead(CompanyInvoiceOcrResultDto parsed)
+        => parsed.AmountExclTax.HasValue && parsed.TaxAmount.HasValue && parsed.TotalAmount.HasValue
+            && !AmountsAreSelfConsistent(parsed.AmountExclTax, parsed.TaxAmount, parsed.TotalAmount);
+
+    private static bool AmountsAreSelfConsistent(decimal? amountExclTax, decimal? taxAmount, decimal? totalAmount)
+        => amountExclTax.HasValue && taxAmount.HasValue && totalAmount.HasValue
+            && Math.Abs(totalAmount.Value - amountExclTax.Value - taxAmount.Value) <= 0.02m;
+
+    private async Task TryRefocusAmountsAsync(
+        byte[] bytes, CompanyInvoiceOcrResultDto parsed, CancellationToken ct)
+    {
+        try
+        {
+            var focused = await _vision.DescribeDetailedAsync(FocusedAmountsPrompt, [bytes], ct);
+            if (string.IsNullOrWhiteSpace(focused.Text)) return;
+
+            var text = StripThinkBlocks(focused.Text);
+            var amountExclTax = ReadFocusedAmount(text, "不含税金额");
+            var taxAmount = ReadFocusedAmount(text, "税额");
+            var totalAmount = ReadFocusedAmount(text, "价税合计");
+            if (!AmountsAreSelfConsistent(amountExclTax, taxAmount, totalAmount))
+            {
+                _logger.LogInformation("发票 OCR 聚焦重读金额不完整或仍不自洽，保留首次识别结果");
+                return;
+            }
+
+            parsed.AmountExclTax = amountExclTax;
+            parsed.TaxAmount = taxAmount;
+            parsed.TotalAmount = totalAmount;
+            _logger.LogInformation("发票 OCR 聚焦重读得到自洽金额，已仅替换三个金额字段");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "发票 OCR 聚焦重读失败，保留首次识别结果");
+        }
+    }
+
+    private static decimal? ReadFocusedAmount(string text, string label)
+    {
+        var labelAt = text.IndexOf(label, StringComparison.OrdinalIgnoreCase);
+        if (labelAt < 0) return null;
+
+        var value = text[(labelAt + label.Length)..].TrimStart();
+        value = value.TrimStart('=', ':', '：').TrimStart();
+        value = value.TrimStart('¥', '￥', '$').TrimStart();
+        if (value.Length == 0) return null;
+
+        var length = value[0] is '+' or '-' ? 1 : 0;
+        var hasDigit = false;
+        while (length < value.Length)
+        {
+            var ch = value[length];
+            if (char.IsDigit(ch))
+            {
+                hasDigit = true;
+            }
+            else if (ch is not ('.' or ',' or '，'))
+            {
+                break;
+            }
+            length++;
+        }
+        return hasDigit ? ParseAmount(value[..length]) : null;
+    }
 
     private string DescribeTargets()
     {

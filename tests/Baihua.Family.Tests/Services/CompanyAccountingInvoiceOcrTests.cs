@@ -359,6 +359,116 @@ public class CompanyAccountingInvoiceOcrTests
     }
 
     [Fact]
+    public async Task RecognizeAsync_SelfConsistentAmounts_DoesNotRefocus()
+    {
+        var (svc, handler) = CreateService();
+        handler.Handler = (_, _) => Json(HttpStatusCode.OK, Completion("""
+            {"kind":"general","number":"0001","sellerName":"销售方","buyerName":"购买方",
+             "amountExclTax":"5345.54","taxAmount":"53.46","totalAmount":"5399.00"}
+            """));
+
+        var result = await svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+        {
+            ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng())
+        });
+
+        Assert.Equal(5345.54m, result.AmountExclTax);
+        Assert.Equal(53.46m, result.TaxAmount);
+        Assert.Equal(5399.00m, result.TotalAmount);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task RecognizeAsync_InconsistentAmounts_UsesOnlySelfConsistentFocusedAmounts()
+    {
+        var (svc, handler) = CreateService();
+        const string firstResponse = """
+            {"kind":"special","number":"26222000000083048881","invoiceCode":"",
+             "issueDate":"2026-12-15","sellerName":"原销售方","sellerTaxNo":"TAX-S",
+             "buyerName":"原购买方","buyerTaxNo":"TAX-B","itemName":"笔记本","taxRate":"1%",
+             "amountExclTax":5345,"taxAmount":53,"totalAmount":5399}
+            """;
+        var callCount = 0;
+        handler.Handler = (_, _) =>
+        {
+            callCount++;
+            return callCount == 1
+                ? Json(HttpStatusCode.OK, Completion(firstResponse))
+                : Json(HttpStatusCode.OK, Completion("""
+                    识别结果如下（附加说明）：
+                    不含税金额 = 5345.54 元
+                    税额：53.46元
+                    价税合计 =
+                    5399.00 元
+                    以上三个金额供核对。
+                    """));
+        };
+
+        var result = await svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+        {
+            Direction = CompanyInvoiceDirections.Output,
+            ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng())
+        });
+
+        Assert.Equal(5345.54m, result.AmountExclTax);
+        Assert.Equal(53.46m, result.TaxAmount);
+        Assert.Equal(5399.00m, result.TotalAmount);
+        Assert.Equal("26222000000083048881", result.Number);
+        Assert.Equal(new DateTime(2026, 12, 15), result.IssueDate);
+        Assert.Equal("原销售方", result.SellerName);
+        Assert.Equal("原购买方", result.BuyerName);
+        Assert.Equal("原购买方", result.CounterpartyName);
+        Assert.Equal("笔记本", result.ItemName);
+        Assert.Equal(0.01m, result.TaxRate);
+        Assert.Equal(firstResponse, result.RawText);
+        Assert.Equal(2, handler.Requests.Count);
+
+        using var secondRequest = JsonDocument.Parse(handler.RequestBodies[1]!);
+        var prompt = secondRequest.RootElement.GetProperty("messages")[0]
+            .GetProperty("content")[0].GetProperty("text").GetString();
+        Assert.Contains("不含税金额=", prompt);
+        Assert.DoesNotContain("amountExclTax", prompt);
+    }
+
+    [Theory]
+    [InlineData("inconsistent")]
+    [InlineData("malformed")]
+    [InlineData("http-error")]
+    public async Task RecognizeAsync_FocusedReadFails_KeepsInitialResult(string mode)
+    {
+        var (svc, handler) = CreateService();
+        var callCount = 0;
+        handler.Handler = (_, _) =>
+        {
+            callCount++;
+            if (callCount == 1)
+                return Json(HttpStatusCode.OK, Completion("""
+                    {"kind":"general","number":"0001","sellerName":"销售方","buyerName":"购买方",
+                     "itemName":"笔记本","taxRate":"1%","amountExclTax":5345,"taxAmount":53,"totalAmount":5399}
+                    """));
+            if (mode == "http-error") throw new HttpRequestException("focused read failed");
+            return Json(HttpStatusCode.OK, Completion(mode == "inconsistent"
+                ? "不含税金额=5345.54元\n税额=53元\n价税合计=5399元"
+                : "看不清，三项留空，没有可解析的金额。"));
+        };
+
+        var result = await svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+        {
+            ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng())
+        });
+
+        Assert.Equal(5345m, result.AmountExclTax);
+        Assert.Equal(53m, result.TaxAmount);
+        Assert.Equal(5399m, result.TotalAmount);
+        Assert.Equal("0001", result.Number);
+        Assert.Equal("销售方", result.SellerName);
+        Assert.Equal("购买方", result.BuyerName);
+        Assert.Equal("笔记本", result.ItemName);
+        Assert.Equal(0.01m, result.TaxRate);
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    [Fact]
     public async Task RecognizeAsync_OvmsHttpError_ReportsPlainServiceUnavailableMessage()
     {
         var (svc, handler) = CreateService();
