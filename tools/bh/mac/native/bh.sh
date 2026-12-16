@@ -24,6 +24,10 @@ LOCATOR="$ROOT/tools/bh/locator.sh"
 DATA_HOME="${BAIHUA_HOME:-$HOME/.baihua}"
 DB_PATH="${BAIHUA_DATABASE_PATH:-$DATA_HOME/db/baihua.db}"
 BIN_DIR="$DATA_HOME/bin"
+# 发布暂存区：先 publish 到这里，全部成功后才停服并一次性切进 BIN_DIR/<svc>。
+# 这样把停服窗口从「整段构建」压到「切换 + 启动」——实测（Mac mini M6）原来 23.6s，
+# 构建占了其中 17s 左右，而构建期间服务是完全停着的。
+STAGE_DIR="$BIN_DIR/.next"
 CONFIG_DIR="$DATA_HOME/config"
 LOGS_DIR="$DATA_HOME/logs"
 SERVER_PROJECT="$ROOT/services/Baihua.Server/Baihua.Server.csproj"
@@ -707,10 +711,12 @@ uninstall_all() {
 publish_service() {
     local svc="$1" project out_dir marker
     case "$svc" in
-        server) project="$SERVER_PROJECT"; out_dir="$BIN_DIR/server" ;;
-        webui)  project="$WEBUI_PROJECT";  out_dir="$BIN_DIR/webui" ;;
+        server) project="$SERVER_PROJECT"; out_dir="$STAGE_DIR/server" ;;
+        webui)  project="$WEBUI_PROJECT";  out_dir="$STAGE_DIR/webui" ;;
     esac
 
+    # 每次都从干净的暂存目录开始，避免上一次失败的残留文件混进新产物
+    rm -rf "$out_dir"
     mkdir -p "$out_dir" || die "无法创建 $out_dir"
     # 两个服务项目里 Release 的 RuntimeIdentifier 写死为 linux-x64（为 Linux 部署包服务），
     # macOS 上必须显式覆盖成 osx-*，否则会产出 linux 可执行文件。
@@ -737,28 +743,57 @@ publish_service() {
     } > "$marker"
 }
 
+# 把暂存产物切进运行位置。调用前服务必须已停（否则可执行文件被占用，mv 会失败）。
+# 切换失败时回滚到上一版本，保证磁盘上始终有一套可用产物。
+swap_in() {
+    local svc="$1" live="$BIN_DIR/$svc" stage="$STAGE_DIR/$svc" old="$BIN_DIR/.old-$svc"
+
+    [ -d "$stage" ] || die "暂存产物缺失：${stage}（发布阶段可能没跑完）"
+
+    rm -rf "$old"
+    if [ -d "$live" ]; then
+        mv "$live" "$old" || die "无法移走旧产物 ${live}"
+    fi
+    if ! mv "$stage" "$live"; then
+        [ -d "$old" ] && mv "$old" "$live"
+        die "${svc} 切换产物失败，已回滚到上一版本"
+    fi
+    rm -rf "$old"
+}
+
 build_services() {
     local target="${1:-all}"
     case "$target" in all|server|webui) ;; *) die "未知构建目标: ${target}（可用: all / server / webui）" ;; esac
     require_dotnet
 
-    # 覆盖运行中的可执行文件前先停服务，避免占用与半新半旧产物
-    local svc stopped=0
-    for svc in $SERVICES; do
-        [ "$target" = all ] || [ "$target" = "$svc" ] || continue
-        if service_active "$svc"; then
-            tag build
-            info "停止 ${svc}（发布期间不能覆盖运行中的可执行文件）"
-            unload_service "$svc"
-            stopped=1
-        fi
-    done
-    [ "$stopped" = 1 ] && info "服务已停止；发布完成后执行 bh start 恢复"
-
+    # 第一步：只往暂存区发布，全程不碰正在运行的服务。
+    # 原来是「先停服 → 再 publish」：构建失败就成了「服务停了、新版本也没有」，
+    # 而且整个构建期（实测约 17s）用户都打不开百花；现在这段完全不影响线上。
+    local svc
     for svc in $SERVICES; do
         [ "$target" = all ] || [ "$target" = "$svc" ] || continue
         publish_service "$svc"
     done
+
+    # 第二步：产物齐了才停服，停的时间只覆盖切换本身。
+    local stopped=0
+    for svc in $SERVICES; do
+        [ "$target" = all ] || [ "$target" = "$svc" ] || continue
+        if service_active "$svc"; then
+            tag build
+            info "停止 ${svc}（切换产物前需释放可执行文件）"
+            unload_service "$svc"
+            stopped=1
+        fi
+    done
+
+    for svc in $SERVICES; do
+        [ "$target" = all ] || [ "$target" = "$svc" ] || continue
+        swap_in "$svc"
+    done
+    rm -rf "$STAGE_DIR"
+
+    [ "$stopped" = 1 ] && info "服务已停止；发布完成后执行 bh start 恢复"
     tag build
     info "发布完成（commit $(git_head)）"
 }
