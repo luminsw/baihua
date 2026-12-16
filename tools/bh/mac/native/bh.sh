@@ -480,12 +480,12 @@ unload_service() {
         webui)  port=5177 ;;
         *) return 0 ;;
     esac
-    local waited=0
-    while port_listening "$port" && [ "$waited" -lt 15 ]; do
-        sleep 1
-        waited=$((waited + 1))
+    local tries=0
+    while port_listening "$port" && [ "$tries" -lt 150 ]; do
+        sleep 0.1
+        tries=$((tries + 1))
     done
-    [ "$waited" -ge 15 ] && warn "$svc 端口 $port 15s 后仍被占用（旧进程可能卡在退出）"
+    [ "$tries" -ge 150 ] && warn "$svc 端口 $port 15s 后仍被占用（旧进程可能卡在退出）"
     return 0
 }
 
@@ -1351,7 +1351,9 @@ case "${1:-help}" in
     install)   install_cli; install_services "${2:-}" ;;
     uninstall) uninstall_all "${2:-}" ;;
     build)     build_services "${2:-all}" ;;
-    deploy)    build_services all; install_cli; install_services ""; service_action start ;;
+    # install_cli 只刷新 ~/.local/bin/bh 定位器，不碰运行中的服务，提前到构建之前做，
+    # 免得它占着停服窗口（实测约 0.4s）。
+    deploy)    install_cli; build_services all; install_services ""; service_action start ;;
     start|stop|restart) service_action "$1" "${2:-}" ;;
     status)    show_status "${2:-}" ;;
     logs)      show_logs "${2:-server}" "${3:-50}" "${4:-}" ;;
