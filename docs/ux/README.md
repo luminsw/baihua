@@ -4,7 +4,8 @@
 
 | 文件 | 用途 |
 |---|---|
-| **`round-12-remaining.md`** | **待办清单**（按平台分工：L=Linux 云电脑 / M=mac / W=Windows / D=改代码）。下一步只看这个 |
+| **`round-12-remaining.md`** | **待办清单**（按平台分工：L=Linux / M=mac / W=Windows / D=改代码）。下一步只看这个 |
+| `round-12-remaining-reports/` | 各平台实测报告：`mac.md`（M2–M5 + nginx 交 launchd）、`linux.md`（L1–L3 + `bh deploy`，含新发现的 `bh start` 不等就绪） |
 | `round-12-task.md` | 第 12 轮任务书 |
 | `round-12-fixes.md` | 第 12 轮已完成部分与实测数字（停服窗口、OCR 耗时等） |
 | `round-12-recheck-windows.md` | Windows 侧对比度复验与 S1/S2 修复 |

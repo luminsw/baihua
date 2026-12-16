@@ -161,3 +161,18 @@ brew services start nginx
 
 `bh build server` + `bh build webui` + 分别 `bh start`，`bh status --json` 显示两个服务 `imageCommit=563e09e / upToDate=true`。mac 上现在也带上了 D2（显存错误分类）与 W4（qr-tool.js 静默）。
 
+### M1 重启后复查（2026-12-16 20:09，用户手动 `sudo reboot` 后）
+
+| 检查 | 结果 |
+|---|---|
+| `uptime` | `up 5 mins` —— 确实是重启后新开的会话 |
+| `launchctl list \| grep sh.brew.nginx` | `886  0  sh.brew.nginx`，第一列是 **pid 886**（与重启前的 2128 不同，说明是 launchd 重新拉起的） |
+| `brew services list` | nginx **started** |
+| `curl -sI http://127.0.0.1/` | 302 + nginx/1.31.10 |
+| `curl -sI http://192.168.3.19/` | **302** —— 「重启后 :80 还在」这一步此前从未验证过，现在通过 |
+| `bh status` | server `running pid=1130` + health OK；webui `running pid=896` + health OK；git `563e09e clean` |
+| 端口 | 5177=302、8788=404（根路径无路由，`/health` 正常）、8011=404（同上） |
+
+**M1 结论：收口。** nginx 已完全交给 launchd，重启后自动起来；`bh proxy install` 跑过也不会破坏托管。
+
+
