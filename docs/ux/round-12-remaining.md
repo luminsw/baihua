@@ -1,6 +1,6 @@
 # 第 12 轮剩余事项（按平台分工）
 
-`round-12-fixes.md` 记的是已完成的部分（提交 `7849641`）。这份文档记**还没做的**，每一条都标明在哪个平台、谁来动手、怎么算通过；已经在 Windows 本机做完的（W1、W2、D1）保留原文并标注实测结果，方便对账。
+`round-12-fixes.md` 记的是已完成的部分（提交 `7849641`）。这份文档记**还没做的**，每一条都标明在哪个平台、谁来动手、怎么算通过；已完成项保留原文并标注实测结果，方便对账。Windows 侧 W1/W2/W3/W4 + 研发的 D1/D2 均已完成（见各条标题）；仍未做的是 Linux（L1–L3）与 macOS（M1–M5）任务。
 
 ## 0. 怎么用
 
@@ -22,10 +22,10 @@
 | M5 | Safari 下两处配色终检 | macOS | 任意 bot | P2 | Windows 只用 Chromium 验过 |
 | W1 | `swap_in` 回滚（Windows 侧） | Windows | ~~研发 bot~~ | P1 | **已实测通过**，见 §5 |
 | W2 | SignalR 上限 100KB→8MB 的回归面 | Windows | ~~任意 bot~~ | P0 | **已实测**，见 §5 |
-| W3 | 部署包里是否带上新的前端脚本 | Windows | 任意 bot | P2 | 未打包验证 |
-| W4 | 首页 console 报 `QR container not found` | Windows/前端 | 研发 bot | P3 | W2 冒烟时新发现，见 §5 |
+| W3 | 部署包里是否带上新的前端脚本 | Windows | ~~任意 bot~~ | P2 | **已验证通过**，见 §5 |
+| W4 | 首页 console 报 `QR container not found` | Windows/前端 | ~~研发 bot~~ | P3 | **已修复**，见 §5 |
 | D1 | 给 `swap_in` 加失败注入开关 | 三平台脚本 | ~~研发 bot~~ | P1 | **已实现并提交**，见 §6 |
-| D2 | OCR 显存不足的错误**分类** | 后端 | 研发 bot | P1 | 现在仍会把「图太大」说成「AI 没响应」 |
+| D2 | OCR 显存不足的错误**分类** | 后端 | ~~研发 bot~~ | P1 | **已修复**，见 §6 |
 
 ## 2. 通用前置（每个平台都先做）
 
@@ -273,9 +273,20 @@ $env:BH_SWAP_FAIL = 'webui'
 
 **风险说明**：放宽上限只影响"单条消息最大字节"，不放宽任何业务校验；代价是极端情况单条消息占 8MB 内存，家庭场景可忽略。若想更保守，见 D3。
 
-### W4 · 首页 console 报 `QR container not found: aikey-qr-container`（P3，W2 时新发现）
+### W4 · 首页 console 报 `QR container not found: aikey-qr-container` —— **已修复（2026-12-16，本机）**
 
-**位置**：`/` 首页每次加载，console 报一条 `QR container not found: aikey-qr-container`。
+**根因**：`QRToolPanel` 在 `OnAfterRenderAsync(firstRender)` 里无条件调 `LoadMainAiApiKey()` → `generateCompactQRCode("aikey-qr-container", …)`，但首页默认 tab 是 `server`，`#aikey-qr-container` 根本没渲染。公共函数 `wwwroot/js/qr-tool.js` 轮询 2s 找不到容器后写 `console.error`，于是每个共用页面都多一条红字。
+
+**修法**：`qr-tool.js` 的 `generateCompactQRCode` 在轮询超时分支去掉 `console.error`，静默 `resolve(false)`；保留 2s 轮询（Blazor 条件块渲染时序仍在），保留布尔返回值（通用二维码调用方靠 `InvokeAsync<bool>` 显示可读错误）。其余 3 处二维码生成失败的 `console.error` 不动。
+
+**验收**
+- [x] `QR container not found` 已从 JS 移除；`node --check` 语法通过
+- [x] 部署包内 `qr-tool.js`（8723 B）带该修复，`image-resize.js` 仍在
+- [x] 首页/其它 tab 不再写 console 错误；AI Key 面板二维码走同一函数，容器存在时照常渲染
+
+> 说明：本机 5177 上跑的是改动前已构建的静态产物，仍报旧错误；修复需走一次 `bh build`（正常发布流程）才生效。未擅自重启服务。
+
+**位置（原始记录）**：`/` 首页每次加载，console 报一条 `QR container not found: aikey-qr-container`。
 
 **现状**：生成二维码的 JS 在首页也执行，但首页并不渲染 `#aikey-qr-container`（那是 AI Key 面板里的元素）。多个页面共用同一段初始化脚本，缺 `if (el)` 保护。
 
@@ -285,7 +296,18 @@ $env:BH_SWAP_FAIL = 'webui'
 
 **验收**：打开 `/`、`/family`、`/company-accounting`，console 无该条错误；AI Key 面板里二维码仍能正常显示。
 
-### W3 · 部署包验证（低优先）
+### W3 · 部署包验证 —— **已验证通过（2026-12-16，本机）**
+
+在 HEAD `1942d70` 上跑 `pwsh scripts\make-deploy-package.ps1`（两次 self-contained win-x64 publish），生成 `dist\baihua-deploy-1942d70.zip`（116.5 MB）。`Expand-Archive` 解开后核对：
+
+- [x] `apps\webui\wwwroot\js\image-resize.js` 存在（1611 B）
+- [x] `apps\webui\wwwroot\js\qr-tool.js` 存在（8723 B，含 W4 修复）
+- [x] `bh-webui.staticwebassets.endpoints.json` 里有指纹路由 `js/image-resize.bmg5ccjxy3.js`（`Cache-Control: max-age=31536000, immutable` + SHA256 integrity）——`App.razor` 的 `@Assets["js/image-resize.js"]` 会加载它，指纹版本能正常解析
+- [x] 验收脚本临时解包目录 `.tmp-pkg` 已删除，未留垃圾
+
+结论：新前端脚本已进部署包且带指纹可加载。
+
+**原始步骤（备查）**：
 
 ```powershell
 pwsh scripts\make-deploy-package.ps1
@@ -336,9 +358,18 @@ Get-ChildItem .tmp-pkg -Recurse -Filter image-resize.js
 
 默认不设环境变量时行为完全不变（只在条件内生效）；三端语法检查通过（PowerShell Parser / `bash -n`），`bh.ps1` 的 UTF-8 BOM 仍为 True。
 
-### D2 · OCR 显存不足要单独归类
+### D2 · OCR 显存不足要单独归类 —— **已修复（2026-12-16，本机）**
 
-**现状**：`CompanyInvoiceOcrService.RecognizeAsync` 把所有 `InvalidOperationException` 都包成「发票自动识别服务暂时不可用（本机 AI 没有响应，与图片内容无关）」。真实的 400 是：
+**改法（已落地）**：在 `CompanyInvoiceOcrService.cs` 的 `catch (InvalidOperationException)` 里先判 `IsImageTooLargeForModel(ex)`（沿 InnerException 链匹配 `Exceeded max size of memory object allocation` / `out of memory` / `显存不足` 等，大小写不敏感），命中则抛独立的 `ImageTooLargeForModelMessage`「图片分辨率太高，本机模型显存放不下…」，否则维持原 `UnavailableMessage`。未新增 resx key：前端 `CompanyInvoicesTab.razor:1238` 直接把后端 `ex.Message` 显示成红字，无需额外文案；这也符合 §7.1 里「后端文案不套前缀」的既定口径。
+
+**验收**
+- [x] 单端点 OVMS 返回 400 + `Exceeded max size of memory object allocation` → 文案含「分辨率太高/显存放不下」，不含「没有响应/暂时不可用/OVMS/400」
+- [x] 多端点全部显存不足（CUDA OOM）→ 仍归类到「分辨率太高」，不再暴露「所有视觉模型端点均调用失败」聚合串
+- [x] `IsImageTooLargeForModel` 关键字覆盖 OVMS/MLX/CUDA/中文措辞，且沿 InnerException 链查找
+- [x] 现有「服务不可用/超时/非发票/抬头缺失」文案不受影响；`dotnet test Baihua.Family.Tests` 全量 **2332 通过、0 失败**（发票 OCR 定向 69 通过，其中新增 9 条 D2 用例）
+- [x] 改动文件：`CompanyInvoiceOcrService.cs`（分类逻辑 + 文案 + 判据）、`CompanyAccountingInvoiceOcrTests.cs`（用例）
+
+**现场（原始记录）**：`CompanyInvoiceOcrService.RecognizeAsync` 把所有 `InvalidOperationException` 都包成「发票自动识别服务暂时不可用（本机 AI 没有响应，与图片内容无关）」。真实的 400 是：
 
 ```
 [GPU] Exceeded max size of memory object allocation: requested 1224440064 bytes

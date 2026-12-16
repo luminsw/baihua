@@ -25,6 +25,11 @@ window.generateQRCode = function (container, text) {
  * Blazor Server 时序问题：条件块内的容器可能尚未渲染（ElementReference 未解析），
  * 传 id 时内部轮询等待元素出现（最多 2s），彻底避免 "appendChild is not a function" 崩溃。
  * 返回 Promise<boolean>（生成成功与否），Blazor 侧可用 InvokeAsync<bool> 接收。
+ *
+ * 注意：多个页面共用本函数，首页 / 其它 tab 上目标容器本来就不存在（例如
+ * #aikey-qr-container 只属于 AI Key 面板）。轮询超时后静默返回 false，不写 console.error——
+ * 否则每次加载首页都会多一条错误日志，掩盖真正的故障，也让冒烟脚本被迫加白名单。
+ * 关心结果的调用方（通用二维码）已通过 InvokeAsync<bool> 的 false 显示可读错误。
  */
 window.generateCompactQRCode = function (containerOrId, text) {
     return new Promise((resolve) => {
@@ -43,7 +48,8 @@ window.generateCompactQRCode = function (containerOrId, text) {
                 if (el) {
                     resolve(renderCompactQR(el, text));
                 } else {
-                    console.error('QR container not found:', containerOrId);
+                    // 容器在共享页面上本就不存在（如首页没有 AI Key 面板），属正常情况：
+                    // 静默返回 false，不制造 console 错误。见函数头部说明。
                     resolve(false);
                 }
             }

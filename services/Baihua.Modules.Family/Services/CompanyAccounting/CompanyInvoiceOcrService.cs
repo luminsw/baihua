@@ -79,6 +79,14 @@ public sealed class CompanyInvoiceOcrService
         }
         catch (InvalidOperationException ex)
         {
+            // 显存不足（图片分辨率过高）是独立的失败类别：OVMS/MLX-VLM 会以 400 返回
+            // "Exceeded max size of memory object allocation"，与「AI 没响应」无关。
+            // 必须单独归类，否则用户会把「图太大」当成服务故障反复重试（第 12 轮 D2）。
+            if (IsImageTooLargeForModel(ex))
+            {
+                _logger.LogWarning(ex, "发票 OCR 视觉模型显存不足，图片分辨率过高（端点 {Targets}）", DescribeTargets());
+                throw new InvalidOperationException(ImageTooLargeForModelMessage, ex);
+            }
             _logger.LogWarning(ex, "发票 OCR 视觉模型调用失败（端点 {Targets}）", DescribeTargets());
             throw new InvalidOperationException(UnavailableMessage, ex);
         }
@@ -133,6 +141,42 @@ public sealed class CompanyInvoiceOcrService
 
     private const string UnavailableMessage =
         "发票自动识别服务暂时不可用（本机 AI 没有响应，与图片内容无关），可稍后重试或手工填写下方表单后保存。";
+
+    /// <summary>
+    /// 显存不足（图片分辨率过高）专用文案。与 UnavailableMessage 严格区分：
+    /// 这条失败是「图太大撑爆显存」，用户该换小图，而不是重试等 AI 恢复。
+    /// </summary>
+    private const string ImageTooLargeForModelMessage =
+        "图片分辨率太高，本机模型显存放不下，无法自动识别；请换一张更小的图片（前端会自动把长边压到 1600），或手工填写下方表单后保存。";
+
+    /// <summary>
+    /// 判断错误是否来自视觉模型的显存/图片过大限制。OVMS（Intel GPU 插件）会返回
+    /// 400 + "Exceeded max size of memory object allocation"，MLX-VLM 也可能用
+    /// "out of memory" 之类的措辞；多端点失败时 DescribeDetailedAsync 会把原始
+    /// 消息聚合进外层异常，所以沿 InnerException 链一路找。
+    /// </summary>
+    internal static bool IsImageTooLargeForModel(Exception ex)
+    {
+        if (ex is null) return false;
+        // 命中的关键字（大小写不敏感）：覆盖 OVMS / CUDA / MLX 常见措辞
+        string[] markers =
+        [
+            "exceeded max size of memory object allocation",
+            "max size of memory object allocation",
+            "out of memory",
+            "显存不足",
+            "显存不够"
+        ];
+        for (Exception? cur = ex; cur != null; cur = cur.InnerException)
+        {
+            var msg = cur.Message;
+            if (string.IsNullOrEmpty(msg)) continue;
+            foreach (var marker in markers)
+                if (msg.Contains(marker, StringComparison.OrdinalIgnoreCase))
+                    return true;
+        }
+        return false;
+    }
 
     private static bool HasSubstantiveInvoiceFields(CompanyInvoiceOcrResultDto parsed)
         => !string.IsNullOrWhiteSpace(parsed.Number)

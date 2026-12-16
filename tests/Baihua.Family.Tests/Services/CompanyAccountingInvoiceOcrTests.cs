@@ -375,6 +375,87 @@ public class CompanyAccountingInvoiceOcrTests
         Assert.DoesNotContain("500", ex.Message);
     }
 
+    /// <summary>D2：显存不足要与「AI 没响应」分开归类，文案指向「换小图」而不是「重试」。</summary>
+    [Fact]
+    public async Task RecognizeAsync_ImageTooLargeForModel_ReportsResolutionTooHigh()
+    {
+        var (svc, handler) = CreateService();
+        // OVMS（Intel GPU 插件）对 2600×1733 大图的真实 400 响应体
+        handler.Handler = (_, _) => Json(HttpStatusCode.BadRequest,
+            "{\"error\":\"[GPU] Exceeded max size of memory object allocation: requested 1224440064 bytes\"}");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+            {
+                ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng())
+            }));
+
+        Assert.Contains("分辨率太高", ex.Message);
+        Assert.Contains("显存放不下", ex.Message);
+        Assert.Contains("手工填写", ex.Message);
+        Assert.DoesNotContain("没有响应", ex.Message);
+        Assert.DoesNotContain("暂时不可用", ex.Message);
+        Assert.DoesNotContain("OVMS", ex.Message);
+        Assert.DoesNotContain("400", ex.Message);
+        Assert.DoesNotContain("Exceeded", ex.Message);
+    }
+
+    /// <summary>多端点全部因大图失败时，聚合错误消息仍要归类到「分辨率太高」。</summary>
+    [Fact]
+    public async Task RecognizeAsync_AllEndpointsMemoryError_ReportsResolutionTooHigh()
+    {
+        var (svc, handler) = CreateService(o =>
+        {
+            o.VisionEndpoints =
+            [
+                new VisionEndpointOption
+                {
+                    Id = "mlx-vlm", Label = "MLX 视觉模型", BaseUrl = "http://127.0.0.1:8011",
+                    Model = "mlx-vl", Priority = 10, Runtime = "mlx-vlm"
+                },
+                new VisionEndpointOption
+                {
+                    Id = "ovms", Label = "OVMS", BaseUrl = "http://127.0.0.1:8000",
+                    Model = "qwen3-vl-4b", Priority = 20, Runtime = "ovms"
+                }
+            ];
+        });
+        handler.Handler = (_, _) => Json(HttpStatusCode.BadRequest,
+            "{\"error\":\"CUDA out of memory: requested 1224440064 bytes\"}");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+            {
+                ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng())
+            }));
+
+        Assert.Contains("分辨率太高", ex.Message);
+        Assert.DoesNotContain("没有响应", ex.Message);
+        Assert.DoesNotContain("所有视觉模型端点", ex.Message);
+        Assert.DoesNotContain("out of memory", ex.Message);
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData("OVMS 返回 400: [GPU] Exceeded max size of memory object allocation: requested 1 bytes", true)]
+    [InlineData("CUDA out of memory", true)]
+    [InlineData("显存不足，换个小一点的图", true)]
+    [InlineData("invalid image format", false)]
+    [InlineData("请求超时", false)]
+    [InlineData("", false)]
+    public void IsImageTooLargeForModel_DetectsOomPhrasing(string message, bool expected)
+        => Assert.Equal(expected, CompanyInvoiceOcrService.IsImageTooLargeForModel(new InvalidOperationException(message)));
+
+    [Fact]
+    public void IsImageTooLargeForModel_WalksInnerExceptions()
+    {
+        var inner = new InvalidOperationException("Exceeded max size of memory object allocation");
+        Assert.True(CompanyInvoiceOcrService.IsImageTooLargeForModel(
+            new InvalidOperationException("调用失败", inner)));
+        Assert.False(CompanyInvoiceOcrService.IsImageTooLargeForModel(
+            new InvalidOperationException("调用失败", new HttpRequestException("Connection refused"))));
+    }
+
     [Fact]
     public async Task RecognizeAsync_OvmsUnreachable_ReportsPlainServiceUnavailableMessage()
     {

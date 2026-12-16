@@ -156,10 +156,11 @@ C:\Users\lumin\src\
   "退出→重开"会变成死循环（2026-12-04 实测每 ~48s 重启一次、连跑 7 轮，靠 `launchctl remove <label>` 才收场）。
   需要重启时把「⌘Q 再打开」交给用户。插件与配置的加载规则（哪些改动需要重启、哪些刷新即可）见
   `docs/DSH_INTEGRATION.md` §6「macOS（DSH 桌面版）的安装要点」。
-- **服务运行由用户手动按需启停**，助手不自动拉起/保持后台进程：
+- **服务按需启停；助手改过代码、为验证改动确有必要重启时可以自行重启**（2026-12-16 用户明确授权）：
   - Baihua.Server **8788**（单一后端）、Baihua.Web **5177**（OpenVINO 推理跑在 Windows `ovms` 容器 / Linux 独立 OVMS 容器（REST :8000））
   - 启停统一用 `bh start` / `bh stop`；开发调试可单独 `dotnet watch run`
-  - 若某服务未监听，先询问用户是否需要启动，不要擅自拉起
+  - **改了代码且需让新产物生效**（前端静态资源 / 后端 DLL 已重新构建）时，助手可直接 `bh build` / `bh stop` → `bh start` 并自检对应端口健康码，无需先询问
+  - 与改代码无关的单纯拉起（服务本就停着、只为浏览或观察）仍先询问用户，不擅自拉起长期后台进程；验证完不保留多余常驻进程，原本停着的服务验证后停回去
 - **WebUI 与后端之间的共享数据类型和 API 接口定义必须放在 `Baihua.Contracts`**，两边禁止各自重复定义。新增或修改 API 契约时，先更新 Contracts，再让两边引用同一版本。
 - **共享业务服务（如 `VaultSettingsService`、`VaultNoteIndexer`）放在 `Baihua.Core`**，`Baihua.Modules.Family`、`Baihua.Modules.Ai` 和 `Baihua.Modules.Vault` 均通过引用 `Baihua.Core` 使用（同进程直调）。
 - **跨模块调用只经 `Baihua.Core.Modules` 下的接口**（`IBaihuaModule`、`IVaultQueryService`、`IComfyArtworkStore`、`IEmbeddingConfigProvider`、`IAiConfigService`）——**进程内直调，不再有模块间 HTTP**。禁止重引入服务间 HTTP 客户端或转发中间件。
