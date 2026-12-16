@@ -38,7 +38,12 @@ catch (Exception)
 
 var builder = WebApplication.CreateBuilder(args);
 
-var dataProtectionKeyPath = Path.Combine(AppContext.BaseDirectory, "data", "dp-keys");
+// 运行期状态必须放在发布目录之外。发布目录（$BIN_DIR/webui）整体会被替换：
+// macOS 的 bh deploy 走「暂存 → mv 切换 → 删旧目录」，状态若在目录内会随旧产物一起被删，
+// Data Protection key 每部署一次就换新，所有已登录用户的 cookie 随即失效（被踢回授权页）。
+// 统一放 BaseDirectory/../data（即 $BIN_DIR/data），发布只动 $BIN_DIR/<svc>，不会碰到它。
+var stateRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "data"));
+var dataProtectionKeyPath = Path.Combine(stateRoot, "dp-keys");
 Directory.CreateDirectory(dataProtectionKeyPath);
 builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeyPath))

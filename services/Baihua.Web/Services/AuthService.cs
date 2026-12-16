@@ -18,10 +18,12 @@ public class AuthService
     // 令牌有效期（小时）
     private const int TokenExpiryHours = 24;
 
-    // 令牌持久化文件（存到项目 data/ 目录，重启后不丢失）
-    // 存到项目 bin 同级 data/ 目录
+    // 令牌持久化文件，与 Program.cs 的 Data Protection key 同一位置：BaseDirectory/../data。
+    // 原实现从 BaseDirectory 上跳五级找 "data/auth-tokens.json"，那只在开发态（bin/Debug/netX.y）成立；
+    // 发布形态的 BaseDirectory 是 $BIN_DIR/webui，五级之上是文件系统根目录，建目录必然失败，
+    // SaveTokens 异常又被吞掉，结果就是进程一重启 token 全空、用户被踢回授权页。
     private static readonly string TokensFilePath = Path.GetFullPath(
-        Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "..", "..", "data", "auth-tokens.json"));
+        Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "data", "auth-tokens.json"));
 
     // 活跃会话令牌（tokenId -> 过期时间）
     private ConcurrentDictionary<string, DateTime> _activeTokens = new();

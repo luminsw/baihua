@@ -19,6 +19,15 @@
     display: block;
 }
 
+/* 互斥兜底：进入 retrying / failed 后，"正在重新连接"那句必须消失。
+   实测（第 10 轮）两句会同时显示——Blazor 切状态时不保证清掉 components-reconnect-show，
+   而上面 first-attempt 的 display:block 就靠这个类生效。特异性相同，靠顺序压住。 */
+#components-reconnect-modal.components-reconnect-retrying .components-reconnect-first-attempt-visible,
+#components-reconnect-modal.components-reconnect-failed .components-reconnect-first-attempt-visible,
+#components-reconnect-modal.components-reconnect-failed .components-reconnect-repeated-attempt-visible {
+    display: none;
+}
+
 
 #components-reconnect-modal {
     background-color: white;
