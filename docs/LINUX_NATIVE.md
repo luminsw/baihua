@@ -70,8 +70,8 @@ bh open-webui status / logs 100
 ```bash
 # 仓库内
 bh install              # 安装 CLI 定位器 + systemd 单元（enable，不启动）
-bh build                # 发布到 ~/.baihua/bin（发布前会停对应服务）
-bh start                # 启动 server → webui
+bh build                # 可单独发布到 ~/.baihua/bin（发布前会停对应服务）
+bh start                # 启动 server → webui（缺产物时先自动构建）
 bh status               # 状态 / HTTP 健康 / 数据库
 bh doctor               # 体检：systemd / dotnet / 单元 / 端口 / 磁盘 / 数据库 / FTS5 / nginx
 
@@ -97,7 +97,7 @@ curl -fsSL https://raw.githubusercontent.com/luminsw/baihua/main/scripts/install
 
 | 命令 | 作用 |
 |---|---|
-| `bh start\|stop\|restart [server\|webui]` | 控制服务（省略 = 全部） |
+| `bh start\|stop\|restart [server\|webui]` | 控制服务（省略 = 全部；start/restart 缺产物时自动构建） |
 | `bh status [--json]` | 状态；`--json` 供 DSH 插件消费 |
 | `bh logs <server\|webui> [n] [-f]` | journald 日志 |
 | `bh build [server\|webui]` | 发布产物（会先停服务：Linux 不允许写运行中的可执行文件） |

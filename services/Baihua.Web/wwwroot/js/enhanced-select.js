@@ -47,7 +47,6 @@
         if (originalSelect.dataset.enhancedMode === 'native') return;
 
         const optionCount = originalSelect.options.length;
-        const isDisabled = originalSelect.disabled;
         // 长文本/大量选项的选择器可显式要求用下拉（data-enhanced-mode="dropdown"）
         const forceDropdown = originalSelect.dataset.enhancedMode === 'dropdown';
 
@@ -57,9 +56,9 @@
         wrapper.appendChild(originalSelect);
 
         if (!forceDropdown && optionCount <= CHIP_THRESHOLD) {
-            renderChips(wrapper, originalSelect, isDisabled);
+            renderChips(wrapper, originalSelect);
         } else {
-            renderDropdown(wrapper, originalSelect, isDisabled);
+            renderDropdown(wrapper, originalSelect);
         }
 
         originalSelect.style.display = 'none';
@@ -67,11 +66,11 @@
     }
 
     // ========== Chip 模式（选项少，平铺显示）==========
-    function renderChips(wrapper, originalSelect, isDisabled) {
+    function renderChips(wrapper, originalSelect) {
         wrapper.classList.add('enhanced-select-chips-mode');
 
         const chipsContainer = document.createElement('div');
-        chipsContainer.className = 'enhanced-select-chips' + (isDisabled ? ' disabled' : '');
+        chipsContainer.className = 'enhanced-select-chips';
         wrapper.appendChild(chipsContainer);
 
         function buildChips() {
@@ -82,10 +81,13 @@
                 originalSelect.removeEventListener('change', buildChips);
                 chipsContainer.remove();
                 wrapper.classList.remove('enhanced-select-chips-mode');
-                renderDropdown(wrapper, originalSelect, originalSelect.disabled);
+                renderDropdown(wrapper, originalSelect);
                 return;
             }
 
+            // disabled 会随 Blazor 状态异步变化，不能只在初始化时读一次
+            const disabled = originalSelect.disabled;
+            chipsContainer.classList.toggle('disabled', disabled);
             chipsContainer.innerHTML = '';
             for (let i = 0; i < originalSelect.options.length; i++) {
                 const opt = originalSelect.options[i];
@@ -93,9 +95,9 @@
                 chip.type = 'button';
                 chip.className = 'enhanced-select-chip' + (opt.selected ? ' selected' : '');
                 chip.textContent = opt.text;
-                chip.disabled = isDisabled;
+                chip.disabled = disabled;
                 chip.addEventListener('click', function () {
-                    if (isDisabled) return;
+                    if (originalSelect.disabled) return;
                     originalSelect.value = opt.value;
                     originalSelect.dispatchEvent(new Event('change', { bubbles: true }));
                     buildChips();
@@ -106,20 +108,20 @@
 
         originalSelect.addEventListener('change', buildChips);
 
-        // 监听 value 变化和子节点变化（Blazor 重新渲染 option 列表）
+        // 监听 value / disabled / 子节点变化（Blazor 异步加载选项并解除禁用）
         const observer = new MutationObserver(buildChips);
-        observer.observe(originalSelect, { attributes: true, attributeFilter: ['value'], childList: true, subtree: true });
+        observer.observe(originalSelect, { attributes: true, attributeFilter: ['value', 'disabled'], childList: true, subtree: true });
         hookValueChange(originalSelect, buildChips);
 
         buildChips();
     }
 
     // ========== 下拉框模式（选项多，可搜索）==========
-    function renderDropdown(wrapper, originalSelect, isDisabled) {
+    function renderDropdown(wrapper, originalSelect) {
         wrapper.classList.add('enhanced-select-dropdown-mode');
 
         const trigger = document.createElement('div');
-        trigger.className = 'enhanced-select-trigger' + (isDisabled ? ' disabled' : '');
+        trigger.className = 'enhanced-select-trigger';
         wrapper.appendChild(trigger);
 
         const dropdown = document.createElement('div');
@@ -177,7 +179,7 @@
         }
 
         function openDropdown() {
-            if (isOpen || isDisabled) return;
+            if (isOpen || originalSelect.disabled) return;
             isOpen = true;
             wrapper.classList.add('open');
             searchBox.value = '';
@@ -191,6 +193,13 @@
             isOpen = false;
             wrapper.classList.remove('open');
             dropdown.style.display = 'none';
+        }
+
+        function syncDisabled() {
+            const disabled = originalSelect.disabled;
+            trigger.classList.toggle('disabled', disabled);
+            searchBox.disabled = disabled;
+            if (disabled) closeDropdown();
         }
 
         trigger.addEventListener('click', function (e) {
@@ -222,12 +231,13 @@
             }
         });
 
-        // 监听 value 变化和子节点变化（Blazor 重新渲染 option 列表）
+        // 监听 value / disabled / 子节点变化（Blazor 重新渲染 option 列表并解除禁用）
         const observer = new MutationObserver(function () {
+            syncDisabled();
             updateTrigger();
             buildOptions('');
         });
-        observer.observe(originalSelect, { attributes: true, attributeFilter: ['value'], childList: true, subtree: true });
+        observer.observe(originalSelect, { attributes: true, attributeFilter: ['value', 'disabled'], childList: true, subtree: true });
 
         originalSelect.addEventListener('change', updateTrigger);
         hookValueChange(originalSelect, updateTrigger);
@@ -238,6 +248,7 @@
             }
         });
 
+        syncDisabled();
         updateTrigger();
         buildOptions('');
     }

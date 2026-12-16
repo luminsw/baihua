@@ -34,8 +34,8 @@ brew install dotnet
 curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 11.0
 
 ./tools/bh/bh.sh install    # 写 LaunchAgent + 定位器 ~/.local/bin/bh（--no-load 只写不加载）
-bh build                    # 发布两个服务到 ~/.baihua/bin（自动 -r osx-arm64 / osx-x64）
-bh start                    # 启动 server → webui，并等到接口真的可用
+bh build                    # 可单独发布两个服务到 ~/.baihua/bin（自动 -r osx-arm64 / osx-x64）
+bh start                    # 启动 server → webui（缺产物时先自动构建），并等到接口真的可用
 bh status --json            # DSH 插件消费的状态
 bh doctor [--json]          # 体检
 ```

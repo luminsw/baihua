@@ -159,7 +159,7 @@ bh — 百花 macOS 原生服务管理（launchd + SQLite）
   bh install [--no-load]     安装 CLI 定位器 + launchd 单元 + 桌面入口「百花」
   bh build [server|webui|all] 发布 .NET 产物到 $BAIHUA_HOME/bin（会先停对应服务）
   bh deploy                  依次 build → install → start
-  bh start|stop|restart [server|webui]   控制服务（省略 = 全部）
+  bh start|stop|restart [server|webui]   控制服务（省略 = 全部；start/restart 缺产物时自动构建）
   bh status [--json]         服务状态 / HTTP 健康 / 数据库路径（--json 供 DSH 插件消费）
   bh doctor [--json]         体检（--json 输出 checks[]，供 DSH 卡片）
   bh logs <server|webui> [n] [-f]   日志文件（-f 跟随）
@@ -329,12 +329,18 @@ require_dotnet() {
     fi
 }
 
-require_built_services() {
-    local target="${1:-all}" svc bin
+ensure_built_services() {
+    local target="${1:-all}" svc bin missing=""
     for svc in $SERVICES; do
         [ "$target" = all ] || [ "$target" = "$svc" ] || continue
         bin="$(bin_for "$svc")"
-        [ -x "$bin" ] || die "缺少 ${bin}；请先执行 bh build $svc"
+        [ -x "$bin" ] || missing="$missing $svc"
+    done
+    [ -n "$missing" ] || return 0
+    tag build
+    info "缺少发布产物（${missing# }），先自动构建"
+    for svc in $missing; do
+        build_services "$svc"
     done
 }
 
@@ -668,7 +674,7 @@ ENVEOF
         for svc in $SERVICES; do load_service "$svc"; done
         info "服务已加载（RunAtLoad）"
     fi
-    info "接下来: bh build && bh start（或 bh deploy）"
+    info "接下来: bh deploy（或 bh start，缺少产物会自动构建）"
 }
 
 uninstall_all() {
@@ -766,10 +772,11 @@ service_action() {
     local targets=() svc
     if [ -n "$only" ]; then
         targets=("$only")
-        [ "$action" = stop ] || require_built_services "$only"
     else
         for svc in $SERVICES; do targets+=("$svc"); done
-        [ "$action" = stop ] || require_built_services all
+    fi
+    if [ "$action" != "stop" ]; then
+        ensure_built_services "${only:-all}"
     fi
 
     tag "$action"
@@ -1075,7 +1082,7 @@ backup_data() {
     tar -tzf "$archive" >/dev/null 2>&1 || die "备份包校验失败：$archive"
     ( cd "$out" && shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256" )
     info "备份完成：${archive}（$(human_bytes "$(file_bytes "$archive")")）"
-    info "恢复：bh restore ${archive}（先 bh build 重新发布产物再 bh start）"
+    info "恢复：bh restore ${archive}（缺少产物时 bh start 会自动构建）"
 }
 
 restore_data() {
@@ -1108,7 +1115,7 @@ restore_data() {
     local svc
     for svc in $SERVICES; do render_runscript "$svc"; done
     info "恢复完成：$DATA_HOME"
-    info "产物需重新发布：bh build && bh start"
+    info "缺少产物时 bh start 会自动构建；也可执行 bh build && bh start"
 }
 
 migrate_database() {

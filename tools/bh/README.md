@@ -18,7 +18,7 @@ curl -sSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 11.0
 
 ./tools/bh/bh.sh install   # 写 LaunchAgent + 装定位器到 ~/.local/bin
 bh build                   # dotnet publish 到 ~/.baihua/bin/{server,webui}（自动 -r osx-arm64）
-bh start                   # server(8788) → webui(5177)
+bh start                   # server(8788) → webui(5177)（缺产物时先自动构建）
 bh status --json           # 供 DSH 插件消费的状态
 bh doctor                  # 体检：launchd / dotnet / 产物 / 端口 / SQLite / 磁盘
 bh dashboard               # 取 CLI token 并在浏览器打开 WebUI

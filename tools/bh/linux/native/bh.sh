@@ -130,7 +130,7 @@ bh — 百花 Linux 原生服务管理（systemd + SQLite）
   bh install [--no-enable]   安装 CLI 定位器 + systemd 单元 + 桌面入口「百花」（默认 enable，不启动）
   bh build [server|webui|all] 发布 .NET 产物到 $BAIHUA_HOME/bin（会先停对应服务）
   bh deploy                  依次 build → install → start
-  bh start|stop|restart [server|webui]   控制服务（省略 = 全部）
+  bh start|stop|restart [server|webui]   控制服务（省略 = 全部；start/restart 缺产物时自动构建）
   bh status [--json]         服务状态 / HTTP 健康 / 数据库路径（--json 供 DSH 插件消费）
   bh logs <server|webui> [n] [-f]   journald 日志（-f 跟随）
   bh doctor                  体检：systemd/dotnet/单元/端口/磁盘/数据库/FTS5/nginx
@@ -210,15 +210,21 @@ service_active() {
     systemctl is-active --quiet "$unit" 2>/dev/null
 }
 
-require_built_services() {
-    local target="${1:-all}" svc bin
+ensure_built_services() {
+    local target="${1:-all}" svc bin missing=""
     for svc in $SERVICES; do
         [ "$target" = all ] || [ "$target" = "$svc" ] || continue
         case "$svc" in
             server) bin="$BIN_DIR/server/bh-server" ;;
             webui)  bin="$BIN_DIR/webui/bh-webui" ;;
         esac
-        [ -x "$bin" ] || die "缺少 $bin；请先执行 bh build $svc"
+        [ -x "$bin" ] || missing="$missing $svc"
+    done
+    [ -n "$missing" ] || return 0
+    tag build
+    info "缺少发布产物（${missing# }），先自动构建"
+    for svc in $missing; do
+        build_services "$svc"
     done
 }
 
@@ -467,7 +473,7 @@ ENVEOF
 
     info "systemd 单元已安装（用户实例: $INSTANCE）"
     install_desktop_entry
-    info "接下来: bh build && bh deploy（或 bh start）"
+    info "接下来: bh deploy（或 bh start，缺少产物会自动构建）"
 }
 
 uninstall_all() {
@@ -582,11 +588,12 @@ service_action() {
     local units=() svc unit
     if [ -n "$only" ]; then
         units+=("$(unit_for "$only")")
-        require_built_services "$only"
     else
         # 先 server 后 webui（webui 的 unit 里也声明了 Requires/After，双保险）
         for svc in $SERVICES; do units+=("$(unit_for "$svc")"); done
-        require_built_services all
+    fi
+    if [ "$action" != "stop" ]; then
+        ensure_built_services "${only:-all}"
     fi
 
     tag "$action"
@@ -853,7 +860,7 @@ backup_data() {
         (cd "$out" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
     fi
     info "备份完成：$archive（$(human_bytes "$(stat -c '%s' "$archive")")）"
-    info "恢复：bh restore $archive（先 bh build 重新发布产物再 bh start）"
+    info "恢复：bh restore $archive（缺少产物时 bh start 会自动构建）"
 }
 
 restore_data() {
@@ -882,7 +889,7 @@ restore_data() {
     mkdir -p "$DATA_HOME/db" "$DATA_HOME/config" "$DATA_HOME/logs"
     [ -f "$DB_PATH" ] && chmod 0600 "$DB_PATH" 2>/dev/null || true
     info "恢复完成：$DATA_HOME"
-    info "产物需重新发布：bh build && bh start"
+    info "缺少产物时 bh start 会自动构建；也可执行 bh build && bh start"
 }
 
 migrate_database() {
