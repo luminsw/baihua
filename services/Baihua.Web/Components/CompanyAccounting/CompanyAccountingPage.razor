@@ -1,5 +1,6 @@
 @inject Baihua.Web.Services.IApiService ApiService
 @inject IJSRuntime JSRuntime
+@inject NavigationManager Nav
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 
 <PageTitle>@L["CompanyAccounting_PageTitle"]</PageTitle>
@@ -49,27 +50,27 @@
     </div>
 
     <div class="ca-tabs" role="tablist">
-        <button type="button" role="tab" aria-selected="@(_tab == "ledger")"
+        <button type="button" role="tab" aria-selected="@(_tab == "ledger" ? "true" : "false")"
                 class="ca-tab @(_tab == "ledger" ? "active" : "")" @onclick='() => SelectTab("ledger")'>
             @L["CompanyAccounting_TabLedger"]
         </button>
-        <button type="button" role="tab" aria-selected="@(_tab == "accounts")"
+        <button type="button" role="tab" aria-selected="@(_tab == "accounts" ? "true" : "false")"
                 class="ca-tab @(_tab == "accounts" ? "active" : "")" @onclick='() => SelectTab("accounts")'>
             @L["CompanyAccounting_TabAccounts"]
         </button>
-        <button type="button" role="tab" aria-selected="@(_tab == "categories")"
+        <button type="button" role="tab" aria-selected="@(_tab == "categories" ? "true" : "false")"
                 class="ca-tab @(_tab == "categories" ? "active" : "")" @onclick='() => SelectTab("categories")'>
             @L["CompanyAccounting_TabCategories"]
         </button>
-        <button type="button" role="tab" aria-selected="@(_tab == "invoices")"
+        <button type="button" role="tab" aria-selected="@(_tab == "invoices" ? "true" : "false")"
                 class="ca-tab @(_tab == "invoices" ? "active" : "")" @onclick='() => SelectTab("invoices")'>
             @L["CompanyAccounting_TabInvoices"]
         </button>
-        <button type="button" role="tab" aria-selected="@(_tab == "tax")"
+        <button type="button" role="tab" aria-selected="@(_tab == "tax" ? "true" : "false")"
                 class="ca-tab @(_tab == "tax" ? "active" : "")" @onclick='() => SelectTab("tax")'>
             @L["CompanyAccounting_TabTax"]
         </button>
-        <button type="button" role="tab" aria-selected="@(_tab == "import")"
+        <button type="button" role="tab" aria-selected="@(_tab == "import" ? "true" : "false")"
                 class="ca-tab @(_tab == "import" ? "active" : "")" @onclick='() => SelectTab("import")'>
             @L["CompanyAccounting_TabImport"]
         </button>
@@ -85,7 +86,7 @@
     }
     else if (_tab == "invoices")
     {
-        <CompanyInvoicesTab @key="_activeBookId" />
+        <CompanyInvoicesTab @key="_activeBookId" BookId="_activeBookId" />
     }
     else if (_tab == "tax")
     {
@@ -332,14 +333,33 @@
     {
         _returnToImportAfterAccountSave = false;
         _accountCreatedNotice = null;
+        SetTab(tab);
+    }
+
+    /// <summary>
+    /// 切换 tab 的唯一入口：同步地址栏 ?tab=，让刷新后落回原 tab。
+    /// 用 history.replaceState 而不是 NavigationManager.NavigateTo——后者会触发
+    /// 路由匹配与参数回传，同页多一次渲染且容易重复拉 books。
+    /// </summary>
+    private void SetTab(string tab)
+    {
         _tab = tab;
+        try
+        {
+            var path = new Uri(Nav.Uri).AbsolutePath;
+            _ = JSRuntime.InvokeVoidAsync("history.replaceState", null, "", path + "?tab=" + Uri.EscapeDataString(tab));
+        }
+        catch
+        {
+            // 地址栏回写失败不影响 tab 切换本身
+        }
     }
 
     private void GoToAccounts()
     {
         _returnToImportAfterAccountSave = true;
         _accountCreatedNotice = null;
-        _tab = "accounts";
+        SetTab("accounts");
     }
 
     private void HandleAccountCreated(CompanyAccountDto account)
@@ -347,7 +367,7 @@
         if (!_returnToImportAfterAccountSave) return;
         _returnToImportAfterAccountSave = false;
         _accountCreatedNotice = L["CompanyAccounting_AccountCreatedReturnImport", account.Name];
-        _tab = "import";
+        SetTab("import");
     }
 
     private void HandleImportedMonth(DateTime month)

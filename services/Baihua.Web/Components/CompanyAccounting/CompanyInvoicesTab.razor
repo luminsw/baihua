@@ -1,11 +1,14 @@
 @using Baihua.Contracts.CompanyAccounting
 @using Microsoft.AspNetCore.Components.Forms
+@using System.Globalization
 @using System.Text
+@using System.Text.Json
 @using System.Threading
 @using Baihua.Web.Services
 @implements IDisposable
 @inject Baihua.Web.Services.IApiService ApiService
 @inject IJSRuntime JSRuntime
+@inject ILogger<CompanyInvoicesTab> Logger
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 
 @if (_loading)
@@ -206,6 +209,14 @@ else
                     <div class="form-text small">@L["CompanyAccounting_InvoiceAttachmentReplaceHint"]</div>
                 </div>
             }
+            @if (_draftFound is { } draft)
+            {
+                <div id="ca-inv-draft-notice" class="alert alert-warning d-flex flex-wrap align-items-center gap-2 py-1 px-2 small mb-2" role="status">
+                    <span>@L["CompanyAccounting_DraftFound", draft.SavedAt ?? ""]</span>
+                    <button type="button" id="ca-inv-draft-restore" class="btn btn-sm btn-outline-primary py-0 px-2" @onclick="RestoreDraft">@L["CompanyAccounting_DraftRestore"]</button>
+                    <button type="button" id="ca-inv-draft-discard" class="btn btn-sm btn-outline-secondary py-0 px-2" @onclick="DiscardDraft">@L["CompanyAccounting_DraftDiscard"]</button>
+                </div>
+            }
             @if (_ocrMessage != null)
             {
                 <div id="ca-inv-ocr-message" class="small mb-2 @OcrMessageCss"
@@ -223,7 +234,7 @@ else
                 </div>
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-kind">@L["CompanyAccounting_InvoiceKind"]</label>
-                    <select id="ca-inv-kind" class="form-select form-select-sm" @bind="_formKind">
+                    <select id="ca-inv-kind" class="form-select form-select-sm" @bind="_formKind" @bind:after="QueueDraftSave">
                         <option value="@CompanyInvoiceKinds.General">@L["CompanyAccounting_KindGeneral"]</option>
                         <option value="@CompanyInvoiceKinds.Special">@L["CompanyAccounting_KindSpecial"]</option>
                         <option value="@CompanyInvoiceKinds.Other">@L["CompanyAccounting_KindOther"]</option>
@@ -231,20 +242,20 @@ else
                 </div>
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-status">@L["CompanyAccounting_InvoiceStatus"]</label>
-                    <select id="ca-inv-status" class="form-select form-select-sm" @bind="_formStatus">
+                    <select id="ca-inv-status" class="form-select form-select-sm" @bind="_formStatus" @bind:after="QueueDraftSave">
                         <option value="@CompanyInvoiceStatuses.Valid">@L["CompanyAccounting_StatusValid"]</option>
                         <option value="@CompanyInvoiceStatuses.Void">@L["CompanyAccounting_StatusVoid"]</option>
                     </select>
                 </div>
                 <div class="col-12 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-date">@L["CompanyAccounting_InvoiceIssueDate"]</label>
-                    <input id="ca-inv-date" type="date" class="form-control form-control-sm" @bind="_formDate" />
+                    <input id="ca-inv-date" type="date" class="form-control form-control-sm" @bind="_formDate" @bind:after="QueueDraftSave" />
                 </div>
 
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-number">@L["CompanyAccounting_InvoiceNumber"]</label>
                     <input id="ca-inv-number" class="form-control form-control-sm" maxlength="40"
-                           placeholder="@L["CompanyAccounting_InvoiceNumberPlaceholder"]" @bind="_formNumber"
+                           placeholder="@L["CompanyAccounting_InvoiceNumberPlaceholder"]" @bind="_formNumber" @bind:after="QueueDraftSave"
                            @ref="_numberInputRef"
                            aria-invalid="@AriaInvalid(_formErrorField, InvoiceErrorField.Number)"
                            aria-describedby="@AriaDescribedBy(_formErrorField, InvoiceErrorField.Number)" />
@@ -252,29 +263,29 @@ else
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-code">@L["CompanyAccounting_InvoiceCode"]</label>
                     <input id="ca-inv-code" class="form-control form-control-sm" maxlength="40"
-                           placeholder="@L["CompanyAccounting_InvoiceCodePlaceholder"]" @bind="_formCode" />
+                           placeholder="@L["CompanyAccounting_InvoiceCodePlaceholder"]" @bind="_formCode" @bind:after="QueueDraftSave" />
                 </div>
                 <div class="col-12 col-md-6">
                     <label class="form-label small mb-1" for="ca-inv-counterparty">@L["CompanyAccounting_InvoiceCounterpartyName"]</label>
                     <input id="ca-inv-counterparty" class="form-control form-control-sm" maxlength="100"
-                           placeholder="@L["CompanyAccounting_InvoiceCounterpartyPlaceholder"]" @bind="_formCounterparty"
+                           placeholder="@L["CompanyAccounting_InvoiceCounterpartyPlaceholder"]" @bind="_formCounterparty" @bind:after="QueueDraftSave"
                            @ref="_counterpartyInputRef"
                            aria-invalid="@AriaInvalid(_formErrorField, InvoiceErrorField.Counterparty)"
                            aria-describedby="@AriaDescribedBy(_formErrorField, InvoiceErrorField.Counterparty)" />
                 </div>
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-taxno">@L["CompanyAccounting_InvoiceCounterpartyTaxNo"]</label>
-                    <input id="ca-inv-taxno" class="form-control form-control-sm" maxlength="40" @bind="_formTaxNo" />
+                    <input id="ca-inv-taxno" class="form-control form-control-sm" maxlength="40" @bind="_formTaxNo" @bind:after="QueueDraftSave" />
                 </div>
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-item">@L["CompanyAccounting_InvoiceItemName"]</label>
-                    <input id="ca-inv-item" class="form-control form-control-sm" maxlength="100" @bind="_formItemName" />
+                    <input id="ca-inv-item" class="form-control form-control-sm" maxlength="100" @bind="_formItemName" @bind:after="QueueDraftSave" />
                 </div>
 
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-taxrate">@L["CompanyAccounting_InvoiceTaxRate"]</label>
                     <input id="ca-inv-taxrate" type="number" step="0.01" min="0" max="1" class="form-control form-control-sm"
-                           placeholder="@L["CompanyAccounting_InvoiceTaxRatePlaceholder"]" @bind="_formTaxRate"
+                           placeholder="@L["CompanyAccounting_InvoiceTaxRatePlaceholder"]" @bind="_formTaxRate" @bind:after="QueueDraftSave"
                            @ref="_taxRateInputRef"
                            aria-invalid="@AriaInvalid(_formErrorField, InvoiceErrorField.TaxRate)"
                            aria-describedby="@AriaDescribedBy(_formErrorField, InvoiceErrorField.TaxRate)" />
@@ -282,7 +293,7 @@ else
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-excl">@L["CompanyAccounting_InvoiceAmountExclTax"]</label>
                     <input id="ca-inv-excl" type="number" step="0.01" class="form-control form-control-sm"
-                           placeholder="@L["CompanyAccounting_AmountPlaceholder"]" @bind="_formExcl"
+                           placeholder="@L["CompanyAccounting_AmountPlaceholder"]" @bind="_formExcl" @bind:after="QueueDraftSave"
                            @ref="_exclInputRef"
                            aria-invalid="@AriaInvalid(_formErrorField, InvoiceErrorField.Amount)"
                            aria-describedby="@AriaDescribedBy(_formErrorField, InvoiceErrorField.Amount)" />
@@ -290,12 +301,12 @@ else
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-tax">@L["CompanyAccounting_InvoiceTaxAmount"]</label>
                     <input id="ca-inv-tax" type="number" step="0.01" class="form-control form-control-sm"
-                           placeholder="@L["CompanyAccounting_AmountPlaceholder"]" @bind="_formTax" />
+                           placeholder="@L["CompanyAccounting_AmountPlaceholder"]" @bind="_formTax" @bind:after="QueueDraftSave" />
                 </div>
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-total">@L["CompanyAccounting_InvoiceTotalAmount"]</label>
                     <input id="ca-inv-total" type="number" step="0.01" class="form-control form-control-sm"
-                           placeholder="@L["CompanyAccounting_AmountPlaceholder"]" @bind="_formTotal" />
+                           placeholder="@L["CompanyAccounting_AmountPlaceholder"]" @bind="_formTotal" @bind:after="QueueDraftSave" />
                 </div>
 
                 <div class="col-12">
@@ -320,7 +331,7 @@ else
                 <div class="col-12 col-md-6">
                     <label class="form-label small mb-1" for="ca-inv-note">@L["CompanyAccounting_Note"]</label>
                     <input id="ca-inv-note" class="form-control form-control-sm" maxlength="500"
-                           placeholder="@L["CompanyAccounting_NotePlaceholder"]" @bind="_formNote" />
+                           placeholder="@L["CompanyAccounting_NotePlaceholder"]" @bind="_formNote" @bind:after="QueueDraftSave" />
                 </div>
 
                 <div class="col-12">
@@ -815,6 +826,9 @@ else
 </style>
 
 @code {
+    /// <summary>当前账本；草稿按账本隔离，切换账本不会串。</summary>
+    [Parameter] public Guid BookId { get; set; }
+
     private bool _loading = true;
     private bool _refreshing;
     private bool _listLoading;
@@ -874,6 +888,8 @@ else
     // 原来只有 true/false，导致「PDF 已保留原件」这类提示被渲染成红字错误。
     private OcrNotice _ocrNotice;
     private const long MaxOcrImageBytes = 8 * 1024 * 1024;
+    // 送视觉模型前把长边压到这个尺寸：2600×1733 就已经让本机 GPU 显存分配失败
+    private const int OcrMaxEdgePx = 1600;
     private const long MaxOcrStructuredBytes = 20 * 1024 * 1024;
     private const long MaxAttachmentBytes = 20 * 1024 * 1024;
     private const int TransactionLinkOptionLimit = 200;
@@ -1095,6 +1111,7 @@ else
         _formError = null;
         _ocrMessage = null;
         _ocrNotice = OcrNotice.None;
+        QueueDraftSave();
     }
 
     private async Task OnOcrFileSelectedAsync(InputFileChangeEventArgs e)
@@ -1167,11 +1184,37 @@ else
             _ocrBusy = true;
             StartOcrProgress();
             StateHasChanged();
+
+            // 送模型的那份先压到长边 1600。手机拍的原图（3000×4000）会让本机视觉模型
+            // 显存不够而失败，报上来的却是「本机 AI 没有响应」，用户会当成服务故障反复重试。
+            // 只压缩送识别的数据，_pendingAttachment 仍然是用户选的原始文件。
+            var ocrBase64 = base64;
+            if (detected.Value.IsImage)
+            {
+                try
+                {
+                    using var raw = new MemoryStream(bytes);
+                    using var streamRef = new DotNetStreamReference(raw);
+                    var shrunk = await JSRuntime.InvokeAsync<OcrImageShrinkResult>(
+                        "bhResizeImageFromStream", streamRef, OcrMaxEdgePx);
+                    if (!string.IsNullOrEmpty(shrunk?.Base64))
+                    {
+                        ocrBase64 = shrunk!.Base64;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // 缩放只是降低显存压力，失败就按原图送；大图仍失败时后端会给出可读的说明。
+                    // 但要留一行日志：这里静默吞过一次（SignalR 消息上限），排查时毫无线索。
+                    Logger.LogDebug(ex, "发票图片预缩放失败，按原图送识别");
+                }
+            }
+
             var result = await ApiService.RecognizeCompanyInvoiceAsync(new CompanyInvoiceOcrRequest
             {
                 Direction = _formDirection,
                 FileName = file.Name,
-                ContentBase64 = base64
+                ContentBase64 = ocrBase64
             });
             ApplyOcrResult(result);
             // 模型可能把 5345.54 读成 5345：三项都有值时立即做自洽检查，
@@ -1402,6 +1445,8 @@ else
         _confirmRemoveAttachment = false;
         ClearExistingAttachmentFields();
         _ocrFileVersion++;
+        // 表单已清空：草稿同步清掉，否则下次进来会提示恢复一张已经保存过的发票
+        _ = ClearDraftAsync();
     }
 
     private void ClearExistingAttachmentFields()
@@ -1410,6 +1455,161 @@ else
         _existingAttachmentContentType = null;
         _existingAttachmentSize = null;
         _existingAttachmentUploadedAt = null;
+    }
+
+    // ---------- 发票表单草稿（localStorage） ----------
+    // 只解决「刷新/断线后表单内容全丢」。恢复不自动回填，必须用户点「恢复」，
+    // 否则旧草稿会覆盖他刚准备重新填的内容。
+    private const string DraftKeyPrefix = "bh:ca-inv-draft:";
+    private string DraftKey => DraftKeyPrefix + BookId.ToString("N");
+
+    private InvoiceDraft? _draftFound;
+    private bool _draftChecked;
+    private CancellationTokenSource? _draftSaveCts;
+
+    // bhResizeImageFromStream 的返回结构（JS 侧是 camelCase，反序列化大小写不敏感）
+    private sealed class OcrImageShrinkResult
+    {
+        public string? Base64 { get; set; }
+        public int Width { get; set; }
+        public int Height { get; set; }
+        public bool Resized { get; set; }
+    }
+
+    private sealed class InvoiceDraft
+    {
+        public string? Direction { get; set; }
+        public string? Kind { get; set; }
+        public string? Status { get; set; }
+        public string? Number { get; set; }
+        public string? Code { get; set; }
+        public string? Date { get; set; }
+        public string? Counterparty { get; set; }
+        public string? TaxNo { get; set; }
+        public string? ItemName { get; set; }
+        public string? TaxRate { get; set; }
+        public string? Excl { get; set; }
+        public string? Tax { get; set; }
+        public string? Total { get; set; }
+        public string? Note { get; set; }
+        public string? SavedAt { get; set; }
+
+        public bool IsEmpty =>
+            string.IsNullOrWhiteSpace(Number) && string.IsNullOrWhiteSpace(Code) &&
+            string.IsNullOrWhiteSpace(Counterparty) && string.IsNullOrWhiteSpace(TaxNo) &&
+            string.IsNullOrWhiteSpace(ItemName) && string.IsNullOrWhiteSpace(Excl) &&
+            string.IsNullOrWhiteSpace(Tax) && string.IsNullOrWhiteSpace(Total) &&
+            string.IsNullOrWhiteSpace(Note);
+    }
+
+    private InvoiceDraft BuildDraft() => new()
+    {
+        Direction = _formDirection,
+        Kind = _formKind,
+        Status = _formStatus,
+        Number = _formNumber,
+        Code = _formCode,
+        Date = _formDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        Counterparty = _formCounterparty,
+        TaxNo = _formTaxNo,
+        ItemName = _formItemName,
+        TaxRate = _formTaxRate?.ToString(CultureInfo.InvariantCulture),
+        Excl = _formExcl?.ToString(CultureInfo.InvariantCulture),
+        Tax = _formTax?.ToString(CultureInfo.InvariantCulture),
+        Total = _formTotal?.ToString(CultureInfo.InvariantCulture),
+        Note = _formNote,
+        SavedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+    };
+
+    /// <summary>字段变更后 300ms 防抖写入，避免每敲一个字都过一次 JS interop。</summary>
+    private void QueueDraftSave()
+    {
+        _draftSaveCts?.Cancel();
+        _draftSaveCts?.Dispose();
+        _draftSaveCts = new CancellationTokenSource();
+        var token = _draftSaveCts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(300, token);
+                if (token.IsCancellationRequested) return;
+                await InvokeAsync(SaveDraftAsync);
+            }
+            catch (OperationCanceledException) { }
+            catch { }
+        });
+    }
+
+    private async Task SaveDraftAsync()
+    {
+        try
+        {
+            var draft = BuildDraft();
+            if (draft.IsEmpty)
+            {
+                await JSRuntime.InvokeVoidAsync("localStorage.removeItem", DraftKey);
+                return;
+            }
+            await JSRuntime.InvokeVoidAsync("localStorage.setItem", DraftKey, JsonSerializer.Serialize(draft));
+        }
+        catch
+        {
+            // 草稿写失败不影响填表；断线时 JS interop 本来就会抛
+        }
+    }
+
+    private async Task ClearDraftAsync()
+    {
+        _draftFound = null;
+        try
+        {
+            await JSRuntime.InvokeVoidAsync("localStorage.removeItem", DraftKey);
+        }
+        catch { }
+    }
+
+    private void DiscardDraft() => _ = ClearDraftAsync();
+
+    private void RestoreDraft()
+    {
+        if (_draftFound is not { } d) return;
+
+        _formDirection = string.IsNullOrEmpty(d.Direction) ? _direction : d.Direction;
+        _formKind = string.IsNullOrEmpty(d.Kind) ? CompanyInvoiceKinds.General : d.Kind;
+        _formStatus = string.IsNullOrEmpty(d.Status) ? CompanyInvoiceStatuses.Valid : d.Status;
+        _formNumber = d.Number ?? "";
+        _formCode = d.Code ?? "";
+        _formDate = DateTime.TryParse(d.Date, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt)
+            ? dt
+            : DateTime.Today;
+        _formCounterparty = d.Counterparty ?? "";
+        _formTaxNo = d.TaxNo ?? "";
+        _formItemName = d.ItemName ?? "";
+        _formTaxRate = decimal.TryParse(d.TaxRate, NumberStyles.Number, CultureInfo.InvariantCulture, out var tr)
+            ? tr
+            : CompanyTaxDefaults.VatRate;
+        _formExcl = decimal.TryParse(d.Excl, NumberStyles.Number, CultureInfo.InvariantCulture, out var ex) ? ex : null;
+        _formTax = decimal.TryParse(d.Tax, NumberStyles.Number, CultureInfo.InvariantCulture, out var tx) ? tx : null;
+        _formTotal = decimal.TryParse(d.Total, NumberStyles.Number, CultureInfo.InvariantCulture, out var tt) ? tt : null;
+        _formNote = d.Note ?? "";
+        _draftFound = null;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _draftChecked) return;
+        _draftChecked = true;
+        try
+        {
+            var json = await JSRuntime.InvokeAsync<string?>("localStorage.getItem", DraftKey);
+            if (string.IsNullOrWhiteSpace(json)) return;
+            var draft = JsonSerializer.Deserialize<InvoiceDraft>(json);
+            if (draft is null || draft.IsEmpty) return;
+            _draftFound = draft;
+            StateHasChanged();
+        }
+        catch { }
     }
 
     /// <summary>

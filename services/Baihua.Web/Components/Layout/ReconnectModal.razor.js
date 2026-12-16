@@ -8,10 +8,49 @@ retryButton.addEventListener("click", retry);
 const resumeButton = document.getElementById("components-resume-button");
 resumeButton.addEventListener("click", resume);
 
+// 断线期间 Blazor 的 C# 代码不会再执行（circuit 已挂起/销毁），
+// 「本次识别已中止」只能由前端补，不能靠服务端状态变量。
+const OCR_BUSY_ID = "ca-inv-ocr-busy";
+const OCR_ELAPSED_ID = "ca-inv-ocr-elapsed";
+const OCR_INTERRUPT_ID = "ca-inv-ocr-interrupted";
+
+function markOcrInterrupted() {
+    const busy = document.getElementById(OCR_BUSY_ID);
+    if (!busy) return;
+
+    if (!document.getElementById(OCR_INTERRUPT_ID)) {
+        const notice = document.createElement("div");
+        notice.id = OCR_INTERRUPT_ID;
+        notice.className = "ca-error";
+        notice.setAttribute("role", "alert");
+        notice.style.marginTop = "0.35rem";
+        notice.style.fontSize = "0.88rem";
+        notice.textContent = "连接已断开，本次识别已中止；服务恢复后请重新选择文件再识别。";
+        busy.insertAdjacentElement("afterend", notice);
+    }
+
+    busy.style.display = "none";
+    const elapsed = document.getElementById(OCR_ELAPSED_ID);
+    if (elapsed) elapsed.style.display = "none";
+}
+
+function clearOcrInterrupted() {
+    const notice = document.getElementById(OCR_INTERRUPT_ID);
+    if (notice) notice.remove();
+
+    // 恢复显示交给重连后的 C# 状态决定：识别若真的还在跑，忙碌块要能重新出现。
+    const busy = document.getElementById(OCR_BUSY_ID);
+    if (busy) busy.style.display = "";
+    const elapsed = document.getElementById(OCR_ELAPSED_ID);
+    if (elapsed) elapsed.style.display = "";
+}
+
 function handleReconnectStateChanged(event) {
     if (event.detail.state === "show") {
+        markOcrInterrupted();
         reconnectModal.showModal();
     } else if (event.detail.state === "hide") {
+        clearOcrInterrupted();
         reconnectModal.close();
     } else if (event.detail.state === "failed") {
         document.addEventListener("visibilitychange", retryWhenDocumentBecomesVisible);

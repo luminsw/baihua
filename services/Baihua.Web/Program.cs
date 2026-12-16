@@ -117,7 +117,11 @@ builder.Services.AddSignalR(options =>
     options.EnableDetailedErrors = builder.Environment.IsDevelopment();
     // 开发机本地电路握手不宜过长，否则异常网络下首屏长时间无响应
     options.HandshakeTimeout = TimeSpan.FromSeconds(15);
-    options.MaximumReceiveMessageSize = 102400; // 100KB
+    // 100KB 是默认量级的保守值，但 Blazor Server 的 JS 互操作返回值同样走这条通道：
+    // 发票 OCR 前端把长边压到 1600 后回传无损 PNG 的 base64 有 1~3MB，
+    // 100KB 会让这次调用直接被拒（表现为「识别服务不可用」，因为异常被上层兜底吞掉）。
+    // 只影响单条消息上限，按需分配，不常驻。
+    options.MaximumReceiveMessageSize = 8 * 1024 * 1024; // 8MB
 });
 
 // Add API service

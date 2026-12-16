@@ -197,29 +197,24 @@ function Invoke-Build {
     } else {
         Write-Host "[build] targets: $($targets.Name -join ', ')"
     }
-    # `bh build` 会把服务停掉且不拉起 —— 这是 Windows 的硬约束（无法覆盖运行中的 exe），
-    # 但以前只在停完之后才让人发现「服务没了」。build-restart 会自己拉起，所以只在纯 build 时提醒。
     if (-not $WillRestart) {
-        Write-Host '[build] 注意：会先停掉目标服务（Windows 无法覆盖运行中的 exe），编译完不会自动拉起' -ForegroundColor DarkYellow
+        Write-Host '[build] 编译期间服务照常运行；只在产物切进运行位置前短暂停服，编译完不会自动拉起' -ForegroundColor DarkYellow
         Write-Host '       想编译后直接恢复服务请用: bh build-restart' -ForegroundColor DarkGray
     }
-    # $null = ：Stop-One 的 bool 返回值不能漏进管道（否则 `bh build` 会在日志里打印一行 "True"）
-    for ($i = $targets.Count - 1; $i -ge 0; $i--) { $null = Stop-One $targets[$i] }
-    foreach ($svc in $targets) {
-        if (-not (Wait-PortClosed $svc.Port 15)) {
-            Write-Warning "[$($svc.Name)] port $($svc.Port) 15s 内未释放（有残留进程？请检查）"
-        }
-    }
+
+    $stageDir = Join-Path $OutDir '.next'
+
+    # 第一步：只往暂存区发布，全程不碰正在运行的服务。
+    # 旧实现是「先停服 → 再 publish」，整个编译期（十几秒）用户都打不开百花，
+    # 而且编译失败就变成「服务停了、新版本也没有」。Windows 确实不能 rename 运行中的 exe，
+    # 但那只影响最后的切换，不影响先产出新产物。
     foreach ($svc in $targets) {
         Write-Host "[build] $($svc.Name) ..."
         $proj = Join-Path $Root $svc.Project
-        $svcOut = Join-Path $OutDir $svc.Name
-        # 发布目录里的 appsettings.json 是用户真正在用的那份（端口、密钥、备份目录都在里面）。
-        # dotnet publish 对内容文件默认 PreserveNewest：只要源文件比目标新——git pull、重新 checkout
-        # 都会让 mtime 变新——用户改过的配置就被模板静默顶掉。本仓踩过一次，这里先存指纹，事后比对。
-        $cfgPath = Join-Path $svcOut 'appsettings.json'
-        $cfgBefore = $null
-        if (Test-Path $cfgPath) { $cfgBefore = [System.IO.File]::ReadAllBytes($cfgPath) }
+        $svcOut = Join-Path $stageDir $svc.Name
+        if (Test-Path $svcOut) { Remove-Item $svcOut -Recurse -Force }
+        New-Item -ItemType Directory -Path $svcOut -Force | Out-Null
+
         # ⚠ PowerShell 5.1 在 $ErrorActionPreference='Stop' 下会把「2>&1 重定向进来的原生 stderr」
         # 当成终止性错误（NativeCommandError）—— dotnet 一条警告就能让整次 build 半路炸掉。
         # 所以这类调用必须局部放宽 EAP，只按退出码判成败。
@@ -230,18 +225,80 @@ function Invoke-Build {
             $publishCode = $LASTEXITCODE
         } finally { $ErrorActionPreference = $prevEap }
         if ($publishCode -ne 0) { throw "publish failed: $($svc.Name)`n$($out | Select-Object -Last 6)" }
-        # 配置被顶掉就还原，并把模板版本另存一份，让用户自己决定要不要合并
-        if (($null -ne $cfgBefore) -and (Test-Path $cfgPath)) {
-            $cfgAfter = [System.IO.File]::ReadAllBytes($cfgPath)
-            if ((Get-BytesFingerprint $cfgBefore) -ne (Get-BytesFingerprint $cfgAfter)) {
-                Copy-Item $cfgPath "$cfgPath.new" -Force
-                [System.IO.File]::WriteAllBytes($cfgPath, $cfgBefore)
-                Write-Warning "[$($svc.Name)] 发布自带的 appsettings.json 与发布目录里的不一致，已恢复原配置；新版本另存为 appsettings.json.new，核对后再覆盖"
+
+        # 运行目录里的 appsettings.json 是用户真正在用的那份（端口、密钥、备份目录都在里面）。
+        # 产物切进去时会用它顶掉暂存区里的模板——所以这里必须先把真实配置带进暂存区，
+        # 否则一比较「live 与 stage 不同」就无从谈起，用户改过的配置会随旧产物一起被删掉。
+        # 注意 $svcOut 现在是暂存目录：凡是拿它拼配置路径的地方都要跟着变，别退回 $OutDir。
+        $liveCfg = Join-Path (Join-Path $OutDir $svc.Name) 'appsettings.json'
+        $stageCfg = Join-Path $svcOut 'appsettings.json'
+        if ((Test-Path $liveCfg) -and (Test-Path $stageCfg)) {
+            $liveBytes = [System.IO.File]::ReadAllBytes($liveCfg)
+            $stageBytes = [System.IO.File]::ReadAllBytes($stageCfg)
+            if ((Get-BytesFingerprint $liveBytes) -ne (Get-BytesFingerprint $stageBytes)) {
+                Copy-Item $stageCfg "$stageCfg.new" -Force
+                [System.IO.File]::WriteAllBytes($stageCfg, $liveBytes)
+                Write-Host "[$($svc.Name)] 沿用运行目录里的 appsettings.json；模板另存为 $stageCfg.new" -ForegroundColor DarkGray
             }
         }
-        # 发布后立刻校正完整性标签：产物若继承到 Low 标签，exe 会以 Low IL 启动（能读不能写）
-        Repair-LowIntegrityLabel (Join-Path $OutDir $svc.Name)
+
+        # 产物自证：与 mac/linux 的 .build-commit 同构。
+        # `bh status --json` 的 imageCommit 必须报「这套产物是哪个提交编的」，
+        # 不能和仓库 HEAD 混为一谈——第 4 轮 mac 上就是因此把旧产物当成新版本验了。
+        $marker = Join-Path $svcOut '.build-commit'
+        $eapMarker = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $gc = (git -C $Root rev-parse --short HEAD 2>$null | Select-Object -First 1)
+            $gb = (git -C $Root rev-parse --abbrev-ref HEAD 2>$null | Select-Object -First 1)
+        } finally { $ErrorActionPreference = $eapMarker }
+        if (-not $gc) { $gc = 'unknown' }
+        if (-not $gb) { $gb = 'unknown' }
+        Set-Content -LiteralPath $marker -Encoding utf8 -Value @(
+            "commit=$gc",
+            "branch=$gb",
+            "builtAt=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'))"
+        )
     }
+
+    # 第二步：产物齐了才停服，停的时间只覆盖切换本身。
+    # $null = ：Stop-One 的 bool 返回值不能漏进管道（否则 `bh build` 会在日志里打印一行 "True"）
+    for ($i = $targets.Count - 1; $i -ge 0; $i--) { $null = Stop-One $targets[$i] }
+    foreach ($svc in $targets) {
+        if (-not (Wait-PortClosed $svc.Port 15)) {
+            Write-Warning "[$($svc.Name)] port $($svc.Port) 15s 内未释放（有残留进程？请检查）"
+        }
+    }
+
+    foreach ($svc in $targets) {
+        $live = Join-Path $OutDir $svc.Name
+        $stage = Join-Path $stageDir $svc.Name
+        $old = Join-Path $OutDir ".old-$($svc.Name)"
+        if (-not (Test-Path $stage)) { throw "[$($svc.Name)] 暂存产物缺失：$stage" }
+        if (Test-Path $old) { Remove-Item $old -Recurse -Force }
+        # 进程刚退出时 exe 映像句柄有时还被持有几百毫秒：Move 失败就短暂重试。
+        # 一次失败就把整个 build 判死，现场表现是「停在切换、服务没起来、build 报错退出」。
+        $movedOld = $false
+        if (Test-Path $live) {
+            $ok = $false
+            for ($try = 1; $try -le 20; $try++) {
+                try { Move-Item -LiteralPath $live -Destination $old -Force -ErrorAction Stop; $ok = $true; break }
+                catch { Start-Sleep -Milliseconds 300 }
+            }
+            if (-not $ok) { throw "[$($svc.Name)] 旧产物移不走（仍被占用）：$live" }
+            $movedOld = $true
+        }
+        try {
+            Move-Item -LiteralPath $stage -Destination $live -Force
+        } catch {
+            if ($movedOld -and -not (Test-Path $live)) { Move-Item -LiteralPath $old -Destination $live -Force }
+            throw "[$($svc.Name)] 切换产物失败，已回滚到上一版本：$_"
+        }
+        if ($movedOld) { Remove-Item $old -Recurse -Force }
+        # 产物若继承到 Low 标签，exe 会以 Low IL 启动（能读不能写）；切换后再校正
+        Repair-LowIntegrityLabel $live
+    }
+    if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
     Write-Host "[build] done -> $OutDir"
 }
 
@@ -1712,16 +1769,24 @@ function Show-StatusJson {
         # ready = 端口开 + pid 文件登记的进程活着；phase 区分 Running/PortOpen/ProcAlive/Stopped
         $running = $st.PortOpen -and $st.PidAlive
         $phase = if ($running) { 'Running' } elseif ($st.PortOpen) { 'PortOpen' } elseif ($st.PidAlive) { 'ProcAlive' } else { 'Stopped' }
+        # 报「磁盘上这套产物是哪个提交编的」，而不是仓库 HEAD：
+        # 两者混同过一次（第 4 轮 mac），结果把旧产物当新版本验了。
+        $image = 'unknown'
+        $marker = Join-Path (Join-Path $OutDir $svc.Name) '.build-commit'
+        if (Test-Path $marker) {
+            $line = Get-Content $marker -TotalCount 5 -ErrorAction SilentlyContinue | Where-Object { $_ -like 'commit=*' } | Select-Object -First 1
+            if ($line) { $image = $line.Substring(7).Trim() }
+        }
         $entries += [pscustomobject]@{
             name = $svc.Name
             ready = if ($running) { 1 } else { 0 }
             replicas = 1
-            image = 'native'
+            image = $image
             age = ''
             restarts = 0
             phase = $phase
-            imageCommit = $gitHead
-            upToDate = $true
+            imageCommit = $image
+            upToDate = ($image -ne 'unknown' -and $image -eq $gitHead)
         }
     }
     $ov = Get-OvmsState -SkipModels

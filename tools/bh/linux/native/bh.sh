@@ -27,6 +27,7 @@ LOCATOR="$ROOT/tools/bh/locator.sh"
 DATA_HOME="${BAIHUA_HOME:-$HOME/.baihua}"
 DB_PATH="${BAIHUA_DATABASE_PATH:-$DATA_HOME/db/baihua.db}"
 BIN_DIR="$DATA_HOME/bin"
+STAGE_DIR="$BIN_DIR/.next"
 CONFIG_DIR="$DATA_HOME/config"
 LOGS_DIR="$DATA_HOME/logs"
 SERVER_PROJECT="$ROOT/services/Baihua.Server/Baihua.Server.csproj"
@@ -524,10 +525,12 @@ require_dotnet() {
 publish_service() {
     local svc="$1" project out_dir marker
     case "$svc" in
-        server) project="$SERVER_PROJECT"; out_dir="$BIN_DIR/server" ;;
-        webui)  project="$WEBUI_PROJECT";  out_dir="$BIN_DIR/webui" ;;
+        server) project="$SERVER_PROJECT"; out_dir="$STAGE_DIR/server" ;;
+        webui)  project="$WEBUI_PROJECT";  out_dir="$STAGE_DIR/webui" ;;
     esac
 
+    # 从干净的暂存目录开始：上一次失败的残留不能混进新产物
+    rm -rf "$out_dir"
     mkdir -p "$out_dir" || die "无法创建 $out_dir"
     local args=(-c Release -o "$out_dir" --nologo)
     if [ "${BAIHUA_PUBLISH_SELF_CONTAINED:-0}" = "1" ]; then
@@ -548,32 +551,62 @@ publish_service() {
     } > "$marker"
 }
 
+# 把暂存产物切进运行位置。调用前应已停服（运行中的可执行文件虽可被 rename，
+# 但停掉能保证新进程立刻用上新产物，且与 mac 侧语义一致）。
+# 切换失败时回滚到上一版本，保证磁盘上始终有一套可用产物。
+swap_in() {
+    local svc="$1" live="$BIN_DIR/$svc" stage="$STAGE_DIR/$svc" old="$BIN_DIR/.old-$svc"
+
+    [ -d "$stage" ] || die "暂存产物缺失：${stage}（发布阶段可能没跑完）"
+
+    rm -rf "$old"
+    if [ -d "$live" ]; then
+        mv "$live" "$old" || die "无法移走旧产物 ${live}"
+    fi
+    if ! mv "$stage" "$live"; then
+        [ -d "$old" ] && mv "$old" "$live"
+        die "${svc} 切换产物失败，已回滚到上一版本"
+    fi
+    rm -rf "$old"
+}
+
 build_services() {
     local target="${1:-all}"
     case "$target" in all|server|webui) ;; *) die "未知构建目标: $target（可用: all / server / webui）" ;; esac
     require_dotnet
 
-    # Linux 不允许写入正在运行的可执行文件（ETXTBSY）：发布前先停对应服务。
-    if systemd_available; then
-        local svc unit stopped=0
-        for svc in $SERVICES; do
-            [ "$target" = all ] || [ "$target" = "$svc" ] || continue
-            unit="$(unit_for "$svc")"
-            if systemctl is-active --quiet "$unit" 2>/dev/null; then
-                tag build
-                info "停止 $svc（发布期间不能覆盖运行中的可执行文件）"
-                as_root systemctl stop "$unit" || die "停止 $unit 失败"
-                stopped=1
-            fi
-        done
-        [ "$stopped" = 1 ] && info "服务已停止；发布完成后执行 bh start 恢复"
-    fi
-
+    # 第一步：只往暂存区发布，全程不碰正在运行的服务。
+    # 旧实现是「先 systemctl stop → 再 dotnet publish」，理由是「Linux 不允许写入运行中的可执行文件」，
+    # 但 ETXTBSY 只阻挡「直接覆盖」运行中的文件；这里最终用的是 rename，运行中的进程继续持有旧 inode。
+    # 换成暂存发布后，停服窗口从「整个 publish（实测十几秒）」缩到「切换 + 重启」。
     local svc
     for svc in $SERVICES; do
         [ "$target" = all ] || [ "$target" = "$svc" ] || continue
         publish_service "$svc"
     done
+
+    # 第二步：产物齐了才停服，停的时间只覆盖切换本身
+    local stopped=0
+    if systemd_available; then
+        for svc in $SERVICES; do
+            [ "$target" = all ] || [ "$target" = "$svc" ] || continue
+            local unit; unit="$(unit_for "$svc")"
+            if systemctl is-active --quiet "$unit" 2>/dev/null; then
+                tag build
+                info "停止 $svc（切换产物前释放运行位置）"
+                as_root systemctl stop "$unit" || die "停止 $unit 失败"
+                stopped=1
+            fi
+        done
+    fi
+
+    for svc in $SERVICES; do
+        [ "$target" = all ] || [ "$target" = "$svc" ] || continue
+        swap_in "$svc"
+    done
+    rm -rf "$STAGE_DIR"
+
+    [ "$stopped" = 1 ] && info "服务已停止；发布完成后执行 bh start 恢复"
     tag build
     info "发布完成（commit $(git_head)）"
 }

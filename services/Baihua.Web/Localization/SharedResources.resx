@@ -7655,6 +7655,15 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="CompanyAccounting_NotePlaceholder" xml:space="preserve">
     <value>合同号、用途等</value>
   </data>
+  <data name="CompanyAccounting_DraftFound" xml:space="preserve">
+    <value>检测到未保存的草稿（保存于 {0}）</value>
+  </data>
+  <data name="CompanyAccounting_DraftRestore" xml:space="preserve">
+    <value>恢复</value>
+  </data>
+  <data name="CompanyAccounting_DraftDiscard" xml:space="preserve">
+    <value>丢弃</value>
+  </data>
   <data name="CompanyAccounting_Save" xml:space="preserve">
     <value>保存</value>
   </data>
@@ -8538,7 +8547,7 @@ Shift+Enter 换行，Enter 发送</value>
     <value>正在上传并解析发票图片…</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrStageModel" xml:space="preserve">
-    <value>正在调用本机视觉模型识别文字（通常 10–30 秒）…</value>
+    <value>正在调用本机视觉模型识别文字（通常 10–30 秒；大图首次识别可能到 1 分钟以上，下方有实时耗时）…</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrElapsed" xml:space="preserve">
     <value>已等待 {0} 秒</value>

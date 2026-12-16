@@ -170,11 +170,12 @@ public sealed class CompanyInvoiceOcrService
           "buyerName": "购买方名称",
           "buyerTaxNo": "购买方纳税人识别号",
           "itemName": "货物或应税劳务、服务名称",
-          "amountExclTax": "不含税金额（数字，不带货币符号）",
+          "amountExclTax": "不含税金额。逐位抄录发票上印的数字，保留发票上的小数位（发票印 5345.54 就写 5345.54），不要四舍五入、不要省略角分、不要自行换算；不带货币符号和千分位逗号",
           "taxRate": "税率，如 0.13 或 13%",
-          "taxAmount": "税额（数字，不带货币符号）",
-          "totalAmount": "价税合计（数字，不带货币符号）"
+          "taxAmount": "税额。要求同 amountExclTax：逐位抄录、保留发票上的小数位，不要四舍五入或省略角分",
+          "totalAmount": "价税合计。要求同 amountExclTax：逐位抄录、保留发票上的小数位，不要四舍五入或省略角分"
         }
+        金额三字段（amountExclTax / taxAmount / totalAmount）必须与发票印刷字符逐位一致：印了两位小数就必须输出两位小数，含 0 的角分位也要写出来，不得为了凑整数而截断。
         """;
 
     // ---------------- 校验与解码 ----------------
