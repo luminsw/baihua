@@ -175,4 +175,16 @@ brew services start nginx
 
 **M1 结论：收口。** nginx 已完全交给 launchd，重启后自动起来；`bh proxy install` 跑过也不会破坏托管。
 
+---
+
+## D4 · 金额不自洽时聚焦重读（通过，2026-12-16 20:41）
+
+- 实现提交：`bd19822`（`fix(company): 发票金额不自洽时聚焦重读`）。首次三个金额完整且 `|价税合计 - 不含税金额 - 税额| <= 0.02` 时直接返回；仅在不自洽时用聚焦 prompt 对同图重读一次，第二次三个金额齐全且自洽才只覆盖三个金额字段，其余字段与首次原始输出保留。重读解析失败、仍不自洽或调用异常均保留首次结果。
+- Windows 回归：`dotnet build services/BaiHua.slnx -c Release` 与测试项目 Release 构建成功；`dotnet test ... --no-build` **2337/2337 通过**（原基线 2332 + 新增 5 个用例），覆盖自洽只调一次、重读成功仅替换金额、重读仍不自洽/解析失败/调用异常保留首结果。
+- mac 部署：SSH 拉取到 `bd19822` 后执行 `bh build server && bh start server`；`bh status --json` 显示 server `imageCommit=bd19822`、`upToDate=true`、health=1，证明运行的是本次新产物。
+- 真机页面验收：`docs/ux/tools/ocr-verify.cjs` 上传 `/Users/yanglumin/Downloads/baihua-invoices/笔记本.png`（2600×1733），表单得到 **不含税金额 `5345.54`、税额 `53.46`、价税合计 `5399.00`**，号码、抬头、税率与项目字段正常，console errors 为空。
+- 耗时与分支证据：页面总耗时 **7.1 秒**，OCR API 为 **6266.8ms**。20:41:07–20:41:13 日志只有一条 `POST 127.0.0.1:8011/v1/chat/completions`，说明本次首次识别已经自洽，新增的短路逻辑生效，未多调一次模型；聚焦重读的成功与失败分支由上述单测验证。此前两次失败识别为 13.2s / 12.1s，本次未发生预期的两次调用约 26s；单次耗时有模型波动，不据此宣称普遍提速。
+
+**D4 结论：完成。** 真发票金额已达到验收值；自洽时不增加耗时，不自洽时最多一次尽力重读且失败不破坏首次结果。
+
 
