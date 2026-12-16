@@ -82,7 +82,20 @@ dotnet run --no-launch-profile
   2. 登录页从「固定深青墙 + 白卡」改为跟随主题（`App.razor` 新增 `localStorage` 读取脚本，暗色卡 `#1d2633`）。这一步解决的是 M4，但它是**设计变化**而非纯修 bug。
 - 未在 Windows 侧覆盖的部分：`/login` 的无主题闪烁（FOUC）只能靠肉眼或录屏判断，headless 审计测不出；如需确认，建议在 mac 或本机用真实窗口录一次首屏。
 
-## 5. 复现方式
+## 5. 修复记录（2026-12-16，随本次提交）
+
+S1、S2 均在本次一并修掉，只换颜色令牌，未动结构：
+
+| 项 | 位置 | 改动 | 修复后实测（浅 / 暗） |
+|---|---|---|---|
+| S1 | `Pages/FamilyLanding.razor:449`、`:453` | `.shortcut-arrow` 由 `--bh-ink-300` 改为 `--bh-ink-500`；hover 由 `--bh-brand-600` 改为 `--bh-brand-700`（否则 hover 会掉回 4.26:1） | **6.11:1 / 7.47:1** |
+| S2 | `Pages/FamilyLanding.razor:315`、`:321` | `.section-link` 由 `--bh-brand-600` 改为 `--bh-brand-700`；hover 只保留 `text-decoration: underline`（常态已是本主题最深一档品牌色） | **6.10:1 / 9.03:1** |
+
+复验结果：修复后 15 个页次 × 2 主题**全量 0 违规**；`scripts/check-webui-colors.ps1` 通过（109 个 .razor 无新增颜色字面量）；`dotnet build services/BaiHua.slnx -c Release` 0 错误。
+
+未改动的部分：§4 提到的两处设计变化（`--bh-danger` 全局令牌、登录页跟随主题）保持 `fc876fa` 现状，仍需产品侧拍板。
+
+## 6. 复现方式
 
 ```powershell
 # 1) 起临时实例（不要动 5177）
