@@ -8562,7 +8562,10 @@ Shift+Enter 换行，Enter 发送</value>
     <value>发票原件过大（最多 {0} MB）</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrPdfStored" xml:space="preserve">
-    <value>PDF 暂不支持自动识别，已作为发票原件保留，请手工填写后保存</value>
+    <value>PDF 不做自动识别，已作为发票原件保留；请手工填写下方表单后一起保存</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceOcrImageOverLimitStored" xml:space="preserve">
+    <value>图片超过自动识别上限 {0} MB，已作为发票原件保留；可手工填写下方表单后一起保存</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrTooLargeForOcr" xml:space="preserve">
     <value>文件过大（最多 {0} MB）</value>

@@ -208,7 +208,8 @@ else
             }
             @if (_ocrMessage != null)
             {
-                <div id="ca-inv-ocr-message" class="small mb-2 @(_ocrOk ? "text-muted" : "ca-error")">@_ocrMessage</div>
+                <div id="ca-inv-ocr-message" class="small mb-2 @OcrMessageCss"
+                     role="@OcrMessageRole" aria-live="polite">@_ocrMessage</div>
             }
             <div class="row g-2">
                 <div class="col-12 col-md-3">
@@ -243,7 +244,10 @@ else
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-number">@L["CompanyAccounting_InvoiceNumber"]</label>
                     <input id="ca-inv-number" class="form-control form-control-sm" maxlength="40"
-                           placeholder="@L["CompanyAccounting_InvoiceNumberPlaceholder"]" @bind="_formNumber" />
+                           placeholder="@L["CompanyAccounting_InvoiceNumberPlaceholder"]" @bind="_formNumber"
+                           @ref="_numberInputRef"
+                           aria-invalid="@AriaInvalid(_formErrorField, InvoiceErrorField.Number)"
+                           aria-describedby="@AriaDescribedBy(_formErrorField, InvoiceErrorField.Number)" />
                 </div>
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-code">@L["CompanyAccounting_InvoiceCode"]</label>
@@ -253,7 +257,10 @@ else
                 <div class="col-12 col-md-6">
                     <label class="form-label small mb-1" for="ca-inv-counterparty">@L["CompanyAccounting_InvoiceCounterpartyName"]</label>
                     <input id="ca-inv-counterparty" class="form-control form-control-sm" maxlength="100"
-                           placeholder="@L["CompanyAccounting_InvoiceCounterpartyPlaceholder"]" @bind="_formCounterparty" />
+                           placeholder="@L["CompanyAccounting_InvoiceCounterpartyPlaceholder"]" @bind="_formCounterparty"
+                           @ref="_counterpartyInputRef"
+                           aria-invalid="@AriaInvalid(_formErrorField, InvoiceErrorField.Counterparty)"
+                           aria-describedby="@AriaDescribedBy(_formErrorField, InvoiceErrorField.Counterparty)" />
                 </div>
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-taxno">@L["CompanyAccounting_InvoiceCounterpartyTaxNo"]</label>
@@ -267,12 +274,18 @@ else
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-taxrate">@L["CompanyAccounting_InvoiceTaxRate"]</label>
                     <input id="ca-inv-taxrate" type="number" step="0.01" min="0" max="1" class="form-control form-control-sm"
-                           placeholder="@L["CompanyAccounting_InvoiceTaxRatePlaceholder"]" @bind="_formTaxRate" />
+                           placeholder="@L["CompanyAccounting_InvoiceTaxRatePlaceholder"]" @bind="_formTaxRate"
+                           @ref="_taxRateInputRef"
+                           aria-invalid="@AriaInvalid(_formErrorField, InvoiceErrorField.TaxRate)"
+                           aria-describedby="@AriaDescribedBy(_formErrorField, InvoiceErrorField.TaxRate)" />
                 </div>
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-excl">@L["CompanyAccounting_InvoiceAmountExclTax"]</label>
                     <input id="ca-inv-excl" type="number" step="0.01" class="form-control form-control-sm"
-                           placeholder="@L["CompanyAccounting_AmountPlaceholder"]" @bind="_formExcl" />
+                           placeholder="@L["CompanyAccounting_AmountPlaceholder"]" @bind="_formExcl"
+                           @ref="_exclInputRef"
+                           aria-invalid="@AriaInvalid(_formErrorField, InvoiceErrorField.Amount)"
+                           aria-describedby="@AriaDescribedBy(_formErrorField, InvoiceErrorField.Amount)" />
                 </div>
                 <div class="col-6 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-tax">@L["CompanyAccounting_InvoiceTaxAmount"]</label>
@@ -320,7 +333,7 @@ else
 
             @if (_formError != null)
             {
-                <div class="ca-error small mt-2">@_formError</div>
+                <div id="ca-inv-form-error" class="ca-error small mt-2" role="alert">@_formError</div>
             }
 
             <div class="d-flex gap-2 align-items-center mt-3">
@@ -846,16 +859,43 @@ else
     private string _formNote = "";
     private bool _saving;
     private string? _formError;
+    // 校验失败时记录出错字段：用于把焦点移过去，并给该字段挂 aria-invalid / aria-describedby。
+    private InvoiceErrorField _formErrorField;
+    private ElementReference _numberInputRef;
+    private ElementReference _counterpartyInputRef;
+    private ElementReference _taxRateInputRef;
+    private ElementReference _exclInputRef;
     private bool _ocrBusy;
     private int _ocrFileVersion;
     private int _ocrElapsed;
     private System.Threading.Timer? _ocrTimer;
     private string? _ocrMessage;
-    private bool _ocrOk;
+    // 识别提示三态：成功=灰、中性提示（原件已保留，可手工填写）=警告色、失败=红。
+    // 原来只有 true/false，导致「PDF 已保留原件」这类提示被渲染成红字错误。
+    private OcrNotice _ocrNotice;
     private const long MaxOcrImageBytes = 8 * 1024 * 1024;
     private const long MaxOcrStructuredBytes = 20 * 1024 * 1024;
     private const long MaxAttachmentBytes = 20 * 1024 * 1024;
     private const int TransactionLinkOptionLimit = 200;
+
+    private enum OcrNotice { None, Ok, Warn, Error }
+
+    private enum InvoiceErrorField { None, Number, Counterparty, TaxRate, Amount }
+
+    private string OcrMessageCss => _ocrNotice switch
+    {
+        OcrNotice.Ok => "text-muted",
+        OcrNotice.Warn => "ca-warn",
+        _ => "ca-error"
+    };
+
+    private string OcrMessageRole => _ocrNotice == OcrNotice.Error ? "alert" : "status";
+
+    private static string? AriaInvalid(InvoiceErrorField current, InvoiceErrorField field)
+        => current == field ? "true" : null;
+
+    private static string? AriaDescribedBy(InvoiceErrorField current, InvoiceErrorField field)
+        => current == field ? "ca-inv-form-error" : null;
 
     private sealed record PendingAttachment(
         string FileName, string ContentType, long Size, string ContentBase64, bool IsImage, bool IsPdf);
@@ -1052,15 +1092,16 @@ else
         ClearLinkedFallback();
         _formError = null;
         _ocrMessage = null;
-        _ocrOk = false;
+        _ocrNotice = OcrNotice.None;
     }
 
     private async Task OnOcrFileSelectedAsync(InputFileChangeEventArgs e)
     {
         if (_ocrBusy || _saving) return;
         _ocrMessage = null;
-        _ocrOk = false;
+        _ocrNotice = OcrNotice.None;
         _formError = null;
+        _formErrorField = InvoiceErrorField.None;
         try
         {
             var file = e.File;
@@ -1071,15 +1112,8 @@ else
             }
             if (file.Size > MaxAttachmentBytes)
             {
-                var name = file.Name.ToLowerInvariant();
-                var isStructured = name.EndsWith(".xml") || name.EndsWith(".ofd");
-                var isImage = name.EndsWith(".jpg") || name.EndsWith(".jpeg") || name.EndsWith(".png")
-                              || name.EndsWith(".webp") || name.EndsWith(".gif");
-                _ocrMessage = isStructured
-                    ? L["CompanyAccounting_InvoiceOcrTooLargeForOcr", MaxOcrStructuredBytes / 1024 / 1024]
-                    : isImage
-                        ? L["CompanyAccounting_InvoiceOcrFileTooLarge", MaxOcrImageBytes / 1024 / 1024]
-                        : L["CompanyAccounting_InvoiceAttachmentTooLarge", MaxAttachmentBytes / 1024 / 1024];
+                // 超过原件上限：连原件都存不了，是真正的失败
+                _ocrMessage = L["CompanyAccounting_InvoiceAttachmentTooLarge", MaxAttachmentBytes / 1024 / 1024];
                 return;
             }
             using var stream = file.OpenReadStream(MaxAttachmentBytes);
@@ -1112,14 +1146,18 @@ else
 
             if (detected.Value.IsPdf)
             {
+                // 原件已保留，只是不自动识别：中性提示，不该显示成红字错误
+                _ocrNotice = OcrNotice.Warn;
                 _ocrMessage = L["CompanyAccounting_InvoiceOcrPdfStored"];
                 return;
             }
             var ocrLimit = detected.Value.IsImage ? MaxOcrImageBytes : MaxOcrStructuredBytes;
             if (bytes.Length > ocrLimit)
             {
+                // 在 OCR 上限与原件上限之间：跳过自动识别，但原件仍然保存 —— 同样是提示而非失败
+                _ocrNotice = OcrNotice.Warn;
                 _ocrMessage = detected.Value.IsImage
-                    ? L["CompanyAccounting_InvoiceOcrFileTooLarge", MaxOcrImageBytes / 1024 / 1024]
+                    ? L["CompanyAccounting_InvoiceOcrImageOverLimitStored", MaxOcrImageBytes / 1024 / 1024]
                     : L["CompanyAccounting_InvoiceOcrTooLargeForOcr", MaxOcrStructuredBytes / 1024 / 1024];
                 return;
             }
@@ -1138,18 +1176,25 @@ else
             // 不要等用户填完其它字段、点保存时才撞后端的 ±0.01 校验。
             if (TryGetAmountMismatch(out var mx, out var mt, out var mtotal))
             {
-                _ocrOk = false;
+                _ocrNotice = OcrNotice.Warn;
                 _ocrMessage = L["CompanyAccounting_InvoiceOcrDoneNotBalanced",
                     mx.ToString("0.##"), mt.ToString("0.##"), mtotal.ToString("0.##")];
             }
             else
             {
-                _ocrOk = true;
+                _ocrNotice = OcrNotice.Ok;
                 _ocrMessage = L["CompanyAccounting_InvoiceOcrDone"];
             }
         }
+        catch (InvalidOperationException ex)
+        {
+            // 服务端返回的文案（不是发票 / 抬头缺失 / 服务不可用）本身就是给人看的一句话，不再套前缀
+            _ocrNotice = OcrNotice.Error;
+            _ocrMessage = ex.Message;
+        }
         catch (Exception ex)
         {
+            _ocrNotice = OcrNotice.Error;
             _ocrMessage = L["CompanyAccounting_InvoiceOcrFailed", ex.Message];
         }
         finally
@@ -1165,7 +1210,7 @@ else
     {
         _pendingAttachment = null;
         _ocrMessage = null;
-        _ocrOk = false;
+        _ocrNotice = OcrNotice.None;
         _ocrFileVersion++;
     }
 
@@ -1316,7 +1361,7 @@ else
         _formNote = i.Note ?? "";
         _formError = null;
         _ocrMessage = null;
-        _ocrOk = false;
+        _ocrNotice = OcrNotice.None;
         _pendingAttachment = null;
         _confirmRemoveAttachment = false;
         _existingAttachmentFileName = i.AttachmentFileName;
@@ -1350,7 +1395,7 @@ else
         _formNote = "";
         _formError = null;
         _ocrMessage = null;
-        _ocrOk = false;
+        _ocrNotice = OcrNotice.None;
         _pendingAttachment = null;
         _confirmRemoveAttachment = false;
         ClearExistingAttachmentFields();
@@ -1365,40 +1410,70 @@ else
         _existingAttachmentUploadedAt = null;
     }
 
+    /// <summary>
+    /// 校验失败：显示红字 + 把焦点移到出错字段（容器有 role="alert" 供读屏播报）。
+    /// 原来焦点停在「保存」按钮上，键盘与读屏用户提交后不知道哪里错了。
+    /// </summary>
+    private async Task FailFormAsync(string message, InvoiceErrorField field)
+    {
+        _formError = message;
+        _formErrorField = field;
+        await InvokeAsync(StateHasChanged);
+        if (field == InvoiceErrorField.None) return;
+        var target = field switch
+        {
+            InvoiceErrorField.Number => _numberInputRef,
+            InvoiceErrorField.Counterparty => _counterpartyInputRef,
+            InvoiceErrorField.TaxRate => _taxRateInputRef,
+            _ => _exclInputRef
+        };
+        try
+        {
+            await target.FocusAsync();
+        }
+        catch (Exception)
+        {
+            // 元素未渲染或 JS 互操作不可用：错误文案已经显示，聚焦失败不影响继续操作
+        }
+    }
+
     private async Task SaveAsync()
     {
         _formError = null;
+        _formErrorField = InvoiceErrorField.None;
         _flash = null;
         _actionError = null;
 
         var number = (_formNumber ?? "").Trim();
         if (number.Length == 0)
         {
-            _formError = L["CompanyAccounting_InvoiceNumberRequired"];
+            await FailFormAsync(L["CompanyAccounting_InvoiceNumberRequired"], InvoiceErrorField.Number);
             return;
         }
         var counterparty = (_formCounterparty ?? "").Trim();
         if (counterparty.Length == 0)
         {
-            _formError = L["CompanyAccounting_InvoiceCounterpartyRequired"];
+            await FailFormAsync(L["CompanyAccounting_InvoiceCounterpartyRequired"], InvoiceErrorField.Counterparty);
             return;
         }
         if (_formTaxRate.HasValue && (_formTaxRate.Value < 0m || _formTaxRate.Value > 1m))
         {
-            _formError = L["CompanyAccounting_InvoiceTaxRateInvalid"];
+            await FailFormAsync(L["CompanyAccounting_InvoiceTaxRateInvalid"], InvoiceErrorField.TaxRate);
             return;
         }
         if (!_formExcl.HasValue && !_formTax.HasValue && !_formTotal.HasValue)
         {
-            _formError = L["CompanyAccounting_InvoiceAmountRequired"];
+            await FailFormAsync(L["CompanyAccounting_InvoiceAmountRequired"], InvoiceErrorField.Amount);
             return;
         }
         // 与后端 ResolveInvoiceAmounts 同样的自洽校验：在前端给出可读提示，
         // 而不是让用户看到「保存失败：不含税金额 + 税额 与价税合计不一致」。
         if (TryGetAmountMismatch(out var mismatchExcl, out var mismatchTax, out var mismatchTotal))
         {
-            _formError = L["CompanyAccounting_InvoiceAmountNotBalanced",
-                mismatchExcl.ToString("0.##"), mismatchTax.ToString("0.##"), mismatchTotal.ToString("0.##")];
+            await FailFormAsync(
+                L["CompanyAccounting_InvoiceAmountNotBalanced",
+                    mismatchExcl.ToString("0.##"), mismatchTax.ToString("0.##"), mismatchTotal.ToString("0.##")],
+                InvoiceErrorField.Amount);
             return;
         }
 

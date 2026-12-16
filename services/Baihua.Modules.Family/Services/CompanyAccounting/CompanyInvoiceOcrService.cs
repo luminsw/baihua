@@ -70,19 +70,17 @@ public sealed class CompanyInvoiceOcrService
         {
             _logger.LogWarning(ex, "发票 OCR 识别超时（端点 {Targets}）", DescribeTargets());
             throw new InvalidOperationException(
-                "这不是可识别的发票，请核对文件是否正确；发票自动识别超时，可稍后重试或手工填写下方表单后保存。", ex);
+                "发票自动识别超时，本机视觉模型没有在预期时间内返回结果（与图片内容无关），可稍后重试或手工填写下方表单后保存。", ex);
         }
         catch (HttpRequestException ex)
         {
             _logger.LogWarning(ex, "无法连接发票 OCR 视觉模型服务（端点 {Targets}）", DescribeTargets());
-            throw new InvalidOperationException(
-                "这不是可识别的发票，请核对文件是否正确；发票自动识别服务暂时不可用，可稍后重试或手工填写下方表单后保存。", ex);
+            throw new InvalidOperationException(UnavailableMessage, ex);
         }
         catch (InvalidOperationException ex)
         {
             _logger.LogWarning(ex, "发票 OCR 视觉模型调用失败（端点 {Targets}）", DescribeTargets());
-            throw new InvalidOperationException(
-                "这不是可识别的发票，请核对文件是否正确；发票自动识别服务暂时不可用，可稍后重试或手工填写下方表单后保存。", ex);
+            throw new InvalidOperationException(UnavailableMessage, ex);
         }
 
         if (string.IsNullOrWhiteSpace(described.Text))
@@ -109,11 +107,32 @@ public sealed class CompanyInvoiceOcrService
             _logger.LogInformation("发票 OCR 未识别出票种与任何发票字段（方向 {Direction}）", direction);
             throw new InvalidOperationException(NonInvoiceMessage);
         }
+        if (string.IsNullOrWhiteSpace(parsed.SellerName)
+            && string.IsNullOrWhiteSpace(parsed.BuyerName)
+            && string.IsNullOrWhiteSpace(parsed.CounterpartyName))
+        {
+            _logger.LogInformation(
+                "发票 OCR 未识别出销售方或购买方名称，判定为不可识别（方向 {Direction}，模型给出的号码 {Number}）",
+                direction, string.IsNullOrWhiteSpace(parsed.Number) ? "(空)" : parsed.Number);
+            throw new InvalidOperationException(NoInvoiceHeadMessage);
+        }
         return parsed;
     }
 
     private const string NonInvoiceMessage =
         "这张图片看起来不是可识别的发票，请核对文件是否正确并换一张发票图片，或手工填写下方表单后保存。";
+
+    /// <summary>
+    /// 抬头缺失（销售方、购买方、对方名称三者全空）时的文案。
+    /// 真实增值税发票（含数电票）一定有销售方名称，三者全空只能是：图片不是发票，或只截到了发票的一部分。
+    /// 此时小模型往往仍会「补全」出号码与金额——4bit 量化模型对含「发票」字样的界面截图尤其容易中招，
+    /// 会编出发票号、日期与一整套自洽的金额。必须在服务端挡住，不能让臆造数据进入预填表单。
+    /// </summary>
+    private const string NoInvoiceHeadMessage =
+        "没有识别到销售方或购买方名称，这张图片可能不是发票，或只截到了发票的一部分；请换一张完整的发票图片，或手工填写下方表单后保存。";
+
+    private const string UnavailableMessage =
+        "发票自动识别服务暂时不可用（本机视觉模型没有响应，与图片内容无关），可稍后重试或手工填写下方表单后保存。";
 
     private static bool HasSubstantiveInvoiceFields(CompanyInvoiceOcrResultDto parsed)
         => !string.IsNullOrWhiteSpace(parsed.Number)
