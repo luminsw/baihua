@@ -243,6 +243,8 @@ Windows OVMS `qwen3-vl-4b` 上，真发票识别要 63–85s。第 60 秒时用�
 
 ## 8. 未验证 / 遗留
 
+> 逐条拆分（平台 / 谁做 / 步骤 / 验收）见 [`round-12-remaining.md`](round-12-remaining.md)。
+
 - **Linux `bh build` 未实机验证**（只有 `bash -n`）。云电脑可用，但 `bh build` 会停那台上的服务，没顺手做。
 - **swap 失败回滚未实测**（任务书第 5 节列为本轮不做）。
 - **mac 侧增量没做**：`fc876fa` 的配色改动在 mac 上仍无复测数据（Windows 侧 `9ee4328` 之前已复验 11 项全过，那是另一件事）。
