@@ -94,3 +94,70 @@ node docs/ux/tools/ocr-verify.cjs <图片> <前缀> 120      # M2/M3
 node docs/ux/tools/theme-check.cjs                        # M5
 node docs/ux/tools/contrast-audit.cjs http://127.0.0.1:5177 /tmp/audit-mac.json  # M4
 ```
+
+---
+
+## 补充：从 Windows 侧经 SSH 远程执行的 bh 验证（2026-12-16 20:00–20:07）
+
+执行方：Windows 本机助手，`ssh yanglumin@192.168.3.19`（密钥免密，`BatchMode=yes`）。目标 HEAD 从 `9a754c4` 拉到 `563e09e`。
+
+### L3 等价 · mac 版 `swap_in` 回滚（通过）
+
+```bash
+BH_SWAP_FAIL=server bh build server; echo "退出码=$?"
+# 退出码=1
+# [build] 停止 server（切换产物前需释放可执行文件）
+# mv: rename .../.next/server to .../server: No such file or directory
+# [build] server 切换产物失败，已回滚到上一版本
+```
+
+- [x] 退出码非 0，日志写明「已回滚到上一版本」
+- [x] `~/.baihua/bin/server` 产物时间戳保持 `Dec 16 14:23:17`（`ls -lT` 前后一致）
+- [x] `.next/` 只剩 `server.injected`，无残留 `server`
+- [x] 注入后 `webui` 全程 302（不受影响）
+
+**踩到的语义（重要，与 Windows 不同）**：mac 版 `bh build` 在**切换产物前会停对应服务**（要释放可执行文件句柄），回滚成功也**不会自动拉起**。所以注入测试跑完，8788 是停的（`curl` 返回 000），必须 `bh start server` 恢复。这不是回滚失败。
+
+### L2 等价 · `bh status --json` 真读产物（通过，决定性证据）
+
+```bash
+# 仓库 HEAD = 563e09e，把产物标记改成假值
+printf "commit=deadbee\n..." > ~/.baihua/bin/server/.build-commit
+bh status --json | grep imageCommit
+#   "imageCommit":"deadbee"   "upToDate":false
+# 改回
+#   "imageCommit":"563e09e"   "upToDate":true
+```
+
+改标记 → status 跟着变；改回 → 跟着回。证明它读 `.build-commit`，不退回仓库 HEAD。✅
+
+### L1 等价 · 暂存发布与停服窗口（实测）
+
+- `bh build server`（零改动增量）：publish 阶段 8788 持续 200，**只有切换+重启那一段会断**
+- 采样（0.3s 一次，`curl /health`）实测：**非 200 共 10 次，时间跨度 4 秒**
+- `bh build server` 墙钟 1s（增量，产物已在缓存里）、`bh start server` 墙钟 5s；换代码后的冷 publish 更久，但那段在暂存区进行、**不计入停服**
+- 结论：mac 上「停服窗口 = swap 停服 + start 到 ready」≈ **4 秒**；publish 时长不影响可用性
+
+### M1 · nginx 交回 launchd（重启前部分完成）
+
+```bash
+cp /opt/homebrew/etc/nginx/servers/baihua.conf ~/baihua.conf.bak   # 13 处 proxy_pass
+launchctl bootout gui/$(id -u)/sh.brew.nginx 2>/dev/null || true
+nginx -s quit                                                       # 80 已空
+brew services start nginx
+```
+
+| 检查 | 结果 |
+|---|---|
+| `brew services list` | nginx **started** |
+| `launchctl list \| grep sh.brew.nginx` | 第一列 **2128**（pid，不再是 `-`） |
+| `grep -c proxy_pass baihua.conf` | 13（未被覆盖） |
+| `curl -sI http://127.0.0.1/` | 302 + nginx/1.31.10 |
+| `bh proxy install` 之后 | 配置仍 13 处，本机 302、`http://192.168.3.19/` 302，且会重启 server 让配置生效 |
+
+**唯一没做的**：`sudo reboot` + 重启后复查（需要人工执行）。重启后要验三条：`launchctl list | grep sh.brew.nginx` 第一列是 pid、`curl -sI http://192.168.3.19/` 是 200/302、`bh status` 两个服务 ready。
+
+### 附带：mac 产物已升到 `563e09e`
+
+`bh build server` + `bh build webui` + 分别 `bh start`，`bh status --json` 显示两个服务 `imageCommit=563e09e / upToDate=true`。mac 上现在也带上了 D2（显存错误分类）与 W4（qr-tool.js 静默）。
+

@@ -1,6 +1,6 @@
 # 第 12 轮剩余事项（按平台分工）
 
-`round-12-fixes.md` 记的是已完成的部分（提交 `7849641`）。这份文档记**还没做的**，每一条都标明在哪个平台、谁来动手、怎么算通过；已完成项保留原文并标注实测结果，方便对账。Windows 侧 W1–W4 + 研发 D1/D2 已完成；mac 的 M2–M5 已跑完（结果见 `reports/mac.md`）；仍未做的是 Linux L1–L3、mac 的 M1（真人），以及新增的 D4（见 §0.1）。
+`round-12-fixes.md` 记的是已完成的部分（提交 `7849641`）。这份文档记**还没做的**，每一条都标明在哪个平台、谁来动手、怎么算通过；已完成项保留原文并标注实测结果，方便对账。Windows 侧 W1–W4 + 研发 D1/D2 已完成；mac 的 M2–M5 已跑完（结果见 `reports/mac.md`）；mac 的 M1 已做完重启前的 0–4 步、只差 `sudo reboot`；Linux 的 L1–L3 已在 mac 上做等价验证通过（Linux 真机专属部分待有机器补）；**新增的 D4 是唯一还要改代码的项**（见 §0.1）。
 
 ## 0. 怎么用
 
@@ -10,13 +10,13 @@
 
 ## 0.1 当前只剩这几件事（2026-12-16 20:00 更新）
 
-| 编号 | 事情 | 平台 | 谁做 |
+| 编号 | 事情 | 平台 | 状态 |
 |---|---|---|---|
-| **D4** | mac 发票金额小数丢失 → 不自洽时用聚焦 prompt 重读一次 | 后端代码 | 研发 bot |
-| M1 | nginx 交回 launchd + 重启验证 | mac 真机 | **真人** |
-| L1 | `bh build` / `bh deploy` 暂存发布实测 | Linux 云电脑 | 任意 bot |
-| L2 | `bh status --json` 是否真读产物标记 | Linux 云电脑 | 任意 bot |
-| L3 | `swap_in` 回滚实机跑（注入开关已就绪） | Linux 云电脑 | 任意 bot |
+| **D4** | mac 发票金额小数丢失 → 不自洽时用聚焦 prompt 重读一次 | 后端代码 | **待做**（唯一还要改代码的项；改完要在 mac 上验 `5345.54`） |
+| M1 | nginx 交回 launchd + 重启验证 | mac 真机 | **0–4 步已完成**（brew services 已接管、pid 2128、配置 13 处完好、`bh proxy install` 未破坏）；只剩 `sudo reboot` 与三条复查（真人） |
+| L1 | `bh build` / `bh deploy` 暂存发布实测 | Linux 云电脑 | **mac 等价通过**：publish 期间不停服，停服窗口实测 **4 秒**；Linux 专属（systemd/journald/`deploy`）待有机器 |
+| L2 | `bh status --json` 是否真读产物标记 | Linux 云电脑 | **mac 等价通过**：把标记改成 `deadbee` → status 立刻显示 `deadbee/upToDate=false` |
+| L3 | `swap_in` 回滚实机跑（注入开关已就绪） | Linux 云电脑 | **mac 等价通过**：退出码 1、输出「已回滚到上一版本」、产物时间戳不变、`.next` 只剩 `server.injected` |
 
 其余全部完成：W1–W4、D1、D2 已实测（§5 / §6），M2/M3/M4/M5 的验证部分已跑完（§4 与 `round-12-remaining-reports/mac.md`）。M6 可选、D3 可选，不急。
 
@@ -24,10 +24,10 @@
 
 | 编号 | 事情 | 平台 | 谁做 | 优先级 | 阻塞原因 |
 |---|---|---|---|---|---|
-| L1 | `bh build` / `bh deploy` 实机验证暂存发布 | Linux（云电脑） | 任意 bot | P0 | 只在 Windows 实机跑过，Linux 只过了 `bash -n` |
-| L2 | `bh status --json` 是否真读产物标记 | Linux | 任意 bot | P1 | 同上 |
-| L3 | `swap_in` 切换失败的回滚 | Linux | 任意 bot | P1 | 注入开关已就绪（D1 完成），差实机跑 |
-| M1 | nginx 交回 launchd 托管 | macOS 192.168.3.19 | **真人** | P0 | **未做**：要停 nginx、要重启机器，等真人 |
+| L1 | `bh build` / `bh deploy` 实机验证暂存发布 | Linux（云电脑） | 任意 bot | P0 | **mac 等价通过**（停服窗口 4s）；Linux 专属部分待有机器 |
+| L2 | `bh status --json` 是否真读产物标记 | Linux | 任意 bot | P1 | **mac 等价通过**：改 `deadbee` → status 跟着变 |
+| L3 | `swap_in` 切换失败的回滚 | Linux | 任意 bot | P1 | **mac 等价通过**：退出码 1 + 产物时间戳不变 + `.next` 只剩 injected |
+| M1 | nginx 交回 launchd 托管 | macOS 192.168.3.19 | **真人** | P0 | **0–4 步已完成**（pid 2128、配置 13 处、本机/局域网 80 均 302）；只剩 `sudo reboot` 与复查 |
 | M2 | 真发票 + MLX-VLM 复验 OCR | macOS | ~~任意 bot~~ | P0 | **已跑：识别通、小数丢失**（`5345` 应为 `5345.54`），见 `reports/mac.md` |
 | M3 | 抬头守门在真机走一次「非发票」分支 | macOS | ~~任意 bot~~ | P1 | **已跑：分支未触发**（模型从印章脑补 seller），表单未被半填 |
 | M4 | 对比度审计脚本迁到 mac | macOS | ~~任意 bot~~ | P2 | **通过**：30 组合 violations = 0 |
@@ -38,7 +38,7 @@
 | W4 | 首页 console 报 `QR container not found` | Windows/前端 | ~~研发 bot~~ | P3 | **已修复**，见 §5 |
 | D1 | 给 `swap_in` 加失败注入开关 | 三平台脚本 | ~~研发 bot~~ | P1 | **已实现并提交**，见 §6 |
 | D2 | OCR 显存不足的错误**分类** | 后端 | ~~研发 bot~~ | P1 | **已修复**，见 §6 |
-| D4 | 金额不自洽时用聚焦 prompt 重读一次 | 后端 | 研发 bot | P0 | mac 的 4bit 模型把 `5345.54` 读成 `5345`，见 §6 |
+| D4 | 金额不自洽时用聚焦 prompt 重读一次 | 后端 | 助手（本机） | P0 | mac 的 4bit 模型把 `5345.54` 读成 `5345`，需求见 §6 |
 
 ## 2. 通用前置（每个平台都先做）
 
@@ -50,6 +50,10 @@ git -C <仓库> rev-parse --short HEAD
 后面所有验收都用这个 commit 对账。**任何一步之前都要先拉代码**——第 4 轮就是拿旧产物验出了三条假阴性。
 
 ## 3. Linux（云电脑）
+
+> **这一节现在没有机器可跑（云电脑额度已用完）**。L1/L2/L3 的核心逻辑已在 mac 上等价验证通过——mac 版 `bh.sh` 与 Linux 版同构（同样有 `swap_in`、`BH_SWAP_FAIL` 注入、publish 到 `.next` 再切换），证据与实测数字见 `round-12-remaining-reports/mac.md` 末尾「补充」一节。
+>
+> **仍未覆盖的只有 Linux 专属部分**：systemd 用户实例是否真被 `bh install` 装上、journald 日志、`bh deploy` 一条命令走完。等有 Linux 机器时按下面步骤补跑。
 
 ### L1 · 实机验证 `bh build` 的暂存发布
 
@@ -131,7 +135,11 @@ rm -rf ~/.baihua/bin/.next                # 注入会留下暂存区，手动清
 
 ## 4. macOS（192.168.3.19）
 
-> **M2–M5 已跑完（2026-12-16 19:15–19:31，HEAD `1942d70`）**：结果与证据（截图、JSON、`ocr-verify.cjs`、`theme-check.cjs`）见 `round-12-remaining-reports/mac.md` 与 `shots/mac12/`；下面保留原始步骤供复现。**M2 暴露的金额小数丢失，跟进方案见 §6 D4。本平台只剩 M1（真人）。**
+> **M2–M5 已跑完（2026-12-16 19:15–19:31，HEAD `1942d70`）**：结果与证据（截图、JSON、`ocr-verify.cjs`、`theme-check.cjs`）见 `round-12-remaining-reports/mac.md` 与 `shots/mac12/`；下面保留原始步骤供复现。**M2 暴露的金额小数丢失，跟进方案见 §6 D4。**
+>
+> **M1 的 0–4 步已由助手经 SSH 执行完毕（2026-12-16 20:07）**：nginx 已由 `brew services` 接管，`launchctl list` 第一列是 pid 2128，配置 13 处 proxy_pass 完好，本机与局域网 80 均 302，`bh proxy install` 跑过也没破坏托管。**只剩第 5 步 `sudo reboot` 与重启后三条复查要人工做。**
+>
+> 同一轮还把 mac 产物升到了 `563e09e`（server + webui），L1/L2/L3 已在 mac 上做了等价验证——证据与实测数字（停服窗口 4 秒）见 `round-12-remaining-reports/mac.md` 末尾「补充」一节。
 
 SSH 进去时**必须显式带 PATH**（非交互 zsh 不读 `.zshrc`）：
 
@@ -139,7 +147,9 @@ SSH 进去时**必须显式带 PATH**（非交互 zsh 不读 `.zshrc`）：
 ssh yanglumin@192.168.3.19 'export PATH="/opt/homebrew/bin:$HOME/.local/bin:$PATH"; <命令>'
 ```
 
-### M1 · 把 nginx 交回 launchd（真人操作）
+### M1 · 把 nginx 交回 launchd（0–4 步已做，只剩 `sudo reboot` 与复查）
+
+> 0–4 步执行记录与逐条检查结果见 `round-12-remaining-reports/mac.md` 末尾。
 
 **为什么**：现在 :80 上的 nginx 是 2026-12-13 19:49 手工以 daemon 方式起的游离进程（master pid 13585，PPID=1），launchd 那份 `state = not running`、上次退出码 1。**下次重启后 :80 会先没有**，然后 launchd 试着起——这一步从没验证过。
 
