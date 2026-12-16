@@ -137,13 +137,37 @@ grep -n "发票 OCR" ~/.baihua/logs/server.log | tail -5
 - 销售方为「长春市恒晟通信设备有限公司」、购买方为「杨禄敏」、号码 20 位；
 - 若金额被读成整数导致「金额不自洽」，如实记录，不算失败。
 
-## 6. 允许与禁止
+## 6. 8.5 部署耗时实测（放在所有验收之后做）
+
+**这一节会重启服务，正在进行的页面操作会被打断，所以必须等 8.1–8.4 全部做完再执行。**
+
+```bash
+cd "$HOME/Developer/baihua"
+{ time bh deploy ; } 2>&1 | tail -n 12
+```
+
+要记录三样东西：
+
+1. **`real` 总耗时**（`time` 输出的最后一行）；
+2. **停服窗口**——从 `bh stop` 到 `[start] server: ready` 之间的时长。这决定用户部署时会在「百花 · 本地服务未启动」那张说明页上停留多久，是有体验含义的数字，不是内部指标；
+3. **构建消耗**——产物 `.build-commit` 的 `builtAt` 与服务 `age` 之差：
+
+   ```bash
+   grep builtAt ~/.baihua/bin/server/.build-commit
+   bh status --json | python3 -c "import json,sys;d=json.load(sys.stdin);[print(s['name'],s['age']) for s in d['services']]"
+   ```
+
+**连续跑两次**，两次都记：第一次是改动后的完整构建，第二次是增量构建（通常明显更快）。只跑一次得到的数字没有代表性。
+
+报告里给出「首次 / 增量 / 停服窗口」三个数，并注明机器是 Mac mini M6 16GB。
+
+## 7. 允许与禁止
 
 **允许**：`bh status / logs / start / stop / restart / deploy / dashboard`；浏览器、截图、curl。
 
 **禁止**：`bh update`、`bh restore`、`bh uninstall --purge`、`bh proxy install`；修改仓库代码；提交除 `docs/ux/` 报告与截图以外的内容；保存任何测试发票（测完表单直接丢弃，不要点保存入库）。
 
-## 7. 交付
+## 8. 交付
 
 - 报告：`docs/ux/round-8-mac-issues.md`
 - 截图：`docs/ux/shots/mac8/`，命名 `s8.x-0N-<内容>.png`
