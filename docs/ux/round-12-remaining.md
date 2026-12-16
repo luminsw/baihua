@@ -1,6 +1,6 @@
 # 第 12 轮剩余事项（按平台分工）
 
-`round-12-fixes.md` 记的是已完成的部分（提交 `7849641`）。这份文档记**还没做的**，每一条都标明在哪个平台、谁来动手、怎么算通过；已完成项保留原文并标注实测结果，方便对账。Windows 侧 W1–W4 + 研发 D1/D2 已完成；mac 的 M1–M5 全部收口（重启后复查通过）；Linux 的 L1–L3 + `bh deploy` 已在 192.168.3.13 真机跑完（`reports/linux.md`）；**只剩 D4 一件要改代码的事**，外加 Linux `bh start` 不等就绪的新发现（§linux.md 5.1）。
+`round-12-fixes.md` 记的是已完成的部分（提交 `7849641`）。这份文档记**还没做的**，每一条都标明在哪个平台、谁来动手、怎么算通过；已完成项保留原文并标注实测结果，方便对账。Windows 侧 W1–W4 + 研发 D1/D2 已完成；mac 的 M1–M5 全部收口（重启后复查通过）；Linux 的 L1–L3 + `bh deploy` 已在 192.168.3.13 真机跑完（`reports/linux.md`）；`bh start` 等就绪已在 Linux 版补上并验证；**功能上只剩 D4**，另有 `bh stop server` 连带停 webui 的小提示待定（§linux.md 5.4）。
 
 ## 0. 怎么用
 
@@ -17,7 +17,8 @@
 | L1 | `bh build` / `bh deploy` 暂存发布实测 | Linux 192.168.3.13 | **✅ 通过**：`build all` 32s、停服窗口 **2 秒**；`bh deploy` 3 秒走完 |
 | L2 | `bh status --json` 是否真读产物标记 | Linux 192.168.3.13 | **✅ 通过**：改 `deadbee` → status 立刻显示 `deadbee/upToDate=false` |
 | L3 | `swap_in` 回滚实机跑 | Linux 192.168.3.13 | **✅ 通过**：退出码 1、产物时间戳不变、`.next` 只剩 `server.injected` |
-| **N1**（新） | Linux `bh start` 不等健康就绪就报完成 | Linux 脚本 | **待定**：`systemctl start` 后直接报完成，2 秒后 8788 仍是 000；详情见 `reports/linux.md` 5.1 |
+| **N1** | Linux `bh start` 不等健康就绪就报完成 | Linux 脚本 | **✅ 已修并验证**：`wait_http` + `health_url_for`（默认 60s，`BAIHUA_START_TIMEOUT` 可调），start 返回瞬间即 200，超时返回 1 |
+| **N2**（新） | `bh stop server` 连带停 webui、`start server` 不恢复 | Linux 脚本 | **待定**：`webui@.service` 有 `Requires=`，实测 5177 需再 `bh start webui`；见 `reports/linux.md` 5.4 |
 
 其余全部完成：W1–W4、D1、D2 已实测（§5 / §6），M2/M3/M4/M5 已跑完（§4 与 `reports/mac.md`）。M6 可选、D3 可选，不急。
 

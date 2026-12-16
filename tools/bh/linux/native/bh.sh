@@ -654,6 +654,25 @@ service_action() {
         fi
         die "$action 失败：${units[*]}（查日志：bh logs server 100 / journalctl -u ${units[0]} -n 100）"
     fi
+    # start/restart 之后要等健康就绪再报完成：systemctl start 只保证单元拉起来了，
+    # .NET 启动 + SQLite 初始化还要几秒。过早报「完成」会让人立刻打开页面撞上连接拒绝，
+    # 脚本里 `bh start && curl` 也会误判。与 mac/Windows 同款：轮询 health，超时不谎报成功。
+    if [ "$action" = "start" ] || [ "$action" = "restart" ]; then
+        local secs="${BAIHUA_START_TIMEOUT:-60}" url bad=0
+        for svc in $SERVICES; do
+            if [ -n "$only" ] && [ "$only" != "$svc" ]; then continue; fi
+            url="$(health_url_for "$svc")"
+            if wait_http "$url" "$secs"; then
+                info "${svc}: ready（${url}）"
+            else
+                warn "${svc}: ${secs}s 内未就绪（${url}）；bh logs ${svc} 100 查看"
+                bad=1
+            fi
+        done
+        info "$action 完成：${units[*]}"
+        return "$bad"
+    fi
+
     info "$action 完成：${units[*]}"
 }
 
@@ -663,6 +682,23 @@ unit_field() {
 
 check_http() {
     curl -fsS --max-time 3 "$1" >/dev/null 2>&1
+}
+
+wait_http() {
+    local url="$1" secs="${2:-60}" i=0
+    while [ "$i" -lt "$secs" ]; do
+        check_http "$url" && return 0
+        i=$((i + 1))
+        sleep 1
+    done
+    return 1
+}
+
+health_url_for() {
+    case "$1" in
+        server) printf 'http://127.0.0.1:8788/health\n' ;;
+        webui)  printf 'http://127.0.0.1:5177/\n' ;;
+    esac
 }
 
 show_status() {

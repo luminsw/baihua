@@ -69,15 +69,35 @@ mv: 对 '/home/lumin/.baihua/bin/.next/server' 调用 stat 失败: 没有那个�
 
 ## 5. 发现的问题
 
-### 5.1 `bh start` 不等待健康就绪（Linux）——建议修
+### 5.1 `bh start` 不等待健康就绪（**已修**，2026-12-16 20:16）
 
-`tools/bh/linux/native/bh.sh` 的 `service_cmd` 在 `systemctl start` 成功后直接打 `[start] start 完成：...` 返回，**没有轮询**。mac 版会等并打 `[start] server: ready（http://127.0.0.1:8788/health）`，Windows 有 `port not ready in 60s`。
+原问题：`tools/bh/linux/native/bh.sh` 的 `service_action` 在 `systemctl start` 成功后直接打 `[start] start 完成：...` 返回，**没有轮询**。mac 版会等并打 `[start] server: ready（http://127.0.0.1:8788/health）`，Windows 有 `port not ready in 60s`。
 
-实证：L3 回滚后 `bh start` 退出码 **0**，2 秒后 `curl 8788/health` = **000**（.NET 启动 + 37.5 MB SQLite 初始化尚未完成）；再等几秒才 200。
+实证（修前）：L3 回滚后 `bh start` 退出码 **0**，2 秒后 `curl 8788/health` = **000**（.NET 启动 + 37.5 MB SQLite 初始化尚未完成）；再等几秒才 200。
 
-影响：人看到「start 完成」就去刷新页面，会撞上连接拒绝；脚本里 `bh start && curl` 会误判。
+**修复**：`service_action` 的 start/restart 分支之后加等待，与 mac 版同构——
 
-建议：start 分支后加与 mac 同款的等待——对每个启动的服务轮询（server 用 `/health`、webui 用 `/`），最多 60s，全部就绪才报成功，超时给出具体是哪个服务、去哪看日志。
+- 新增 `wait_http()`（每秒探测，最多 `BAIHUA_START_TIMEOUT` 秒，默认 60）与 `health_url_for()`（server → `http://127.0.0.1:8788/health`，webui → `http://127.0.0.1:5177/`）
+- 逐个服务轮询，就绪打 `${svc}: ready（${url}）`；超时打 warn 并返回非 0，不谎报成功
+
+**验证（Linux 192.168.3.13 真机）**
+
+| 场景 | 结果 |
+|---|---|
+| `bash -n` | 通过 |
+| `bh start server` | 退出码 0、墙钟 **2s**、`[start] server: ready（http://127.0.0.1:8788/health）`；**返回瞬间立刻 curl = 200**（修前是 000） |
+| `BAIHUA_START_TIMEOUT=1 bh restart server` | 退出码 **1**、`server: 1s 内未就绪（…/health）；bh logs server 100 查看`；服务随后仍起来（200） |
+| `bh start webui` | `[start] webui: ready（http://127.0.0.1:5177/）` |
+
+### 5.4 `bh stop server` 会连带停掉 webui（新发现，未处理）
+
+`/etc/systemd/system/baihua-webui@.service` 里有 `Requires=baihua-server@%i.service` + `After=`。所以停 server 会**传播停掉 webui**，而 `bh start server` **不会**把它带回来（启动传播是单向的）。
+
+实测：`bh stop server` → `bh start server` → 8788 = 200，但 5177 无响应，必须再 `bh start webui`。
+
+影响：只想重启后端的人，会突然发现 WebUI 打不开，且不知道要再 start 一次 webui。
+
+可选修法（还没做，需定）：`bh stop server` 时若 webui 被带走就提示一句；或 `bh start server` 后发现 webui 停着时提示 `bh start webui`（不要自动拉起，有人就是故意只跑后端）。
 
 ### 5.2 `bh build` 会先停服务（与注释表述不符）
 
