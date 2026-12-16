@@ -202,10 +202,6 @@ else
             {
                 <div id="ca-inv-ocr-message" class="small mb-2 @(_ocrOk ? "text-muted" : "ca-error")">@_ocrMessage</div>
             }
-            @if (_ocrServiceUnavailable)
-            {
-                <div id="ca-inv-ocr-service-hint" class="form-text small mb-2">@L["CompanyAccounting_InvoiceOcrServiceHint"]</div>
-            }
             <div class="row g-2">
                 <div class="col-12 col-md-3">
                     <label class="form-label small mb-1" for="ca-inv-dir-output">@L["CompanyAccounting_InvoiceDirection"]</label>
@@ -846,7 +842,6 @@ else
     private int _ocrFileVersion;
     private string? _ocrMessage;
     private bool _ocrOk;
-    private bool _ocrServiceUnavailable;
     private const long MaxOcrImageBytes = 8 * 1024 * 1024;
     private const long MaxOcrStructuredBytes = 20 * 1024 * 1024;
     private const long MaxAttachmentBytes = 20 * 1024 * 1024;
@@ -1048,7 +1043,6 @@ else
         _formError = null;
         _ocrMessage = null;
         _ocrOk = false;
-        _ocrServiceUnavailable = false;
     }
 
     private async Task OnOcrFileSelectedAsync(InputFileChangeEventArgs e)
@@ -1056,7 +1050,6 @@ else
         if (_ocrBusy || _saving) return;
         _ocrMessage = null;
         _ocrOk = false;
-        _ocrServiceUnavailable = false;
         _formError = null;
         try
         {
@@ -1131,12 +1124,10 @@ else
             });
             ApplyOcrResult(result);
             _ocrOk = true;
-            _ocrServiceUnavailable = false;
             _ocrMessage = L["CompanyAccounting_InvoiceOcrDone"];
         }
         catch (Exception ex)
         {
-            _ocrServiceUnavailable = IsOcrServiceUnavailable(ex.Message);
             _ocrMessage = L["CompanyAccounting_InvoiceOcrFailed", ex.Message];
         }
         finally
@@ -1147,17 +1138,11 @@ else
         }
     }
 
-    private static bool IsOcrServiceUnavailable(string? message)
-        => !string.IsNullOrEmpty(message)
-           && (message.Contains("暂时不可用", StringComparison.Ordinal)
-               || message.Contains("超时", StringComparison.Ordinal));
-
     private void ClearPendingAttachment()
     {
         _pendingAttachment = null;
         _ocrMessage = null;
         _ocrOk = false;
-        _ocrServiceUnavailable = false;
         _ocrFileVersion++;
     }
 
@@ -1269,7 +1254,6 @@ else
         _formError = null;
         _ocrMessage = null;
         _ocrOk = false;
-        _ocrServiceUnavailable = false;
         _pendingAttachment = null;
         _confirmRemoveAttachment = false;
         _existingAttachmentFileName = i.AttachmentFileName;
@@ -1304,7 +1288,6 @@ else
         _formError = null;
         _ocrMessage = null;
         _ocrOk = false;
-        _ocrServiceUnavailable = false;
         _pendingAttachment = null;
         _confirmRemoveAttachment = false;
         ClearExistingAttachmentFields();

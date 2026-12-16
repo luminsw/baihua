@@ -8535,10 +8535,7 @@ Shift+Enter 换行，Enter 发送</value>
     <value>已识别并填入表单，请核对后保存；所选原件将随发票一起保存（不会自动保存）</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrFailed" xml:space="preserve">
-    <value>发票识别未完成（所选文件已暂存为待保存原件，尚未保存；如不是发票请点「移除」）：{0}</value>
-  </data>
-  <data name="CompanyAccounting_InvoiceOcrServiceHint" xml:space="preserve">
-    <value>如果多次识别失败，可在终端运行 bh doctor 检查本机服务。</value>
+    <value>发票识别未完成（所选文件已暂存为待保存原件，尚未保存；请点「移除」或重新选择正确的发票文件）：{0}</value>
   </data>
   <data name="CompanyAccounting_InvoiceOcrFileEmpty" xml:space="preserve">
     <value>选择的文件为空</value>
