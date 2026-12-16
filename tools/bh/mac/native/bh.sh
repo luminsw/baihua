@@ -1216,7 +1216,18 @@ configure_proxy() {
     if ! nginx -t >/dev/null 2>&1; then
         die "nginx 配置校验失败，未重载"
     fi
-    (brew services restart nginx >/dev/null 2>&1 || nginx -s reload 2>/dev/null) || warn "nginx 重载失败，请手动: brew services restart nginx"
+    # 优先 reload：不断连，也不碰 launchd 状态。
+    # brew services restart 在「nginx 由手动启动、launchd 里没有该服务」的机器上会
+    # 先把端口让出来、再启动失败（brew services 显示 error），新配置反而进不了内存
+    # ——2026-12-16 实测：配置已写盘、nginx -t 通过，但运行中的 master 仍是几天前的，
+    # error_page 不生效。reload 前已做过 nginx -t，语法必然可接受。
+    if nginx -s reload 2>/dev/null; then
+        info "nginx 已重载，新配置生效"
+    elif brew services restart nginx >/dev/null 2>&1; then
+        info "nginx 已重启，新配置生效"
+    else
+        warn "nginx 重载失败，请手动执行: sudo nginx -s reload"
+    fi
     info "nginx :80 入口已配置（$servers_dir/baihua.conf）"
 
     # 与 Linux 实现对齐：有 :80 入口后，配对二维码/移动端要指向 http://<局域网IP>（不带端口），
