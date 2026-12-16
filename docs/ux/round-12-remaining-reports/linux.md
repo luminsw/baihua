@@ -89,15 +89,28 @@ mv: 对 '/home/lumin/.baihua/bin/.next/server' 调用 stat 失败: 没有那个�
 | `BAIHUA_START_TIMEOUT=1 bh restart server` | 退出码 **1**、`server: 1s 内未就绪（…/health）；bh logs server 100 查看`；服务随后仍起来（200） |
 | `bh start webui` | `[start] webui: ready（http://127.0.0.1:5177/）` |
 
-### 5.4 `bh stop server` 会连带停掉 webui（新发现，未处理）
+### 5.4 `bh stop server` 会连带停掉 webui（**已修**：`Requires` → `Wants`）
 
-`/etc/systemd/system/baihua-webui@.service` 里有 `Requires=baihua-server@%i.service` + `After=`。所以停 server 会**传播停掉 webui**，而 `bh start server` **不会**把它带回来（启动传播是单向的）。
+原问题：模板 `tools/bh/linux/native/systemd/baihua-webui@.service` 里写了 `Requires=baihua-server@%i.service`。`Requires` 是**双向传播**——停 server 会带走 webui，而 `bh start server` 又带不回来（启动传播是单向的）。实测：`bh stop server` → `bh start server` → 8788 = 200 但 5177 无响应，必须再 `bh start webui`。这与 mac/Windows 不一致（那两端从来就是两个独立进程/plist）。
 
-实测：`bh stop server` → `bh start server` → 8788 = 200，但 5177 无响应，必须再 `bh start webui`。
+最初想过「加一句提示」，但那是绕路打补丁——正确做法是让 Linux 的语义也对齐。
 
-影响：只想重启后端的人，会突然发现 WebUI 打不开，且不知道要再 start 一次 webui。
+**修复**：把 `Requires=` 换成 `Wants=`（`After=` 保留）：
 
-可选修法（还没做，需定）：`bh stop server` 时若 webui 被带走就提示一句；或 `bh start server` 后发现 webui 停着时提示 `bh start webui`（不要自动拉起，有人就是故意只跑后端）。
+- 启动方向不变：`bh start webui` 仍会把 server 一起拉起来（webui 的 API 就是它）
+- 停止方向不再传播：`bh stop server` 只停 server
+- 附带的差异：server 启动失败时 webui 仍会尝试启动——与 mac/Windows 相同，它们本来也不管对方死活
+
+**验证（Linux 真机，`bh stop` → `bh install` → `bh start` 之后跑）**
+
+| 场景 | 结果 |
+|---|---|
+| `bh stop server` | server=000、**webui=302 仍在**（pid 28341），`bh status` 显示 server `inactive/dead`、webui `active/running` |
+| `bh start server` | `[start] server: ready（…/health）` |
+| `bh stop` 后只 `bh start webui` | webui ready，**server 被 Wants 带起来**，`health: server OK (8788)` |
+| `bh start`（全起） | 两个都 `ready` |
+
+三端行为现已一致：`bh stop server` 只停 server。
 
 ### 5.2 `bh build` 会先停服务（与注释表述不符）
 

@@ -2,9 +2,11 @@
 Description=Baihua WebUI (Baihua 界面，5177，user %I)
 Documentation=https://github.com/luminsw/baihua
 After=network-online.target baihua-server@%i.service
-Wants=network-online.target
-# 后端不在就没有界面：后端停止/失败时一起停
-Requires=baihua-server@%i.service
+# 启动 webui 时把后端一起带起来（它是 webui 的 API），启动顺序由 After 保证。
+# 但**停后端不连带停界面**：所以这里用 Wants 而不是 Requires ——
+# Requires 是双向传播，`bh stop server` 会把 webui 一起停掉、`bh start server` 又带不回来，
+# 与 mac/Windows 的行为（两个服务各自独立）不一致。
+Wants=network-online.target baihua-server@%i.service
 
 [Service]
 Type=simple
