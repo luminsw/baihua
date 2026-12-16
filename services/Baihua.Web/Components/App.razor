@@ -6,6 +6,14 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+        (function () {
+            try {
+                var theme = localStorage.getItem('webui-theme') || 'light';
+                document.documentElement.setAttribute('data-bs-theme', theme);
+            } catch (e) { }
+        })();
+    </script>
     @{
         var _basePath = Configuration.GetValue<string>("BasePath") ?? "/";
         if (_basePath != "/" && !_basePath.EndsWith("/"))

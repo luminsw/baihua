@@ -1549,8 +1549,8 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
         color: var(--bh-ink-400);
     }
 
-    /* ---- 设置/表单 ---- */
-    .settings-form, .form-group select, .form-group input,
+    /* ---- 设置/表单（.settings-form 是布局容器，不套底色，避免暗色出现无圆角底板）---- */
+    .form-group select, .form-group input,
     .form-control, .form-select {
         background-color: var(--bh-surface-2);
         border-color: var(--bh-border-strong);
@@ -1980,7 +1980,7 @@ body.baihua-qr-fullscreen-open {
     --bh-ink-900: #10222d;
     --bh-ink-700: #1e3a4c;
     --bh-ink-500: #4f6572;
-    --bh-ink-400: #738898;
+    --bh-ink-400: #5c7180;
     --bh-ink-300: #9aacb8;
 
     /* chip（enhanced-select 平铺按钮）未选中态前景：亮色 7.01，暗色 6.91 */
@@ -2011,7 +2011,7 @@ body.baihua-qr-fullscreen-open {
     /* 琥珀色「浅底文字」：warning 压 warning-bg 只有 3.48，需要更深一档 */
     --bh-warning-ink: #8a5a12;
     --bh-warning-bg: #fdf4e3;
-    --bh-danger: #c0433f;
+    --bh-danger: #b53f3b;
     --bh-danger-deep: #a03030;
     --bh-danger-bg: #fbeceb;
 
@@ -2022,7 +2022,7 @@ body.baihua-qr-fullscreen-open {
     /* 二维码必须保持白底（扫码识别率），明暗两套主题一致 */
     --bh-qr-bg: #ffffff;
 
-    /* 登录页是固定视觉（深青色墙 + 白卡），不跟随明暗主题，所以只定义在 :root */
+    /* 登录页跟随已保存主题：默认浅色（深青色墙 + 白卡），暗色令牌在下方覆盖 */
     --bh-login-wall: linear-gradient(160deg, #102a37 0%, #14384a 55%, #102735 100%);
     --bh-login-card: #ffffff;
     --bh-login-logo-bg: #fff5f7;
@@ -2043,7 +2043,7 @@ body.baihua-qr-fullscreen-open {
     --bh-on-dark: rgba(220, 235, 245, 0.9);          /* 侧栏主文字 */
     --bh-on-dark-strong: #ffffff;                     /* 悬停/激活时的强调文字 */
     --bh-on-dark-soft: rgba(214, 231, 240, 0.82);     /* 导航项默认文字 */
-    --bh-on-dark-muted: rgba(168, 194, 210, 0.5);     /* 分组标题 */
+    --bh-on-dark-muted: rgba(196, 218, 232, 0.82);    /* 分组标题 / 侧栏副标题（两套侧栏底均 ≥ 4.5） */
     --bh-on-dark-hover-bg: rgba(255, 255, 255, 0.06);
     --bh-on-dark-active-bg: rgba(74, 168, 200, 0.22);
     --bh-on-dark-active-ring: rgba(120, 200, 226, 0.22);
@@ -2150,6 +2150,10 @@ body.baihua-qr-fullscreen-open {
     --bh-code-fg: #cfe0e8;
     /* 二维码必须保持白底（扫码识别率），明暗两套主题一致 */
     --bh-qr-bg: #ffffff;
+
+    /* 登录页暗色：墙面更深一档，卡片换成深色表面；主文字/说明/边框令牌随主题翻转 */
+    --bh-login-wall: linear-gradient(160deg, #0b1e28 0%, #103240 55%, #0b1c27 100%);
+    --bh-login-card: #1d2633;
 
     /* 中性实心按钮：暗色下比亮色略提一档，仍压得住白字（实测 7.5） */
     --bh-neutral-solid: #46566a;
@@ -2405,7 +2409,7 @@ hr { border-color: var(--bh-border); opacity: 1; }
     color: var(--bh-ink-700);
 }
 
-.form-control::placeholder { color: var(--bh-ink-300); }
+.form-control::placeholder { color: var(--bh-ink-500); opacity: 1; }
 
 .form-label,
 .form-floating > label {
@@ -2535,7 +2539,7 @@ hr { border-color: var(--bh-border); opacity: 1; }
 
 .sidebar-brand-text { display: flex; flex-direction: column; line-height: 1.2; }
 .sidebar-brand-name { color: #fff; font-size: 1rem; font-weight: 650; letter-spacing: 0.02em; }
-.sidebar-brand-sub { color: rgba(200, 222, 234, 0.55); font-size: 0.72rem; }
+.sidebar-brand-sub { color: var(--bh-on-dark-muted); font-size: 0.72rem; }
 
 /* 快捷入口：2×2 网格，横向图标 + 文字，避免中文逐字竖排 */
 .quick-grid {
@@ -2774,6 +2778,21 @@ hr { border-color: var(--bh-border); opacity: 1; }
 [data-bs-theme="dark"] .bg-light .form-text,
 [data-bs-theme="dark"] .bg-light .text-muted {
     color: #91a0b0 !important;
+}
+
+/* 语义工具类暗色补偿：Bootstrap .text-success/.text-danger 恒为浅色主题色值，
+   在深底上只有 ~3.4；.bg-secondary 走 --bs-secondary-rgb（暗色被校准成浅灰），
+   配 .badge 自带的白字只剩 2.04。统一映射到暗色语义令牌。 */
+[data-bs-theme="dark"] .text-success { color: var(--bh-success) !important; }
+[data-bs-theme="dark"] .text-danger { color: var(--bh-danger) !important; }
+
+[data-bs-theme="dark"] .badge.bg-secondary {
+    background-color: var(--bh-surface-3) !important;
+    color: var(--bh-ink-500) !important;
+}
+
+[data-bs-theme="dark"] .login-card {
+    border-color: var(--bh-border-strong);
 }
 
 /* =============================================
