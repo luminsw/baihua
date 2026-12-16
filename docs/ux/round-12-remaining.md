@@ -1,12 +1,24 @@
 # 第 12 轮剩余事项（按平台分工）
 
-`round-12-fixes.md` 记的是已完成的部分（提交 `7849641`）。这份文档记**还没做的**，每一条都标明在哪个平台、谁来动手、怎么算通过；已完成项保留原文并标注实测结果，方便对账。Windows 侧 W1/W2/W3/W4 + 研发的 D1/D2 均已完成（见各条标题）；仍未做的是 Linux（L1–L3）与 macOS（M1–M5）任务。
+`round-12-fixes.md` 记的是已完成的部分（提交 `7849641`）。这份文档记**还没做的**，每一条都标明在哪个平台、谁来动手、怎么算通过；已完成项保留原文并标注实测结果，方便对账。Windows 侧 W1–W4 + 研发 D1/D2 已完成；mac 的 M2–M5 已跑完（结果见 `reports/mac.md`）；仍未做的是 Linux L1–L3、mac 的 M1（真人），以及新增的 D4（见 §0.1）。
 
 ## 0. 怎么用
 
 - 每条包含：平台 / 谁做 / 为什么 / 前置 / 步骤 / 验收 / 失败时看什么。
 - 「谁做」三种：**真人**（需要中断服务或物理交互，bot 不要自己上）、**任意 bot**（只读或可回滚）、**研发 bot**（要改代码）。
 - 按编号单独执行即可，彼此没有先后依赖，除了 §6 两项必须先合并代码。
+
+## 0.1 当前只剩这几件事（2026-12-16 20:00 更新）
+
+| 编号 | 事情 | 平台 | 谁做 |
+|---|---|---|---|
+| **D4** | mac 发票金额小数丢失 → 不自洽时用聚焦 prompt 重读一次 | 后端代码 | 研发 bot |
+| M1 | nginx 交回 launchd + 重启验证 | mac 真机 | **真人** |
+| L1 | `bh build` / `bh deploy` 暂存发布实测 | Linux 云电脑 | 任意 bot |
+| L2 | `bh status --json` 是否真读产物标记 | Linux 云电脑 | 任意 bot |
+| L3 | `swap_in` 回滚实机跑（注入开关已就绪） | Linux 云电脑 | 任意 bot |
+
+其余全部完成：W1–W4、D1、D2 已实测（§5 / §6），M2/M3/M4/M5 的验证部分已跑完（§4 与 `round-12-remaining-reports/mac.md`）。M6 可选、D3 可选，不急。
 
 ## 1. 一览表
 
@@ -26,11 +38,12 @@
 | W4 | 首页 console 报 `QR container not found` | Windows/前端 | ~~研发 bot~~ | P3 | **已修复**，见 §5 |
 | D1 | 给 `swap_in` 加失败注入开关 | 三平台脚本 | ~~研发 bot~~ | P1 | **已实现并提交**，见 §6 |
 | D2 | OCR 显存不足的错误**分类** | 后端 | ~~研发 bot~~ | P1 | **已修复**，见 §6 |
+| D4 | 金额不自洽时用聚焦 prompt 重读一次 | 后端 | 研发 bot | P0 | mac 的 4bit 模型把 `5345.54` 读成 `5345`，见 §6 |
 
 ## 2. 通用前置（每个平台都先做）
 
 ```bash
-git -C <仓库> pull            # 目标版本 7849641 或更新
+git -C <仓库> pull            # 目标版本 96c15c6 或更新
 git -C <仓库> rev-parse --short HEAD
 ```
 
@@ -100,9 +113,7 @@ bh status --json | grep imageCommit                 # 恢复后应回到真实 c
 
 **注意**：`bh status --json` 在 Linux 上要求该机 systemd 可用（`systemd_available`），否则会退回人类可读输出。
 
-### L3 · 回滚路径（先让研发做 D1）
-
-**前置**：D1 合并后。
+### L3 · 回滚路径（D1 注入开关已完成，直接跑）
 
 ```bash
 BH_SWAP_FAIL=server bh build server       # 期望：非 0 退出，输出「切换产物失败，已回滚」
@@ -119,6 +130,8 @@ rm -rf ~/.baihua/bin/.next                # 注入会留下暂存区，手动清
 - [ ] `.next` 清掉后，再跑一次正常 `bh build` 能成功
 
 ## 4. macOS（192.168.3.19）
+
+> **M2–M5 已跑完（2026-12-16 19:15–19:31，HEAD `1942d70`）**：结果与证据（截图、JSON、`ocr-verify.cjs`、`theme-check.cjs`）见 `round-12-remaining-reports/mac.md` 与 `shots/mac12/`；下面保留原始步骤供复现。**M2 暴露的金额小数丢失，跟进方案见 §6 D4。本平台只剩 M1（真人）。**
 
 SSH 进去时**必须显式带 PATH**（非交互 zsh 不读 `.zshrc`）：
 
@@ -318,7 +331,7 @@ Get-ChildItem .tmp-pkg -Recurse -Filter image-resize.js
 
 **验收**：`apps\webui\wwwroot\js\image-resize.js` 存在且带指纹版本能加载。
 
-## 6. 需要先改代码的两项（研发 bot）
+## 6. 改代码类事项（研发 bot）
 
 ### D1 · 给 `swap_in` 加失败注入开关 —— **已完成（2026-12-16）**
 
@@ -386,12 +399,63 @@ Get-ChildItem .tmp-pkg -Recurse -Filter image-resize.js
 
 现在 canvas 输出无损 PNG，1600px 的 base64 有 MB 级，这也是把上限提到 8MB 的原因。如果改成 `canvas.toDataURL('image/jpeg', 0.92)`，体积能降一个数量级，上限可以压回 1~2MB。代价是文字边缘有压缩伪影，**必须先验 20 位发票号码仍能逐位读对**才可采纳；所以默认不改。
 
+### D4 · 金额不自洽时用聚焦 prompt 重读一次（P0，用户已同意尝试）
+
+**为什么**：mac（MLX-VLM `Qwen3-VL-4B-Instruct-4bit`）读真发票 `笔记本.png` 把 `5345.54 / 53.46 / 5399.00` 读成 `5345 / 53 / 5399`，前端报「金额不自洽」。Windows（OVMS `qwen3-vl-4b`）读得对。
+
+已排除的层（不要重复排查）：前端压缩（直接 POST 未压缩 2600px 原图同样丢小数）、解析层（`ParseAmount` 用 `decimal.TryParse` 忠实保留小数）、服务端日志（模型原始输出就是整数）。**把发票中部印章/名称区域涂白后，同一模型能读对 `5345.54`** → 是 4bit 模型的注意力被密集文字与红色印章带偏，不是代码 bug。
+
+**目标**：不换模型的前提下，让这类图能自动补回小数；拿不回来也必须保持现状（绝不静默存错）。
+
+**改哪里**
+
+- `services/Baihua.Modules.Family/Services/CompanyAccounting/CompanyInvoiceOcrService.cs`
+  - `RecognizeAsync`：`:63` 处 `_vision.DescribeDetailedAsync(InvoicePrompt, [bytes], ct)`
+  - `InvoicePrompt` 常量在 `:204` —— **不要改它**。Windows 上靠它一次读对，改 prompt 会冒回归风险
+- 新增一个**聚焦 prompt** 常量（只问金额三行），例如：
+
+```
+这是一张发票。只读表格里的三个金额，逐字符抄录，保留印刷的小数位（印 5345.54 就写 5345.54，不要写成 5345）。
+只输出 JSON：{"amountExclTax":"...","taxAmount":"...","totalAmount":"..."}
+不要输出任何其他字段，不要解释。
+```
+
+**逻辑**
+
+1. 第一次用现有 `InvoicePrompt` 正常识别，解析。
+2. **自洽校验**：三个字段都能解析成 decimal 且 `|不含税 + 税额 - 价税合计| <= 0.01` → 直接返回，行为与现在完全一致（Windows 上永远不会多跑一次）。缺任意一个字段则不做判定（那是既有的"必填"校验范围）。
+3. 不自洽 → 用聚焦 prompt 对同一张图再调一次 `_vision`，**只重试一次，硬上限**。
+4. **合并**：第二次三字段自洽 → 只取第二次的 `amountExclTax / taxAmount / totalAmount`，其余字段（号码、日期、抬头、项目、税率）保留第一次的；第二次仍不自洽、或解析失败、或调用抛异常 → **保留第一次结果**，并打一个"已重读过"的标记，前端提示改成「金额不自洽（已自动重读一次）」。
+5. 重试失败**不能**把整个识别判成失败——用户至少要拿到第一次的表单。
+
+**必须守的约束**
+
+- 只有不自洽才重试。Windows 上正常图耗时（63–85s）**不能变长**。
+- 不改 `_vision` 的公共签名、不引入新依赖。
+- 前端已有进度条（「正在调用本机视觉模型识别文字…」+ 已等待 N 秒），重试期间秒数会继续涨，不需要新 UI；想加一句「正在重读金额…」就改 `CompanyInvoicesTab.razor` 的进度文案。
+- 前端「金额不自洽」的既有判据在 `services/Baihua.Web/Components/CompanyAccounting/CompanyInvoicesTab.razor`，后端保存校验在 `CompanyAccountingService.Invoices.cs` —— 只改提示文案，**不要动这两处的校验规则**。
+
+**验收**
+
+- [ ] mac 真机：`/Users/yanglumin/Downloads/baihua-invoices/笔记本.png` 走前端上传 → 自动重读后表单为 `5345.54 / 53.46 / 5399.00`；若仍拿不回，提示明确写「已自动重读一次」
+- [ ] mac：记录两次耗时（一次成功 13s，重试约 26s），页面不卡死、进度不停
+- [ ] **Windows 回归**：同一张图仍一次读对，耗时与改动前一致（自洽就短路，不能因为新增分支变慢）
+- [ ] 既有三条分支不受影响：非发票拒绝、服务不可用、显存不足（D2 文案）
+- [ ] 单测（`CompanyAccountingInvoiceOcrTests.cs`）：①一次不自洽 + 二次自洽 → 用二次金额；②两次都不自洽 → 保留一次结果 + 标记；③二次调用抛异常 → 保留一次结果，不抛给用户
+- [ ] `dotnet test tests/Baihua.Family.Tests --filter CompanyAccountingInvoiceOcr` 全绿；全量不缺绿
+
+**失败时看什么**
+
+- 重试后仍是整数 → 这就是 4bit 的硬上限，**不要再加第三次**（耗时翻倍且无效），把结论写回 `round-12-remaining-reports/mac.md` 收尾，M2 判「模型能力限制，已有黄字兜底」
+- 重试把其他字段搞乱 → 检查合并逻辑是否真的只取了三个金额字段
+- Windows 变慢 → 自洽短路的判断写错了（例如把缺字段当不自洽）
+
 ## 7. 判定口径
 
 - 「通过」= 上面每条验收清单全部打勾，并且**记录下当时的 commit 号**。没有 commit 号的结论一律不算。
 - 停服窗口、耗时这类数字必须**实测**（`time` / 时间戳差），不要按经验猜。
 - 任何一项失败，先把现场留下来（日志、截图、退出码），再决定是改代码还是记问题，不要直接重试覆盖掉证据。
-- 只读的核查（L2、W3、W4）可以随时做；会停服务的（L1、L3、M1、M2）先确认没人在用。W1/W2 已在 2026-12-16 本机完成，不必重跑。
+- 只读的核查（L2）可以随时做；会停服务的（L1、L3、M1）先确认没人在用。W1–W4、D1、D2 与 M2–M5 的验证部分已在 2026-12-16 完成，不必重跑。
 
 ## 8. 给 bot 的一句话指令模板
 
@@ -399,4 +463,8 @@ Get-ChildItem .tmp-pkg -Recurse -Filter image-resize.js
 
 > 拉取最新代码，按 `docs/ux/round-12-remaining.md` 执行 **L3**（`swap_in` 回滚）。`BH_SWAP_FAIL` 注入开关已就绪，直接照 §3 L3 的命令跑；跑完把 `.next` 清掉，再跑一次正常 `bh build` 确认没留下后遗症。
 
-mac 侧把 `L1` 换成 `M2`、`M3`；研发 bot 做 `D2`（`D1` 已完成，不用再做），并说明改了哪个文件哪一行；`W4` 是前端小修，顺手做掉即可。
+mac 侧把 `L1` 换成 `M1`（真人）；研发 bot 做 **D4**（`D1`、`D2` 已完成，不用再做），并说明改了哪个文件哪一行。
+
+**D4 专用（研发 bot，可直接粘贴）**
+
+> 拉取最新代码，按 `docs/ux/round-12-remaining.md` 的 **§6 D4** 实现：mac 发票金额小数丢失时，用聚焦 prompt 对同一张图重读一次。硬要求：只重试一次、只有「金额不自洽」才触发、`InvoicePrompt` 不许改、第二次结果只覆盖三个金额字段、失败要保留第一次结果。做完在 Windows 上跑回归（同一张图仍一次读对且耗时不变）和 `dotnet test tests/Baihua.Family.Tests --filter CompanyAccountingInvoiceOcr`，把实测数字写进 `docs/ux/round-12-remaining-reports/d4.md`（含一次成功耗时、重试耗时、mac 上是否读到 `5345.54`）。
