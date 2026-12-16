@@ -1123,8 +1123,19 @@ else
                 ContentBase64 = base64
             });
             ApplyOcrResult(result);
-            _ocrOk = true;
-            _ocrMessage = L["CompanyAccounting_InvoiceOcrDone"];
+            // 模型可能把 5345.54 读成 5345：三项都有值时立即做自洽检查，
+            // 不要等用户填完其它字段、点保存时才撞后端的 ±0.01 校验。
+            if (TryGetAmountMismatch(out var mx, out var mt, out var mtotal))
+            {
+                _ocrOk = false;
+                _ocrMessage = L["CompanyAccounting_InvoiceOcrDoneNotBalanced",
+                    mx.ToString("0.##"), mt.ToString("0.##"), mtotal.ToString("0.##")];
+            }
+            else
+            {
+                _ocrOk = true;
+                _ocrMessage = L["CompanyAccounting_InvoiceOcrDone"];
+            }
         }
         catch (Exception ex)
         {
@@ -1212,6 +1223,23 @@ else
         if (r.TaxAmount.HasValue) _formTax = r.TaxAmount;
         if (r.TotalAmount.HasValue) _formTotal = r.TotalAmount;
     }
+
+    /// <summary>
+    /// 三项金额都有值时检查自洽性（|不含税 + 税额 − 价税合计| &gt; 0.01）。
+    /// 容差与后端 CompanyAccountingService.ResolveInvoiceAmounts 保持一致，
+    /// 避免前端放行、后端再以「保存失败」的形式拒绝。
+    /// </summary>
+    private bool TryGetAmountMismatch(out decimal excl, out decimal tax, out decimal total)
+    {
+        excl = RoundMoney(_formExcl);
+        tax = RoundMoney(_formTax);
+        total = RoundMoney(_formTotal);
+        return _formExcl.HasValue && _formTax.HasValue && _formTotal.HasValue
+               && Math.Abs(excl + tax - total) > 0.01m;
+    }
+
+    private static decimal RoundMoney(decimal? value) =>
+        value.HasValue ? Math.Round(value.Value, 2, MidpointRounding.AwayFromZero) : 0m;
 
     private void PrefillFromPending(CompanyTransactionDto t, string direction)
     {
@@ -1328,6 +1356,14 @@ else
         if (!_formExcl.HasValue && !_formTax.HasValue && !_formTotal.HasValue)
         {
             _formError = L["CompanyAccounting_InvoiceAmountRequired"];
+            return;
+        }
+        // 与后端 ResolveInvoiceAmounts 同样的自洽校验：在前端给出可读提示，
+        // 而不是让用户看到「保存失败：不含税金额 + 税额 与价税合计不一致」。
+        if (TryGetAmountMismatch(out var mismatchExcl, out var mismatchTax, out var mismatchTotal))
+        {
+            _formError = L["CompanyAccounting_InvoiceAmountNotBalanced",
+                mismatchExcl.ToString("0.##"), mismatchTax.ToString("0.##"), mismatchTotal.ToString("0.##")];
             return;
         }
 

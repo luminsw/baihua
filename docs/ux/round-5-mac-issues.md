@@ -146,6 +146,9 @@ DEPLOY_EXIT=0
 - 建议修法：核查新产物 OCR 结果解析或金额字段绑定/取整路径，保留两位小数并确保 `不含税金额 + 税额 ≈ 价税合计`（±0.01）。
 - 验收标准：上传 `笔记本.png` 后三项分别预填 `5345.54 / 53.46 / 5399.00`，通过 ±0.01 校验且可直接继续核对保存。
 - 注：此项不属于本轮 5 项判定要求，仅作为新产物实测观察附记。
+- **复核结论（2026-12-16，实测确认，归因已更正）**：直接调用 `POST /api/company-accounting/invoices/ocr`（`contentBase64` 传同一张 `笔记本.png`），返回的 `rawText` 中模型原文即为 `"amountExclTax": 5345, "taxAmount": 53, "totalAmount": 5399` —— **不是代码取整**。`ReadText` 用 `GetRawText()`、`ParseAmount` 用 `Math.Round(2)`，整条链路都保留两位小数；后端 `ResolveInvoiceAmounts`（`CompanyAccountingService.Invoices.cs:258-262`）保存时已有 ±0.01 校验，所以不会存错账。根因是 4bit 量化视觉模型（Qwen3-VL-4B-Instruct-4bit）读数不稳：同一张图第 4 轮读对、第 5 轮连读三次都错，`invoiceCode` / `buyerTaxNo` 也一并丢失。
+- **已修（前端）**：`CompanyInvoicesTab.razor` 在 OCR 预填后立即做自洽检查，不自洽时把「已识别并填入表单」换成「金额不自洽：{0} + {1} ≠ {2}，模型可能读错了小数，请核对」；`SaveAsync` 同样前置拦截并给出可读文案（提示可清空一项由系统推算），不再让用户撞后端的「保存失败：不含税金额 + 税额 与价税合计不一致」。
+- **不建议再动的方向**：不要再从「取整 / 绑定」方向找 bug，那是排查过并且排除的路径。
 
 ### 1.6 服务未启动时的页面（502 裸页）
 

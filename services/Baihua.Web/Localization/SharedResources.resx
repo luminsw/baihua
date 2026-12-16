@@ -8534,6 +8534,12 @@ Shift+Enter 换行，Enter 发送</value>
   <data name="CompanyAccounting_InvoiceOcrDone" xml:space="preserve">
     <value>已识别并填入表单，请核对后保存；所选原件将随发票一起保存（不会自动保存）</value>
   </data>
+  <data name="CompanyAccounting_InvoiceOcrDoneNotBalanced" xml:space="preserve">
+    <value>已识别并填入表单，但金额不自洽：{0} + {1} ≠ {2}。识别模型可能读错了小数，请核对金额后再保存（清空其中一项可让系统推算）</value>
+  </data>
+  <data name="CompanyAccounting_InvoiceAmountNotBalanced" xml:space="preserve">
+    <value>不含税金额 + 税额 与价税合计不一致：{0} + {1} ≠ {2}，请核对金额（或清空其中一项由系统推算）</value>
+  </data>
   <data name="CompanyAccounting_InvoiceOcrFailed" xml:space="preserve">
     <value>发票识别未完成（所选文件已暂存为待保存原件，尚未保存；请点「移除」或重新选择正确的发票文件）：{0}</value>
   </data>
