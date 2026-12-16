@@ -70,7 +70,7 @@ public sealed class CompanyInvoiceOcrService
         {
             _logger.LogWarning(ex, "发票 OCR 识别超时（端点 {Targets}）", DescribeTargets());
             throw new InvalidOperationException(
-                "发票自动识别超时，本机视觉模型没有在预期时间内返回结果（与图片内容无关），可稍后重试或手工填写下方表单后保存。", ex);
+                "发票自动识别超时（本机 AI 没有在预期时间内返回结果，与图片内容无关），可稍后重试或手工填写下方表单后保存。", ex);
         }
         catch (HttpRequestException ex)
         {
@@ -132,7 +132,7 @@ public sealed class CompanyInvoiceOcrService
         "没有识别到销售方或购买方名称，这张图片可能不是发票，或只截到了发票的一部分；请换一张完整的发票图片，或手工填写下方表单后保存。";
 
     private const string UnavailableMessage =
-        "发票自动识别服务暂时不可用（本机视觉模型没有响应，与图片内容无关），可稍后重试或手工填写下方表单后保存。";
+        "发票自动识别服务暂时不可用（本机 AI 没有响应，与图片内容无关），可稍后重试或手工填写下方表单后保存。";
 
     private static bool HasSubstantiveInvoiceFields(CompanyInvoiceOcrResultDto parsed)
         => !string.IsNullOrWhiteSpace(parsed.Number)

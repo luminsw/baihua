@@ -434,6 +434,56 @@ public class CompanyAccountingInvoiceOcrTests
         Assert.Contains("手工填写", blank.Message);
     }
 
+    /// <summary>
+    /// 2026-12-16 第 7 轮实测：上传百花自己的界面截图，4bit 小模型「补全」出发票号码与一整套
+    /// 自洽金额（1200 + 72 = 1272），但抬头（销售方 / 购买方）全空。真实发票不可能没有销售方名称，
+    /// 所以这种情况必须判为不可识别，不能让臆造数据进预填表单。
+    /// </summary>
+    [Fact]
+    public async Task RecognizeAsync_FabricatedInvoiceWithoutPartyName_IsRejected()
+    {
+        var (svc, handler) = CreateService();
+        handler.Handler = (_, _) => Json(HttpStatusCode.OK, Completion("""
+            {"kind":"general","number":"00334234","issueDate":"2024-12-16",
+             "sellerName":"","buyerName":"","itemName":"笔记本",
+             "amountExclTax":1200,"taxRate":"0.06","taxAmount":72,"totalAmount":1272}
+            """));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+            {
+                Direction = CompanyInvoiceDirections.Output,
+                FileName = "截图.png",
+                ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng())
+            }));
+
+        Assert.Contains("没有识别到销售方或购买方名称", ex.Message);
+        Assert.Contains("手工填写", ex.Message);
+    }
+
+    /// <summary>同一条守门规则不能误伤真实发票：只要读到销售方名称就照常返回。</summary>
+    [Fact]
+    public async Task RecognizeAsync_InvoiceWithSellerName_IsAccepted()
+    {
+        var (svc, handler) = CreateService();
+        handler.Handler = (_, _) => Json(HttpStatusCode.OK, Completion("""
+            {"kind":"general","number":"00334234","issueDate":"2024-12-16",
+             "sellerName":"长春市恒晟通信设备有限公司","buyerName":"","itemName":"笔记本",
+             "amountExclTax":1200,"taxRate":"0.06","taxAmount":72,"totalAmount":1272}
+            """));
+
+        var result = await svc.RecognizeAsync(new CompanyInvoiceOcrRequest
+        {
+            Direction = CompanyInvoiceDirections.Output,
+            FileName = "发票.png",
+            ContentBase64 = Convert.ToBase64String(StudioHost.TinyPng())
+        });
+
+        Assert.Equal("00334234", result.Number);
+        Assert.Equal("长春市恒晟通信设备有限公司", result.SellerName);
+        Assert.Equal(1272m, result.TotalAmount);
+    }
+
     [Fact]
     public async Task RecognizeAsync_FallsBackAcrossVisionEndpoints_AndUsesWinner()
     {
