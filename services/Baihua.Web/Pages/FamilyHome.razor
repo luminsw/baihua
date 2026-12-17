@@ -64,12 +64,7 @@
         </div>
     </section>
 
-    <details class="home-fold">
-        <summary class="home-fold-summary">🚀 @L["FamilyHome_OnboardingFold"]</summary>
-        <div class="home-fold-body">
-            <InitializationTasks @ref="_initTasks" OnTasksChanged="OnTasksChanged" />
-        </div>
-    </details>
+    <InitializationTasks OnTasksChanged="OnTasksChanged" />
 
     <!-- 配置提醒区域（默认折叠，展开后查看配置指引） -->
     <div class="config-alerts">
@@ -649,7 +644,6 @@
     private List<PendingDeviceInfo> pendingDevices = new();
     private bool isLoadingDevices = true;
     private bool isProcessingDevice;
-    private InitializationTasks? _initTasks;
     private AIStatusSummary? aiStatus;
     private VaultStatusSummary? vaultStatus;
     private bool isInitialLoading = true;
