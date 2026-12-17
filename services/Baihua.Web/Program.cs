@@ -183,7 +183,11 @@ builder.Services.AddAuthentication(options =>
     options.DefaultChallengeScheme = WebUiAuthenticationHandler.SchemeName;
 }).AddScheme<AuthenticationSchemeOptions, WebUiAuthenticationHandler>(
     WebUiAuthenticationHandler.SchemeName, _ => { });
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options =>
+{
+    // 仅管理员：设备管理、运行指标等管理类接口。
+    options.AddPolicy("AdminOnly", policy => policy.RequireRole(DeviceRoles.Admin));
+});
 builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddScoped<WebUiRevalidatingAuthStateProvider>();
 builder.Services.AddScoped<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>(
@@ -538,7 +542,7 @@ app.MapGet("/open-webui/diagnostics", async (Baihua.Web.Services.IApiService api
     var gateway = await api.GetAiGatewayDiagnosticsAsync(cancellationToken);
     var capability = await api.GetCapabilityInfoAsync(cancellationToken);
     return Results.Ok(new { gateway, capability });
-});
+}).RequireAuthorization();
 
 app.MapPost("/open-webui/test-chat", async (
     Baihua.Web.Services.OpenWebUiLandingPage.TestChatRequest request,
@@ -565,7 +569,7 @@ app.MapPost("/open-webui/test-chat", async (
             statusCode: StatusCodes.Status502BadGateway);
 
     return Results.Ok(new { modelId = request.ModelId, text });
-});
+}).RequireAuthorization();
 
 app.MapRazorComponents<Baihua.Web.Components.App>()
     .AddInteractiveServerRenderMode();
@@ -590,7 +594,7 @@ app.MapGet("/api/studio/{**path}", async (string path, Baihua.Web.Services.IApiS
         return Results.NotFound();
 
     return Results.File(found.Bytes, found.ContentType, enableRangeProcessing: true);
-});
+}).RequireAuthorization();
 
 // 公司记账发票原件同源流式代理：预览/下载直接走 HTTP（带登录 Cookie），
 // 不把 20MB 原件经 Blazor SignalR 以 base64 下发；支持 Range 转发（PDF 首帧直接由浏览器取流）。
@@ -636,8 +640,7 @@ app.MapGet("/api/company-accounting/invoices/{id:guid}/attachment", async (
         logger.LogWarning(ex, "代理读取公司记账发票原件失败：{InvoiceId}", id);
         return Results.Json(new { error = ex.Message }, statusCode: 502);
     }
-});
-
+}).RequireAuthorization();
 // CLI 一次性令牌端点：仅供本机/宿主机调用，用于命令行一键授权
 // SEC-002：此端点签发的 token 经 ?cli-token= 可换取 7 天管理员会话，等同 WebUI 完全控制，
 // 因此来源校验必须与后端管理 API 同策略：只放行 loopback 与 BAIHUA_ADMIN_ALLOWED_NETS
@@ -775,38 +778,38 @@ app.MapGet("/api/learn/banks/{bankCode}/export", async (
         ? Results.NotFound(new { error = "题库不存在或后端不可用" })
         : Results.File(exported.Value.Content, "application/json", exported.Value.FileName);
     return result;
-});
+}).RequireAuthorization();
 
 // 请求统计 API
 app.MapGet("/api/metrics/summary", (Baihua.Web.Services.RequestMetricsService metrics) =>
 {
     var summary = metrics.GetSummary();
     return Results.Ok(summary);
-});
+}).RequireAuthorization("AdminOnly");
 
 app.MapGet("/api/metrics/slowest", (Baihua.Web.Services.RequestMetricsService metrics, int count = 10) =>
 {
     var requests = metrics.GetSlowestRequests(count);
     return Results.Ok(requests);
-});
+}).RequireAuthorization("AdminOnly");
 
 app.MapGet("/api/metrics/frequent", (Baihua.Web.Services.RequestMetricsService metrics, int count = 10) =>
 {
     var paths = metrics.GetMostFrequentPaths(count);
     return Results.Ok(paths);
-});
+}).RequireAuthorization("AdminOnly");
 
 app.MapGet("/api/metrics/errors", (Baihua.Web.Services.RequestMetricsService metrics, int count = 10) =>
 {
     var errors = metrics.GetRecentErrors(count);
     return Results.Ok(errors);
-});
+}).RequireAuthorization("AdminOnly");
 
 app.MapPost("/api/metrics/clear", (Baihua.Web.Services.RequestMetricsService metrics) =>
 {
     metrics.Clear();
     return Results.Ok(new { message = "统计数据已清空" });
-});
+}).RequireAuthorization("AdminOnly");
 
 // 内部通知回调：供 Baihua 后端在状态变化时主动推送
 // 来源校验与 cli-token 同策略：仅 loopback 与 BAIHUA_ADMIN_ALLOWED_NETS 显式配置的管理网段

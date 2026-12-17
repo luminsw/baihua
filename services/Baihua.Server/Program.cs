@@ -527,6 +527,11 @@ app.Use(async (context, next) =>
     var isLoopbackRequest = remoteIp != null && System.Net.IPAddress.IsLoopback(remoteIp);
     if (isLoopbackRequest && path.StartsWith("/api/vaults", StringComparison.OrdinalIgnoreCase))
         requiredCapability = DeviceCapability.None;
+    // WebUI 服务端（同机回环）代管理员调用设备管理接口；角色校验在 WebUI 侧完成。
+    // 非回环请求（局域网设备直连）仍要求 DeviceManage 能力，家庭成员/访客会被拒绝。
+    if (isLoopbackRequest && (path.Equals("/api/devices", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith("/api/devices/", StringComparison.OrdinalIgnoreCase)))
+        requiredCapability = DeviceCapability.None;
     var isDevicesPath = path.StartsWith("/mg/devices", StringComparison.OrdinalIgnoreCase);
     var needsDeviceAuth = path.StartsWith("/api/ai/chat", StringComparison.OrdinalIgnoreCase)
         || requiredCapability != DeviceCapability.None

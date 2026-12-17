@@ -1696,6 +1696,9 @@
   <data name="Devices_RoleUpdateFailed" xml:space="preserve">
     <value>修改角色失败: {0}</value>
   </data>
+  <data name="Devices_AdminOnly" xml:space="preserve">
+    <value>仅管理员可以管理设备</value>
+  </data>
   <data name="Devices_RoleHint" xml:space="preserve">
     <value>管理员可管理设备；家庭成员可使用移动端全部功能并访问 WebUI；访客仅可使用移动端基础功能，不能访问 WebUI。</value>
   </data>

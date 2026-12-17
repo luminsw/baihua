@@ -72,5 +72,10 @@ public class DeviceRolePolicyTests
         Assert.Equal(DeviceCapability.DeviceManage, DeviceCapabilityRules.GetRequiredCapability("/mg/devices/pending"));
         Assert.Equal(DeviceCapability.DeviceManage, DeviceCapabilityRules.GetRequiredCapability("/mg/devices/role"));
         Assert.Equal(DeviceCapability.None, DeviceCapabilityRules.GetRequiredCapability("/mg/devices/revoke"));
+
+        // WebUI 管理端设备接口同样要求设备管理能力（回环 WebUI 调用由中间件单独放行）
+        Assert.Equal(DeviceCapability.DeviceManage, DeviceCapabilityRules.GetRequiredCapability("/api/devices/authorized"));
+        Assert.Equal(DeviceCapability.DeviceManage, DeviceCapabilityRules.GetRequiredCapability("/api/devices/role"));
+        Assert.Equal(DeviceCapability.DeviceManage, DeviceCapabilityRules.GetRequiredCapability("/api/devices/revoke"));
     }
 }

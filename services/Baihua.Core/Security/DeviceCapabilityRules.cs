@@ -25,6 +25,11 @@ public static class DeviceCapabilityRules
             return DeviceCapability.DeviceManage;
         }
 
+        // WebUI 管理端设备接口（/api/devices/*）：设备清单、授权、撤销、改角色等
+        // 都属于设备管理能力。WebUI 同机回环调用由下方中间件单独放行，局域网设备直连则按角色校验。
+        if (p == "/api/devices" || p.StartsWith("/api/devices/"))
+            return DeviceCapability.DeviceManage;
+
         if (p.StartsWith("/mobile-vaults/push") || p.StartsWith("/mobile-vaults/unpush"))
             return DeviceCapability.VaultWrite;
         if (p.StartsWith("/mg/device-backup")) return DeviceCapability.DeviceBackup;

@@ -12,19 +12,45 @@ public class DevicesService
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<DevicesService> _logger;
     private readonly IStringLocalizer<SharedResources> _loc;
+    private readonly WebUiUserService _userService;
 
-    public DevicesService(IHttpClientFactory httpClientFactory, ILogger<DevicesService> logger, IStringLocalizer<SharedResources> loc)
+    public DevicesService(IHttpClientFactory httpClientFactory, ILogger<DevicesService> logger, IStringLocalizer<SharedResources> loc, WebUiUserService userService)
     {
         _httpClientFactory = httpClientFactory;
         _logger = logger;
         _loc = loc;
+        _userService = userService;
     }
+
+    /// <summary>
+    /// 设备管理（授权/拒绝/撤销/改角色/查看待授权）仅管理员可用。
+    /// WebUI 菜单与页面已经隐藏，这里再做服务端校验，防止家庭成员绕过界面调用。
+    /// </summary>
+    private async Task<bool> IsAdminAsync()
+    {
+        try
+        {
+            var user = await _userService.GetAsync();
+            return user.IsAdmin;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private string AdminOnlyMessage => _loc["Devices_AdminOnly"].Value;
 
     /// <summary>
     /// 获取待授权设备列表
     /// </summary>
     public async Task<List<PendingDeviceDto>> GetPendingDevicesAsync()
     {
+        if (!await IsAdminAsync())
+        {
+            _logger.LogWarning("[DevicesService] 非管理员请求待授权设备列表，已拒绝");
+            return new List<PendingDeviceDto>();
+        }
         try
         {
             _logger.LogInformation("[DevicesService] 获取待授权设备列表...");
@@ -87,6 +113,7 @@ public class DevicesService
     /// </summary>
     public async Task<(bool success, string? message)> AuthorizeDeviceAsync(string requestId)
     {
+        if (!await IsAdminAsync()) return (false, AdminOnlyMessage);
         try
         {
             var client = _httpClientFactory.CreateClient("FamilyApi");
@@ -112,6 +139,7 @@ public class DevicesService
     /// </summary>
     public async Task<(bool success, string? message)> RejectDeviceAsync(string requestId)
     {
+        if (!await IsAdminAsync()) return (false, AdminOnlyMessage);
         try
         {
             var client = _httpClientFactory.CreateClient("FamilyApi");
@@ -137,6 +165,7 @@ public class DevicesService
     /// </summary>
     public async Task<(bool success, string? message)> RevokeDeviceAsync(string deviceId)
     {
+        if (!await IsAdminAsync()) return (false, AdminOnlyMessage);
         try
         {
             var client = _httpClientFactory.CreateClient("FamilyApi");
@@ -162,6 +191,7 @@ public class DevicesService
     /// </summary>
     public async Task<(bool success, string? message)> UpdateDeviceRoleAsync(string deviceId, string role)
     {
+        if (!await IsAdminAsync()) return (false, AdminOnlyMessage);
         try
         {
             var client = _httpClientFactory.CreateClient("FamilyApi");
