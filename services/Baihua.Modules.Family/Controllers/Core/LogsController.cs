@@ -18,6 +18,9 @@ public partial class LogsController : ControllerBase
     private readonly string _logsDir;
     private static readonly Regex AllowedLogFilePattern = new(
         @"^baihua-(server|webui)-\d{8}\.log$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    // bh 轮换生成的归档日志（mac/Linux 用点号、Windows 改道用短横线，可能带 .err）
+    private static readonly Regex HistoryLogFilePattern = new(
+        @"^(?:server|webui)[.-]\d{8}-\d{6}(?:-\d+)?\.log(?:\.err)?$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     public LogsController(ILogger<LogsController> logger)
     {
@@ -89,5 +92,93 @@ public partial class LogsController : ControllerBase
             _logger.LogError(ex, "Error listing log files");
             return StatusCode(500, new { error = "读取日志文件列表失败" });
         }
+    }
+
+    /// <summary>
+    /// 清理历史日志文件：删除归档的滚动日志与往日的结构化日志，
+    /// 保留当天结构化日志、当前正在写入的 server.log / webui.log，以及 active-*.txt 指向的生效日志。
+    /// </summary>
+    [HttpPost("cleanup")]
+    public IActionResult CleanupHistoryLogs()
+    {
+        try
+        {
+            if (!Directory.Exists(_logsDir))
+                return Ok(new { deletedFiles = 0, freedBytes = 0L, failedFiles = 0 });
+
+            var today = DateTime.Now.ToString("yyyyMMdd");
+            var protectedFiles = GetProtectedLogFileNames(today);
+
+            var deletedFiles = 0;
+            var failedFiles = 0;
+            long freedBytes = 0;
+
+            foreach (var path in Directory.EnumerateFiles(_logsDir, "*", SearchOption.TopDirectoryOnly))
+            {
+                var name = Path.GetFileName(path);
+                if (!IsHistoryLogFile(name, protectedFiles)) continue;
+
+                try
+                {
+                    var size = new FileInfo(path).Length;
+                    System.IO.File.Delete(path);
+                    deletedFiles++;
+                    freedBytes += size;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    failedFiles++;
+                    _logger.LogWarning(ex, "清理历史日志文件失败: {File}", name);
+                }
+            }
+
+            _logger.LogInformation(
+                "清理历史日志完成：删除 {DeletedFiles} 个文件，释放 {FreedBytes} 字节，失败 {FailedFiles}",
+                deletedFiles, freedBytes, failedFiles);
+            return Ok(new { deletedFiles, freedBytes, failedFiles });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error cleaning history log files");
+            return StatusCode(500, new { error = "清理历史日志失败" });
+        }
+    }
+
+    private HashSet<string> GetProtectedLogFileNames(string today)
+    {
+        var protectedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            $"baihua-server-{today}.log",
+            $"baihua-webui-{today}.log",
+            "server.log",
+            "webui.log"
+        };
+
+        foreach (var marker in new[] { "active-server.txt", "active-webui.txt" })
+        {
+            try
+            {
+                var markerPath = Path.Combine(_logsDir, marker);
+                if (!System.IO.File.Exists(markerPath)) continue;
+                var activePath = System.IO.File.ReadLines(markerPath)
+                    .Select(l => l.Trim())
+                    .FirstOrDefault(l => l.Length > 0);
+                if (string.IsNullOrEmpty(activePath)) continue;
+                var activeName = Path.GetFileName(activePath);
+                if (!string.IsNullOrEmpty(activeName)) protectedFiles.Add(activeName);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "读取生效日志标记失败: {Marker}", marker);
+            }
+        }
+
+        return protectedFiles;
+    }
+
+    private static bool IsHistoryLogFile(string fileName, HashSet<string> protectedFiles)
+    {
+        if (protectedFiles.Contains(fileName)) return false;
+        return AllowedLogFilePattern.IsMatch(fileName) || HistoryLogFilePattern.IsMatch(fileName);
     }
 }

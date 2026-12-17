@@ -4116,14 +4116,32 @@
   <data name="Messages_RunningModelUnsupported" xml:space="preserve">
     <value>暂不支持对话（仅 OpenVINO 可用）</value>
   </data>
-  <data name="LogErrors_ClearedLocalLogs" xml:space="preserve">
+  <data name="LogErrors_CleanedLocalLogs" xml:space="preserve">
     <value>已清空 {0} 条本地错误记录</value>
+  </data>
+  <data name="LogErrors_CleanupDisk" xml:space="preserve">
+    <value>清理历史日志文件</value>
+  </data>
+  <data name="LogErrors_CleanupDiskFailed" xml:space="preserve">
+    <value>清理历史日志失败（HTTP {0}）</value>
+  </data>
+  <data name="LogErrors_CleanupDiskNothing" xml:space="preserve">
+    <value>没有可清理的历史日志文件</value>
+  </data>
+  <data name="LogErrors_CleanedDisk" xml:space="preserve">
+    <value>已清理 {0} 个历史日志文件，释放 {1}</value>
+  </data>
+  <data name="LogErrors_CleanedDiskPartial" xml:space="preserve">
+    <value>已清理 {0} 个历史日志文件，{1} 个失败，释放 {2}</value>
   </data>
   <data name="LogErrors_ClearLocal" xml:space="preserve">
     <value>清空本地错误列表</value>
   </data>
   <data name="LogErrors_ClearOpenObserve" xml:space="preserve">
     <value>清理 OpenObserve</value>
+  </data>
+  <data name="LogErrors_ConfirmCleanupDisk" xml:space="preserve">
+    <value>确定要删除已归档的历史日志文件吗？包括滚动归档的 server / webui 日志与往日结构化日志；当天日志与当前正在写入的日志会保留。此操作不可恢复。</value>
   </data>
   <data name="LogErrors_ConfirmClearLocal" xml:space="preserve">
     <value>确定要清空本地错误列表和内存错误记录吗？不会删除磁盘上的日志文件。</value>

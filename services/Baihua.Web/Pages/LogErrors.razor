@@ -30,6 +30,7 @@
             <button class="btn btn-sm btn-primary" @onclick="RefreshLocal" disabled="@loading">@L["LogErrors_RefreshLocal"]</button>
             <button class="btn btn-sm btn-outline-secondary" @onclick="RefreshOpenObserve" disabled="@loadingOo">@L["LogErrors_OpenObserveErrors"]</button>
             <button class="btn btn-sm btn-outline-danger" @onclick="ClearLocalLogs">@L["LogErrors_ClearLocal"]</button>
+            <button class="btn btn-sm btn-outline-danger" @onclick="CleanupDiskLogs" disabled="@cleaningDisk">@L["LogErrors_CleanupDisk"]</button>
             <button class="btn btn-sm btn-outline-warning" @onclick="ClearOpenObserve" disabled="@clearingOo">@L["LogErrors_ClearOpenObserve"]</button>
             @if (!string.IsNullOrEmpty(OoWebUrl))
             {
@@ -46,11 +47,11 @@
     {
         <div class="confirm-modal-overlay" @onclick="CancelClear">
             <div class="confirm-modal-box" @onclick:stopPropagation="true">
-                <h3>⚠️ @(pendingClear == "local" ? L["LogErrors_ClearLocal"] : L["LogErrors_ClearOpenObserve"])</h3>
-                <p>@(pendingClear == "local" ? L["LogErrors_ConfirmClearLocal"] : L["LogErrors_ConfirmClearOpenObserve"])</p>
+                <h3>⚠️ @PendingTitle</h3>
+                <p>@PendingConfirmText</p>
                 <div class="confirm-modal-actions">
                     <button class="btn-secondary" @onclick="CancelClear">@L["LogErrors_Cancel"]</button>
-                    <button class="btn-danger" @onclick='async () => { if (pendingClear == "local") await ConfirmClearLocalLogs(); else await ConfirmClearOpenObserve(); }'>@L["LogErrors_ConfirmClear"]</button>
+                    <button class="btn-danger" @onclick="ConfirmPendingClear" disabled="@cleaningDisk">@L["LogErrors_ConfirmClear"]</button>
                 </div>
             </div>
         </div>
@@ -151,6 +152,7 @@
     private bool loading = true;
     private bool loadingOo;
     private bool clearingOo;
+    private bool cleaningDisk;
     private string status = "";
     private string sourceLabel = "";
 
@@ -410,6 +412,100 @@
         }
 
         loadingOo = false;
+    }
+
+    private string PendingTitle => pendingClear switch
+    {
+        "local" => L["LogErrors_ClearLocal"],
+        "disk" => L["LogErrors_CleanupDisk"],
+        _ => L["LogErrors_ClearOpenObserve"]
+    };
+
+    private string PendingConfirmText => pendingClear switch
+    {
+        "local" => L["LogErrors_ConfirmClearLocal"],
+        "disk" => L["LogErrors_ConfirmCleanupDisk"],
+        _ => L["LogErrors_ConfirmClearOpenObserve"]
+    };
+
+    private async Task ConfirmPendingClear()
+    {
+        switch (pendingClear)
+        {
+            case "local":
+                await ConfirmClearLocalLogs();
+                break;
+            case "disk":
+                await ConfirmCleanupDiskLogs();
+                break;
+            default:
+                await ConfirmClearOpenObserve();
+                break;
+        }
+    }
+
+    private Task CleanupDiskLogs()
+    {
+        pendingClear = "disk";
+        return Task.CompletedTask;
+    }
+
+    private async Task ConfirmCleanupDiskLogs()
+    {
+        pendingClear = null;
+        cleaningDisk = true;
+        StateHasChanged();
+        try
+        {
+            var backendUrl = SettingsService.BackendUrl;
+            using var resp = await Http.PostAsync($"{backendUrl}/api/logs/cleanup", null);
+            if (!resp.IsSuccessStatusCode)
+            {
+                status = string.Format(L["LogErrors_CleanupDiskFailed"], (int)resp.StatusCode);
+                return;
+            }
+
+            var json = await resp.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var deleted = root.TryGetProperty("deletedFiles", out var deletedEl) && deletedEl.TryGetInt32(out var d) ? d : 0;
+            var failed = root.TryGetProperty("failedFiles", out var failedEl) && failedEl.TryGetInt32(out var f) ? f : 0;
+            var freed = root.TryGetProperty("freedBytes", out var freedEl) && freedEl.TryGetInt64(out var bytes) ? bytes : 0;
+
+            string message;
+            if (deleted == 0 && failed == 0)
+                message = L["LogErrors_CleanupDiskNothing"];
+            else if (failed > 0)
+                message = string.Format(L["LogErrors_CleanedDiskPartial"], deleted, failed, FormatBytes(freed));
+            else
+                message = string.Format(L["LogErrors_CleanedDisk"], deleted, FormatBytes(freed));
+
+            await RefreshLocal();
+            status = message;
+        }
+        catch (Exception ex)
+        {
+            status = string.Format(L["LogErrors_RequestFailed"], ex.Message);
+        }
+        finally
+        {
+            cleaningDisk = false;
+            StateHasChanged();
+        }
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        var units = new[] { "KB", "MB", "GB", "TB" };
+        double value = bytes;
+        var unitIndex = -1;
+        do
+        {
+            value /= 1024;
+            unitIndex++;
+        } while (value >= 1024 && unitIndex < units.Length - 1);
+        return string.Format(CultureInfo.InvariantCulture, "{0:0.##} {1}", value, units[unitIndex]);
     }
 
     private Task ClearLocalLogs()

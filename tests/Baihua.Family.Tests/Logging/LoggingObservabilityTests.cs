@@ -357,6 +357,62 @@ public class LoggingObservabilityTests : IDisposable
         }
     }
 
+    [Fact]
+    public void LogsController_CleanupHistory_DeletesArchivedAndOldStructuredButKeepsActiveFiles()
+    {
+        var today = DateTime.Now.ToString("yyyyMMdd");
+        WriteLogFile($"baihua-server-{today}.log", new { Ts = "2026-12-17 10:00:00.000", Level = "INFO", Cat = "x", Msg = "today" });
+        WriteLogFile($"baihua-webui-{today}.log", new { Ts = "2026-12-17 10:00:00.000", Level = "INFO", Cat = "x", Msg = "today" });
+        WriteLogFile("baihua-server-20200101.log", new { Ts = "2020-01-01 10:00:00.000", Level = "INFO", Cat = "x", Msg = "old" });
+        WriteLogFile("baihua-webui-20200102.log", new { Ts = "2020-01-02 10:00:00.000", Level = "INFO", Cat = "x", Msg = "old" });
+
+        var logsDir = BaihuaPaths.Logs;
+        var redirectedActive = "server-20261217-110000.log";
+        File.WriteAllText(Path.Combine(logsDir, "server.20261216-100000.log"), "old console");
+        File.WriteAllText(Path.Combine(logsDir, "webui.20261217-104937.log"), "old console");
+        File.WriteAllText(Path.Combine(logsDir, "server.20261217-104608.log.err"), "old stderr");
+        File.WriteAllText(Path.Combine(logsDir, redirectedActive), "redirected active");
+        File.WriteAllText(Path.Combine(logsDir, "active-server.txt"), Path.Combine(logsDir, redirectedActive));
+        File.WriteAllText(Path.Combine(logsDir, "server.log"), "current");
+        File.WriteAllText(Path.Combine(logsDir, "webui.log"), "current");
+        File.WriteAllText(Path.Combine(logsDir, "startup.log"), "keep");
+        File.WriteAllText(Path.Combine(logsDir, "secret.log"), "keep");
+        File.WriteAllText(Path.Combine(logsDir, "baihua-server-20200101.log.bak"), "keep");
+
+        var controller = new LogsController(NullLogger<LogsController>.Instance);
+        var json = SerializeResult(controller.CleanupHistoryLogs());
+        Assert.DoesNotContain(BaihuaPaths.Logs, json);
+        using (var doc = JsonDocument.Parse(json))
+        {
+            Assert.Equal(5, doc.RootElement.GetProperty("deletedFiles").GetInt32());
+            Assert.Equal(0, doc.RootElement.GetProperty("failedFiles").GetInt32());
+            Assert.True(doc.RootElement.GetProperty("freedBytes").GetInt64() > 0);
+        }
+
+        Assert.False(File.Exists(Path.Combine(logsDir, "baihua-server-20200101.log")));
+        Assert.False(File.Exists(Path.Combine(logsDir, "baihua-webui-20200102.log")));
+        Assert.False(File.Exists(Path.Combine(logsDir, "server.20261216-100000.log")));
+        Assert.False(File.Exists(Path.Combine(logsDir, "webui.20261217-104937.log")));
+        Assert.False(File.Exists(Path.Combine(logsDir, "server.20261217-104608.log.err")));
+
+        Assert.True(File.Exists(Path.Combine(logsDir, $"baihua-server-{today}.log")));
+        Assert.True(File.Exists(Path.Combine(logsDir, $"baihua-webui-{today}.log")));
+        Assert.True(File.Exists(Path.Combine(logsDir, redirectedActive)));
+        Assert.True(File.Exists(Path.Combine(logsDir, "server.log")));
+        Assert.True(File.Exists(Path.Combine(logsDir, "webui.log")));
+        Assert.True(File.Exists(Path.Combine(logsDir, "startup.log")));
+        Assert.True(File.Exists(Path.Combine(logsDir, "secret.log")));
+        Assert.True(File.Exists(Path.Combine(logsDir, "baihua-server-20200101.log.bak")));
+
+        // 再次清理无可删文件
+        var secondJson = SerializeResult(controller.CleanupHistoryLogs());
+        using (var doc = JsonDocument.Parse(secondJson))
+        {
+            Assert.Equal(0, doc.RootElement.GetProperty("deletedFiles").GetInt32());
+            Assert.Equal(0, doc.RootElement.GetProperty("freedBytes").GetInt64());
+        }
+    }
+
     // ---------- Server metrics / correlation ----------
 
     private sealed record Measurement(string Name, Dictionary<string, object> Tags, double Value);
