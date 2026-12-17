@@ -43,6 +43,58 @@
         }
     </div>
 
+    @if (!showingOpenObserve)
+    {
+        <div class="log-filter-bar">
+            <label class="log-filter-field">
+                <span>@L["LogErrors_FilterFile"]</span>
+                <select class="form-select form-select-sm log-filter-control" @bind="selectedFile">
+                    <option value="@TodayAllFiles">@L["LogErrors_FileTodayAll"]</option>
+                    @foreach (var f in availableFiles)
+                    {
+                        <option value="@f.Name">@f.Name (@FormatBytes(f.Size))</option>
+                    }
+                </select>
+            </label>
+            <label class="log-filter-field">
+                <span>@L["LogErrors_FilterLevel"]</span>
+                <select class="form-select form-select-sm log-filter-control" @bind="selectedLevel">
+                    <option value="">@L["LogErrors_LevelAll"]</option>
+                    <option value="DBG">DEBUG</option>
+                    <option value="INFO">INFO</option>
+                    <option value="WARN">WARN</option>
+                    <option value="ERR">ERROR</option>
+                    <option value="CRIT">CRITICAL</option>
+                </select>
+            </label>
+            <label class="log-filter-field">
+                <span>@L["LogErrors_FilterCategory"]</span>
+                <input class="form-control form-control-sm log-filter-control" placeholder="@L["LogErrors_FilterCategoryPlaceholder"]" @bind="filterCategory" />
+            </label>
+            <label class="log-filter-field log-filter-field-wide">
+                <span>@L["LogErrors_FilterSearch"]</span>
+                <input class="form-control form-control-sm log-filter-control" placeholder="@L["LogErrors_FilterSearchPlaceholder"]" @bind="filterSearch" />
+            </label>
+            <label class="log-filter-field">
+                <span>@L["LogErrors_FilterCid"]</span>
+                <input class="form-control form-control-sm log-filter-control" @bind="filterCorrelationId" />
+            </label>
+            <label class="log-filter-field">
+                <span>@L["LogErrors_FilterLines"]</span>
+                <select class="form-select form-select-sm log-filter-control" @bind="filterLines">
+                    <option value="100">100</option>
+                    <option value="200">200</option>
+                    <option value="500">500</option>
+                    <option value="1000">1000</option>
+                </select>
+            </label>
+            <div class="log-filter-actions">
+                <button type="button" class="btn btn-sm btn-primary" @onclick="ApplyLocalFilters" disabled="@loading">@L["LogErrors_ApplyFilter"]</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="ResetLocalFilters" disabled="@loading">@L["LogErrors_ResetFilter"]</button>
+            </div>
+        </div>
+    }
+
     @if (pendingClear != null)
     {
         <div class="confirm-modal-overlay" @onclick="CancelClear">
@@ -65,7 +117,7 @@
     {
         <div class="log-empty">
             <div class="log-empty-icon">✅</div>
-            <div>@L["LogErrors_NoErrors"]</div>
+            <div>@(showingOpenObserve ? L["LogErrors_NoErrors"] : L["LogErrors_NoMatchingLogs"])</div>
         </div>
     }
     else
@@ -148,11 +200,21 @@
 
 @code {
     private record Entry(string Time, string Msg, string Service = "", string Level = "", string Cid = "", DateTime SortTime = default);
+    private sealed record LogFileInfo(string Name, long Size);
+    private const string TodayAllFiles = "__today__";
     private List<Entry> entries = new();
+    private List<LogFileInfo> availableFiles = new();
     private bool loading = true;
     private bool loadingOo;
     private bool clearingOo;
     private bool cleaningDisk;
+    private bool showingOpenObserve;
+    private string selectedFile = TodayAllFiles;
+    private string selectedLevel = "WARN";
+    private string filterCategory = "";
+    private string filterSearch = "";
+    private string filterCorrelationId = "";
+    private string filterLines = "200";
     private string status = "";
     private string sourceLabel = "";
 
@@ -173,73 +235,84 @@
 
     private async Task RefreshLocal()
     {
+        await LoadLogFilesAsync();
+        await QueryLocalLogsAsync();
+    }
+
+    private async Task ApplyLocalFilters()
+    {
+        await QueryLocalLogsAsync();
+    }
+
+    private async Task ResetLocalFilters()
+    {
+        selectedFile = TodayAllFiles;
+        selectedLevel = "WARN";
+        filterCategory = "";
+        filterSearch = "";
+        filterCorrelationId = "";
+        filterLines = "200";
+        await QueryLocalLogsAsync();
+    }
+
+    private async Task LoadLogFilesAsync()
+    {
+        try
+        {
+            var backendUrl = SettingsService.BackendUrl;
+            using var resp = await Http.GetAsync($"{backendUrl}/api/logs/files");
+            if (!resp.IsSuccessStatusCode) return;
+
+            var json = await resp.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return;
+
+            var files = new List<LogFileInfo>();
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                var name = GetString(item, "name");
+                if (string.IsNullOrWhiteSpace(name)) continue;
+                var size = item.TryGetProperty("size", out var sizeEl) && sizeEl.TryGetInt64(out var parsedSize) ? parsedSize : 0;
+                files.Add(new LogFileInfo(name, size));
+            }
+
+            availableFiles = files;
+            if (selectedFile != TodayAllFiles && !files.Any(f => f.Name == selectedFile))
+                selectedFile = TodayAllFiles;
+        }
+        catch
+        {
+            // 文件列表不可用时仍可查询当天日志
+        }
+    }
+
+    private async Task QueryLocalLogsAsync()
+    {
         loading = true;
         loadingOo = false;
+        showingOpenObserve = false;
         entries.Clear();
-        sourceLabel = L["LogErrors_SourceLocalFiles"];
+        sourceLabel = selectedFile == TodayAllFiles
+            ? L["LogErrors_SourceLocalFiles"]
+            : string.Format(L["LogErrors_SourceLocalFile"], selectedFile);
 
         var merged = new List<Entry>();
         var readErrors = new List<string>();
+        var lines = int.TryParse(filterLines, out var parsedLines) ? Math.Clamp(parsedLines, 1, 1000) : 200;
 
         try
         {
-            // 1) 服务端结构化日志（JSON Lines，经 /api/logs 过滤 Warning 及以上）
-            try
+            var backendUrl = SettingsService.BackendUrl;
+            if (selectedFile == TodayAllFiles)
             {
-                var backendUrl = SettingsService.BackendUrl;
-                using var resp = await Http.GetAsync($"{backendUrl}/api/logs?level=WARN&lines=200");
-                if (resp.IsSuccessStatusCode)
-                {
-                    var json = await resp.Content.ReadAsStringAsync();
-                    using var doc = JsonDocument.Parse(json);
-                    if (doc.RootElement.TryGetProperty("logs", out var logsEl) && logsEl.ValueKind == JsonValueKind.Array)
-                    {
-                        foreach (var item in logsEl.EnumerateArray())
-                        {
-                            var entry = ParseLogEntry(item, "Server");
-                            if (entry != null) merged.Add(entry);
-                        }
-                    }
-                }
-                else
-                {
-                    readErrors.Add($"Server HTTP {(int)resp.StatusCode}");
-                }
+                var today = DateTime.Now.ToString("yyyyMMdd");
+                await QueryBackendFileAsync(backendUrl, $"baihua-server-{today}.log", "Server", lines, merged, readErrors);
+                await QueryBackendFileAsync(backendUrl, $"baihua-webui-{today}.log", "WebUI", lines, merged, readErrors);
             }
-            catch (Exception ex)
+            else
             {
-                readErrors.Add($"Server: {ex.Message}");
-            }
-
-            // 2) WebUI 本地结构化日志文件（与 Server 共用 $BAIHUA_HOME/logs）
-            try
-            {
-                var path = Path.Combine(BaihuaPaths.Logs, $"baihua-webui-{DateTime.Now:yyyyMMdd}.log");
-                if (File.Exists(path))
-                {
-                    var fileMatches = new Queue<Entry>();
-                    using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                    using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-                    string? line;
-                    while ((line = sr.ReadLine()) != null)
-                    {
-                        if (string.IsNullOrWhiteSpace(line)) continue;
-                        try
-                        {
-                            using var doc = JsonDocument.Parse(line);
-                            var entry = ParseLogEntry(doc.RootElement, "WebUI");
-                            if (entry == null) continue;
-                            fileMatches.Enqueue(entry);
-                            while (fileMatches.Count > 200) fileMatches.Dequeue();
-                        }
-                        catch { }
-                    }
-                    merged.AddRange(fileMatches);
-                }
-            }
-            catch (Exception ex)
-            {
-                readErrors.Add($"WebUI: {ex.Message}");
+                var service = selectedFile.Contains("-webui-", StringComparison.Ordinal) ? "WebUI" : "Server";
+                await QueryBackendFileAsync(backendUrl, selectedFile, service, lines, merged, readErrors);
             }
 
             foreach (var err in readErrors)
@@ -250,11 +323,11 @@
 
             entries = merged
                 .OrderByDescending(e => e.SortTime)
-                .Take(200)
+                .Take(lines)
                 .ToList();
             status = readErrors.Count > 0
                 ? L["LogErrors_StatusError"]
-                : string.Format(L["LogErrors_StatusLocal"], entries.Count);
+                : string.Format(L["LogErrors_StatusLocalLogs"], entries.Count);
         }
         catch (Exception ex)
         {
@@ -268,13 +341,60 @@
         }
     }
 
+    private async Task QueryBackendFileAsync(
+        string backendUrl,
+        string fileName,
+        string service,
+        int lines,
+        List<Entry> merged,
+        List<string> readErrors)
+    {
+        try
+        {
+            var query = new List<string>
+            {
+                $"file={Uri.EscapeDataString(fileName)}",
+                $"lines={lines}"
+            };
+            if (!string.IsNullOrWhiteSpace(selectedLevel))
+                query.Add($"level={Uri.EscapeDataString(selectedLevel)}");
+            if (!string.IsNullOrWhiteSpace(filterCategory))
+                query.Add($"category={Uri.EscapeDataString(filterCategory.Trim())}");
+            if (!string.IsNullOrWhiteSpace(filterSearch))
+                query.Add($"search={Uri.EscapeDataString(filterSearch.Trim())}");
+            if (!string.IsNullOrWhiteSpace(filterCorrelationId))
+                query.Add($"correlationId={Uri.EscapeDataString(filterCorrelationId.Trim())}");
+
+            using var resp = await Http.GetAsync($"{backendUrl}/api/logs?{string.Join("&", query)}");
+            if (!resp.IsSuccessStatusCode)
+            {
+                readErrors.Add($"{service} HTTP {(int)resp.StatusCode}");
+                return;
+            }
+
+            var json = await resp.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("logs", out var logsEl) && logsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in logsEl.EnumerateArray())
+                {
+                    var entry = ParseLogEntry(item, service);
+                    if (entry != null) merged.Add(entry);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            readErrors.Add($"{service}: {ex.Message}");
+        }
+    }
+
     private Entry? ParseLogEntry(JsonElement item, string service)
     {
         if (item.ValueKind != JsonValueKind.Object) return null;
         var levelRaw = GetString(item, "Level");
         var normalizedLevel = NormalizeLevel(levelRaw);
-        // 仅保留 Warning 及以上
-        if (normalizedLevel is not ("WARN" or "ERROR" or "CRITICAL" or "FATAL")) return null;
+        if (string.IsNullOrEmpty(normalizedLevel)) normalizedLevel = "INFO";
 
         var ts = GetString(item, "Ts");
         var (display, sortTime) = ParseTimestamp(ts);
@@ -297,17 +417,24 @@
         return "";
     }
 
-    private static string NormalizeLevel(string level) => level.Trim().ToUpperInvariant() switch
+    private static string NormalizeLevel(string level)
     {
-        "ERR" => "ERROR",
-        "CRIT" => "CRITICAL",
-        "WARN" => "WARN",
-        "WARNING" => "WARN",
-        "ERROR" => "ERROR",
-        "CRITICAL" => "CRITICAL",
-        "FATAL" => "FATAL",
-        _ => level.Trim().ToUpperInvariant()
-    };
+        var normalized = level.Trim().ToUpperInvariant();
+        return normalized switch
+        {
+            "ERR" => "ERROR",
+            "CRIT" => "CRITICAL",
+            "WARN" or "WARNING" => "WARN",
+            "DBG" or "DEBUG" => "DEBUG",
+            "TRC" or "TRACE" => "TRACE",
+            "INF" or "INFORMATION" => "INFO",
+            "ERROR" => "ERROR",
+            "CRITICAL" => "CRITICAL",
+            "FATAL" => "FATAL",
+            "INFO" => "INFO",
+            _ => normalized
+        };
+    }
 
     private static (string Display, DateTime SortTime) ParseTimestamp(string ts)
     {
@@ -318,6 +445,7 @@
 
     private async Task RefreshOpenObserve()
     {
+        showingOpenObserve = true;
         var authHeader = BuildOpenObserveAuthHeader();
         if (string.IsNullOrEmpty(authHeader) || string.IsNullOrEmpty(OoWebUrl))
         {
@@ -585,6 +713,7 @@
         "ERROR" => "bg-danger",
         "CRITICAL" or "FATAL" => "bg-danger",
         "WARN" or "WARNING" => "bg-warning text-dark",
+        "INFO" => "bg-info text-dark",
         _ => "bg-secondary"
     };
 }
@@ -610,6 +739,30 @@
     .log-toolbar-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; }
     .log-toolbar-actions .btn { border-radius: 8px; font-size: 0.8rem; }
     .log-toolbar-status { font-size: 0.78rem; color: var(--bh-ink-400); }
+
+    .log-filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 0.6rem;
+        background: var(--bh-surface);
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+        box-shadow: var(--bh-shadow-xs);
+        padding: 0.65rem 0.85rem;
+        margin-bottom: 0.9rem;
+    }
+    .log-filter-field {
+        display: flex;
+        flex-direction: column;
+        gap: 0.2rem;
+        min-width: 120px;
+        font-size: 0.72rem;
+        color: var(--bh-ink-400);
+    }
+    .log-filter-field-wide { flex: 1 1 220px; }
+    .log-filter-control { font-size: 0.8rem; }
+    .log-filter-actions { display: flex; gap: 0.4rem; margin-left: auto; }
 
     .log-errors-page .list-group {
         border-radius: var(--bh-radius);

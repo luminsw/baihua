@@ -1,6 +1,6 @@
 # 股票账本 API 与配置参考
 
-> 对应 `STOCK_NEXT_STEPS.md` 第 14 条。代码位置：`services/Baihua.Modules.Family/Controllers/Stock/StockPortfolioController.cs`、
+> 代码位置：`services/Baihua.Modules.Family/Controllers/Stock/StockPortfolioController.cs`、
 > `Services/Stock/StockPortfolioService.cs`、`services/Baihua.Contracts/Stock/PortfolioDtos.cs`。
 > 本文按 2026-12-09 的代码实况整理，改端点时请同步更新。
 

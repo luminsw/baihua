@@ -5,9 +5,9 @@ namespace Baihua.Modules.Family.Services.Stock;
 /// <summary>
 /// 估值分位进决策的口径（S3 估值过热提醒 + 提示词事实文本），纯函数、便于单测。
 ///
-/// 证据纪律（docs/HANDOFF_2026-12-10.md「估值分位要不要进决策」）：
+/// 证据纪律（「估值分位要不要进决策」）：
 /// 只做两件不需要前瞻收益证据的事——
-/// ① 「贵 → 提醒复核」：这是风险控制方向（STOCK_V2_DESIGN S3：估值过热 &gt; 80% → 减半），
+/// ① 「贵 → 提醒复核」：这是风险控制方向（估值过热 &gt; 80% → 减半），
 ///    不是「便宜 → 会涨」的加分；先按 review 级提醒，不自动给减仓动作。
 /// ② 「把可核对的事实交出去」：AI 提示词里的估值不再靠模型猜，而是带上真实分位数字。
 /// 「便宜」方向的加分 / 评分权重（V 因子）在规则复盘面板攒出前瞻收益证据之前一律不动。
@@ -19,7 +19,7 @@ public static class StockValuationDecision
 {
     /// <summary>
     /// 估值过热阈值：5 年分位 &gt; 80 视为「贵」。
-    /// 口径与 STOCK_V2_DESIGN 的 S3（V 分位 &gt; 80% → 减半）一致；
+    /// 口径与估值过度集中提醒（V 分位 &gt; 80% → 减半）一致；
     /// 展示档位在 Web 端 StockUiText.ValuationBand（&gt;80 = 贵），改阈值时两处一起看。
     /// 0~100 刻度、越低越便宜（见 StockValuationDto.PePct5y）。
     /// </summary>

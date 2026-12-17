@@ -4149,6 +4149,51 @@
   <data name="LogErrors_ConfirmClearOpenObserve" xml:space="preserve">
     <value>确定要清理 OpenObserve 中的错误数据流吗？此操作不可恢复。</value>
   </data>
+  <data name="LogErrors_ApplyFilter" xml:space="preserve">
+    <value>查询</value>
+  </data>
+  <data name="LogErrors_FilterFile" xml:space="preserve">
+    <value>文件</value>
+  </data>
+  <data name="LogErrors_FileTodayAll" xml:space="preserve">
+    <value>当天全部（Server + WebUI）</value>
+  </data>
+  <data name="LogErrors_FilterLevel" xml:space="preserve">
+    <value>最低级别</value>
+  </data>
+  <data name="LogErrors_LevelAll" xml:space="preserve">
+    <value>全部</value>
+  </data>
+  <data name="LogErrors_FilterCategory" xml:space="preserve">
+    <value>类别</value>
+  </data>
+  <data name="LogErrors_FilterCategoryPlaceholder" xml:space="preserve">
+    <value>如 Baihua.Server</value>
+  </data>
+  <data name="LogErrors_FilterSearch" xml:space="preserve">
+    <value>关键词</value>
+  </data>
+  <data name="LogErrors_FilterSearchPlaceholder" xml:space="preserve">
+    <value>消息或异常关键词</value>
+  </data>
+  <data name="LogErrors_FilterCid" xml:space="preserve">
+    <value>关联 ID</value>
+  </data>
+  <data name="LogErrors_FilterLines" xml:space="preserve">
+    <value>条数</value>
+  </data>
+  <data name="LogErrors_ResetFilter" xml:space="preserve">
+    <value>重置</value>
+  </data>
+  <data name="LogErrors_NoMatchingLogs" xml:space="preserve">
+    <value>没有匹配的日志记录</value>
+  </data>
+  <data name="LogErrors_SourceLocalFile" xml:space="preserve">
+    <value>本地日志文件：{0}</value>
+  </data>
+  <data name="LogErrors_StatusLocalLogs" xml:space="preserve">
+    <value>本地日志 {0} 条</value>
+  </data>
   <data name="LogErrors_CurrentSource" xml:space="preserve">
     <value>来源：</value>
   </data>

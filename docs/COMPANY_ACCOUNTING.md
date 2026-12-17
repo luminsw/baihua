@@ -676,7 +676,7 @@ Base：`/api/company-accounting`，JSON camelCase（ASP.NET 默认），错误�
 
 ### 2026-12-15 代码评审（S1–S8）处理决定（已实现）
 
-> 评审记录见 `docs/COMPANY_ACCOUNTING_REVIEW_2026-12-15.md`；S1–S8 均已确认需要修复并落地，测试由 155 增至 157 全部通过。
+> S1–S8 均已确认需要修复并落地，测试由 155 增至 157 全部通过。
 
 | 编号 | 处理 |
 |---|---|

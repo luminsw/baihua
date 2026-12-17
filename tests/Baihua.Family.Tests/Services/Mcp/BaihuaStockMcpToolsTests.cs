@@ -12,7 +12,7 @@ using Xunit;
 namespace Baihua.Family.Tests.Services.Mcp;
 
 /// <summary>
-/// 百花 MCP 股票「只读分析」工具测试（计划见 docs/STOCK_MCP_ENHANCEMENT_PLAN.md 第 3/4 节）：
+/// 百花 MCP 股票「只读分析」工具测试：
 /// trade_plan / ai_review / diagnostics / backtest / shadow / allocation / reconciliation。
 /// 空库路径必须返回 ok=true + 说明，而不是抛异常或回 0 冒充结论；
 /// 回测结果必须裁剪掉 Nav / Signals 大数组（只回计数）。
