@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -21,6 +22,7 @@ public class ServerDiscoveryHostedService : BackgroundService
     private readonly ServerAddressService _serverAddressService;
     private readonly IConfiguration _configuration;
     private readonly ILogger<ServerDiscoveryHostedService> _logger;
+    private readonly ConcurrentDictionary<string, string> _announcedPeers = new(StringComparer.Ordinal);
 
     private const int DefaultUdpPort = 45678;
     private const int BroadcastIntervalSec = 30;
@@ -141,8 +143,19 @@ public class ServerDiscoveryHostedService : BackgroundService
                 baseUrl = $"http://{remoteIp}:{httpPort}";
 
             var peer = await _messageService.UpsertDiscoveredPeerAsync(serverId, name, baseUrl, "lan", ct);
-            _logger.LogInformation("[ServerDiscovery] 发现百花服务器: {Name} ({ServerId}) @ {BaseUrl}",
-                peer.Name, serverId, baseUrl);
+            var peerKey = string.IsNullOrWhiteSpace(serverId) ? baseUrl : serverId;
+            var normalizedBaseUrl = baseUrl.TrimEnd('/');
+            if (_announcedPeers.TryGetValue(peerKey, out var lastBaseUrl) && lastBaseUrl == normalizedBaseUrl)
+            {
+                _logger.LogDebug("[ServerDiscovery] 已发现百花服务器: {Name} ({ServerId}) @ {BaseUrl}",
+                    peer.Name, serverId, baseUrl);
+            }
+            else
+            {
+                _announcedPeers[peerKey] = normalizedBaseUrl;
+                _logger.LogInformation("[ServerDiscovery] 发现百花服务器: {Name} ({ServerId}) @ {BaseUrl}",
+                    peer.Name, serverId, baseUrl);
+            }
         }
         catch (Exception ex)
         {

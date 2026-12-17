@@ -30,12 +30,18 @@ public static class WebUiSelfUrl
         return $"http://127.0.0.1:{ResolvePort(configuration)}";
     }
 
-    /// <summary>解析自身监听端口：ASPNETCORE_URLS（含通配地址）→ WebUi:SelfBaseUrl → 默认 5177。</summary>
+    /// <summary>解析自身监听端口：Kestrel 端点 / urls / ASPNETCORE_URLS → WebUi:SelfBaseUrl → 默认 5177。</summary>
     public static int ResolvePort(IConfiguration? configuration)
     {
-        var urls = configuration?["ASPNETCORE_URLS"];
-        if (!string.IsNullOrWhiteSpace(urls))
+        var candidates = new[]
         {
+            configuration?["Kestrel:Endpoints:Http:Url"],
+            configuration?["urls"],
+            configuration?["ASPNETCORE_URLS"]
+        };
+        foreach (var urls in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(urls)) continue;
             foreach (var raw in urls.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 if (Uri.TryCreate(raw, UriKind.Absolute, out var uri) && uri.Port > 0)

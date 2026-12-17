@@ -71,12 +71,15 @@ if (!builder.Configuration.GetValue<bool>("BAIHUA_SKIP_MUTEX", false))
     }
 }
 
-// 监听地址：命令行 --urls > ASPNETCORE_URLS > appsettings Kestrel > 默认 8788
-var urls = builder.Configuration["urls"]
-    ?? Environment.GetEnvironmentVariable("ASPNETCORE_URLS")
-    ?? builder.Configuration["Kestrel:Endpoints:Http:Url"]
-    ?? "http://0.0.0.0:8788";
-builder.WebHost.UseUrls(urls);
+// 监听地址：Kestrel 端点配置 > 命令行 --urls > ASPNETCORE_URLS > 默认 8788。
+// 端点配置存在时交给 Kestrel 自行绑定，避免同时 UseUrls 触发 "Overriding address(es)" 警告。
+if (string.IsNullOrWhiteSpace(builder.Configuration["Kestrel:Endpoints:Http:Url"]))
+{
+    var urls = builder.Configuration["urls"]
+        ?? Environment.GetEnvironmentVariable("ASPNETCORE_URLS")
+        ?? "http://0.0.0.0:8788";
+    builder.WebHost.UseUrls(urls);
+}
 
 // 模块清单（新增业务模块只需在此追加一行）
 IBaihuaModule[] modules = [new FamilyModule(), new AiModule(), new VaultModule()];

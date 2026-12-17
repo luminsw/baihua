@@ -244,12 +244,23 @@ namespace Baihua.Core.Services
         /// </summary>
         private int GetHttpPort()
         {
-            var configuredHttpUrl = _configuration["Kestrel:Endpoints:Http:Url"];
-            if (!string.IsNullOrWhiteSpace(configuredHttpUrl) &&
-                Uri.TryCreate(configuredHttpUrl, UriKind.Absolute, out var uri))
+            var candidates = new[]
             {
-                _logger.LogDebug("从配置中获取HTTP端口: {Port}", uri.Port);
-                return uri.Port;
+                _configuration["Kestrel:Endpoints:Http:Url"],
+                _configuration["urls"],
+                _configuration["ASPNETCORE_URLS"] ?? Environment.GetEnvironmentVariable("ASPNETCORE_URLS")
+            };
+            foreach (var candidate in candidates)
+            {
+                if (string.IsNullOrWhiteSpace(candidate)) continue;
+                foreach (var raw in candidate.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (Uri.TryCreate(raw, UriKind.Absolute, out var uri) && uri.Port > 0)
+                    {
+                        _logger.LogDebug("从配置中获取HTTP端口: {Port}", uri.Port);
+                        return uri.Port;
+                    }
+                }
             }
             _logger.LogDebug("使用默认HTTP端口: 8788");
             return 8788;

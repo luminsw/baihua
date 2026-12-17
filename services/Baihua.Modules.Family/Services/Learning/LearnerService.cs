@@ -27,8 +27,8 @@ public class LearnerService
     public async Task<LearnerProfile?> GetDefaultAsync()
     {
         using var db = await _dbFactory.CreateDbContextAsync();
-        return await db.LearnerProfiles.FirstOrDefaultAsync(l => l.IsDefault)
-               ?? await db.LearnerProfiles.FirstOrDefaultAsync();
+        return await db.LearnerProfiles.OrderBy(l => l.Id).FirstOrDefaultAsync(l => l.IsDefault)
+               ?? await db.LearnerProfiles.OrderBy(l => l.Id).FirstOrDefaultAsync();
     }
 
     public async Task<LearnerProfile?> GetByIdAsync(int id)

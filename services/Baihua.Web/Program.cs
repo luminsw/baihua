@@ -41,6 +41,16 @@ catch (Exception)
 
 var builder = WebApplication.CreateBuilder(args);
 
+// 监听地址：Kestrel 端点配置 > 命令行 --urls > ASPNETCORE_URLS > 默认 5177。
+// 端点配置存在时交给 Kestrel 自行绑定，避免同时 UseUrls 触发 "Overriding address(es)" 警告。
+if (string.IsNullOrWhiteSpace(builder.Configuration["Kestrel:Endpoints:Http:Url"]))
+{
+    var urls = builder.Configuration["urls"]
+        ?? Environment.GetEnvironmentVariable("ASPNETCORE_URLS")
+        ?? "http://0.0.0.0:5177";
+    builder.WebHost.UseUrls(urls);
+}
+
 // 运行期状态必须放在发布目录之外。发布目录（$BIN_DIR/webui）整体会被替换：
 // macOS 的 bh deploy 走「暂存 → mv 切换 → 删旧目录」，状态若在目录内会随旧产物一起被删，
 // Data Protection key 每部署一次就换新，所有已登录用户的 cookie 随即失效（被踢回授权页）。

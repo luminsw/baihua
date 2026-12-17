@@ -36,13 +36,13 @@
 ├── config/
 │   ├── server.env      # baihua-server 的环境变量（KEY=VALUE）
 │   └── webui.env       # baihua-webui 的环境变量（可选）
-├── logs/               # 预留目录（journald 之外，server 的 JSON 行日志实际写在 bin/server/logs/）
+├── logs/               # 服务结构化日志（baihua-server-*/baihua-webui-*.log，7 天保留；stdout 由 journald 收集）
 └── vaults/             # 知识库根目录（允许是指向已有目录的软链）
 ```
 
-> **端口写在 appsettings 的 Kestrel 端点里**，`ASPNETCORE_URLS` 对已配置 Kestrel 端点的应用不生效
-> （会打印 "Overriding address(es) ... Binding to endpoints defined via IConfiguration"）。
-> 要改端口，在 `config/server.env` / `config/webui.env` 里设 `Kestrel__Endpoints__Http__Url=http://0.0.0.0:<port>`。
+> **端口优先级**：`Kestrel__Endpoints__Http__Url` > `--urls` > `ASPNETCORE_URLS` > 默认端口（server 8788 / webui 5177）。
+> 要改端口，在 `config/server.env` / `config/webui.env` 里设 `ASPNETCORE_URLS=http://0.0.0.0:<port>`（默认启动器已设置）。
+> appsettings 不再写死 Kestrel 端点，避免同时存在两种配置时启动打印 "Overriding address(es) ..." 噪音警告。
 
 ## 可选容器组件（open-webui / openobserve）
 

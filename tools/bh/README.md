@@ -199,8 +199,8 @@ bh db-migrate --rewrite-prefix /app/data/vaults=$HOME/.baihua/vaults   # Postgre
 ```
 
 - 数据目录 `~/.baihua`（`BAIHUA_HOME` 覆盖）；`bh install` 会把单元里的 `%h/.baihua` 渲染成实际路径；
-- 端口由 appsettings 的 Kestrel 端点决定，改端口在 `config/server.env` 写
-  `Kestrel__Endpoints__Http__Url=http://0.0.0.0:<port>`（`ASPNETCORE_URLS` 对已配置端点的应用不生效）；
+- 端口默认由启动器注入的 `ASPNETCORE_URLS` 指定（server 8788 / webui 5177）；改端口在 `config/server.env`
+  写 `ASPNETCORE_URLS=http://0.0.0.0:<port>`（或 `Kestrel__Endpoints__Http__Url`，优先级最高）；
 - 手机连接：脚本不自动配防火墙，若发行版 ufw/firewalld 默认拒绝入站需手动放行 TCP 8788；
   改过端口的要把二维码地址里的 8788 换成实际端口。详见上面「手机连接」章节。
 - 更完整的迁移/备份/排障：`docs/LINUX_NATIVE.md`。
