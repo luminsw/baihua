@@ -2523,23 +2523,31 @@ hr { border-color: var(--bh-border); opacity: 1; }
 .sidebar-brand {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 2px 10px 14px;
+    gap: 12px;
+    padding: 4px 10px 16px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .sidebar-brand img {
-    width: 34px;
-    height: 34px;
+    width: 44px;
+    height: 44px;
     object-fit: contain;
-    border-radius: 9px;
-    background: rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.1);
     padding: 3px;
+    flex-shrink: 0;
 }
 
-.sidebar-brand-text { display: flex; flex-direction: column; line-height: 1.2; }
-.sidebar-brand-name { color: #fff; font-size: 1rem; font-weight: 650; letter-spacing: 0.02em; }
-.sidebar-brand-sub { color: var(--bh-on-dark-muted); font-size: 0.72rem; }
+.sidebar-brand-text { display: flex; flex-direction: column; gap: 2px; line-height: 1.15; min-width: 0; }
+.sidebar-brand-name {
+    color: var(--bh-on-dark-strong);
+    font-size: 1.75rem;
+    font-weight: 750;
+    letter-spacing: 0.08em;
+    line-height: 1.15;
+    text-shadow: 0 2px 10px rgba(108, 195, 222, 0.45);
+}
+.sidebar-brand-sub { color: var(--bh-on-dark-muted); font-size: 0.78rem; letter-spacing: 0.04em; overflow-wrap: anywhere; }
 
 /* 快捷入口：2×2 网格，横向图标 + 文字，避免中文逐字竖排 */
 .quick-grid {
@@ -2593,19 +2601,6 @@ hr { border-color: var(--bh-border); opacity: 1; }
     position: sticky;
     top: 0;
     border-bottom: 1px solid var(--bh-border);
-}
-
-.top-logo {
-    height: 34px !important;
-    border-radius: 8px;
-    margin-right: 10px;
-    background: transparent;
-}
-
-.top-row-subtitle {
-    font-size: 0.85rem;
-    color: var(--bh-ink-400);
-    margin-right: 14px !important;
 }
 
 .top-actions {
@@ -2668,8 +2663,6 @@ hr { border-color: var(--bh-border); opacity: 1; }
 @media (max-width: 768px) {
     .content { padding: 16px 14px 48px; }
     .sidebar { width: 100%; height: auto; position: relative; }
-    .top-logo { height: 28px !important; }
-    .top-row-subtitle { display: none; }
 }
 
 /* ===== 视觉刷新 v2 补丁：按钮语义色统一（2026-11-27） ===== */
