@@ -562,29 +562,58 @@ app.MapGet("/api/company-accounting/invoices/{id:guid}/attachment", async (
 });
 
 // CLI 一次性令牌端点：仅供本机/宿主机调用，用于命令行一键授权
+// SEC-002：此端点签发的 token 经 ?cli-token= 可换取 7 天管理员会话，等同 WebUI 完全控制，
+// 因此来源校验必须与后端管理 API 同策略，不能默认信任整个 RFC1918（尤其 192.168/16
+// 正是家庭局域网段——同网段任意设备可自助提权）。放行来源：
+//   1) loopback（本机 bh dashboard）；
+//   2) BAIHUA_ADMIN_ALLOWED_NETS 显式配置的管理网段（与后端 AdminNetworkPolicy 同语义）；
+//   3) 容器/代理专用网段 10/8、172.16/12、169.254/16：Docker Desktop 端口映射后容器内
+//      看到的是网管/桥接网段、kind/k3s Pod 网段、WSL/wslc 的 link-local 端口代理，
+//      不放行会让这些部署形态下宿主机的 bh dashboard 被 403。这些网段不会是家庭局域网设备。
+// 注意：192.168/16 已从放行列表移除；若某个容器部署确实使用该段，请在
+// BAIHUA_ADMIN_ALLOWED_NETS 中显式声明，而非恢复这里的宽泛放行。
+static bool IsCliTokenSourceAllowed(System.Net.IPAddress? remoteIp)
+{
+    if (remoteIp == null)
+        return false;
+    if (IPAddress.IsLoopback(remoteIp) || remoteIp.ToString() is "127.0.0.1" or "::1")
+        return true;
+
+    // 容器/代理专用网段（不含 192.168/16）
+    var containerNets = new[]
+    {
+        new System.Net.IPNetwork(IPAddress.Parse("10.0.0.0"), 8),
+        new System.Net.IPNetwork(IPAddress.Parse("172.16.0.0"), 12),
+        new System.Net.IPNetwork(IPAddress.Parse("169.254.0.0"), 16),
+    };
+    foreach (var net in containerNets)
+    {
+        try { if (net.Contains(remoteIp)) return true; }
+        catch { /* 地址族不匹配，跳过 */ }
+    }
+
+    // 显式配置的管理网段（逗号分隔 CIDR），与后端 AdminNetworkPolicy 同语义
+    var raw = Environment.GetEnvironmentVariable("BAIHUA_ADMIN_ALLOWED_NETS");
+    if (!string.IsNullOrWhiteSpace(raw))
+    {
+        foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (System.Net.IPNetwork.TryParse(part, out var net))
+            {
+                try { if (net.Contains(remoteIp)) return true; }
+                catch { /* 地址族不匹配，跳过 */ }
+            }
+        }
+    }
+    return false;
+}
+
 app.MapPost("/api/auth/cli-token", (HttpContext context, Baihua.Web.Services.AuthService authService) =>
 {
     var remoteIp = context.Connection.RemoteIpAddress;
-    // 容器网络放行：Docker Desktop 端口映射后容器内看到的是网管/桥接网段（172.x），
-    // kind/k3s Pod 网段（10.244.x / 10.42.x）等——全部属 RFC1918 私有网段，一并放行
-    var isPrivateNet = false;
-    if (remoteIp != null)
+    if (!IsCliTokenSourceAllowed(remoteIp))
     {
-        try
-        {
-            isPrivateNet =
-                new System.Net.IPNetwork(IPAddress.Parse("10.0.0.0"), 8).Contains(remoteIp) ||
-                new System.Net.IPNetwork(IPAddress.Parse("172.16.0.0"), 12).Contains(remoteIp) ||
-                new System.Net.IPNetwork(IPAddress.Parse("192.168.0.0"), 16).Contains(remoteIp) ||
-                // WSL/wslc 的 127.0.0.1 端口代理在容器里表现为 169.254.x（link-local），
-                // 不放行会让宿主机 bh dashboard / 浏览器访问 /api/auth/cli-token 被 403
-                new System.Net.IPNetwork(IPAddress.Parse("169.254.0.0"), 16).Contains(remoteIp);
-        }
-        catch { isPrivateNet = false; }
-    }
-    if (remoteIp != null && !IPAddress.IsLoopback(remoteIp) && !isPrivateNet)
-    {
-        return Results.Json(new { error = "Forbidden", message = "CLI token 仅允许本机请求" }, statusCode: 403);
+        return Results.Json(new { error = "Forbidden", message = "CLI token 仅允许本机或管理网段请求" }, statusCode: 403);
     }
     var token = authService.GenerateCliToken();
     return Results.Ok(new { token });

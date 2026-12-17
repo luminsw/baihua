@@ -6,8 +6,8 @@
 | 编号 | 问题 | 等级 | 状态 |
 |------|------|------|------|
 | SEC-001 | 签名限流超限返回 503 而非 429 | 低-中 | 已修复 |
-| SEC-002 | 局域网整段放行管理 API，且 cli-token 可自助提权 | 中 | 待执行（mac） |
-| SEC-003 | 服务环境文件明文存放口令 | 中 | 部分修复 |
+| SEC-002 | 局域网整段放行管理 API，且 cli-token 可自助提权 | 中 | 已修复（含 cli-token 代码加固） |
+| SEC-003 | 服务环境文件明文存放口令 | 中 | 已修复（权限；口令轮换待用户决策） |
 
 ---
 
@@ -40,7 +40,17 @@
   2. 备份并编辑：`cp ~/.baihua/config/server.env ~/.baihua/config/server.env.bak-$(date +%Y%m%d)`，将 `BAIHUA_ADMIN_ALLOWED_NETS=192.168.3.0/24` 改为需直连管理 API 的设备 `/32` 列表，如 `BAIHUA_ADMIN_ALLOWED_NETS=192.168.3.16/32,192.168.3.19/32`（若仅 loopback 则注释整行）。
   3. 生效：`bh restart server`。
   4. 验证：用不在列表的局域网设备访问 `http://<mac-ip>:8788/api/devices` 应返回 403；列表内设备正常。
-- **状态**：待执行（用户已决策收窄到单 IP，需在 mac 部署机按上述步骤操作）。
+- **修复记录**（2026-12-17，mac 部署机 192.168.3.19 实测）：
+  - **配置侧**：备份 `server.env` 为 `server.env.bak-20261217-105958` 后，将 `BAIHUA_ADMIN_ALLOWED_NETS=192.168.3.0/24` 注释掉，退化为默认「仅 loopback」。用户决策由「收窄到单 IP」进一步收紧为「仅本机 loopback」——手机同步走 `/mg/*`（在访问控制中间件 publicPaths 中）不查网段，不受影响。
+  - **代码侧（新发现并一并修复）**：审计中发现 WebUI 的 `/api/auth/cli-token` 端点硬编码放行整个 RFC1918（含 `192.168/16`），不读 `BAIHUA_ADMIN_ALLOWED_NETS`——即使后端收窄，同网段设备仍可通过该端点自助签发 7 天管理员会话。已在 `services/Baihua.Web/Program.cs` 改为 `IsCliTokenSourceAllowed`：仅放行 loopback、`BAIHUA_ADMIN_ALLOWED_NETS` 显式网段、容器/代理专用网段（10/8、172.16/12、169.254/16，非家庭局域网段），**移除 `192.168/16` 宽泛放行**。这样与后端管理 API 同策略，且不破坏 Docker/WSL 部署的 bh dashboard。
+  - **验证**（重建 webui + 重启两服务后，从 `192.168.3.19` 非 loopback 源实测）：
+    - `POST /api/auth/cli-token` → **403**（修复前 200，提权链路已断）；
+    - `GET /api/devices`、`/api/logs` → **403**；公开端点 `/api/health/simple` → 200；
+    - 手机路径 `/mg/auth/config` → 401、`/mg/discovery` → 404（业务响应，非 403，未误伤）；
+    - 本机 loopback：cli-token 200、`/api/devices` 200、`/login` 200；
+    - XFF 伪造 `8.8.8.8` 访问 `/api/devices` → 403（未绕过）；SEC-001 回归：第 31 次起仍 429、503=0。
+  - **环境 caveat**：当前会话沙箱无法操作 launchd，服务由本会话后台托管（`bash launch.sh` 方式，已走正式 env 注入）拉起，PID server 35422 / webui 35585。会话结束后不会自重启，需在正常终端执行 `bh restart server webui` 恢复 launchd 常驻。
+- **状态**：已修复（配置 + 代码 + 实测均完成）。
 
 ## SEC-003 · 服务环境文件明文存放口令
 
@@ -51,8 +61,9 @@
   - 工具链层：mac/Linux 的 `bh.sh` 生成/注入 `server.env`/`webui.env` 时已 `chmod 0600`（`tools/bh/shared/containers.sh` 的 `oo_inject_env`、`tools/bh/{linux,mac}/native/bh.sh` 的 install 段）；Windows 侧此前漏掉，已在 `tools/bh/win/native/bh.ps1` 的 `Get-OpenObservePassword` 写 `openobserve-password.txt` 后补 `icacls /inheritance:r /grant:r`（仅当前用户 + SYSTEM/Administrators，等价 600），三端一致。改 `.ps1` 后已复查 BOM 保留、语法通过。
   - 本机（Windows）：已对现有的 `%USERPROFILE%\.baihua\openobserve-password.txt` 立即收紧 ACL，验证仅 SYSTEM/Administrators/lumin 可访问，无 Users/Everyone。
   - mac 部署机（`/Users/yanglumin/.baihua`）：历史 `server.env`/`webui.env` 需在该机手动执行 `chmod 600 ~/.baihua/config/server.env ~/.baihua/config/webui.env`（新生成的文件工具链已自动 600）；口令轮换见下「待办」。
-- **待办（需在 mac 部署机执行）**：`chmod 600` 两个历史 env 文件；评估是否轮换 OpenObserve 口令（注意 `ZO_ROOT_USER_*` 只对空库首启生效，已初始化的库需进 OpenObserve UI 改 root 口令，或删卷重来会丢数据）。
-- **状态**：部分修复（工具链 + 本机已修；mac 历史文件与口令轮换待部署机执行）。
+- **修复记录补记**（2026-12-17，mac 部署机）：已对 `server.env`、`webui.env` 执行 `chmod 600`，验证两者均为 `-rw-------`。口令轮换未执行——注意 `ZO_ROOT_USER_*` 只对空库首启生效，已初始化的库需进 OpenObserve UI 改 root 口令，或删卷重来会丢数据；此项留给用户决策。
+- **待办（用户决策）**：评估是否轮换 OpenObserve 口令（进 OpenObserve UI 改 root 口令；删卷重来会丢数据，不建议）。
+- **状态**：已修复（权限；口令轮换为可选的后续动作，非阻断项）。
 
 ---
 
