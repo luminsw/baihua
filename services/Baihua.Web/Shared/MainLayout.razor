@@ -21,8 +21,8 @@
         <div class="sidebar-brand">
             <img src="favicon.png" alt="百花" />
             <div class="sidebar-brand-text">
-                <span class="sidebar-brand-name">百花</span>
-                <span class="sidebar-brand-sub">@(_serverDisplayName != null ? $"{_serverDisplayName} · " : "")家庭知识港湾</span>
+                <span class="sidebar-brand-name">@(_serverDisplayName ?? "百花")</span>
+                <span class="sidebar-brand-sub">@(_serverDisplayName != null ? "百花 · " : "")家庭知识港湾</span>
             </div>
         </div>
 

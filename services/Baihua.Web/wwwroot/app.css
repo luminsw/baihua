@@ -2546,6 +2546,7 @@ hr { border-color: var(--bh-border); opacity: 1; }
     letter-spacing: 0.08em;
     line-height: 1.15;
     text-shadow: 0 2px 10px rgba(108, 195, 222, 0.45);
+    overflow-wrap: anywhere;
 }
 .sidebar-brand-sub { color: var(--bh-on-dark-muted); font-size: 0.78rem; letter-spacing: 0.04em; overflow-wrap: anywhere; }
 
