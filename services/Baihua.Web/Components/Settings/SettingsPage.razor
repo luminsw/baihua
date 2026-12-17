@@ -1,4 +1,3 @@
-@inject IJSRuntime JS
 @inject NavigationManager Nav
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 
@@ -56,17 +55,9 @@
 
     private void SelectTab(string tab)
     {
-        if (!ValidTabs.Contains(tab)) return;
+        if (!ValidTabs.Contains(tab) || tab == _tab) return;
         _tab = tab;
-        try
-        {
-            var path = new Uri(Nav.Uri).AbsolutePath;
-            _ = JS.InvokeVoidAsync("history.replaceState", null, "", path + "?tab=" + Uri.EscapeDataString(tab));
-        }
-        catch
-        {
-            // 地址栏同步失败不影响页签切换
-        }
+        Nav.NavigateTo($"/settings?tab={Uri.EscapeDataString(tab)}", replace: true);
     }
 }
 
