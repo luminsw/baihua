@@ -128,13 +128,13 @@ else if (_activeScene == 0)
         new("local-models", "Nav_LocalModels", "bi bi-cpu", 2, Group: "Nav_ResearchLabel", RequiredFeature: "LocalModelsPage"),
         new("stock-advisor", "Nav_StockAdvisor", "bi bi-graph-up", 2, Group: "Nav_ResearchLabel"),
         new("ai-metrics", "Nav_AiMetrics", "bi bi-graph-up-arrow", 2, Group: "Nav_ResearchLabel"),
-        new("settings", "Nav_AiSettings", "bi bi-gear", 2, Group: "Nav_ConfigLabel"),
-        new("prompt-templates", "Nav_PromptTemplates", "bi bi-chat-square-text", 2, Group: "Nav_ConfigLabel"),
+        new("settings", "Nav_Settings", "bi bi-gear", 2, Group: "Nav_ConfigLabel"),
 
         // 不显示但参与场景推断的内部路由
         new("master-stage", "Nav_VirtualMaster", "bi bi-mortarboard", 2, RequiredFeature: "__hidden__"),
         new("generate", "Nav_AiChat", "bi bi-chat-dots", 2, RequiredFeature: "__hidden__"),
-        new("log-settings", "Nav_AiSettings", "bi bi-gear", 0, RequiredFeature: "__hidden__"),
+        new("prompt-templates", "Nav_PromptTemplates", "bi bi-chat-square-text", 2, RequiredFeature: "__hidden__"),
+        new("log-settings", "Nav_Settings", "bi bi-gear", 2, RequiredFeature: "__hidden__"),
     ];
 
     protected override async Task OnInitializedAsync()

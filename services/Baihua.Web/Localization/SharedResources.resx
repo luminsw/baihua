@@ -35,7 +35,7 @@
     <value>知识库</value>
   </data>
   <data name="Nav_Settings" xml:space="preserve">
-    <value>设置</value>
+    <value>系统配置</value>
   </data>
   <data name="Nav_Login" xml:space="preserve">
     <value>登录</value>
@@ -1898,7 +1898,28 @@
     <value>暂无 AI 提供商配置，点击“添加提供商”创建一个。</value>
   </data>
   <data name="Settings_PageTitle" xml:space="preserve">
-    <value>AI 配置</value>
+    <value>系统配置</value>
+  </data>
+  <data name="Config_PageTitle" xml:space="preserve">
+    <value>系统配置</value>
+  </data>
+  <data name="Config_Title" xml:space="preserve">
+    <value>系统配置</value>
+  </data>
+  <data name="Config_Description" xml:space="preserve">
+    <value>集中管理 AI 提供商、提示词模板与日志（OpenObserve）配置。</value>
+  </data>
+  <data name="Config_TabAi" xml:space="preserve">
+    <value>🤖 AI 设置</value>
+  </data>
+  <data name="Config_TabPromptTemplates" xml:space="preserve">
+    <value>🧩 提示词模板</value>
+  </data>
+  <data name="Config_TabLogs" xml:space="preserve">
+    <value>📋 日志配置</value>
+  </data>
+  <data name="Config_Redirecting" xml:space="preserve">
+    <value>正在跳转到系统配置…</value>
   </data>
 
   <data name="Settings_PresetHint" xml:space="preserve">

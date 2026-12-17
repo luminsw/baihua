@@ -1,0 +1,446 @@
+@inject Baihua.Web.Services.SettingsService SettingsService
+@inject HttpClient Http
+@inject IJSRuntime JS
+@inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
+
+<p class="settings-panel-desc">@L["LogSettings_Description"]</p>
+
+<div class="settings-form log-settings-page">
+
+    @if (isLoading)
+    {
+        <div class="loading-spinner">
+            <span class="spinner"></span> @L["LogSettings_Loading"]
+        </div>
+    }
+    else if (errorMessage != null)
+    {
+        <div class="alert alert-error">@errorMessage</div>
+    }
+    else
+    {
+        <div class="sink-config-section">
+            <h4>@L["LogSettings_SinkHeading"]</h4>
+            <div class="form-group">
+                <label>@L["LogSettings_UserLabel"]</label>
+                <input type="text" class="form-control" @bind="user"
+                       placeholder="root@example.com" />
+            </div>
+            <div class="form-group">
+                <label>@L["LogSettings_PasswordLabel"]</label>
+                <input type="password" class="form-control" @bind="password"
+                       placeholder="@L["LogSettings_PasswordPlaceholder"]" />
+            </div>
+            <div class="form-group">
+                <label>@L["LogSettings_WebUrlLabel"]</label>
+                <input type="text" class="form-control" @bind="webUrl"
+                       placeholder="http://localhost:5082" />
+                <small class="form-text">@L["LogSettings_WebUrlHint"]</small>
+            </div>
+        </div>
+
+        <!-- 打开 Web UI 按钮 -->
+        <div class="form-group" style="margin-top: 1rem;">
+            <button class="btn btn-secondary" @onclick="OpenWebUI" @disabled="string.IsNullOrEmpty(webUrl)">
+                @L["LogSettings_OpenWebUI"]
+            </button>
+            @if (!string.IsNullOrEmpty(webUrl))
+            {
+                <small class="form-text" style="margin-left: 0.5rem;">@webUrl</small>
+            }
+        </div>
+
+        <!-- 保存按钮 -->
+        <div class="form-actions">
+            <button class="btn btn-primary" @onclick="SaveConfig" @disabled="isSaving">
+                @(isSaving ? L["LogSettings_Saving"] : L["LogSettings_SaveConfig"])
+            </button>
+            @if (saveMessage != null)
+            {
+                <span class="save-message @saveMessageClass">@saveMessage</span>
+            }
+        </div>
+
+        <!-- Docker 部署提示 -->
+        <details class="deploy-hint" style="margin-top: 2rem;">
+            <summary>@L["LogSettings_DockerSummary"]</summary>
+            <div class="hint-content">
+                <p>@L["LogSettings_DockerHint"]</p>
+                <pre><code>cd docker
+docker compose -f docker-compose.observability.yml up -d</code></pre>
+                <table class="port-table">
+                    <thead>
+                        <tr><th>@L["LogSettings_ServiceColumn"]</th><th>@L["LogSettings_PortColumn"]</th><th>@L["LogSettings_DescriptionColumn"]</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>@L["LogSettings_OpenObserveHttp"]</td><td>5082</td><td>@L["LogSettings_HttpPortDesc"]</td></tr>
+                        <tr><td>@L["LogSettings_OpenObserveGrpc"]</td><td>5083</td><td>@L["LogSettings_GrpcPortDesc"]</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    }
+</div>
+
+@code {
+    private bool isLoading = true;
+    private bool isSaving = false;
+    private string? errorMessage;
+    private string? saveMessage;
+    private string saveMessageClass = "";
+
+    private string user = "";
+    private string password = "";
+    private string webUrl = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var backendUrl = SettingsService.BackendUrl;
+            var response = await Http.GetAsync($"{backendUrl}/api/log-sink");
+            if (response.IsSuccessStatusCode)
+            {
+                var json = await response.Content.ReadAsStringAsync();
+                var config = System.Text.Json.JsonSerializer.Deserialize<OpenObserveConfigDto>(json,
+                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+                if (config != null)
+                {
+                    user = config.User ?? user;
+                    password = config.Password ?? password;
+                    webUrl = config.WebUrl ?? webUrl;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = string.Format(L["LogSettings_LoadConfigFailed"], ex.Message);
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task SaveConfig()
+    {
+        isSaving = true;
+        saveMessage = null;
+        try
+        {
+            var config = new OpenObserveConfigDto
+            {
+                User = user,
+                Password = password,
+                WebUrl = webUrl
+            };
+
+            var backendUrl = SettingsService.BackendUrl;
+            var json = System.Text.Json.JsonSerializer.Serialize(config,
+                new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
+            var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+
+            var response = await Http.PutAsync($"{backendUrl}/api/log-sink", content);
+            if (response.IsSuccessStatusCode)
+            {
+                saveMessage = L["LogSettings_SaveSuccess"];
+                saveMessageClass = "success";
+            }
+            else
+            {
+                saveMessage = string.Format(L["LogSettings_SaveFailed"], response.StatusCode);
+                saveMessageClass = "error";
+            }
+        }
+        catch (Exception ex)
+        {
+            saveMessage = string.Format(L["LogSettings_SaveFailed"], ex.Message);
+            saveMessageClass = "error";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task OpenWebUI()
+    {
+        if (!string.IsNullOrEmpty(webUrl))
+        {
+            await JS.InvokeVoidAsync("open", webUrl, "_blank");
+        }
+    }
+
+    private class OpenObserveConfigDto
+    {
+        public string? User { get; set; }
+        public string? Password { get; set; }
+        public string? WebUrl { get; set; }
+    }
+}
+
+<style>
+    .form-description {
+        color: var(--bh-ink-500);
+        margin-bottom: 1.5rem;
+        font-size: 0.9rem;
+    }
+
+    .sink-config-section {
+        background: var(--bh-surface-2);
+        border-radius: 8px;
+        padding: 1rem 1.25rem;
+        margin: 1rem 0;
+    }
+
+    .sink-config-section h4 {
+        margin-bottom: 1rem;
+        color: var(--bh-ink-700);
+    }
+
+    .form-group {
+        margin-bottom: 1rem;
+    }
+
+    .form-group label {
+        display: block;
+        margin-bottom: 0.3rem;
+        font-size: 0.85rem;
+        color: var(--bh-ink-700);
+        font-weight: 500;
+    }
+
+    .form-control {
+        width: 100%;
+        padding: 0.5rem 0.75rem;
+        border: 1px solid var(--bh-border-strong);
+        border-radius: 6px;
+        background: var(--bh-surface);
+        color: var(--bh-ink-700);
+        font-size: 0.9rem;
+    }
+
+    .form-control:focus {
+        outline: none;
+        border-color: var(--bh-brand-600);
+        box-shadow: 0 0 0 2px rgba(74, 158, 255, 0.15);
+    }
+
+    .form-text {
+        display: block;
+        margin-top: 0.25rem;
+        font-size: 0.78rem;
+        color: var(--bh-ink-400);
+    }
+
+    .form-actions {
+        margin-top: 1.5rem;
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+    }
+
+    .btn {
+        padding: 0.5rem 1.25rem;
+        border: none;
+        border-radius: 6px;
+        cursor: pointer;
+        font-size: 0.9rem;
+        transition: all 0.2s;
+    }
+
+    .btn-primary {
+        background: var(--bh-cta);
+        color: var(--bh-on-cta);
+    }
+
+    .btn-primary:hover {
+        background: var(--bh-cta-hover);
+    }
+
+    .btn-secondary {
+        background: var(--bh-border);
+        color: var(--bh-ink-700);
+    }
+
+    .btn-secondary:hover {
+        background: var(--bh-border-strong);
+    }
+
+    .btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    .save-message {
+        font-size: 0.85rem;
+    }
+
+    .save-message.success {
+        color: var(--bh-success);
+    }
+
+    .save-message.error {
+        color: var(--bh-danger);
+    }
+
+    .alert-error {
+        background: var(--bh-danger-bg);
+        border: 1px solid rgba(244, 67, 54, 0.3);
+        border-radius: 6px;
+        padding: 0.75rem 1rem;
+        color: var(--bh-danger);
+    }
+
+    .deploy-hint {
+        background: var(--bh-surface-2);
+        border: 1px solid var(--bh-border);
+        border-radius: 8px;
+        padding: 0.75rem 1rem;
+    }
+
+    .deploy-hint summary {
+        cursor: pointer;
+        color: var(--bh-ink-500);
+        font-size: 0.85rem;
+    }
+
+    .hint-content {
+        margin-top: 0.75rem;
+        color: var(--bh-ink-500);
+        font-size: 0.85rem;
+    }
+
+    .hint-content pre {
+        background: var(--bh-border);
+        border-radius: 4px;
+        padding: 0.5rem 0.75rem;
+        overflow-x: auto;
+    }
+
+    .hint-content code {
+        color: var(--bh-ink-700);
+        font-size: 0.82rem;
+    }
+
+    .hint-content pre code {
+        color: var(--bh-code-fg);
+    }
+
+    .port-table {
+        width: 100%;
+        margin-top: 0.75rem;
+        border-collapse: collapse;
+    }
+
+    .port-table th, .port-table td {
+        padding: 0.35rem 0.5rem;
+        text-align: left;
+        border-bottom: 1px solid var(--bh-border);
+    }
+
+    .port-table th {
+        color: var(--bh-ink-400);
+        font-weight: 500;
+    }
+
+    .loading-spinner {
+        text-align: center;
+        padding: 2rem;
+        color: var(--bh-ink-400);
+    }
+
+</style>
+
+<style>
+    /* ---------- 日志配置：统一为品牌卡片 ---------- */
+    .log-settings-page {
+        max-width: 720px;
+        background: var(--bh-surface);
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius-lg);
+        box-shadow: var(--bh-shadow-sm);
+        padding: 1.4rem 1.5rem 1.5rem;
+    }
+
+    .log-settings-page .sink-config-section {
+        background: var(--bh-surface-2);
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+        padding: 1rem 1.1rem;
+        margin: 0 0 1rem;
+    }
+
+    .log-settings-page .sink-config-section h4 {
+        font-size: 0.92rem;
+        font-weight: 650;
+        color: var(--bh-ink-900);
+        margin-bottom: 0.85rem;
+    }
+
+    .log-settings-page .form-group label { color: var(--bh-ink-500); font-size: 0.8rem; font-weight: 600; }
+
+    .log-settings-page .form-control {
+        border: 1px solid var(--bh-border-strong);
+        border-radius: 10px;
+        padding: 0.5rem 0.75rem;
+    }
+
+    .log-settings-page .form-control:focus {
+        border-color: var(--bh-brand-500);
+        box-shadow: 0 0 0 3px rgba(46, 147, 181, 0.16);
+    }
+
+    .log-settings-page .btn { border-radius: 9px; font-size: 0.86rem; }
+
+    .log-settings-page .btn-primary {
+        background: var(--bh-cta);
+        color: var(--bh-on-cta);
+        box-shadow: 0 2px 8px rgba(29, 127, 158, 0.22);
+    }
+
+    .log-settings-page .btn-primary:hover { background: var(--bh-cta-hover); }
+
+    .log-settings-page .btn-secondary {
+        background: var(--bh-surface);
+        border: 1px solid var(--bh-border-strong);
+        color: var(--bh-ink-700);
+    }
+
+    .log-settings-page .btn-secondary:hover { border-color: var(--bh-brand-500); color: var(--bh-brand-700); }
+
+    .log-settings-page .deploy-hint {
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+        padding: 0.7rem 0.9rem;
+        background: var(--bh-surface-2);
+    }
+
+    .log-settings-page .deploy-hint summary {
+        cursor: pointer;
+        font-size: 0.84rem;
+        font-weight: 600;
+        color: var(--bh-ink-500);
+    }
+
+    .log-settings-page .hint-content { margin-top: 0.7rem; font-size: 0.82rem; color: var(--bh-ink-500); }
+
+    .log-settings-page pre {
+        background: var(--bh-code-bg);
+        color: var(--bh-code-fg);
+        border-radius: 10px;
+        padding: 0.75rem 0.9rem;
+        font-size: 0.78rem;
+        overflow-x: auto;
+    }
+
+    .log-settings-page .loading-spinner {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 1.2rem 0;
+        color: var(--bh-ink-400);
+        font-size: 0.86rem;
+    }
+</style>

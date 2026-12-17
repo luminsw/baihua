@@ -1,0 +1,119 @@
+@inject IJSRuntime JS
+@inject NavigationManager Nav
+@inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
+
+<PageTitle>@L["Config_PageTitle"]</PageTitle>
+
+<div class="settings-page">
+    <div class="bh-page-header">
+        <div>
+            <h1 class="bh-page-title"><span class="bh-page-emoji">⚙️</span>@L["Config_Title"]</h1>
+            <p class="bh-page-sub">@L["Config_Description"]</p>
+        </div>
+    </div>
+
+    <div class="settings-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected="@(_tab == "ai" ? "true" : "false")"
+                class="settings-tab @(_tab == "ai" ? "active" : "")" @onclick='() => SelectTab("ai")'>
+            @L["Config_TabAi"]
+        </button>
+        <button type="button" role="tab" aria-selected="@(_tab == "prompts" ? "true" : "false")"
+                class="settings-tab @(_tab == "prompts" ? "active" : "")" @onclick='() => SelectTab("prompts")'>
+            @L["Config_TabPromptTemplates"]
+        </button>
+        <button type="button" role="tab" aria-selected="@(_tab == "logs" ? "true" : "false")"
+                class="settings-tab @(_tab == "logs" ? "active" : "")" @onclick='() => SelectTab("logs")'>
+            @L["Config_TabLogs"]
+        </button>
+    </div>
+
+    @if (_tab == "prompts")
+    {
+        <PromptTemplatesPanel />
+    }
+    else if (_tab == "logs")
+    {
+        <LogSettingsPanel />
+    }
+    else
+    {
+        <AiSettingsPanel />
+    }
+</div>
+
+@code {
+    private static readonly string[] ValidTabs = ["ai", "prompts", "logs"];
+    private string _tab = "ai";
+
+    [Parameter]
+    public string? InitialTab { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (!string.IsNullOrWhiteSpace(InitialTab) && ValidTabs.Contains(InitialTab))
+            _tab = InitialTab;
+    }
+
+    private void SelectTab(string tab)
+    {
+        if (!ValidTabs.Contains(tab)) return;
+        _tab = tab;
+        try
+        {
+            var path = new Uri(Nav.Uri).AbsolutePath;
+            _ = JS.InvokeVoidAsync("history.replaceState", null, "", path + "?tab=" + Uri.EscapeDataString(tab));
+        }
+        catch
+        {
+            // 地址栏同步失败不影响页签切换
+        }
+    }
+}
+
+<style>
+    .settings-page {
+        max-width: 1120px;
+    }
+
+    .settings-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+        padding: 4px;
+        margin-bottom: 1rem;
+        width: fit-content;
+        max-width: 100%;
+        background: var(--bh-surface-2);
+        border: 1px solid var(--bh-border);
+        border-radius: var(--bh-radius);
+    }
+
+    .settings-tab {
+        border: none;
+        background: transparent;
+        color: var(--bh-ink-500);
+        padding: 0.42rem 0.95rem;
+        border-radius: var(--bh-radius-sm);
+        font-size: 0.9rem;
+        font-weight: 550;
+        cursor: pointer;
+        transition: background-color 0.16s ease, color 0.16s ease;
+    }
+
+    .settings-tab:hover {
+        color: var(--bh-ink-900);
+        background: var(--bh-surface-3);
+    }
+
+    .settings-tab.active {
+        background: var(--bh-surface);
+        color: var(--bh-brand-700);
+        box-shadow: var(--bh-shadow-xs);
+    }
+
+    .settings-panel-desc {
+        margin: 0 0 1rem;
+        font-size: 0.9rem;
+        color: var(--bh-ink-500);
+    }
+</style>
