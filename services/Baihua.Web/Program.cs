@@ -19,6 +19,8 @@ using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 
 using Serilog;
+using Baihua.Contracts;
+using Baihua.Contracts.Logging;
 using Baihua.Web.Logging;
 using Baihua.Web.Middleware;
 using System.Globalization;
@@ -62,31 +64,51 @@ builder.Logging.SetMinimumLevel(builder.Environment.IsDevelopment() ? LogLevel.D
 
 // 减少第三方库的日志噪音
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
-builder.Logging.AddFilter("System.Net.Http", LogLevel.Warning);
 builder.Logging.AddFilter("Microsoft.AspNetCore.SignalR", LogLevel.Warning);
+builder.Logging.AddFilter("System.Net.Http", LogLevel.Warning);
+builder.Logging.AddFilter("Microsoft.Extensions.Http", LogLevel.Warning);
+
+// 结构化 JSON Lines 文件日志（与 Server 共用 $BAIHUA_HOME/logs，供错误日志页/排错查询）
+// 用工厂注册让 DI 持有 provider 并在停机时 Dispose（刷出队列里剩余日志行）
+builder.Logging.Services.AddSingleton<ILoggerProvider>(_ => new JsonLineLoggerProvider(
+    BaihuaPaths.Logs, "baihua-webui", retentionDays: 7,
+    globalMinimumLevel: builder.Environment.IsDevelopment() ? LogLevel.Debug : LogLevel.Information,
+    categoryFilters: new Dictionary<string, LogLevel>
+    {
+        { "Microsoft.AspNetCore", LogLevel.Warning },
+        { "Microsoft.AspNetCore.SignalR", LogLevel.Warning },
+        { "System.Net.Http", LogLevel.Warning },
+        { "Microsoft.Extensions.Http", LogLevel.Warning },
+        { "Baihua", LogLevel.Information },
+    }));
 
 // 添加内存错误日志收集器（记录 Warning/Error/Critical，供健康检查页查看）
 builder.Logging.AddErrorLogCollector(LogLevel.Warning);
 
+// OpenObserve 配置与 Server 共用同一份存储/优先级（环境变量 > $BAIHUA_HOME/config/logsink.config.json > appsettings）
+var ooConfig = LogSinkConfigStore.Resolve(builder.Configuration);
+builder.Services.AddSingleton(ooConfig);
 var openobserveEnabled = builder.Configuration.GetValue<bool?>("OpenObserve:Enabled") ?? true;
-var openobserveUrl = builder.Configuration["OpenObserve:WebUrl"] ?? "";
-var openobserveUser = builder.Configuration["OpenObserve:User"] ?? "";
-var openobservePass = builder.Configuration["OpenObserve:Password"] ?? "";
+var openobserveUrl = ooConfig.WebUrl;
+var openobserveUser = ooConfig.User;
+var openobservePass = ooConfig.Password;
 
-// Diagnostic: print OpenObserve config to console to help debug startup URI issues
-Console.Error.WriteLine($"[WebUI] OpenObserve.Enabled={openobserveEnabled}, WebUrl='{openobserveUrl}'");
-
-// Serilog 是**唯一**的控制台 provider：级别/类别过滤交给上面的 Logging 管线（SetMinimumLevel + AddFilter），
-// 控制台下限与管线一致（Development=Debug，否则 Information）。
-// 不再写第二份 ByExcluding：否则 Microsoft.AspNetCore / SignalR 的 Warning、Error 会被兜底过滤掉
-// （此前靠 AddConsole 才看得见，去掉 AddConsole 后就会静默丢失）。
+// Serilog 是**唯一**的控制台 provider。显式 Override 避免 ASP.NET Core/HttpClient 的 Info 刷屏
+// （AddFilter 对 Serilog 控制台不生效，webui.log 曾出现 1500+ 行 Request starting 等噪音）。
+// FromLogContext 让 CorrelationId 进入控制台输出。
 var consoleLogLevel = builder.Environment.IsDevelopment()
     ? Serilog.Events.LogEventLevel.Debug
     : Serilog.Events.LogEventLevel.Information;
 var serilogConfig = new Serilog.LoggerConfiguration()
     .MinimumLevel.Is(consoleLogLevel)
+    .MinimumLevel.Override("Microsoft.AspNetCore", Serilog.Events.LogEventLevel.Warning)
+    .MinimumLevel.Override("Microsoft.AspNetCore.SignalR", Serilog.Events.LogEventLevel.Warning)
+    .MinimumLevel.Override("System.Net.Http", Serilog.Events.LogEventLevel.Warning)
+    .MinimumLevel.Override("Microsoft.Extensions.Http", Serilog.Events.LogEventLevel.Warning)
+    .Enrich.FromLogContext()
     .Enrich.WithProperty("Service", "WebUI")
-    .WriteTo.Console();
+    .WriteTo.Console(outputTemplate:
+        "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff} {Level:u3}] [{CorrelationId}] {SourceContext}: {Message:lj}{NewLine}{Exception}");
 
 builder.Logging.AddSerilog(serilogConfig.CreateLogger(), dispose: true);
 
@@ -196,7 +218,7 @@ builder.Services.AddScoped<Baihua.Web.Services.SimpleStatusService>();
                        Boundaries = new double[] { 0, 10, 25, 50, 100, 200, 500, 1000, 2000, 5000, 10000 }
                    });
 
-            if (!string.IsNullOrWhiteSpace(openobserveUser))
+            if (!string.IsNullOrWhiteSpace(openobserveUser) && !string.IsNullOrWhiteSpace(openobservePass))
             {
                 var authValue = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{openobserveUser}:{openobservePass}"));
                 var authHeader = $"Authorization=Basic {authValue}";
@@ -220,7 +242,7 @@ builder.Services.AddScoped<Baihua.Web.Services.SimpleStatusService>();
         })
         .WithLogging(logging =>
         {
-            if (!string.IsNullOrWhiteSpace(openobserveUser))
+            if (!string.IsNullOrWhiteSpace(openobserveUser) && !string.IsNullOrWhiteSpace(openobservePass))
             {
                 var authValue = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{openobserveUser}:{openobservePass}"));
                 var authHeader = $"Authorization=Basic {authValue}";
@@ -250,7 +272,7 @@ builder.Services.AddScoped<Baihua.Web.Services.SimpleStatusService>();
                     ? new AlwaysOnSampler()
                     : new ParentBasedSampler(new TraceIdRatioBasedSampler(0.1)));
 
-            if (!string.IsNullOrWhiteSpace(openobserveUser))
+            if (!string.IsNullOrWhiteSpace(openobserveUser) && !string.IsNullOrWhiteSpace(openobservePass))
             {
                 var authValue = Convert.ToBase64String(Encoding.UTF8.GetBytes($"{openobserveUser}:{openobservePass}"));
                 var authHeader = $"Authorization=Basic {authValue}";
@@ -417,12 +439,6 @@ catch (Exception ex)
     throw;
 }
 
-// Configure the HTTP request pipeline.
-if (!app.Environment.IsDevelopment())
-{
-    app.UseExceptionHandler("/Error", createScopeForErrors: true);
-}
-
 // 支持通过子路径部署（如 /admin/）
 var basePath = builder.Configuration.GetValue<string>("BasePath") ?? "/";
 if (basePath != "/")
@@ -431,11 +447,21 @@ if (basePath != "/")
 }
 
 app.UseForwardedHeaders();
+
+// 关联ID + 请求统计放在异常处理中间件**外层**：
+// 生产环境 UseExceptionHandler 会把异常改写成 500，若它们在里面则 finally 读到的还是 200，
+// 监控与日志会把未处理异常误记为成功请求。
+app.UseCorrelationId();
+app.UseRequestMetrics();
+
+// Configure the HTTP request pipeline.
+if (!app.Environment.IsDevelopment())
+{
+    app.UseExceptionHandler("/Error", createScopeForErrors: true);
+}
+
 app.UseRouting();
 app.UseRateLimiter();
-// 直接运行 apphost（非 dotnet run）时启用 Static Web Assets，否则静态资源 0 字节
-StaticWebAssetsLoader.UseStaticWebAssets(app.Environment, app.Configuration);
-
 // 直接运行 apphost（非 dotnet run）时启用 Static Web Assets，否则静态资源 0 字节
 StaticWebAssetsLoader.UseStaticWebAssets(app.Environment, app.Configuration);
 
@@ -443,7 +469,6 @@ app.UseStaticFiles();
 app.MapStaticAssets();
 app.UseAntiforgery();
 
-// 请求关联ID中间件（最早阶段添加，确保所有日志都有 CorrelationId）
 // 本地化中间件：仅中文（zh-CN）。固定 SupportedCultures 可确保浏览器发送 Accept-Language: en
 // 也不会切走中文（数字/日期格式同样固定为 zh-CN）
 var supportedCultureInfos = new[] { new CultureInfo("zh-CN") };
@@ -453,11 +478,6 @@ app.UseRequestLocalization(new RequestLocalizationOptions
     SupportedCultures = supportedCultureInfos,
     SupportedUICultures = supportedCultureInfos
 });
-
-app.UseCorrelationId();
-
-// 请求统计中间件（在 CorrelationId 之后）
-app.UseRequestMetrics();
 
 app.UseWebUIAuthentication();
 

@@ -4,17 +4,33 @@ using Baihua.Web.Services;
 namespace Baihua.Web.Middleware;
 
 /// <summary>
-/// 请求统计中间件：记录每个请求的耗时和路径
+/// 请求统计中间件：记录每个请求的耗时、路径、状态码与耗时日志，
+/// 并创建 W3C Server Activity（traceparent 传入即接续，否则新建 trace）。
 /// </summary>
 public class RequestMetricsMiddleware
 {
+    private static readonly ActivitySource ActivitySource = new("WebUI");
+    private static readonly string[] LongRunningPrefixes =
+    [
+        "/api/ai/chat", "/api/ai/tts", "/api/ai/embeddings",
+        "/mcp", "/api/company-accounting/invoices/"
+    ];
+    private static readonly string[] StaticExtensions =
+    [
+        ".css", ".js", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".woff", ".woff2",
+        ".ttf", ".eot", ".ico", ".map", ".json", ".xml"
+    ];
+
     private readonly RequestDelegate _next;
     private readonly ILogger<RequestMetricsMiddleware> _logger;
+    private readonly long _slowThresholdMs;
 
     public RequestMetricsMiddleware(RequestDelegate next, ILogger<RequestMetricsMiddleware> logger)
     {
         _next = next;
         _logger = logger;
+        var raw = Environment.GetEnvironmentVariable("BAIHUA_SLOW_REQUEST_MS");
+        _slowThresholdMs = long.TryParse(raw, out var parsed) && parsed > 0 ? parsed : 1000;
     }
 
     public async Task InvokeAsync(HttpContext context, RequestMetricsService metricsService)
@@ -23,9 +39,29 @@ public class RequestMetricsMiddleware
         var method = context.Request.Method;
         var path = context.Request.Path.Value ?? "/";
 
+        var activity = ActivitySource.StartActivity($"HTTP {method}", ActivityKind.Server, ParseParent(context));
+        activity?.SetTag("http.request.method", method);
+        activity?.SetTag("url.path", path);
+
+        Exception? unhandled = null;
+        var cancelledByClient = false;
+
         try
         {
             await _next(context);
+        }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            cancelledByClient = true;
+            throw;
+        }
+        catch (Exception ex)
+        {
+            unhandled = ex;
+            activity?.SetTag("exception.type", ex.GetType().FullName);
+            activity?.SetTag("exception.message", ex.Message);
+            activity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+            throw;
         }
         finally
         {
@@ -33,61 +69,101 @@ public class RequestMetricsMiddleware
             var elapsedMs = stopwatch.ElapsedMilliseconds;
             var statusCode = context.Response.StatusCode;
 
+            if (unhandled != null && statusCode < 500) statusCode = 500;
+            if (cancelledByClient && statusCode < 400) statusCode = 499;
+
+            var route = ResolveRoute(context);
+            activity?.SetTag("http.route", route);
+            activity?.SetTag("http.response.status_code", statusCode);
+            if (statusCode >= 500) activity?.SetStatus(ActivityStatusCode.Error);
+            activity?.Dispose();
+
             // 排除不应计入性能统计的请求（静态文件、SignalR 长连接、健康检查等）
             if (!ShouldIgnore(path, statusCode))
             {
-                // 记录请求指标（用于统计分析）
                 metricsService.RecordRequest(method, path, elapsedMs, statusCode);
             }
 
-            // 日志级别策略：
-            // - Error: 5xx 错误
-            // - Warning: 4xx 错误或慢请求(>1s)
-            // - Debug: 正常请求（避免生产环境日志过多）
-
-            if (statusCode >= 500)
+            try
             {
-                // 服务器错误 - Error 级别
-                _logger.LogError("请求失败 {StatusCode}: {Method} {Path} - {ElapsedMs}ms",
-                    statusCode, method, path, elapsedMs);
+                if (statusCode >= 500)
+                {
+                    if (unhandled != null)
+                    {
+                        _logger.LogError(unhandled, "请求失败 {StatusCode}: {Method} {Path} - {ElapsedMs}ms",
+                            statusCode, method, path, elapsedMs);
+                    }
+                    else
+                    {
+                        _logger.LogError("请求失败 {StatusCode}: {Method} {Path} - {ElapsedMs}ms",
+                            statusCode, method, path, elapsedMs);
+                    }
+                }
+                else if (statusCode >= 400)
+                {
+                    if (statusCode is 401 or 403)
+                    {
+                        _logger.LogDebug("请求被拒绝 {StatusCode}: {Method} {Path} - {ElapsedMs}ms",
+                            statusCode, method, path, elapsedMs);
+                    }
+                    else
+                    {
+                        _logger.LogWarning("请求被拒绝 {StatusCode}: {Method} {Path} - {ElapsedMs}ms",
+                            statusCode, method, path, elapsedMs);
+                    }
+                }
+                else if (elapsedMs > _slowThresholdMs && !IsLongLivedEndpoint(path, statusCode))
+                {
+                    _logger.LogWarning("慢请求: {Method} {Path} - {ElapsedMs}ms",
+                        method, path, elapsedMs);
+                }
+                else
+                {
+                    _logger.LogDebug("请求完成: {Method} {Path} - {StatusCode}, {ElapsedMs}ms",
+                        method, path, statusCode, elapsedMs);
+                }
             }
-            else if (statusCode >= 400)
-            {
-                // 客户端错误 - Warning 级别
-                _logger.LogWarning("请求被拒绝 {StatusCode}: {Method} {Path} - {ElapsedMs}ms",
-                    statusCode, method, path, elapsedMs);
-            }
-            else if (elapsedMs > 1000 && !IsLongLivedEndpoint(path, statusCode))
-            {
-                // 慢请求 - Warning 级别（排除 WebSocket/SignalR 长连接）
-                _logger.LogWarning("慢请求: {Method} {Path} - {ElapsedMs}ms",
-                    method, path, elapsedMs);
-            }
-            else
-            {
-                // 正常请求 - Debug 级别（仅在 Debug 模式记录）
-                _logger.LogDebug("请求完成: {Method} {Path} - {StatusCode}, {ElapsedMs}ms",
-                    method, path, statusCode, elapsedMs);
-            }
+            catch { }
         }
     }
 
+    private static ActivityContext ParseParent(HttpContext context)
+    {
+        var traceParent = context.Request.Headers["traceparent"].FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(traceParent)) return default;
+        var traceState = context.Request.Headers["tracestate"].FirstOrDefault();
+        return ActivityContext.TryParse(traceParent.Trim(), traceState?.Trim(), out var parsed)
+            ? parsed
+            : default;
+    }
+
+    private static string ResolveRoute(HttpContext context)
+    {
+        if (context.GetEndpoint() is RouteEndpoint routeEndpoint &&
+            routeEndpoint.RoutePattern.RawText is { Length: > 0 } raw)
+        {
+            return "/" + raw.TrimStart('/');
+        }
+        return "unmatched";
+    }
+
     /// <summary>
-    /// 判断是否为长连接端点（WebSocket/SignalR），这些连接会保持打开状态
+    /// 判断是否为长连接端点（WebSocket/SignalR）或长耗时接口，这些连接耗时长属预期行为
     /// </summary>
     private static bool IsLongLivedEndpoint(string path, int statusCode)
     {
-        // WebSocket 协议切换成功（101 Switching Protocols）
         if (statusCode == 101)
             return true;
 
-        // Blazor 和 SignalR Hub 端点
         if (path.StartsWith("/_blazor", StringComparison.OrdinalIgnoreCase))
             return true;
         if (path.StartsWith("/hubs/", StringComparison.OrdinalIgnoreCase))
             return true;
+        if (path.StartsWith("/ws/", StringComparison.OrdinalIgnoreCase))
+            return true;
 
-        return false;
+        return LongRunningPrefixes.Any(prefix =>
+            path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>
@@ -95,21 +171,16 @@ public class RequestMetricsMiddleware
     /// </summary>
     private static bool ShouldIgnore(string path, int statusCode)
     {
-        // 排除 WebSocket/SignalR 长连接（连接持续时间不是请求处理时间）
         if (IsLongLivedEndpoint(path, statusCode))
             return true;
 
-        // 排除静态文件
-        var staticExtensions = new[] { ".css", ".js", ".svg", ".png", ".jpg", ".jpeg", ".gif", 
-            ".woff", ".woff2", ".ttf", ".eot", ".ico", ".map", ".json", ".xml" };
-        if (staticExtensions.Any(ext => path.EndsWith(ext, StringComparison.OrdinalIgnoreCase)))
+        if (StaticExtensions.Any(ext => path.EndsWith(ext, StringComparison.OrdinalIgnoreCase)))
             return true;
 
-        // 排除健康检查（高频且不代表业务性能）
-        if (path.Equals("/health", StringComparison.OrdinalIgnoreCase))
+        if (path.Equals("/health", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("/api/health", StringComparison.OrdinalIgnoreCase))
             return true;
 
-        // 排除 Swagger 文档请求
         if (path.StartsWith("/swagger", StringComparison.OrdinalIgnoreCase))
             return true;
 

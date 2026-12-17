@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Localization;
+using Baihua.Contracts.Logging;
 using Baihua.Core.Localization;
 using Baihua.Modules.Family.Services;
 
@@ -35,7 +36,14 @@ public class LogSinkController : ControllerBase
         if (config == null)
             return BadRequest(new { error = _loc["LogSink_ConfigEmpty"] });
 
-        _configService.UpdateConfig(config);
+        try
+        {
+            _configService.UpdateConfig(config);
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(500, new { error = ex.Message });
+        }
         return Ok(new { message = _loc["LogSink_ConfigUpdated"] });
     }
 

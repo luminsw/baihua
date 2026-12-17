@@ -49,10 +49,11 @@ public class RequestMetricsService : IDisposable
             // 移除最老的记录
         }
 
-        // 同时通过 OpenTelemetry Metrics 推送（OpenObserve 可见）
+        // 同时通过 OpenTelemetry Metrics 推送（OpenObserve 可见）；
+        // OTel 标签用归一化路径，避免带 id 的动态路由造成基数爆炸（内存记录仍保留原始路径供排错）
         var tags = new TagList();
         tags.Add("method", method);
-        tags.Add("path", path);
+        tags.Add("path", ApiCallMetricsService.NormalizeEndpoint(path));
         tags.Add("status_code", statusCode);
 
         _requestTotal.Add(1, tags);

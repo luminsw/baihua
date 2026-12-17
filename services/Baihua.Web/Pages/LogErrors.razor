@@ -1,11 +1,19 @@
 @page "/log-errors"
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @layout Baihua.Web.Shared.MainLayout
+@using System.Globalization
 @using System.Net.Http.Headers
 @using System.Text
 @using System.Text.Json
 @using Microsoft.Extensions.Localization
+@using Baihua.Contracts
+@using Baihua.Contracts.Logging
+@using Baihua.Web.Services
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
+@inject HttpClient Http
+@inject SettingsService SettingsService
+@inject OpenObserveConfig OoConfig
+@inject ErrorLogService LocalErrorsService
 
 <PageTitle>@L["LogErrors_PageTitle"]</PageTitle>
 
@@ -23,7 +31,10 @@
             <button class="btn btn-sm btn-outline-secondary" @onclick="RefreshOpenObserve" disabled="@loadingOo">@L["LogErrors_OpenObserveErrors"]</button>
             <button class="btn btn-sm btn-outline-danger" @onclick="ClearLocalLogs">@L["LogErrors_ClearLocal"]</button>
             <button class="btn btn-sm btn-outline-warning" @onclick="ClearOpenObserve" disabled="@clearingOo">@L["LogErrors_ClearOpenObserve"]</button>
-            <a href="http://localhost:5082" target="_blank" class="btn btn-sm btn-outline-secondary">@L["LogErrors_OpenObserveUI"]</a>
+            @if (!string.IsNullOrEmpty(OoWebUrl))
+            {
+                <a href="@OoWebUrl" target="_blank" class="btn btn-sm btn-outline-secondary">@L["LogErrors_OpenObserveUI"]</a>
+            }
         </div>
         @if (!string.IsNullOrWhiteSpace(status))
         {
@@ -71,6 +82,10 @@
                     @if (!string.IsNullOrEmpty(e.Level))
                     {
                         <span class="badge @LevelBadge(e.Level) me-1" style="font-size:0.7rem;">@e.Level</span>
+                    }
+                    @if (!string.IsNullOrEmpty(e.Cid))
+                    {
+                        <code class="me-1" style="font-size:0.7rem;" title="CorrelationId">@e.Cid</code>
                     }
                     <code style="font-size:0.8rem;white-space:pre-wrap;word-break:break-all;">@e.Msg</code>
                 </div>
@@ -131,37 +146,28 @@
 </style>
 
 @code {
-    private record Entry(string Time, string Msg, string Service = "", string Level = "");
+    private record Entry(string Time, string Msg, string Service = "", string Level = "", string Cid = "", DateTime SortTime = default);
     private List<Entry> entries = new();
     private bool loading = true;
     private bool loadingOo;
     private bool clearingOo;
     private string status = "";
     private string sourceLabel = "";
-    private string? ooAuthHeader;
 
-    private static readonly string[] SvcNames = { "family", "webui", "vault", "ai" };
+    private string OoWebUrl => (OoConfig.WebUrl ?? "").Trim().TrimEnd('/');
+
+    private string? BuildOpenObserveAuthHeader()
+    {
+        if (string.IsNullOrWhiteSpace(OoConfig.User) || string.IsNullOrEmpty(OoConfig.Password))
+            return null;
+        var raw = Encoding.UTF8.GetBytes($"{OoConfig.User}:{OoConfig.Password}");
+        return Convert.ToBase64String(raw);
+    }
 
     protected override async Task OnInitializedAsync()
     {
-        // Build OpenObserve auth header
-        var ooUrl = Configuration["OpenObserve:WebUrl"] ?? "http://localhost:5082";
-        var ooUser = Configuration["OpenObserve:User"] ?? "root@localhost.com";
-        var ooPass = Configuration["OpenObserve:Password"] ?? "";
-        if (!string.IsNullOrEmpty(ooUser) && !string.IsNullOrEmpty(ooPass))
-        {
-            var raw = Encoding.UTF8.GetBytes($"{ooUser}:{ooPass}");
-            ooAuthHeader = Convert.ToBase64String(raw);
-        }
-
         await RefreshLocal();
     }
-
-    [Microsoft.AspNetCore.Components.Inject]
-    private Microsoft.AspNetCore.Components.NavigationManager NavigationManager { get; set; } = default!;
-
-    [Microsoft.AspNetCore.Components.Inject]
-    private IConfiguration Configuration { get; set; } = default!;
 
     private async Task RefreshLocal()
     {
@@ -170,54 +176,154 @@
         entries.Clear();
         sourceLabel = L["LogErrors_SourceLocalFiles"];
 
+        var merged = new List<Entry>();
+        var readErrors = new List<string>();
+
         try
         {
-            foreach (var svc in SvcNames)
+            // 1) 服务端结构化日志（JSON Lines，经 /api/logs 过滤 Warning 及以上）
+            try
             {
-                var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"bh-{svc}.log");
-                if (!System.IO.File.Exists(path)) continue;
-
-                string text;
-                try
+                var backendUrl = SettingsService.BackendUrl;
+                using var resp = await Http.GetAsync($"{backendUrl}/api/logs?level=WARN&lines=200");
+                if (resp.IsSuccessStatusCode)
                 {
-                    using var fs = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite);
-                    using var sr = new System.IO.StreamReader(fs);
-                    text = await sr.ReadToEndAsync();
+                    var json = await resp.Content.ReadAsStringAsync();
+                    using var doc = JsonDocument.Parse(json);
+                    if (doc.RootElement.TryGetProperty("logs", out var logsEl) && logsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var item in logsEl.EnumerateArray())
+                        {
+                            var entry = ParseLogEntry(item, "Server");
+                            if (entry != null) merged.Add(entry);
+                        }
+                    }
                 }
-                catch { continue; }
-
-                var lines = text.Split('\n');
-                foreach (var line in lines.Reverse())
+                else
                 {
-                    var t = line.Trim();
-                    if (t.Length == 0) continue;
-                    if (!t.Contains("ERR") && !t.Contains("Error") && !t.Contains("Exception") && !t.Contains("fail") && !t.Contains("WRN")) continue;
-
-                    var time = "";
-                    var m = System.Text.RegularExpressions.Regex.Match(t, @"\d{2}:\d{2}:\d{2}");
-                    if (m.Success) time = m.Value;
-
-                    var level = t.Contains("ERR") ? "ERROR" : t.Contains("WRN") ? "WARN" : "ERROR";
-
-                    entries.Add(new Entry(time, t, svc, level));
-                    if (entries.Count >= 200) break;
+                    readErrors.Add($"Server HTTP {(int)resp.StatusCode}");
                 }
-                if (entries.Count >= 200) break;
             }
-            status = string.Format(L["LogErrors_StatusLocal"], entries.Count);
+            catch (Exception ex)
+            {
+                readErrors.Add($"Server: {ex.Message}");
+            }
+
+            // 2) WebUI 本地结构化日志文件（与 Server 共用 $BAIHUA_HOME/logs）
+            try
+            {
+                var path = Path.Combine(BaihuaPaths.Logs, $"baihua-webui-{DateTime.Now:yyyyMMdd}.log");
+                if (File.Exists(path))
+                {
+                    var fileMatches = new Queue<Entry>();
+                    using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                    string? line;
+                    while ((line = sr.ReadLine()) != null)
+                    {
+                        if (string.IsNullOrWhiteSpace(line)) continue;
+                        try
+                        {
+                            using var doc = JsonDocument.Parse(line);
+                            var entry = ParseLogEntry(doc.RootElement, "WebUI");
+                            if (entry == null) continue;
+                            fileMatches.Enqueue(entry);
+                            while (fileMatches.Count > 200) fileMatches.Dequeue();
+                        }
+                        catch { }
+                    }
+                    merged.AddRange(fileMatches);
+                }
+            }
+            catch (Exception ex)
+            {
+                readErrors.Add($"WebUI: {ex.Message}");
+            }
+
+            foreach (var err in readErrors)
+            {
+                merged.Add(new Entry("", string.Format(L["LogErrors_ReadFailedEntry"], err), "", "ERROR",
+                    SortTime: DateTime.MaxValue));
+            }
+
+            entries = merged
+                .OrderByDescending(e => e.SortTime)
+                .Take(200)
+                .ToList();
+            status = readErrors.Count > 0
+                ? L["LogErrors_StatusError"]
+                : string.Format(L["LogErrors_StatusLocal"], entries.Count);
         }
         catch (Exception ex)
         {
-            entries.Add(new Entry("", string.Format(L["LogErrors_ReadFailedEntry"], ex.Message), "", "ERROR"));
+            entries.Add(new Entry("", string.Format(L["LogErrors_ReadFailedEntry"], ex.Message), "", "ERROR",
+                SortTime: DateTime.MaxValue));
             status = L["LogErrors_StatusError"];
         }
+        finally
+        {
+            loading = false;
+        }
+    }
 
-        loading = false;
+    private Entry? ParseLogEntry(JsonElement item, string service)
+    {
+        if (item.ValueKind != JsonValueKind.Object) return null;
+        var levelRaw = GetString(item, "Level");
+        var normalizedLevel = NormalizeLevel(levelRaw);
+        // 仅保留 Warning 及以上
+        if (normalizedLevel is not ("WARN" or "ERROR" or "CRITICAL" or "FATAL")) return null;
+
+        var ts = GetString(item, "Ts");
+        var (display, sortTime) = ParseTimestamp(ts);
+        var msg = GetString(item, "Msg");
+        var err = GetString(item, "Err");
+        var errMsg = GetString(item, "ErrMsg");
+        if (!string.IsNullOrEmpty(errMsg))
+        {
+            msg = string.IsNullOrEmpty(err) ? $"{msg} | {errMsg}" : $"{msg} | {err}: {errMsg}";
+        }
+
+        return new Entry(display, msg, service, normalizedLevel, GetString(item, "Cid"), sortTime);
+    }
+
+    private static string GetString(JsonElement obj, string name)
+    {
+        if (obj.ValueKind != JsonValueKind.Object) return "";
+        if (obj.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String)
+            return value.GetString() ?? "";
+        return "";
+    }
+
+    private static string NormalizeLevel(string level) => level.Trim().ToUpperInvariant() switch
+    {
+        "ERR" => "ERROR",
+        "CRIT" => "CRITICAL",
+        "WARN" => "WARN",
+        "WARNING" => "WARN",
+        "ERROR" => "ERROR",
+        "CRITICAL" => "CRITICAL",
+        "FATAL" => "FATAL",
+        _ => level.Trim().ToUpperInvariant()
+    };
+
+    private static (string Display, DateTime SortTime) ParseTimestamp(string ts)
+    {
+        if (DateTime.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dt))
+            return (dt.ToString("MM-dd HH:mm:ss"), dt);
+        return (ts.Length > 19 ? ts[..19] : ts, DateTime.MinValue);
     }
 
     private async Task RefreshOpenObserve()
     {
-        if (string.IsNullOrEmpty(ooAuthHeader)) return;
+        var authHeader = BuildOpenObserveAuthHeader();
+        if (string.IsNullOrEmpty(authHeader) || string.IsNullOrEmpty(OoWebUrl))
+        {
+            entries.Clear();
+            sourceLabel = "OpenObserve";
+            status = L["LogErrors_OpenObserveNotConfigured"];
+            return;
+        }
 
         loadingOo = true;
         loading = false;
@@ -226,7 +332,7 @@
 
         try
         {
-            var baseUrl = (Configuration["OpenObserve:WebUrl"] ?? "http://localhost:5082").TrimEnd('/');
+            var baseUrl = OoWebUrl;
 
             var endTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() * 1000L;
             var startTime = DateTimeOffset.UtcNow.AddHours(-24).ToUnixTimeMilliseconds() * 1000L;
@@ -245,7 +351,7 @@
             var content = new StringContent(json, Encoding.UTF8, "application/json");
 
             using var http = new HttpClient();
-            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", ooAuthHeader);
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", authHeader);
             http.Timeout = TimeSpan.FromSeconds(15);
 
             var resp = await http.PostAsync($"{baseUrl}/api/default/_search", content);
@@ -288,7 +394,7 @@
 
                     var body = hit.TryGetProperty("body", out var bEl) ? bEl.GetString() ?? "" : "";
                     var svc = hit.TryGetProperty("service_name", out var svcEl) ? svcEl.GetString() ?? "" : "";
-                    var level = hit.TryGetProperty("severity", out var lvlEl) ? lvlEl.GetString() ?? "Error" : "Error";
+                    var level = NormalizeLevel(hit.TryGetProperty("severity", out var lvlEl) ? lvlEl.GetString() ?? "Error" : "Error");
 
                     entries.Add(new Entry(ts, body, svc, level));
                     if (entries.Count >= 200) break;
@@ -306,53 +412,53 @@
         loadingOo = false;
     }
 
-    private async Task ClearLocalLogs()
+    private Task ClearLocalLogs()
     {
         // 原生 confirm 改为站内确认弹窗
         pendingClear = "local";
+        return Task.CompletedTask;
     }
 
     private async Task ConfirmClearLocalLogs()
     {
         pendingClear = null;
-        var cleared = 0;
-        foreach (var svc in SvcNames)
-        {
-            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"bh-{svc}.log");
-            try
-            {
-                if (System.IO.File.Exists(path))
-                {
-                    using var fs = new System.IO.FileStream(path, System.IO.FileMode.Truncate, System.IO.FileAccess.Write, System.IO.FileShare.ReadWrite);
-                    fs.SetLength(0);
-                    cleared++;
-                }
-            }
-            catch { }
-        }
-
+        var cleared = entries.Count;
         entries.Clear();
+        LocalErrorsService.Clear();
         status = string.Format(L["LogErrors_ClearedLocalLogs"], cleared);
         StateHasChanged();
     }
 
-    private async Task ClearOpenObserve()
+    private Task ClearOpenObserve()
     {
-        if (string.IsNullOrEmpty(ooAuthHeader)) return;
+        var authHeader = BuildOpenObserveAuthHeader();
+        if (string.IsNullOrEmpty(authHeader) || string.IsNullOrEmpty(OoWebUrl))
+        {
+            status = L["LogErrors_OpenObserveNotConfigured"];
+            return Task.CompletedTask;
+        }
         // 原生 confirm 改为站内确认弹窗
         pendingClear = "openobserve";
+        return Task.CompletedTask;
     }
 
     private async Task ConfirmClearOpenObserve()
     {
         pendingClear = null;
+        var authHeader = BuildOpenObserveAuthHeader();
+        if (string.IsNullOrEmpty(authHeader) || string.IsNullOrEmpty(OoWebUrl))
+        {
+            status = L["LogErrors_OpenObserveNotConfigured"];
+            return;
+        }
+
         clearingOo = true;
         try
         {
-            var baseUrl = (Configuration["OpenObserve:WebUrl"] ?? "http://localhost:5082").TrimEnd('/');
+            var baseUrl = OoWebUrl;
 
             using var http = new HttpClient();
-            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", ooAuthHeader);
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", authHeader);
             http.Timeout = TimeSpan.FromSeconds(15);
 
             var resp = await http.DeleteAsync($"{baseUrl}/api/default/streams/default");
@@ -381,13 +487,10 @@
     private string LevelBadge(string level) => level.ToUpperInvariant() switch
     {
         "ERROR" => "bg-danger",
-        "WARN" => "bg-warning text-dark",
-        "WARNING" => "bg-warning text-dark",
+        "CRITICAL" or "FATAL" => "bg-danger",
+        "WARN" or "WARNING" => "bg-warning text-dark",
         _ => "bg-secondary"
     };
-
-    [Microsoft.AspNetCore.Components.Inject]
-    private IJSRuntime JSRuntime { get; set; } = default!;
 }
 
 <style>

@@ -4117,16 +4117,16 @@
     <value>暂不支持对话（仅 OpenVINO 可用）</value>
   </data>
   <data name="LogErrors_ClearedLocalLogs" xml:space="preserve">
-    <value>已清理 {0} 条本地日志</value>
+    <value>已清空 {0} 条本地错误记录</value>
   </data>
   <data name="LogErrors_ClearLocal" xml:space="preserve">
-    <value>清理本地日志</value>
+    <value>清空本地错误列表</value>
   </data>
   <data name="LogErrors_ClearOpenObserve" xml:space="preserve">
     <value>清理 OpenObserve</value>
   </data>
   <data name="LogErrors_ConfirmClearLocal" xml:space="preserve">
-    <value>确定要清理所有本地错误日志吗？此操作不可恢复。</value>
+    <value>确定要清空本地错误列表和内存错误记录吗？不会删除磁盘上的日志文件。</value>
   </data>
   <data name="LogErrors_ConfirmClearOpenObserve" xml:space="preserve">
     <value>确定要清理 OpenObserve 中的错误数据流吗？此操作不可恢复。</value>
@@ -4142,6 +4142,9 @@
   </data>
   <data name="LogErrors_OpenObserveErrors" xml:space="preserve">
     <value>打开 OpenObserve 错误</value>
+  </data>
+  <data name="LogErrors_OpenObserveNotConfigured" xml:space="preserve">
+    <value>OpenObserve 未配置用户名/密码，无法查询（请在设置页配置）</value>
   </data>
   <data name="LogErrors_OpenObserveNoErrors" xml:space="preserve">
     <value>OpenObserve 中暂无错误</value>
@@ -4174,7 +4177,7 @@
     <value>请求失败：{0}</value>
   </data>
   <data name="LogErrors_SourceLocalFiles" xml:space="preserve">
-    <value>本地日志文件</value>
+    <value>本地日志（Server / WebUI）</value>
   </data>
   <data name="LogErrors_StatusError" xml:space="preserve">
     <value>加载日志失败</value>

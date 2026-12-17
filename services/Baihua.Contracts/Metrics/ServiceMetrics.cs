@@ -139,10 +139,29 @@ public class ServiceMetrics : IDisposable
     /// 记录 HTTP 请求指标
     /// </summary>
     public void RecordHttpRequest(double latencyMs, bool isError)
+        => RecordHttpRequest(latencyMs, isError, null, null, null);
+
+    /// <summary>
+    /// 记录 HTTP 请求指标（带方法/路由/状态码标签，便于按接口定位慢请求和错误）
+    /// </summary>
+    public void RecordHttpRequest(double latencyMs, bool isError, string? method, string? route, int? statusCode)
     {
-        HttpRequestDuration.Record(latencyMs);
-        HttpRequestCount.Add(1);
-        if (isError) HttpErrorCount.Add(1);
+        if (method == null && route == null && statusCode == null)
+        {
+            HttpRequestDuration.Record(latencyMs);
+            HttpRequestCount.Add(1);
+            if (isError) HttpErrorCount.Add(1);
+            return;
+        }
+
+        var tags = new TagList();
+        if (method != null) tags.Add("http.request.method", method);
+        if (route != null) tags.Add("http.route", route);
+        if (statusCode != null) tags.Add("http.response.status_code", statusCode.Value);
+
+        HttpRequestDuration.Record(latencyMs, tags);
+        HttpRequestCount.Add(1, tags);
+        if (isError) HttpErrorCount.Add(1, tags);
     }
 
     /// <summary>

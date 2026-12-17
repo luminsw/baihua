@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using System.Text;
 using System.Text.Json;
 
 namespace Baihua.Modules.Family.Controllers;
@@ -12,17 +13,28 @@ public partial class LogsController : ControllerBase
         string? since,
         string? until,
         int lines,
-        string? file)
+        string? file,
+        string? correlationId)
     {
         lines = Math.Clamp(lines, 1, 1000);
 
-        var logFile = !string.IsNullOrEmpty(file)
-            ? Path.Combine(_logsDir, file)
-            : Path.Combine(_logsDir, $"baihua-family-{DateTime.Now:yyyyMMdd}.log");
+        string fileName;
+        if (!string.IsNullOrEmpty(file))
+        {
+            // 只接受规范文件名，拒绝路径分隔符/穿越（如 ../server.env）
+            if (!AllowedLogFilePattern.IsMatch(file) || !string.Equals(Path.GetFileName(file), file, StringComparison.Ordinal))
+                return BadRequest(new { error = "Invalid log file name" });
+            fileName = file;
+        }
+        else
+        {
+            fileName = $"baihua-server-{DateTime.Now:yyyyMMdd}.log";
+        }
 
+        var logFile = Path.Combine(_logsDir, fileName);
         if (!System.IO.File.Exists(logFile))
         {
-            return Ok(new { total = 0, logs = Array.Empty<object>(), file = logFile });
+            return Ok(new { total = 0, logs = Array.Empty<object>(), file = fileName });
         }
 
         var minLevel = ParseLevel(level);
@@ -31,18 +43,20 @@ public partial class LogsController : ControllerBase
         if (!string.IsNullOrEmpty(since) && DateTime.TryParse(since, out var st)) sinceTime = st;
         if (!string.IsNullOrEmpty(until) && DateTime.TryParse(until, out var ut)) untilTime = ut;
 
-        var results = new List<Dictionary<string, JsonElement>>();
+        // 流式扫描 + 只保留最近 lines 条命中：避免 ReadAllLines 把大日志文件整份读进内存
+        var matches = new Queue<Dictionary<string, JsonElement>>();
 
-        var allLines = System.IO.File.ReadAllLines(logFile);
-        for (var i = allLines.Length - 1; i >= 0 && results.Count < lines; i--)
+        using var stream = new FileStream(logFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        string? line;
+        while ((line = reader.ReadLine()) != null)
         {
-            var line = allLines[i];
             if (string.IsNullOrWhiteSpace(line)) continue;
 
             Dictionary<string, JsonElement>? entry;
             try
             {
-                entry = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(line);
+                entry = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(line);
                 if (entry == null) continue;
             }
             catch { continue; }
@@ -60,10 +74,12 @@ public partial class LogsController : ControllerBase
                     continue;
             }
 
-            if (!string.IsNullOrEmpty(search) && entry.TryGetValue("Msg", out var entryMsg))
+            if (!string.IsNullOrEmpty(search))
             {
-                var msgStr = entryMsg.ValueKind == JsonValueKind.String ? entryMsg.GetString() ?? "" : "";
-                if (!msgStr.Contains(search, StringComparison.OrdinalIgnoreCase))
+                var msgStr = TryGetString(entry, "Msg");
+                var errMsgStr = TryGetString(entry, "ErrMsg");
+                if (!msgStr.Contains(search, StringComparison.OrdinalIgnoreCase) &&
+                    !errMsgStr.Contains(search, StringComparison.OrdinalIgnoreCase))
                     continue;
             }
 
@@ -80,13 +96,45 @@ public partial class LogsController : ControllerBase
                     continue;
             }
 
-            results.Add(entry);
+            if (!string.IsNullOrEmpty(correlationId) && !MatchesCorrelationId(entry, correlationId))
+                continue;
+
+            matches.Enqueue(entry);
+            while (matches.Count > lines)
+                matches.Dequeue();
         }
 
-        results.Reverse();
+        // 队列中已是时间顺序（与写入顺序一致）
+        var results = matches.ToList();
 
-        return Ok(new { total = results.Count, logs = results, file = Path.GetFileName(logFile) });
+        return Ok(new { total = results.Count, logs = results, file = fileName });
     }
+
+    private static bool MatchesCorrelationId(Dictionary<string, JsonElement> entry, string correlationId)
+    {
+        if (entry.TryGetValue("Cid", out var cid) &&
+            cid.ValueKind == JsonValueKind.String &&
+            string.Equals(cid.GetString(), correlationId, StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // 兼容旧格式：CorrelationId 可能出现在结构化参数里
+        if (entry.TryGetValue("Props", out var props) && props.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in props.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, "CorrelationId", StringComparison.OrdinalIgnoreCase) &&
+                    prop.Value.ValueKind == JsonValueKind.String &&
+                    string.Equals(prop.Value.GetString(), correlationId, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static string TryGetString(Dictionary<string, JsonElement> entry, string key)
+        => entry.TryGetValue(key, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? ""
+            : "";
 
     private static int? ParseLevel(string? level) => level?.ToUpperInvariant() switch
     {

@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
-namespace Baihua.Server.Logging;
+namespace Baihua.Contracts.Logging;
 
 /// <summary>
 /// 结构化JSON Lines日志记录器。
@@ -15,15 +15,19 @@ public class JsonLineLogger : ILogger
     private readonly string _categoryName;
     private readonly LogLevel _minimumLevel;
     private readonly JsonLineLoggerWriter _writer;
+    private readonly IExternalScopeProvider? _scopeProvider;
 
-    public JsonLineLogger(string categoryName, LogLevel minimumLevel, JsonLineLoggerWriter writer)
+    public JsonLineLogger(string categoryName, LogLevel minimumLevel, JsonLineLoggerWriter writer,
+        IExternalScopeProvider? scopeProvider = null)
     {
         _categoryName = categoryName;
         _minimumLevel = minimumLevel;
         _writer = writer;
+        _scopeProvider = scopeProvider;
     }
 
-    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull
+        => _scopeProvider?.Push(state);
 
     public bool IsEnabled(LogLevel logLevel) => logLevel != LogLevel.None && logLevel >= _minimumLevel;
 
@@ -50,9 +54,9 @@ public class JsonLineLogger : ILogger
         }
 
         // 提取结构化参数
+        var props = new Dictionary<string, object>();
         if (state is IReadOnlyList<KeyValuePair<string, object>> keyValuePairs)
         {
-            var props = new Dictionary<string, object>();
             foreach (var pair in keyValuePairs)
             {
                 if (pair.Key != "{OriginalFormat}")
@@ -60,20 +64,63 @@ public class JsonLineLogger : ILogger
                     props[pair.Key] = pair.Value;
                 }
             }
-            if (props.Count > 0)
+        }
+        else if (state is IEnumerable<KeyValuePair<string, object>> pairs)
+        {
+            foreach (var pair in pairs)
             {
-                entry.Props = props;
+                if (pair.Key != "{OriginalFormat}")
+                {
+                    props[pair.Key] = pair.Value;
+                }
             }
+        }
+
+        // 从日志作用域取 CorrelationId，落到顶层 Cid 便于按请求串联
+        string? correlationId = null;
+        _scopeProvider?.ForEachScope((scope, _) =>
+        {
+            if (scope is IDictionary<string, object> map)
+            {
+                foreach (var pair in map)
+                    CaptureScopeValue(pair.Key, pair.Value, ref correlationId);
+            }
+            else if (scope is IEnumerable<KeyValuePair<string, object>> scopePairs)
+            {
+                foreach (var pair in scopePairs)
+                    CaptureScopeValue(pair.Key, pair.Value, ref correlationId);
+            }
+        }, (object?)null);
+
+        if (!string.IsNullOrEmpty(correlationId))
+        {
+            entry.Cid = correlationId;
+        }
+
+        if (props.Count > 0)
+        {
+            entry.Props = props;
         }
 
         if (exception != null)
         {
             entry.Err = exception.GetType().Name;
             entry.ErrMsg = exception.Message;
-            entry.Stack = exception.StackTrace;
+            // 包含内部异常类型/消息与堆栈，避免只存最外层 StackTrace 丢失根因
+            entry.Stack = exception.ToString();
         }
 
         _writer.WriteLine(entry);
+    }
+
+    private static void CaptureScopeValue(string key, object? value, ref string? correlationId)
+    {
+        if (correlationId == null &&
+            string.Equals(key, "CorrelationId", StringComparison.OrdinalIgnoreCase) &&
+            value != null)
+        {
+            correlationId = value.ToString();
+        }
     }
 
     private static string GetLevelShort(LogLevel level) => level switch
@@ -104,6 +151,8 @@ public class JsonLineLoggerWriter : IDisposable
 
     private string _currentFilePath = "";
     private DateTime _currentDate = DateTime.MinValue;
+    private DateTime _openRetryAtUtc = DateTime.MinValue;
+    private DateTime _lastErrorReportUtc = DateTime.MinValue;
     private StreamWriter? _writer;
     private readonly object _fileLock = new();
     private bool _disposed;
@@ -116,14 +165,8 @@ public class JsonLineLoggerWriter : IDisposable
         _retentionDays = retentionDays;
         _flushIntervalMs = flushIntervalMs;
 
-        try
-        {
-            if (!Directory.Exists(_basePath))
-                Directory.CreateDirectory(_basePath);
-        }
-        catch { }
-
         OpenLogFile();
+        CleanupOldLogs();
 
         // 后台写入任务：从队列取日志行，批量写入文件
         _writeTask = Task.Run(WriteLoopAsync);
@@ -138,7 +181,10 @@ public class JsonLineLoggerWriter : IDisposable
             var json = JsonSerializer.Serialize(entry, JsonOptions);
             _queue.Enqueue(json);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            ReportFailure("序列化日志失败", ex);
+        }
     }
 
     private async Task WriteLoopAsync()
@@ -164,20 +210,34 @@ public class JsonLineLoggerWriter : IDisposable
                 lock (_fileLock)
                 {
                     EnsureLogFileForToday();
-                    if (_writer == null) { buffer.Clear(); continue; }
-
-                    foreach (var line in buffer)
+                    if (_writer != null)
                     {
-                        _writer.WriteLine(line);
+                        try
+                        {
+                            foreach (var line in buffer)
+                            {
+                                _writer.WriteLine(line);
+                            }
+                            _writer.Flush();
+                            Interlocked.Add(ref _linesWritten, buffer.Count);
+                        }
+                        catch (Exception ex)
+                        {
+                            CloseLogFile();
+                            _openRetryAtUtc = DateTime.UtcNow.AddSeconds(5);
+                            ReportFailure("写入日志文件失败（稍后重试）", ex);
+                        }
                     }
-                    _writer.Flush();
-                    Interlocked.Add(ref _linesWritten, buffer.Count);
                 }
 
                 buffer.Clear();
             }
             catch (OperationCanceledException) { break; }
-            catch { buffer.Clear(); }
+            catch (Exception ex)
+            {
+                ReportFailure("日志写入循环异常", ex);
+                buffer.Clear();
+            }
         }
 
         // 刷出剩余
@@ -189,15 +249,16 @@ public class JsonLineLoggerWriter : IDisposable
         var today = DateTime.Now.Date;
         if (_currentDate != today)
         {
-            lock (_fileLock)
-            {
-                if (_currentDate != today)
-                {
-                    CloseLogFile();
-                    OpenLogFile();
-                    CleanupOldLogs();
-                }
-            }
+            CloseLogFile();
+            OpenLogFile();
+            CleanupOldLogs();
+            return;
+        }
+
+        // 打开失败（目录暂时不可写/文件被占）不放弃：按退避重试，避免当天剩余日志被静默丢弃
+        if (_writer == null && DateTime.UtcNow >= _openRetryAtUtc)
+        {
+            OpenLogFile();
         }
     }
 
@@ -208,14 +269,20 @@ public class JsonLineLoggerWriter : IDisposable
 
         try
         {
-            _writer = new StreamWriter(_currentFilePath, append: true, Encoding.UTF8)
+            Directory.CreateDirectory(_basePath);
+            var stream = new FileStream(_currentFilePath, FileMode.Append, FileAccess.Write,
+                FileShare.ReadWrite | FileShare.Delete);
+            _writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false))
             {
                 AutoFlush = false // 手动Flush，批量写入后统一刷盘
             };
+            _openRetryAtUtc = DateTime.MinValue;
         }
-        catch
+        catch (Exception ex)
         {
             _writer = null;
+            _openRetryAtUtc = DateTime.UtcNow.AddSeconds(5);
+            ReportFailure($"无法打开日志文件 {_currentFilePath}", ex);
         }
     }
 
@@ -234,15 +301,20 @@ public class JsonLineLoggerWriter : IDisposable
     {
         lock (_fileLock)
         {
-            while (_queue.TryDequeue(out var line))
+            if (_writer == null) return;
+            try
             {
-                try
+                while (_queue.TryDequeue(out var line))
                 {
-                    _writer?.WriteLine(line);
+                    _writer.WriteLine(line);
                 }
-                catch { }
+                _writer.Flush();
             }
-            try { _writer?.Flush(); } catch { }
+            catch (Exception ex)
+            {
+                CloseLogFile();
+                ReportFailure("关闭前刷新日志文件失败", ex);
+            }
         }
     }
 
@@ -261,6 +333,19 @@ public class JsonLineLoggerWriter : IDisposable
                 }
                 catch { }
             }
+        }
+        catch { }
+    }
+
+    private void ReportFailure(string context, Exception ex)
+    {
+        // 限流写 stderr：避免日志系统自身故障时打爆控制台（原生启动会重定向到 *.err 日志）
+        var now = DateTime.UtcNow;
+        if (now - _lastErrorReportUtc < TimeSpan.FromSeconds(30)) return;
+        _lastErrorReportUtc = now;
+        try
+        {
+            Console.Error.WriteLine($"[JsonLineLogger] {context}: {ex.GetType().Name}: {ex.Message}");
         }
         catch { }
     }
@@ -285,11 +370,12 @@ public class JsonLineLoggerWriter : IDisposable
 /// <summary>
 /// JSON Lines日志Provider。所有Logger共享同一个Writer实例。
 /// </summary>
-public class JsonLineLoggerProvider : ILoggerProvider
+public class JsonLineLoggerProvider : ILoggerProvider, ISupportExternalScope
 {
     private readonly JsonLineLoggerWriter _writer;
     private readonly LogLevel _globalMinimumLevel;
     private readonly List<(string Prefix, LogLevel Level)> _categoryFilters;
+    private IExternalScopeProvider _scopeProvider = new LoggerExternalScopeProvider();
     private bool _disposed;
 
     public JsonLineLoggerProvider(string basePath, string fileNamePrefix, int retentionDays = 7,
@@ -313,11 +399,16 @@ public class JsonLineLoggerProvider : ILoggerProvider
 
     public JsonLineLoggerWriter Writer => _writer;
 
+    public void SetScopeProvider(IExternalScopeProvider scopeProvider)
+    {
+        _scopeProvider = scopeProvider ?? new LoggerExternalScopeProvider();
+    }
+
     public ILogger CreateLogger(string categoryName)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(JsonLineLoggerProvider));
         var minLevel = GetMinimumLevelForCategory(categoryName);
-        return new JsonLineLogger(categoryName, minLevel, _writer);
+        return new JsonLineLogger(categoryName, minLevel, _writer, _scopeProvider);
     }
 
     private LogLevel GetMinimumLevelForCategory(string categoryName)
@@ -355,6 +446,9 @@ public class LogEntry
     /// <summary>日志消息</summary>
     public string Msg { get; set; } = "";
 
+    /// <summary>请求关联 ID（来自日志作用域 CorrelationId）</summary>
+    public string? Cid { get; set; }
+
     /// <summary>EventId</summary>
     public int? Eid { get; set; }
 
@@ -370,6 +464,6 @@ public class LogEntry
     /// <summary>异常消息</summary>
     public string? ErrMsg { get; set; }
 
-    /// <summary>异常堆栈</summary>
+    /// <summary>异常堆栈（含内部异常）</summary>
     public string? Stack { get; set; }
 }

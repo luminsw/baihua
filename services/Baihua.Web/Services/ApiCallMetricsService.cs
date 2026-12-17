@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
+using System.Text.RegularExpressions;
 
 namespace Baihua.Web.Services;
 
@@ -8,6 +10,14 @@ namespace Baihua.Web.Services;
 /// </summary>
 public class ApiCallMetricsService
 {
+    private static readonly Meter Meter = new("Baihua.Web", "1.0.0");
+    private static readonly Histogram<double> CallDuration = Meter.CreateHistogram<double>(
+        "api.client.duration_ms", "ms", "WebUI 出站 HTTP 调用延迟（毫秒）");
+    private static readonly Counter<long> CallCount = Meter.CreateCounter<long>(
+        "api.client.count", description: "WebUI 出站 HTTP 调用总数");
+    private static readonly Counter<long> CallErrorCount = Meter.CreateCounter<long>(
+        "api.client.error.count", description: "WebUI 出站 HTTP 调用失败数");
+
     // 保留最近的 1000 条调用记录
     private readonly ConcurrentQueue<ApiCallMetric> _metrics = new();
     private const int MaxMetricsCount = 1000;
@@ -34,6 +44,45 @@ public class ApiCallMetricsService
         while (_metrics.Count > MaxMetricsCount && _metrics.TryDequeue(out _))
         {
         }
+
+        RecordOtel(endpoint, method, elapsedMs, success, statusCode);
+    }
+
+    private static void RecordOtel(string endpoint, string method, long elapsedMs, bool success, int? statusCode)
+    {
+        try
+        {
+            var tags = new TagList
+            {
+                { "http.request.method", method },
+                { "url.path", NormalizeEndpoint(endpoint) },
+                { "success", success }
+            };
+            if (statusCode != null) tags.Add("http.response.status_code", statusCode.Value);
+
+            CallDuration.Record(elapsedMs, tags);
+            CallCount.Add(1, tags);
+            if (!success) CallErrorCount.Add(1, tags);
+        }
+        catch { }
+    }
+
+    private static readonly Regex SegmentIdPattern = new(@"^([0-9]+|[0-9a-fA-F]{16,}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// 归一化路径中的动态段（数字/GUID/长十六进制串替换为 {id}），避免 OTel 指标基数爆炸
+    /// </summary>
+    public static string NormalizeEndpoint(string endpoint)
+    {
+        if (string.IsNullOrEmpty(endpoint) || endpoint == "/") return endpoint;
+        var segments = endpoint.Split('/');
+        for (var i = 0; i < segments.Length; i++)
+        {
+            if (SegmentIdPattern.IsMatch(segments[i]))
+                segments[i] = "{id}";
+        }
+        return string.Join('/', segments);
     }
 
     /// <summary>

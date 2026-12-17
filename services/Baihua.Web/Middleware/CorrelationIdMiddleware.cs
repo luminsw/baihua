@@ -1,9 +1,8 @@
-using System.Diagnostics;
-
 namespace Baihua.Web.Middleware;
 
 /// <summary>
-/// 请求关联ID中间件 - 用于追踪请求全链路
+/// 请求关联ID中间件 - 解析/生成 CorrelationId 并写入日志作用域、响应头与 HttpContext.Items。
+/// 请求完成日志由 RequestMetricsMiddleware 统一输出，避免重复记录。
 /// </summary>
 public class CorrelationIdMiddleware
 {
@@ -27,53 +26,42 @@ public class CorrelationIdMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        // 1. 尝试从请求头获取已有的 CorrelationId
-        var correlationId = GetCorrelationIdFromHeaders(context);
+        var correlationId = NormalizeCorrelationId(GetCorrelationIdFromHeaders(context))
+            ?? GenerateCorrelationId();
 
-        // 2. 如果没有，生成新的
-        if (string.IsNullOrEmpty(correlationId))
-        {
-            correlationId = GenerateCorrelationId();
-        }
-
-        // 3. 设置到 AsyncLocal，供后续代码使用
+        context.Items["CorrelationId"] = correlationId;
         _currentCorrelationId.Value = correlationId;
-
-        // 4. 添加到响应头（方便客户端追踪）
         context.Response.Headers[CorrelationIdHeader] = correlationId;
 
-        // 5. 创建带 CorrelationId 的 Scope
-        using (_logger.BeginScope(new Dictionary<string, object>
+        try
         {
-            ["CorrelationId"] = correlationId,
-            ["RequestPath"] = context.Request.Path,
-            ["RequestMethod"] = context.Request.Method
-        }))
-        {
-            // 6. 记录请求开始（仅在 Debug 级别）
-            if (_logger.IsEnabled(LogLevel.Debug))
+            using (_logger.BeginScope(new Dictionary<string, object>
             {
-                _logger.LogDebug("Request started [{CorrelationId}] {Method} {Path}",
-                    correlationId, context.Request.Method, context.Request.Path);
-            }
-
-            var stopwatch = Stopwatch.StartNew();
-            try
+                ["CorrelationId"] = correlationId,
+                ["RequestPath"] = context.Request.Path,
+                ["RequestMethod"] = context.Request.Method
+            }))
             {
                 await _next(context);
             }
-            finally
-            {
-                stopwatch.Stop();
-
-                // 7. 根据响应状态码和耗时选择日志级别
-                var statusCode = context.Response.StatusCode;
-                var elapsedMs = stopwatch.ElapsedMilliseconds;
-
-                LogRequestCompletion(correlationId, context.Request.Method, context.Request.Path,
-                    statusCode, elapsedMs);
-            }
         }
+        finally
+        {
+            _currentCorrelationId.Value = null;
+        }
+    }
+
+    internal static string? NormalizeCorrelationId(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        value = value.Trim();
+        if (value.Length > 64) return null;
+        foreach (var ch in value)
+        {
+            if (!(char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.'))
+                return null;
+        }
+        return value;
     }
 
     private static string? GetCorrelationIdFromHeaders(HttpContext context)
@@ -98,60 +86,6 @@ public class CorrelationIdMiddleware
     {
         // 生成短GUID（移除连字符，更紧凑）
         return Guid.NewGuid().ToString("N")[..16];
-    }
-
-    private void LogRequestCompletion(string correlationId, string method, string path,
-        int statusCode, long elapsedMs)
-    {
-        // 根据状态码和耗时选择日志级别
-
-        // 错误请求 - Error 级别
-        if (statusCode >= 500)
-        {
-            _logger.LogError(
-                "Request failed [{CorrelationId}] {Method} {Path} - Status: {StatusCode}, Elapsed: {ElapsedMs}ms",
-                correlationId, method, path, statusCode, elapsedMs);
-            return;
-        }
-
-        // 客户端错误 - Warning 级别
-        if (statusCode >= 400)
-        {
-            _logger.LogWarning(
-                "Request rejected [{CorrelationId}] {Method} {Path} - Status: {StatusCode}, Elapsed: {ElapsedMs}ms",
-                correlationId, method, path, statusCode, elapsedMs);
-            return;
-        }
-
-        // 慢请求 - Warning 级别（>1秒），但排除 WebSocket 连接（101 Switching Protocols）
-        // WebSocket 是长连接，耗时长是预期行为
-        if (elapsedMs > 1000 && statusCode != 101)
-        {
-            _logger.LogWarning(
-                "Slow request [{CorrelationId}] {Method} {Path} - Status: {StatusCode}, Elapsed: {ElapsedMs}ms",
-                correlationId, method, path, statusCode, elapsedMs);
-            return;
-        }
-
-        // WebSocket 连接完成 - Information 级别（仅用于追踪连接生命周期）
-        // 包括 /hubs/status (SignalR Hub) 和 /_blazor (Blazor Server)
-        if (statusCode == 101 && _logger.IsEnabled(LogLevel.Information))
-        {
-            var wsType = path.StartsWith("/hubs", StringComparison.OrdinalIgnoreCase) ? "SignalR" :
-                         path.StartsWith("/_blazor", StringComparison.OrdinalIgnoreCase) ? "Blazor" : "WebSocket";
-            _logger.LogInformation(
-                "{WsType} closed [{CorrelationId}] {Method} {Path} - Duration: {ElapsedMs}ms",
-                wsType, correlationId, method, path, elapsedMs);
-            return;
-        }
-
-        // 正常请求 - Debug 级别（避免生产环境日志过多）
-        if (_logger.IsEnabled(LogLevel.Debug))
-        {
-            _logger.LogDebug(
-                "Request completed [{CorrelationId}] {Method} {Path} - Status: {StatusCode}, Elapsed: {ElapsedMs}ms",
-                correlationId, method, path, statusCode, elapsedMs);
-        }
     }
 }
 

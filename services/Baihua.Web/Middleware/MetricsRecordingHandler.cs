@@ -5,24 +5,30 @@ using Baihua.Web.Services;
 namespace Baihua.Web.Middleware;
 
 /// <summary>
-/// 自动记录所有出站 HTTP 调用到 ApiCallMetricsService 和 E2EPerformanceService。
-/// 替代手动在每个 ApiService 方法中调用 RecordApiCall —— 只要通过 IHttpClientFactory
-/// 创建的 HttpClient 发送请求，都会被此 Handler 自动计时并记录。
+/// 自动记录所有出站 HTTP 调用到 ApiCallMetricsService（同时写入 OTel 指标），
+/// 并传播 W3C traceparent 以便与 Server 端链路关联。
+/// 只要通过 IHttpClientFactory 创建的 HttpClient 发送请求，都会被此 Handler 计时并记录。
 /// </summary>
 public class MetricsRecordingHandler : DelegatingHandler
 {
+    private static readonly string[] LongRunningPrefixes =
+    [
+        "/api/ai/chat", "/api/ai/tts", "/api/ai/embeddings",
+        "/mcp", "/api/company-accounting/invoices/"
+    ];
+
     private readonly ApiCallMetricsService _metricsService;
-    private readonly EndToEndPerformanceService _e2eService;
     private readonly ILogger<MetricsRecordingHandler> _logger;
+    private readonly long _slowThresholdMs;
 
     public MetricsRecordingHandler(
         ApiCallMetricsService metricsService,
-        EndToEndPerformanceService e2eService,
         ILogger<MetricsRecordingHandler> logger)
     {
         _metricsService = metricsService;
-        _e2eService = e2eService;
         _logger = logger;
+        var raw = Environment.GetEnvironmentVariable("BAIHUA_SLOW_REQUEST_MS");
+        _slowThresholdMs = long.TryParse(raw, out var parsed) && parsed > 0 ? parsed : 1000;
     }
 
     protected override async Task<HttpResponseMessage> SendAsync(
@@ -32,33 +38,112 @@ public class MetricsRecordingHandler : DelegatingHandler
         var endpoint = request.RequestUri?.AbsolutePath ?? request.RequestUri?.ToString() ?? "/unknown";
         var method = request.Method.Method;
 
+        PropagateTraceContext(request);
+
         try
         {
             var response = await base.SendAsync(request, cancellationToken);
             stopwatch.Stop();
+            var elapsedMs = stopwatch.ElapsedMilliseconds;
+            var statusCode = (int)response.StatusCode;
 
-            // 记录到 API 调用指标
             _metricsService.RecordCall(
                 endpoint, method,
-                stopwatch.ElapsedMilliseconds,
+                elapsedMs,
                 response.IsSuccessStatusCode,
-                (int)response.StatusCode);
+                statusCode);
+
+            try
+            {
+                if (!response.IsSuccessStatusCode)
+                {
+                    _logger.LogWarning("出站 API 调用失败 {Method} {Endpoint} -> {StatusCode} ({ElapsedMs}ms)",
+                        method, endpoint, statusCode, elapsedMs);
+                }
+                else if (elapsedMs > _slowThresholdMs && !IsLongRunningEndpoint(endpoint))
+                {
+                    _logger.LogWarning("慢 API 调用: {Method} {Endpoint} - {ElapsedMs}ms",
+                        method, endpoint, elapsedMs);
+                }
+                else
+                {
+                    _logger.LogDebug("出站 API 调用完成: {Method} {Endpoint} -> {StatusCode}, {ElapsedMs}ms",
+                        method, endpoint, statusCode, elapsedMs);
+                }
+            }
+            catch { }
 
             return response;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
             stopwatch.Stop();
+            var elapsedMs = stopwatch.ElapsedMilliseconds;
 
-            _metricsService.RecordCall(
-                endpoint, method,
-                stopwatch.ElapsedMilliseconds,
-                false,
-                null,
-                ex.Message);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                // 调用方主动取消，不算服务端失败
+                try
+                {
+                    _logger.LogDebug("出站 API 调用被取消: {Method} {Endpoint} ({ElapsedMs}ms)",
+                        method, endpoint, elapsedMs);
+                }
+                catch { }
+                throw;
+            }
 
+            _metricsService.RecordCall(endpoint, method, elapsedMs, false, null, "超时");
+            try
+            {
+                _logger.LogError(ex, "出站 API 调用超时 {Method} {Endpoint} ({ElapsedMs}ms)",
+                    method, endpoint, elapsedMs);
+            }
+            catch { }
             throw;
         }
-        // OperationCanceledException 不记录，正常传播
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            var elapsedMs = stopwatch.ElapsedMilliseconds;
+
+            _metricsService.RecordCall(endpoint, method, elapsedMs, false, null, ex.Message);
+            try
+            {
+                _logger.LogError(ex, "出站 API 调用异常 {Method} {Endpoint} ({ElapsedMs}ms)",
+                    method, endpoint, elapsedMs);
+            }
+            catch { }
+            throw;
+        }
+    }
+
+    private static void PropagateTraceContext(HttpRequestMessage request)
+    {
+        var activity = Activity.Current;
+        if (activity == null || string.IsNullOrEmpty(activity.Id)) return;
+
+        if (activity.IdFormat == ActivityIdFormat.W3C)
+        {
+            if (request.Headers.Contains("traceparent"))
+            {
+                request.Headers.Remove("traceparent");
+            }
+            request.Headers.TryAddWithoutValidation("traceparent", activity.Id);
+
+            if (!string.IsNullOrEmpty(activity.TraceStateString))
+            {
+                if (request.Headers.Contains("tracestate"))
+                {
+                    request.Headers.Remove("tracestate");
+                }
+                request.Headers.TryAddWithoutValidation("tracestate", activity.TraceStateString);
+            }
+        }
+    }
+
+    private static bool IsLongRunningEndpoint(string endpoint)
+    {
+        return LongRunningPrefixes.Any(prefix =>
+            endpoint.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
     }
 }

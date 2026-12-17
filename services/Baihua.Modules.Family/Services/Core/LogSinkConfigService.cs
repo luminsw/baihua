@@ -1,87 +1,46 @@
+using Baihua.Contracts.Logging;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace Baihua.Modules.Family.Services;
 
 /// <summary>
-/// OpenObserve 日志后端配置
-/// </summary>
-public class OpenObserveConfig
-{
-    /// <summary>Web UI 地址</summary>
-    public string WebUrl { get; set; } = "";
-    
-    /// <summary>用户名</summary>
-    public string User { get; set; } = "";
-    
-    /// <summary>密码</summary>
-    public string Password { get; set; } = "";
-}
-
-/// <summary>
-/// 日志后端配置服务。从 JSON 文件读写 OpenObserve 配置。
+/// 日志后端配置服务（OpenObserve）：读写共享配置文件并解析实际生效值。
+/// 配置文件位于 $BAIHUA_HOME/config/logsink.config.json（不在发布目录内）。
 /// </summary>
 public class LogSinkConfigService
 {
-    private readonly string _configPath;
-    private OpenObserveConfig _config;
+    private readonly IConfiguration _configuration;
     private readonly ILogger<LogSinkConfigService> _logger;
+    private OpenObserveConfig _config;
 
-    public LogSinkConfigService(ILogger<LogSinkConfigService> logger)
+    public LogSinkConfigService(ILogger<LogSinkConfigService> logger, IConfiguration configuration)
     {
         _logger = logger;
-        _configPath = Path.Combine(AppContext.BaseDirectory, "logsink.config.json");
-        _config = Load();
+        _configuration = configuration;
+        _config = LogSinkConfigStore.Resolve(configuration, LogSinkConfigStore.Load(logger));
     }
 
-    /// <summary>获取当前配置</summary>
-    public OpenObserveConfig GetConfig() => _config;
+    /// <summary>获取当前生效配置（环境变量 &gt; 配置文件 &gt; appsettings）</summary>
+    public OpenObserveConfig GetConfig() => Clone(_config);
 
-    /// <summary>更新配置并持久化</summary>
+    /// <summary>更新配置文件并刷新内存配置；持久化失败抛出异常</summary>
     public void UpdateConfig(OpenObserveConfig config)
     {
-        _config = config;
-        Save();
+        ArgumentNullException.ThrowIfNull(config);
+        LogSinkConfigStore.Save(config);
+        _config = LogSinkConfigStore.Resolve(_configuration, config);
+        _logger.LogInformation("OpenObserve 配置已保存（重启服务后生效，配置路径：{ConfigPath}）",
+            LogSinkConfigStore.ConfigPath);
     }
 
     /// <summary>获取 Web UI 地址</summary>
     public string GetWebUrl() => _config.WebUrl;
 
-    private OpenObserveConfig Load()
+    private static OpenObserveConfig Clone(OpenObserveConfig config) => new()
     {
-        try
-        {
-            if (File.Exists(_configPath))
-            {
-                var json = File.ReadAllText(_configPath);
-                var config = JsonSerializer.Deserialize<OpenObserveConfig>(json, JsonOptions);
-                if (config != null) return config;
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "加载 OpenObserve 配置失败，使用默认值");
-        }
-        return new OpenObserveConfig();
-    }
-
-    private void Save()
-    {
-        try
-        {
-            var json = JsonSerializer.Serialize(_config, JsonOptions);
-            File.WriteAllText(_configPath, json);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "保存 OpenObserve 配置失败");
-        }
-    }
-
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        WebUrl = config.WebUrl,
+        User = config.User,
+        Password = config.Password
     };
 }

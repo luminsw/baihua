@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Unicode;
 using System.Threading.RateLimiting;
+using Baihua.Contracts;
+using Baihua.Contracts.Logging;
 using Baihua.Contracts.Metrics;
 using Baihua.Core;
 using Baihua.Core.Hubs;
@@ -17,7 +19,6 @@ using Baihua.Modules.Family;
 using Baihua.Modules.Family.Services;
 using Baihua.Modules.Family.Services.Mcp;
 using Baihua.Modules.Vault;
-using Baihua.Server.Logging;
 using Baihua.Server.Middleware;
 using Baihua.Server.OpenTelemetry;
 using Microsoft.AspNetCore.Localization;
@@ -308,9 +309,11 @@ builder.Logging.ClearProviders();
 builder.Logging.AddDebug();
 
 // 结构化 JSON Lines 文件日志（所有类别共享 Writer）
-var logsDir = Path.Combine(builder.Environment.ContentRootPath ?? AppContext.BaseDirectory, "logs");
+// 写在 $BAIHUA_HOME/logs（发布目录之外：macOS/Linux 的 bh build/deploy 会整体替换 bin/server，目录内的日志会丢）
+var logsDir = BaihuaPaths.Logs;
 var fileLogMinLevel = builder.Environment.IsDevelopment() ? LogLevel.Debug : LogLevel.Information;
-builder.Logging.AddProvider(new JsonLineLoggerProvider(
+// 用工厂注册让 DI 持有 provider 并在停机时 Dispose（刷出队列里剩余日志行）
+builder.Logging.Services.AddSingleton<ILoggerProvider>(_ => new JsonLineLoggerProvider(
     logsDir, "baihua-server", retentionDays: 7,
     globalMinimumLevel: fileLogMinLevel,
     categoryFilters: new Dictionary<string, LogLevel>
@@ -327,27 +330,28 @@ builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 builder.Logging.AddFilter("System.Net.Http", LogLevel.Warning);
 builder.Logging.AddFilter("Microsoft.EntityFrameworkCore", LogLevel.Warning);
 
-// Serilog 是**唯一**的控制台 provider：级别/类别过滤交给上面的 Logging 管线（SetMinimumLevel + AddFilter），
-// 控制台下限与管线一致（Development=Debug，否则 Information）。
-// 不再写第二份 ByExcluding：否则 Microsoft.AspNetCore / EF Core / System.Net.Http 的 Warning、Error
-// 会被兜底过滤掉（此前靠 AddConsole 才看得见，去掉 AddConsole 后就会静默丢失）。
+// Serilog 是**唯一**的控制台 provider。除了上面的 Microsoft.Extensions.Logging 管线过滤，
+// Serilog 自己还必须显式 Override：只靠 AddFilter 时实测 EF Core / ASP.NET Core 的 Info
+// 仍会被 WriteTo.Console 输出（server.log 曾出现 700+ 行 Executed DbCommand）。
+// FromLogContext 让 BeginScope 里的 CorrelationId 进入控制台日志（输出模板 {CorrelationId}）。
 var consoleLogLevel = builder.Environment.IsDevelopment()
     ? Serilog.Events.LogEventLevel.Debug
     : Serilog.Events.LogEventLevel.Information;
 var serilogConfig = new Serilog.LoggerConfiguration()
     .MinimumLevel.Is(consoleLogLevel)
+    .MinimumLevel.Override("Microsoft.AspNetCore", Serilog.Events.LogEventLevel.Warning)
+    .MinimumLevel.Override("Microsoft.EntityFrameworkCore", Serilog.Events.LogEventLevel.Warning)
+    .MinimumLevel.Override("System.Net.Http", Serilog.Events.LogEventLevel.Warning)
+    .MinimumLevel.Override("Microsoft.Extensions.Http", Serilog.Events.LogEventLevel.Warning)
+    .Enrich.FromLogContext()
     .Enrich.WithProperty("Service", "Baihua.Server")
-    .WriteTo.Console();
+    .WriteTo.Console(outputTemplate:
+        "[{Timestamp:yyyy-MM-dd HH:mm:ss.fff} {Level:u3}] [{CorrelationId}] {SourceContext}: {Message:lj}{NewLine}{Exception}");
 builder.Logging.AddSerilog(serilogConfig.CreateLogger(), dispose: true);
 
-// OpenObserve 配置（结构化日志 + 指标 + 链路）
-var logSinkConfig = new LogSinkConfigService(
-    Microsoft.Extensions.Logging.LoggerFactory.Create(b => { }).CreateLogger<LogSinkConfigService>());
-var ooConfig = logSinkConfig.GetConfig();
-if (!string.IsNullOrEmpty(builder.Configuration["OpenObserve:WebUrl"])) ooConfig.WebUrl = builder.Configuration["OpenObserve:WebUrl"]!;
-if (!string.IsNullOrEmpty(builder.Configuration["OpenObserve:User"])) ooConfig.User = builder.Configuration["OpenObserve:User"]!;
-if (!string.IsNullOrEmpty(builder.Configuration["OpenObserve:Password"])) ooConfig.Password = builder.Configuration["OpenObserve:Password"]!;
-builder.Services.AddSingleton(logSinkConfig);
+// OpenObserve 配置（结构化日志 + 指标 + 链路）：环境变量 > 配置文件 > appsettings，
+// 配置文件在 $BAIHUA_HOME/config/logsink.config.json（发布目录之外，设置页保存后可跨部署保留）。
+var ooConfig = LogSinkConfigStore.Resolve(builder.Configuration);
 
 var openobserveEnabled = builder.Configuration.GetValue<bool?>("OpenObserve:Enabled") ?? true;
 var ooBaseUrl = string.IsNullOrWhiteSpace(ooConfig.WebUrl) ? "http://localhost:5082" : ooConfig.WebUrl.TrimEnd('/');

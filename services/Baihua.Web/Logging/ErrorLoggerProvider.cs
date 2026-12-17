@@ -3,12 +3,13 @@ using Baihua.Web.Services;
 namespace Baihua.Web.Logging;
 
 /// <summary>
-/// 错误日志 LoggerProvider - 将 Error/Critical 级别的日志存入内存
+/// 错误日志 LoggerProvider - 将 Warning 及以上级别的日志存入内存（供错误日志页/健康页查看）
 /// </summary>
-public class ErrorLoggerProvider : ILoggerProvider
+public class ErrorLoggerProvider : ILoggerProvider, ISupportExternalScope
 {
     private readonly ErrorLogService _errorLogService;
     private readonly LogLevel _minLevel;
+    private IExternalScopeProvider _scopeProvider = new LoggerExternalScopeProvider();
 
     public ErrorLoggerProvider(ErrorLogService errorLogService, LogLevel minLevel = LogLevel.Warning)
     {
@@ -18,7 +19,12 @@ public class ErrorLoggerProvider : ILoggerProvider
 
     public ILogger CreateLogger(string categoryName)
     {
-        return new ErrorLogger(categoryName, _errorLogService, _minLevel);
+        return new ErrorLogger(categoryName, _errorLogService, _minLevel, _scopeProvider);
+    }
+
+    public void SetScopeProvider(IExternalScopeProvider scopeProvider)
+    {
+        _scopeProvider = scopeProvider ?? new LoggerExternalScopeProvider();
     }
 
     public void Dispose()
@@ -35,17 +41,20 @@ public class ErrorLogger : ILogger
     private readonly string _categoryName;
     private readonly ErrorLogService _errorLogService;
     private readonly LogLevel _minLevel;
+    private readonly IExternalScopeProvider? _scopeProvider;
 
-    public ErrorLogger(string categoryName, ErrorLogService errorLogService, LogLevel minLevel)
+    public ErrorLogger(string categoryName, ErrorLogService errorLogService, LogLevel minLevel,
+        IExternalScopeProvider? scopeProvider = null)
     {
         _categoryName = categoryName;
         _errorLogService = errorLogService;
         _minLevel = minLevel;
+        _scopeProvider = scopeProvider;
     }
 
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull
     {
-        return null;
+        return _scopeProvider?.Push(state);
     }
 
     public bool IsEnabled(LogLevel logLevel)
@@ -63,7 +72,37 @@ public class ErrorLogger : ILogger
             return;
 
         var message = formatter(state, exception);
-        
+
+        string? correlationId = null;
+        _scopeProvider?.ForEachScope((scope, _) =>
+        {
+            if (correlationId != null) return;
+            if (scope is IDictionary<string, object> map)
+            {
+                foreach (var pair in map)
+                {
+                    if (string.Equals(pair.Key, "CorrelationId", StringComparison.OrdinalIgnoreCase) &&
+                        pair.Value != null)
+                    {
+                        correlationId = pair.Value.ToString();
+                        break;
+                    }
+                }
+            }
+            else if (scope is IEnumerable<KeyValuePair<string, object>> pairs)
+            {
+                foreach (var pair in pairs)
+                {
+                    if (string.Equals(pair.Key, "CorrelationId", StringComparison.OrdinalIgnoreCase) &&
+                        pair.Value != null)
+                    {
+                        correlationId = pair.Value.ToString();
+                        break;
+                    }
+                }
+            }
+        }, (object?)null);
+
         var entry = new ErrorLogEntry
         {
             Timestamp = DateTime.UtcNow,
@@ -71,7 +110,8 @@ public class ErrorLogger : ILogger
             Level = logLevel,
             Message = message,
             Exception = exception?.GetType().FullName,
-            StackTrace = exception?.StackTrace
+            StackTrace = exception?.StackTrace,
+            CorrelationId = correlationId
         };
 
         _errorLogService.LogError(entry);

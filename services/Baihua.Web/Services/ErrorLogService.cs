@@ -13,6 +13,7 @@ public class ErrorLogEntry
     public string Message { get; set; } = "";
     public string? Exception { get; set; }
     public string? StackTrace { get; set; }
+    public string? CorrelationId { get; set; }
 }
 
 /// <summary>
