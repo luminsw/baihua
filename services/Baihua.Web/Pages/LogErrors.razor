@@ -1,5 +1,6 @@
 @page "/log-errors"
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize(Roles = "admin")]
 @layout Baihua.Web.Shared.MainLayout
 @using System.Globalization
 @using System.Net.Http.Headers

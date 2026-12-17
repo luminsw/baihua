@@ -64,6 +64,9 @@ public class DeviceRolePolicyTests
         Assert.Equal(DeviceCapability.VaultWrite, DeviceCapabilityRules.GetRequiredCapability("/mobile-vaults/unpush"));
         Assert.Equal(DeviceCapability.VaultSync, DeviceCapabilityRules.GetRequiredCapability("/mg/manifest"));
         Assert.Equal(DeviceCapability.Learn, DeviceCapabilityRules.GetRequiredCapability("/mg/learn/banks"));
+        Assert.Equal(DeviceCapability.VaultSync, DeviceCapabilityRules.GetRequiredCapability("/api/vaults/abc/notes-batch"));
+        Assert.Equal(DeviceCapability.WebUiAccess, DeviceCapabilityRules.GetRequiredCapability("/mg/pair/code"));
+        Assert.Equal(DeviceCapability.DeviceManage, DeviceCapabilityRules.GetRequiredCapability("/mg/pair/code/refresh"));
 
         // 设备管理路径需要 DeviceManage，但客户端自助解绑对所有角色开放
         Assert.Equal(DeviceCapability.DeviceManage, DeviceCapabilityRules.GetRequiredCapability("/mg/devices/pending"));

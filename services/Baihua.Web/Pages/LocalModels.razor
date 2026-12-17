@@ -1,5 +1,6 @@
 @page "/local-models"
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize(Roles = "admin")]
 @using Baihua.Contracts.LocalModels
 @inject Baihua.Web.Services.IApiService ApiService
 @inject Microsoft.Extensions.Localization.IStringLocalizer<Baihua.Web.Localization.SharedResources> L

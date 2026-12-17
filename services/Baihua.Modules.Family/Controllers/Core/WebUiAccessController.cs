@@ -69,7 +69,15 @@ public class WebUiAccessController : ControllerBase
         try
         {
             using var client = _httpClientFactory.CreateClient("WebUI");
-            using var response = await client.PostAsync($"{webUiInternalUrl}/api/auth/cli-token", content: null);
+            // 把设备角色与身份一起交给 WebUI：WebUI 会话据此限制菜单与页面，
+            // 不再是一张“所有移动端都是本机管理员”的万能会话。
+            using var requestContent = JsonContent.Create(new WebUiCliTokenRequest
+            {
+                Role = role,
+                DeviceId = deviceId,
+                DeviceName = device.DeviceName
+            });
+            using var response = await client.PostAsync($"{webUiInternalUrl}/api/auth/cli-token", requestContent);
             if (!response.IsSuccessStatusCode)
             {
                 _logger.LogWarning("向 WebUI 申请一次性登录令牌失败: {StatusCode}", response.StatusCode);

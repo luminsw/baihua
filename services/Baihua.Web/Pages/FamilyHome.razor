@@ -8,6 +8,7 @@
 @inject Baihua.Web.Services.DevicesService DevicesService
 @inject Baihua.Web.Services.IApiService ApiService
 @inject Baihua.Web.Services.SettingsService SettingsService
+@inject Baihua.Web.Services.WebUiUserService UserService
 @inject Microsoft.Extensions.Logging.ILogger<FamilyHome> Logger
 @inject Microsoft.Extensions.Localization.IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 
@@ -64,9 +65,14 @@
         </div>
     </section>
 
-    <InitializationTasks OnTasksChanged="OnTasksChanged" />
+    @if (_isAdmin)
+    {
+        <InitializationTasks OnTasksChanged="OnTasksChanged" />
+    }
 
     <!-- 配置提醒区域（默认折叠，展开后查看配置指引） -->
+    @if (_isAdmin)
+    {
     <div class="config-alerts">
         @if (!isInitialLoading && aiStatus == null)
         {
@@ -107,8 +113,11 @@
             </details>
         }
     </div>
+    }
 
     <!-- 花记设备集成（收起在折叠面板中；有待授权设备时自动展开） -->
+    @if (_isAdmin)
+    {
     <details class="home-fold home-devices" open="@(pendingDevices.Count > 0)">
         <summary class="home-fold-summary">
             <span>📱 @L["FamilyHome_DevicesFold"]</span>
@@ -257,6 +266,7 @@
         </div>
         </div>
     </details>
+    }
 </div>
 
 <style>
@@ -659,6 +669,7 @@
     private List<AuthorizedDeviceInfo> authorizedDevices = new();
     private List<PendingDeviceInfo> pendingDevices = new();
     private bool isLoadingDevices = true;
+    private bool _isAdmin;
     private bool isProcessingDevice;
     private string? roleMessage;
     private bool roleError;
@@ -671,9 +682,17 @@
     // 防抖：短时间内收到多次 DeviceStatusChanged 只刷新一次
     private CancellationTokenSource? _refreshDebounceCts;
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
         isInitialLoading = true;
+        try
+        {
+            _isAdmin = (await UserService.GetAsync()).IsAdmin;
+        }
+        catch
+        {
+            _isAdmin = false;
+        }
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -686,8 +705,16 @@
             {
                 var statusTask = AIStatusService.GetStatusSummaryAsync();
                 var vaultTask = VaultStatusService.GetStatusSummaryAsync();
-                var devicesTask = LoadDevicesAsync();
-                await Task.WhenAll(statusTask, vaultTask, devicesTask);
+                if (_isAdmin)
+                {
+                    var devicesTask = LoadDevicesAsync();
+                    await Task.WhenAll(statusTask, vaultTask, devicesTask);
+                }
+                else
+                {
+                    isLoadingDevices = false;
+                    await Task.WhenAll(statusTask, vaultTask);
+                }
 
                 await InvokeAsync(() =>
                 {
@@ -708,8 +735,9 @@
             }
         });
 
-        // 连接 DeviceHub，监听设备状态变化（扫码注册/授权/拒绝等实时推送）
-        _ = StartDeviceHubAsync();
+        // 连接 DeviceHub，监听设备状态变化（仅管理员；家庭成员不订阅设备事件）
+        if (_isAdmin)
+            _ = StartDeviceHubAsync();
     }
 
     private static bool IsLoopbackUrl(string baseUrl)
@@ -723,12 +751,8 @@
         try
         {
             var backend = BaihuaEndpointHelper.NormalizeOutboundBaseUrl(SettingsService.BackendUrl);
-            var pageBase = Navigation.BaseUri.TrimEnd('/');
-            // k8s/代理场景：BackendUrl 是回环但页面不是 → 用页面同源让代理转发
-            if (IsLoopbackUrl(backend) && !IsLoopbackUrl(pageBase))
-            {
-                backend = pageBase;
-            }
+            // 这是 WebUI 服务端进程到后端的内部连接，始终使用配置的后端地址；
+            // 本机部署走回环，不再为了“页面同源”改成局域网地址（会迫使后端对局域网开放管理网）。
             var hubUrl = $"{backend}/hubs/devices";
 
             _deviceHub = new HubConnectionBuilder()

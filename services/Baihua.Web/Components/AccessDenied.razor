@@ -1,0 +1,51 @@
+@inject NavigationManager Navigation
+
+<div class="access-denied">
+    <div class="access-denied-card">
+        <div class="access-denied-icon">🔒</div>
+        <h1>无权限访问此页面</h1>
+        <p>当前账号的角色没有访问该功能的权限。如需使用，请联系管理员在设备管理中调整设备角色。</p>
+        <button class="btn btn-primary" @onclick='() => Navigation.NavigateTo("/")'>返回首页</button>
+    </div>
+</div>
+
+<style>
+    .access-denied {
+        min-height: 60vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 2rem 1rem;
+    }
+
+    .access-denied-card {
+        max-width: 460px;
+        width: 100%;
+        text-align: center;
+        padding: 2rem 1.5rem;
+        background: var(--bh-surface);
+        border: 1px solid var(--bh-border);
+        border-radius: var(--radius, 12px);
+        box-shadow: var(--bh-shadow-sm);
+    }
+
+    .access-denied-icon {
+        font-size: 2.6rem;
+        line-height: 1;
+        margin-bottom: 0.75rem;
+    }
+
+    .access-denied-card h1 {
+        font-size: 1.2rem;
+        font-weight: 700;
+        margin: 0 0 0.5rem;
+        color: var(--bh-ink-900);
+    }
+
+    .access-denied-card p {
+        color: var(--bh-ink-500);
+        font-size: 0.9rem;
+        line-height: 1.7;
+        margin-bottom: 1.25rem;
+    }
+</style>

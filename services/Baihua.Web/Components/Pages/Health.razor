@@ -1,5 +1,6 @@
 @page "/health"
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize(Roles = "admin")]
 @inherits Baihua.Web.Components.PerformanceComponentBase
 @using Baihua.Contracts.Health
 @using Baihua.Web.Services

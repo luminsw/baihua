@@ -1,5 +1,6 @@
 @page "/compute"
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize(Roles = "admin")]
 @using Baihua.Contracts.ComputePool
 @inject Baihua.Web.Services.IApiService ApiService
 @inject NavigationManager Navigation

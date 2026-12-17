@@ -7,6 +7,7 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting.StaticWebAssets;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.Authentication;
 
 
 using Polly.Extensions.Http;
@@ -20,9 +21,12 @@ using OpenTelemetry.Trace;
 
 using Serilog;
 using Baihua.Contracts;
+using Baihua.Contracts.Devices;
 using Baihua.Contracts.Logging;
 using Baihua.Web.Logging;
 using Baihua.Web.Middleware;
+using Baihua.Web.Security;
+using Baihua.Web.Services;
 using System.Globalization;
 using Microsoft.AspNetCore.Localization;
 
@@ -169,6 +173,22 @@ builder.Services.AddSingleton<Baihua.Web.Hubs.StatusUpdateService>();
 
 // Add Authentication service (must be scoped for per-user state)
 builder.Services.AddSingleton<Baihua.Web.Services.AuthService>();
+
+// WebUI 会话认证：Cookie -> 服务端会话 -> ClaimsPrincipal（角色 + 设备身份）。
+// 页面/菜单使用该身份区分管理员与家庭成员；普通 HTTP 请求也由该处理器填充 User。
+builder.Services.AddAuthentication(options =>
+{
+    options.DefaultScheme = WebUiAuthenticationHandler.SchemeName;
+    options.DefaultAuthenticateScheme = WebUiAuthenticationHandler.SchemeName;
+    options.DefaultChallengeScheme = WebUiAuthenticationHandler.SchemeName;
+}).AddScheme<AuthenticationSchemeOptions, WebUiAuthenticationHandler>(
+    WebUiAuthenticationHandler.SchemeName, _ => { });
+builder.Services.AddAuthorization();
+builder.Services.AddCascadingAuthenticationState();
+builder.Services.AddScoped<WebUiRevalidatingAuthStateProvider>();
+builder.Services.AddScoped<Microsoft.AspNetCore.Components.Authorization.AuthenticationStateProvider>(
+    sp => sp.GetRequiredService<WebUiRevalidatingAuthStateProvider>());
+builder.Services.AddScoped<Baihua.Web.Services.WebUiUserService>();
 
 // Add AI Status service
 builder.Services.AddSingleton<Baihua.Web.Services.AIStatusService>(sp => 
@@ -490,6 +510,10 @@ app.UseRequestLocalization(new RequestLocalizationOptions
 });
 
 app.UseWebUIAuthentication();
+// 顺序：先由 AuthenticationMiddleware 处理 cli-token 兑换与未登录跳转（页面级 [Authorize]
+// 的端点授权在它之后执行，否则未登录的 cli-token 请求会被提前 challenge，令牌无法兑换）。
+app.UseAuthentication();
+app.UseAuthorization();
 
 // AI 对话：Open WebUI 是独立应用，本仓库的部署不再内置它
 // （镜像在 ghcr.io，压缩后约 1.5 GB，国内拉取慢，且不该要求最终用户配代理）。
@@ -645,15 +669,89 @@ static bool IsCliTokenSourceAllowed(System.Net.IPAddress? remoteIp, IConfigurati
     return false;
 }
 
-app.MapPost("/api/auth/cli-token", (HttpContext context, Baihua.Web.Services.AuthService authService, IConfiguration configuration) =>
+app.MapPost("/api/auth/cli-token", async (HttpContext context, Baihua.Web.Services.AuthService authService, IConfiguration configuration) =>
 {
     var remoteIp = context.Connection.RemoteIpAddress;
     if (!IsCliTokenSourceAllowed(remoteIp, configuration))
     {
         return Results.Json(new { error = "Forbidden", message = "CLI token 仅允许本机或管理网段请求" }, statusCode: 403);
     }
-    var token = authService.GenerateCliToken();
+
+    WebUiCliTokenRequest? request = null;
+    if (context.Request.ContentLength is > 0 || context.Request.Headers.TransferEncoding.Count > 0)
+    {
+        try
+        {
+            request = await context.Request.ReadFromJsonAsync<WebUiCliTokenRequest>();
+        }
+        catch
+        {
+            return Results.BadRequest(new { error = "Invalid request body" });
+        }
+    }
+
+    // 兼容本机 CLI（bh dashboard）：不带角色时签发本机管理员会话。
+    string role;
+    bool isLocalAdmin;
+    if (request == null || string.IsNullOrWhiteSpace(request.Role))
+    {
+        role = DeviceRoles.Admin;
+        isLocalAdmin = true;
+    }
+    else
+    {
+        if (!DeviceRoles.IsValid(request.Role))
+        {
+            return Results.BadRequest(new { error = "Invalid role" });
+        }
+        role = DeviceRoles.Normalize(request.Role);
+        if (role == DeviceRoles.Guest)
+        {
+            // 访客不拥有 WebUI 能力，不能签发 WebUI 会话。
+            return Results.Json(new
+            {
+                error = "权限不足：访客设备无权访问 WebUI",
+                role
+            }, statusCode: 403);
+        }
+        isLocalAdmin = string.IsNullOrWhiteSpace(request.DeviceId);
+    }
+
+    var token = authService.GenerateCliToken(role, request?.DeviceId, request?.DeviceName, isLocalAdmin);
+    context.RequestServices.GetRequiredService<ILoggerFactory>()
+        .CreateLogger("WebUI.Auth")
+        .LogInformation("[Auth] 签发 WebUI 会话令牌: role={Role}, device={DeviceName} ({DeviceId}), localAdmin={LocalAdmin}",
+            role, request?.DeviceName ?? "-", request?.DeviceId ?? "-", isLocalAdmin);
     return Results.Ok(new { token });
+});
+
+// 后端在设备角色变更/撤销/解绑时回调：撤销该设备已签发的 WebUI 会话。
+// 来源校验与 cli-token 同策略（仅回环/显式管理网段）。
+app.MapPost("/api/auth/device-sessions/revoke", async (HttpContext context, Baihua.Web.Services.AuthService authService, IConfiguration configuration) =>
+{
+    if (!IsCliTokenSourceAllowed(context.Connection.RemoteIpAddress, configuration))
+    {
+        return Results.Json(new { error = "Forbidden" }, statusCode: 403);
+    }
+
+    WebUiDeviceSessionsRevokeRequest? request = null;
+    try
+    {
+        if (context.Request.ContentLength is > 0 || context.Request.Headers.TransferEncoding.Count > 0)
+            request = await context.Request.ReadFromJsonAsync<WebUiDeviceSessionsRevokeRequest>();
+    }
+    catch
+    {
+        return Results.BadRequest(new { error = "Invalid request body" });
+    }
+    if (string.IsNullOrWhiteSpace(request?.DeviceId))
+        return Results.BadRequest(new { error = "deviceId is required" });
+
+    var removed = authService.RevokeSessionsForDevice(request.DeviceId);
+    context.RequestServices.GetRequiredService<ILoggerFactory>()
+        .CreateLogger("WebUI.Auth")
+        .LogInformation("[Auth] 设备 {DeviceId} 会话撤销: removed={Removed}", request.DeviceId, removed);
+    return Results.Ok(new { success = true, removed });
 });
 
 app.MapPost("/api/auth/logout", (HttpContext context, Baihua.Web.Services.AuthService authService) =>
@@ -792,4 +890,3 @@ public class NotifyStateChangeRequest
 {
     public string Type { get; set; } = string.Empty;
 }
-

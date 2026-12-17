@@ -1,8 +1,16 @@
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using Baihua.Web.Components
 
 <Router AppAssembly="typeof(App).Assembly" NotFoundPage="typeof(Pages.NotFound)">
     <Found Context="routeData">
-        <RouteView RouteData="routeData" DefaultLayout="typeof(Shared.MainLayout)" />
+        <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Shared.MainLayout)">
+            <NotAuthorized>
+                <AccessDenied />
+            </NotAuthorized>
+            <Authorizing>
+                <div class="p-4 text-muted">正在验证身份…</div>
+            </Authorizing>
+        </AuthorizeRouteView>
         <FocusOnNavigate RouteData="routeData" Selector="h1" />
     </Found>
 </Router>

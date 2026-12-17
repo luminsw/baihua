@@ -14,6 +14,9 @@ public static class DeviceCapabilityRules
 
         if (p.StartsWith("/api/ai/chat")) return DeviceCapability.AiChat;
         if (p.StartsWith("/mg/webui/session")) return DeviceCapability.WebUiAccess;
+        // 配对码可用于添加/授权新设备，不应让访客读取；刷新配对码属于设备管理。
+        if (p.StartsWith("/mg/pair/code/refresh")) return DeviceCapability.DeviceManage;
+        if (p.StartsWith("/mg/pair/code")) return DeviceCapability.WebUiAccess;
 
         if (p == "/mg/devices" || p.StartsWith("/mg/devices/"))
         {
@@ -30,6 +33,7 @@ public static class DeviceCapabilityRules
         if (p.StartsWith("/mg/manifest") || p.StartsWith("/mg/file") || p.StartsWith("/mg/file_chunk")
             || p.StartsWith("/mg/cards") || p.StartsWith("/mg/vaults") || p.StartsWith("/mg/verify-token")
             || p.StartsWith("/mg/note-count") || p.StartsWith("/api/sync/")
+            || p.StartsWith("/api/vaults")
             || p.StartsWith("/vault/manifest") || p.StartsWith("/vault/file") || p.StartsWith("/vault/file_chunk"))
             return DeviceCapability.VaultSync;
 

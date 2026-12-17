@@ -1,5 +1,6 @@
 @page "/server-messages"
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize(Roles = "admin")]
 @using Baihua.Contracts.ServerMessaging
 @using Baihua.Web.Services
 @using Microsoft.AspNetCore.SignalR.Client

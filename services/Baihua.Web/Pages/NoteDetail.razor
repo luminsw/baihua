@@ -1,4 +1,5 @@
 @page "/note"
+@attribute [Authorize(Roles = "admin,family")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @inject NavigationManager Navigation
 @inject Microsoft.Extensions.Logging.ILogger<NoteDetail> Logger

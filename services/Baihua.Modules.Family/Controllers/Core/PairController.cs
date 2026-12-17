@@ -56,14 +56,23 @@ namespace Baihua.Modules.Family.Controllers
             var existingDevice = _deviceService.GetAuthorizedDeviceByName(deviceName);
             if (existingDevice != null)
             {
-                _logger.LogInformation("已授权设备重新配对: {DeviceName}", deviceName);
-                return Ok(new PairResponse
+                // 只允许同一台设备（X-Device-Id 与已授权记录一致）重新配对领取自己的令牌；
+                // 仅凭设备名不能领取其他已授权设备（含管理员）的 AccessToken。
+                var callerDeviceId = Request.Headers["X-Device-Id"].FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(callerDeviceId) &&
+                    string.Equals(existingDevice.DeviceId, callerDeviceId, StringComparison.OrdinalIgnoreCase))
                 {
-                    AccessToken = existingDevice.AccessToken,
-                    ExpiresIn = 3600 * 24 * 365,
-                    Status = "authorized",
-                    Message = _loc["Device_AlreadyAuthorized"]
-                });
+                    _logger.LogInformation("已授权设备重新配对: {DeviceName}", deviceName);
+                    return Ok(new PairResponse
+                    {
+                        AccessToken = existingDevice.AccessToken,
+                        ExpiresIn = 3600 * 24 * 365,
+                        Status = "authorized",
+                        Message = _loc["Device_AlreadyAuthorized"]
+                    });
+                }
+                _logger.LogWarning("配对拒绝：设备名 {DeviceName} 已被其他设备占用（请求设备 {CallerDeviceId}，已授权设备 {ExistingDeviceId}）",
+                    deviceName, callerDeviceId ?? "(missing)", existingDevice.DeviceId);
             }
 
             return _pairingStrategy.Pair(deviceName, ipAddress, request.PairCode);
@@ -111,6 +120,25 @@ namespace Baihua.Modules.Family.Controllers
                 var authorizedDevice = _deviceService.GetAuthorizedDeviceById(request.DeviceId);
                 if (authorizedDevice != null)
                 {
+                    // 已授权设备重新注册领取令牌必须持有设备令牌或有效 HMAC 签名
+                    // （签名可用该设备派生密钥，或扫码配对时二维码里的根密钥）。
+                    // 仅凭 deviceId 不能再领取 accessToken / sharedSecret。
+                    var tokenOk = DeviceTokenVerifier.IsAcceptable(
+                        Request.Headers[DeviceTokenVerifier.HeaderName].FirstOrDefault(),
+                        authorizedDevice.AccessToken);
+                    var signatureOk = HttpContext.Items.TryGetValue("MobileSignatureVerified", out var verified)
+                        && verified is true;
+                    if (!tokenOk && !signatureOk)
+                    {
+                        _logger.LogWarning("[AUTH-DIAG] 拒绝仅凭 deviceId 领取已授权设备凭据: {DeviceId} ({DeviceName})",
+                            request.DeviceId, deviceName);
+                        return StatusCode(StatusCodes.Status403Forbidden, new
+                        {
+                            error = "设备已授权，但缺少有效的设备令牌或签名，请重新扫码配对",
+                            authorized = false
+                        });
+                    }
+
                     return Ok(new
                     {
                         message = _loc["Register_DeviceAuthorized"],
@@ -201,4 +229,3 @@ namespace Baihua.Modules.Family.Controllers
         }
     }
 }
-

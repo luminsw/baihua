@@ -1,8 +1,10 @@
 @using Baihua.Web.Services
+@using Baihua.Contracts.Devices
 @using Microsoft.AspNetCore.Components.Web
 @inject AuthService AuthService
 @inject CapabilityService CapabilityService
 @inject GlobalStateService GlobalStateService
+@inject WebUiUserService UserService
 @inject NavigationManager NavigationManager
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 @implements IDisposable
@@ -13,9 +15,15 @@
    避免“新增页面忘记同步分类”导致跳错分类。
    ============================================================ *@
 @{
-    var visibleItems = AllItems.Where(i => !string.IsNullOrEmpty(i.RequiredFeature)
-        ? _featureVisibility.TryGetValue(i.RequiredFeature, out var v) && v
-        : true).ToList();
+    // 访客（以及未识别角色）不显示任何 WebUI 菜单：WebUI 能力仅管理员/家庭成员拥有。
+    var roleAllowed = _userRole == DeviceRoles.Admin || _userRole == DeviceRoles.Family;
+    var visibleItems = !roleAllowed
+        ? new List<NavMenuItem>()
+        : AllItems.Where(i =>
+            (string.IsNullOrEmpty(i.RequiredRole) || i.RequiredRole == _userRole)
+            && (!string.IsNullOrEmpty(i.RequiredFeature)
+                ? _featureVisibility.TryGetValue(i.RequiredFeature, out var v) && v
+                : true)).ToList();
     var sceneItems = visibleItems.Where(i => i.Scene == _activeScene).ToList();
 }
 
@@ -78,6 +86,7 @@ else if (_activeScene == 0)
 
 @code {
     private int _activeScene = 0;
+    private string _userRole = "";
     private readonly Dictionary<string, bool> _featureVisibility = new();
 
     /// <summary>场景定义（Id 用于分类与推断）</summary>
@@ -95,7 +104,7 @@ else if (_activeScene == 0)
     /// RequiredFeature 非空时需能力检测通过才显示。
     /// </summary>
     // External=true：指向独立应用（新窗口打开，不走 Blazor 客户端路由 / 不嵌 iframe）
-    private sealed record NavMenuItem(string Href, string LabelKey, string Icon, int Scene, string? Group = null, string? RequiredFeature = null, bool MatchAll = false, bool External = false);
+    private sealed record NavMenuItem(string Href, string LabelKey, string Icon, int Scene, string? Group = null, string? RequiredFeature = null, bool MatchAll = false, bool External = false, string? RequiredRole = null);
 
     private static readonly NavMenuItem[] AllItems =
     [
@@ -125,20 +134,30 @@ else if (_activeScene == 0)
         new("open-webui", "Nav_OpenWebUi", "bi bi-chat-dots", 2, Group: "Nav_ChatLabel", External: true),
         new("master-chat", "Nav_VirtualMaster", "bi bi-mortarboard", 2, Group: "Nav_ChatLabel"),
         new("studio", "Nav_Studio", "bi bi-stars", 2, Group: "Nav_ResearchLabel"),
-        new("local-models", "Nav_LocalModels", "bi bi-cpu", 2, Group: "Nav_ResearchLabel", RequiredFeature: "LocalModelsPage"),
+        new("local-models", "Nav_LocalModels", "bi bi-cpu", 2, Group: "Nav_ResearchLabel", RequiredFeature: "LocalModelsPage", RequiredRole: DeviceRoles.Admin),
         new("stock-advisor", "Nav_StockAdvisor", "bi bi-graph-up", 2, Group: "Nav_ResearchLabel"),
-        new("ai-metrics", "Nav_AiMetrics", "bi bi-graph-up-arrow", 2, Group: "Nav_ResearchLabel"),
-        new("settings", "Nav_Settings", "bi bi-gear", 2, Group: "Nav_ConfigLabel"),
+        new("ai-metrics", "Nav_AiMetrics", "bi bi-graph-up-arrow", 2, Group: "Nav_ResearchLabel", RequiredRole: DeviceRoles.Admin),
+        new("settings", "Nav_Settings", "bi bi-gear", 2, Group: "Nav_ConfigLabel", RequiredRole: DeviceRoles.Admin),
 
         // 不显示但参与场景推断的内部路由
         new("master-stage", "Nav_VirtualMaster", "bi bi-mortarboard", 2, RequiredFeature: "__hidden__"),
         new("generate", "Nav_AiChat", "bi bi-chat-dots", 2, RequiredFeature: "__hidden__"),
-        new("prompt-templates", "Nav_PromptTemplates", "bi bi-chat-square-text", 2, RequiredFeature: "__hidden__"),
-        new("log-settings", "Nav_Settings", "bi bi-gear", 2, RequiredFeature: "__hidden__"),
+        new("prompt-templates", "Nav_PromptTemplates", "bi bi-chat-square-text", 2, RequiredFeature: "__hidden__", RequiredRole: DeviceRoles.Admin),
+        new("log-settings", "Nav_Settings", "bi bi-gear", 2, RequiredFeature: "__hidden__", RequiredRole: DeviceRoles.Admin),
     ];
 
     protected override async Task OnInitializedAsync()
     {
+        try
+        {
+            var user = await UserService.GetAsync();
+            _userRole = user.IsAuthenticated ? user.Role : "";
+        }
+        catch
+        {
+            _userRole = "";
+        }
+
         // 根据当前路由推断场景（查表）
         _activeScene = InferScene(NavigationManager.ToBaseRelativePath(NavigationManager.Uri));
 

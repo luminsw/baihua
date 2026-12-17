@@ -1,4 +1,5 @@
 @page "/service-unavailable"
+@attribute [Authorize(Roles = "admin,family")]
 @using Microsoft.AspNetCore.Hosting
 @inject NavigationManager Navigation
 @inject Baihua.Web.Services.IApiService ApiService

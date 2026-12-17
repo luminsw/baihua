@@ -1,5 +1,6 @@
 @page "/log-settings"
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize(Roles = "admin")]
 @inject NavigationManager Nav
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 

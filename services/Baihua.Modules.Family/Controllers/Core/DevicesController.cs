@@ -20,8 +20,9 @@ namespace Baihua.Modules.Family.Controllers
         private readonly Baihua.Core.WebSocket.DeviceWebSocketHub _wsHub;
         private readonly ILogger<DevicesController> _logger;
         private readonly IStringLocalizer<SharedResources> _loc;
+        private readonly Baihua.Core.Services.WebUiSessionSyncService _webUiSessions;
 
-        public DevicesController(DeviceService deviceService, IHubContext<DeviceHub> hubContext, Baihua.Core.Services.VaultSettingsService vaultSettings, Baihua.Core.WebSocket.DeviceWebSocketHub wsHub, ILogger<DevicesController> logger, IStringLocalizer<SharedResources> loc)
+        public DevicesController(DeviceService deviceService, IHubContext<DeviceHub> hubContext, Baihua.Core.Services.VaultSettingsService vaultSettings, Baihua.Core.WebSocket.DeviceWebSocketHub wsHub, ILogger<DevicesController> logger, IStringLocalizer<SharedResources> loc, Baihua.Core.Services.WebUiSessionSyncService webUiSessions)
         {
             _deviceService = deviceService;
             _hubContext = hubContext;
@@ -29,6 +30,7 @@ namespace Baihua.Modules.Family.Controllers
             _wsHub = wsHub;
             _logger = logger;
             _loc = loc;
+            _webUiSessions = webUiSessions;
         }
 
         [HttpGet("pending")]
@@ -121,7 +123,7 @@ namespace Baihua.Modules.Family.Controllers
         /// WebUI 管理端撤销设备授权：保留 Revoked 记录，设备重注册需人工批准。
         /// </summary>
         [HttpPost("/api/devices/revoke")]
-        public IActionResult RevokeDevice([FromBody] RevokeDeviceRequest request)
+        public async Task<IActionResult> RevokeDevice([FromBody] RevokeDeviceRequest request)
         {
             if (string.IsNullOrWhiteSpace(request?.DeviceId))
                 return BadRequest(new { error = _loc["Devices_DeviceIdRequired"] });
@@ -131,6 +133,7 @@ namespace Baihua.Modules.Family.Controllers
                 return BadRequest(new { error = _loc["Devices_DeviceNotFound"] });
 
             _logger.LogInformation("设备授权已撤销，设备ID: {DeviceId}", request.DeviceId);
+            await _webUiSessions.RevokeDeviceSessionsAsync(request.DeviceId);
             return Ok(new { success = true, message = _loc["Devices_DeviceRevoked"] });
         }
 
@@ -138,7 +141,7 @@ namespace Baihua.Modules.Family.Controllers
         /// WebUI 管理端修改设备角色：admin（管理员）/ family（家庭成员）/ guest（访客）。
         /// </summary>
         [HttpPost("role")]
-        public IActionResult UpdateDeviceRole([FromBody] UpdateDeviceRoleRequest request)
+        public async Task<IActionResult> UpdateDeviceRole([FromBody] UpdateDeviceRoleRequest request)
         {
             if (string.IsNullOrWhiteSpace(request?.DeviceId))
                 return BadRequest(new { error = _loc["Devices_DeviceIdRequired"] });
@@ -151,6 +154,9 @@ namespace Baihua.Modules.Family.Controllers
                 return BadRequest(new { error = _loc["Devices_DeviceNotFound"] });
 
             _logger.LogInformation("设备角色已修改，设备ID: {DeviceId} -> {Role}", request.DeviceId, role);
+            // 角色变化后旧 WebUI 会话的权限已不可信：撤销该设备的所有 WebUI 会话，
+            // 设备重新打开 WebUI 时按新角色签发。
+            await _webUiSessions.RevokeDeviceSessionsAsync(request.DeviceId);
             return Ok(new { success = true, message = _loc["Devices_RoleUpdated"], role });
         }
 
@@ -161,16 +167,28 @@ namespace Baihua.Modules.Family.Controllers
         /// 被"已撤销设备重注册一律人工审批"拦截 → 删除服务器后重新扫码一直"等待授权"。
         /// </summary>
         [HttpPost("/mg/devices/revoke")]
-        public IActionResult UnpairDevice([FromBody] RevokeDeviceRequest request)
+        public async Task<IActionResult> UnpairDevice([FromBody] RevokeDeviceRequest request)
         {
             if (string.IsNullOrWhiteSpace(request?.DeviceId))
                 return BadRequest(new { error = _loc["Devices_DeviceIdRequired"] });
+
+            // 自助解绑只允许解绑自己：HMAC 签名只证明“持有 X-Device-Id 对应设备的密钥”，
+            // 请求体里的 deviceId 必须与签名设备一致，防止越权解绑其他设备。
+            var signedDeviceId = Request.Headers["X-Device-Id"].FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(signedDeviceId) ||
+                !string.Equals(signedDeviceId, request.DeviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                _logger.LogWarning("[Devices] 拒绝越权解绑：签名设备={SignedDeviceId}, 目标设备={TargetDeviceId}",
+                    signedDeviceId, request.DeviceId);
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "只能解绑当前设备" });
+            }
 
             var success = _deviceService.UnpairDevice(request.DeviceId);
             if (!success)
                 return BadRequest(new { error = _loc["Devices_DeviceNotFound"] });
 
             _logger.LogInformation("设备已解绑（客户端删除服务器），设备ID: {DeviceId}", request.DeviceId);
+            await _webUiSessions.RevokeDeviceSessionsAsync(request.DeviceId);
             return Ok(new { success = true, message = _loc["Devices_DeviceRevoked"] });
         }
 

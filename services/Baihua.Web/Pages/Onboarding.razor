@@ -1,5 +1,6 @@
 @page "/onboarding"
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize(Roles = "admin")]
 @inject Baihua.Web.Services.OnboardingService OnboardingService
 @inject Baihua.Web.Services.IApiService ApiService
 @inject Baihua.Web.Services.AIStatusService AIStatusService

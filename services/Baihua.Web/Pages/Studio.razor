@@ -1,4 +1,5 @@
 @page "/studio"
+@attribute [Authorize(Roles = "admin,family")]
 @using Baihua.Contracts.Draw
 @using Baihua.Web.Services
 @using Microsoft.AspNetCore.Components.Forms

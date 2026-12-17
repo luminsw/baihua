@@ -1,5 +1,6 @@
 @page "/qr-tool"
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize(Roles = "admin")]
 @using Baihua.Web.Components
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 

@@ -1,4 +1,5 @@
 @page "/"
+@attribute [Authorize(Roles = "admin,family")]
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 

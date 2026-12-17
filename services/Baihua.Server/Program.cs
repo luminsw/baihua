@@ -195,6 +195,7 @@ builder.Services.AddSingleton<DeviceService>();
 builder.Services.AddSingleton<ServerAddressService>();
 builder.Services.AddSingleton<RequestSignatureService>();
 builder.Services.AddSingleton<WebUINotificationService>();
+builder.Services.AddSingleton<WebUiSessionSyncService>();
 builder.Services.AddSingleton<IVaultNameResolver, VaultNameResolver>();
 builder.Services.AddSingleton<VaultSettingsService>();
 builder.Services.AddSingleton<VaultNoteIndexer>();
@@ -419,7 +420,7 @@ app.Use(async (context, next) =>
         "/mg/manifest", "/mg/file", "/mg/file_chunk", "/mg/cards",
         "/mg/vaults", "/mg/pair",
         "/mg/verify-token", "/mg/note-count",
-        "/mg/devices/revoke",
+        "/mg/devices",
         "/mg/device-backup",
         "/mg/learn/",
         "/mg/webui/session",
@@ -446,6 +447,32 @@ app.Use(async (context, next) =>
     var isTrustedBrowse = path.Contains("/browse")
         && AdminNetworkPolicy.IsAllowed(context.Connection.RemoteIpAddress, adminAllowedNets);
     var isPublicPath = publicApiPaths.Any(p => path.StartsWith(p));
+
+    // /mg/register-device 保持公开（新设备注册没有密钥可签），但若请求带了签名，
+    // 这里先验证并记录结果：控制器给已授权设备补发凭据时，需要设备令牌或有效签名，
+    // 不能仅凭公开的 deviceId 领取 accessToken / sharedSecret。
+    if (signatureService != null && path == "/mg/register-device"
+        && !string.IsNullOrEmpty(context.Request.Headers["X-Mobile-Signature"].FirstOrDefault()))
+    {
+        string? regBody = null;
+        if (context.Request.ContentLength > 0 &&
+            (context.Request.Method == "POST" || context.Request.Method == "PUT" || context.Request.Method == "PATCH"))
+        {
+            context.Request.EnableBuffering();
+            using var reader = new StreamReader(context.Request.Body, Encoding.UTF8, leaveOpen: true);
+            regBody = await reader.ReadToEndAsync();
+            context.Request.Body.Position = 0;
+        }
+        var regSignatureHeader = context.Request.Headers["X-Mobile-Signature"].FirstOrDefault();
+        var regDeviceId = context.Request.Headers["X-Device-Id"].FirstOrDefault();
+        context.Items["MobileSignatureVerified"] = signatureService.VerifySignature(
+            context.Request.Method,
+            context.Request.Path + context.Request.QueryString,
+            regBody,
+            regSignatureHeader,
+            regDeviceId,
+            allowRootSecret: true);
+    }
 
     if (signatureService != null &&
         mobileApiPaths.Any(p => path.StartsWith(p)) &&
@@ -493,8 +520,17 @@ app.Use(async (context, next) =>
 {
     var path = context.Request.Path.Value ?? "";
     var requiredCapability = DeviceCapabilityRules.GetRequiredCapability(path);
+    // WebUI 服务端（同机回环）调用 /api/vaults 别名浏览/批量取笔记，不携带移动端设备头；
+    // 局域网设备走该别名时必须走已授权设备校验；被撤销的设备不能再用旧派生密钥访问。
+    var remoteIp = context.Connection.RemoteIpAddress;
+    if (remoteIp != null && remoteIp.IsIPv4MappedToIPv6) remoteIp = remoteIp.MapToIPv4();
+    var isLoopbackRequest = remoteIp != null && System.Net.IPAddress.IsLoopback(remoteIp);
+    if (isLoopbackRequest && path.StartsWith("/api/vaults", StringComparison.OrdinalIgnoreCase))
+        requiredCapability = DeviceCapability.None;
+    var isDevicesPath = path.StartsWith("/mg/devices", StringComparison.OrdinalIgnoreCase);
     var needsDeviceAuth = path.StartsWith("/api/ai/chat", StringComparison.OrdinalIgnoreCase)
-        || requiredCapability != DeviceCapability.None;
+        || requiredCapability != DeviceCapability.None
+        || isDevicesPath;
     var isVaultSyncPath = vaultMobilePaths.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase));
 
     if (!needsDeviceAuth && !isVaultSyncPath)
@@ -853,4 +889,3 @@ static bool IsPrivateIpAddress(string host)
     }
     return false;
 }
-

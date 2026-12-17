@@ -1,4 +1,5 @@
 @page "/family/checkin"
+@attribute [Authorize(Roles = "admin,family")]
 @page "/checkin"
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
 @inject Baihua.Web.Services.IApiService ApiService

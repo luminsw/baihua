@@ -1,3 +1,4 @@
+using Baihua.Contracts.Devices;
 using Baihua.Web.Services;
 
 namespace Baihua.Web.Middleware;
@@ -24,6 +25,7 @@ public class AuthenticationMiddleware
         "/api/health",
         "/api/internal",
         "/api/auth/cli-token",
+        "/api/auth/device-sessions",
         "/hubs/status"
     };
 
@@ -53,11 +55,19 @@ public class AuthenticationMiddleware
         // 检查 CLI 一次性令牌（query string，优先于 Cookie）
         var cliToken = context.Request.Query["cli-token"].FirstOrDefault();
         var hadCliToken = !string.IsNullOrEmpty(cliToken);
-        var cliTokenValid = hadCliToken && authService.ValidateCliToken(cliToken!);
+        // 一次性兑换：令牌携带后端申请时的角色/设备身份，兑换后立即失效。
+        var cliInfo = hadCliToken ? authService.RedeemCliToken(cliToken!) : null;
+        var cliTokenValid = cliInfo != null
+            && DeviceRoles.IsValid(cliInfo.Role)
+            && DeviceRoles.Normalize(cliInfo.Role) != DeviceRoles.Guest;
         if (cliTokenValid)
         {
             // 生成正式认证令牌并写入 Cookie
-            var authToken = await authService.GenerateAuthTokenAsync();
+            var authToken = await authService.GenerateAuthTokenAsync(
+                cliInfo!.Role,
+                cliInfo.DeviceId,
+                cliInfo.DeviceName,
+                cliInfo.IsLocalAdmin);
             context.Response.Cookies.Append(AuthService.AuthCookieName, authToken, new CookieOptions
             {
                 Path = "/",

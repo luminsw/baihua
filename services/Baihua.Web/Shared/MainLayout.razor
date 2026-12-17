@@ -4,6 +4,7 @@
 @inject NavigationManager Navigation
 @inject OnboardingService OnboardingService
 @inject GlobalStateService GlobalStateService
+@inject WebUiUserService UserService
 @inject IConfiguration Configuration
 @inject IHttpClientFactory HttpClientFactory
 @inject ILogger<MainLayout> Logger
@@ -26,22 +27,28 @@
         </div>
 
         <div class="quick-grid" aria-label="常用入口">
-            <NavLink href="/" class="quick-link" title="花记设备">
-                <span class="quick-icon bi bi-phone"></span>
-                <span>设备</span>
-            </NavLink>
+            @if (_isAdmin)
+            {
+                <NavLink href="/" class="quick-link" title="花记设备">
+                    <span class="quick-icon bi bi-phone"></span>
+                    <span>设备</span>
+                </NavLink>
+            }
             <NavLink href="generate" class="quick-link" title="AI 生成知识库">
                 <span class="quick-icon bi bi-stars"></span>
                 <span>AI 生成</span>
             </NavLink>
-            <NavLink href="server-messages" class="quick-link" title="服务器互联">
-                <span class="quick-icon bi bi-hdd-network"></span>
-                <span>互联</span>
-            </NavLink>
-            <NavLink href="compute" class="quick-link" title="算力池">
-                <span class="quick-icon bi bi-lightning-charge"></span>
-                <span>算力池</span>
-            </NavLink>
+            @if (_isAdmin)
+            {
+                <NavLink href="server-messages" class="quick-link" title="服务器互联">
+                    <span class="quick-icon bi bi-hdd-network"></span>
+                    <span>互联</span>
+                </NavLink>
+                <NavLink href="compute" class="quick-link" title="算力池">
+                    <span class="quick-icon bi bi-lightning-charge"></span>
+                    <span>算力池</span>
+                </NavLink>
+            }
         </div>
 
         <NavMenu />
@@ -76,11 +83,14 @@
         </div>
 
         <div class="identity-strip" role="note" aria-label="当前身份与数据位置">
-            <span class="identity-item">👤 @L["Layout_Identity_Current"]</span>
-            <span class="identity-item">💾 @L["Layout_Identity_DataPath", _serverInfo?.DatabasePath ?? "~/.baihua/db/baihua.db"]</span>
-            @if (!string.IsNullOrWhiteSpace(_serverInfo?.ActualUrl ?? _serverInfo?.Url))
+            <span class="identity-item">👤 @IdentityText</span>
+            @if (_isAdmin)
             {
-                <span class="identity-item">🌐 @L["Layout_Identity_Share", _serverInfo?.ActualUrl ?? _serverInfo?.Url ?? ""]</span>
+                <span class="identity-item">💾 @L["Layout_Identity_DataPath", _serverInfo?.DatabasePath ?? "~/.baihua/db/baihua.db"]</span>
+                @if (!string.IsNullOrWhiteSpace(_serverInfo?.ActualUrl ?? _serverInfo?.Url))
+                {
+                    <span class="identity-item">🌐 @L["Layout_Identity_Share", _serverInfo?.ActualUrl ?? _serverInfo?.Url ?? ""]</span>
+                }
             }
         </div>
 
@@ -89,22 +99,25 @@
         </article>
     </main>
 
-    <div class="fab-container" id="fab-container">
-        <button class="fab-btn" id="fab-btn" title="系统工具" onclick="toggleFabMenu(event)">
-            <i class="bi bi-gear-fill"></i>
-        </button>
-        <div class="fab-menu" id="fab-menu" style="display:none">
-            <a href="health" class="fab-menu-item" onclick="closeFabMenu()">
-                <i class="bi bi-heart-pulse"></i> 健康检查
-            </a>
-            <a href="settings?tab=logs" class="fab-menu-item" onclick="closeFabMenu()">
-                    <i class="bi bi-journal-code"></i> 日志配置
+    @if (_isAdmin)
+    {
+        <div class="fab-container" id="fab-container">
+            <button class="fab-btn" id="fab-btn" title="系统工具" onclick="toggleFabMenu(event)">
+                <i class="bi bi-gear-fill"></i>
+            </button>
+            <div class="fab-menu" id="fab-menu" style="display:none">
+                <a href="health" class="fab-menu-item" onclick="closeFabMenu()">
+                    <i class="bi bi-heart-pulse"></i> 健康检查
                 </a>
-                <a href="log-errors" class="fab-menu-item" onclick="closeFabMenu()">
-                    <i class="bi bi-bug"></i> 错误日志
-                </a>
+                <a href="settings?tab=logs" class="fab-menu-item" onclick="closeFabMenu()">
+                        <i class="bi bi-journal-code"></i> 日志配置
+                    </a>
+                    <a href="log-errors" class="fab-menu-item" onclick="closeFabMenu()">
+                        <i class="bi bi-bug"></i> 错误日志
+                    </a>
+                </div>
             </div>
-        </div>
+    }
 </div>
 
 <style>
@@ -458,6 +471,21 @@
     private bool _showSystemMenu = false;
     private string? _serverDisplayName = null;
     private ServerAddressResponse? _serverInfo;
+    private WebUiUserInfo? _user;
+    private bool _isAdmin;
+
+    private string IdentityText
+    {
+        get
+        {
+            if (_user == null) return "当前身份：加载中…";
+            if (_user.IsLocalAdmin) return L["Layout_Identity_Current"];
+            var deviceName = _user.DeviceName;
+            return string.IsNullOrWhiteSpace(deviceName)
+                ? $"当前身份：{_user.RoleDisplayName}"
+                : $"当前身份：{_user.RoleDisplayName} · {deviceName}";
+        }
+    }
 
     private void ToggleSystemMenu() => _showSystemMenu = !_showSystemMenu;
 
@@ -465,6 +493,18 @@
     {
         Navigation.LocationChanged += OnLocationChanged;
         GlobalStateService.StateChanged += OnGlobalStateChanged;
+
+        try
+        {
+            _user = await UserService.GetAsync();
+            _isAdmin = _user.IsAdmin;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "[MainLayout] 加载当前 WebUI 身份失败");
+            _user = new WebUiUserInfo(false, Baihua.Contracts.Devices.DeviceRoles.Guest, null, null, false);
+            _isAdmin = false;
+        }
 
         // 异步检测 AI 配置状态（不阻塞渲染，避免后端未启动时白屏）
         _ = LoadAiStatusAsync();
@@ -560,7 +600,7 @@
 
             var status = await OnboardingService.GetStatusAsync();
             _apiConnectionError = false;
-            if (status.NeedsOnboarding && !Navigation.Uri.Contains("/onboarding") && !Navigation.Uri.Contains("/login"))
+            if (status.NeedsOnboarding && _isAdmin && !Navigation.Uri.Contains("/onboarding") && !Navigation.Uri.Contains("/login"))
             {
                 await InvokeAsync(() => Navigation.NavigateTo("onboarding"));
             }

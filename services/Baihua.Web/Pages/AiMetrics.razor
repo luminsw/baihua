@@ -1,5 +1,6 @@
 @page "/ai-metrics"
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
+@attribute [Authorize(Roles = "admin")]
 @using Baihua.Contracts.Metrics
 @inject Baihua.Web.Services.IApiService ApiService
 @implements IDisposable
