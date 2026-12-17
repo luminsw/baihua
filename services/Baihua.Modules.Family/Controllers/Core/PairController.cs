@@ -139,11 +139,16 @@ namespace Baihua.Modules.Family.Controllers
                         });
                     }
 
+                    // 已授权设备重新注册：同步移动端最新的花记名/系统名/IP，保证 WebUI 显示一致
+                    _deviceService.UpdateAuthorizedDeviceIdentity(
+                        request.DeviceId, request.DeviceName, request.SystemDeviceName, ipAddress);
+
+                    var effectiveDevice = _deviceService.GetAuthorizedDeviceById(request.DeviceId);
                     return Ok(new
                     {
                         message = _loc["Register_DeviceAuthorized"],
                         deviceId = request.DeviceId,
-                        deviceName = deviceName,
+                        deviceName = effectiveDevice?.DeviceName ?? deviceName,
                         serverName = serverName,
                         serverId = serverId,
                         ipAddress = ipAddress,

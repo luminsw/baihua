@@ -339,4 +339,53 @@ public class DeviceServiceAuthFlowTests : IDisposable
         Assert.NotEqual(old, fresh);
         Assert.Equal(fresh, service.GetPairCode());
     }
+
+    // ============ 花记名同步 ============
+
+    [Fact]
+    public void UpdateAuthorizedDeviceIdentity_updates_name_and_system_name()
+    {
+        var service = CreateService();
+        var request = service.SubmitLanDiscoveryRequest("旧花记名", deviceId: "android-rename");
+        service.AuthorizeDevice(request.RequestId);
+
+        var ok = service.UpdateAuthorizedDeviceIdentity(
+            "android-rename", "雅韵砚", "OSTA O1 Pro", "192.168.3.16");
+        Assert.True(ok);
+
+        using var ctx = _factory.Object.CreateDbContext();
+        var device = ctx.AuthorizedDevices.Single(d => d.DeviceId == "android-rename");
+        Assert.Equal("雅韵砚", device.DeviceName);
+        Assert.Equal("OSTA O1 Pro", device.SystemDeviceName);
+        Assert.Equal("192.168.3.16", device.IpAddress);
+    }
+
+    [Fact]
+    public void UpdateAuthorizedDeviceIdentity_rejects_name_collision()
+    {
+        var service = CreateService();
+        service.AutoAuthorizeDevice("望月台", deviceId: "device-a");
+        service.AutoAuthorizeDevice("杏雨院", deviceId: "device-b");
+
+        var ok = service.UpdateAuthorizedDeviceIdentity("device-b", "望月台", null);
+        Assert.True(ok); // 记录存在，只是名字保持原值
+
+        using var ctx = _factory.Object.CreateDbContext();
+        Assert.Equal("杏雨院", ctx.AuthorizedDevices.Single(d => d.DeviceId == "device-b").DeviceName);
+    }
+
+    [Fact]
+    public void AutoAuthorizeDevice_existing_device_updates_display_name()
+    {
+        var service = CreateService();
+        var (success, token, _) = service.AutoAuthorizeDevice("旧名", deviceId: "device-c");
+        Assert.True(success);
+
+        var (again, token2, _) = service.AutoAuthorizeDevice("新名", deviceId: "device-c");
+        Assert.True(again);
+        Assert.Equal(token, token2);
+
+        using var ctx = _factory.Object.CreateDbContext();
+        Assert.Equal("新名", ctx.AuthorizedDevices.Single(d => d.DeviceId == "device-c").DeviceName);
+    }
 }

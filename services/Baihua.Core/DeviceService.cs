@@ -568,6 +568,8 @@ namespace Baihua.Core;
                 : null;
             if (existing != null)
             {
+                // 已授权设备重新注册：顺手同步最新的花记名/系统名/IP（不影响令牌）
+                UpdateAuthorizedDeviceIdentity(existing.DeviceId, deviceName, systemDeviceName, ipAddress);
                 _logger.LogInformation("[AUTH-DIAG] Device already authorized: {DeviceName}, DeviceId={DeviceId}, AccessToken={AccessToken}",
                     deviceName, existing.DeviceId, existing.AccessToken);
                 return (true, existing.AccessToken, null);
@@ -850,6 +852,69 @@ namespace Baihua.Core;
 
             _logger.LogInformation("设备角色已更新: {DeviceName} ({DeviceId}) -> {Role}", device.DeviceName, deviceId, normalizedRole);
             _ = NotifyDeviceStatusChangedAsync("role_updated", device.DeviceName, null, deviceId: deviceId);
+            return true;
+        }
+
+        /// <summary>
+        /// 已授权设备重新注册时同步显示名/系统名/IP。
+        /// 移动端修改「花记名」后只有重新注册才能让 WebUI 显示新名字；
+        /// 同名冲突（另一台已授权设备占用该名字）时保留旧名，避免设备名碰撞。
+        /// </summary>
+        public bool UpdateAuthorizedDeviceIdentity(
+            string deviceId, string? deviceName, string? systemDeviceName, string? ipAddress = null)
+        {
+            if (string.IsNullOrWhiteSpace(deviceId))
+                return false;
+
+            using var dbContext = _dbContextFactory.CreateDbContext();
+            var device = dbContext.AuthorizedDevices
+                .FirstOrDefault(d => d.DeviceId == deviceId && d.Status == "Authorized");
+            if (device == null)
+                return false;
+
+            var changed = false;
+            var newName = deviceName?.Trim();
+            if (!string.IsNullOrEmpty(newName) &&
+                !string.Equals(device.DeviceName, newName, StringComparison.Ordinal))
+            {
+                var collision = dbContext.AuthorizedDevices.Any(d =>
+                    d.Status == "Authorized" &&
+                    d.DeviceId != deviceId &&
+                    d.DeviceName == newName);
+                if (collision)
+                {
+                    _logger.LogWarning("设备改名被拒绝（同名设备已授权）: {DeviceId} {OldName} -> {NewName}",
+                        deviceId, device.DeviceName, newName);
+                }
+                else
+                {
+                    device.DeviceName = newName;
+                    changed = true;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(systemDeviceName) &&
+                !string.Equals(device.SystemDeviceName, systemDeviceName, StringComparison.Ordinal))
+            {
+                device.SystemDeviceName = systemDeviceName.Trim();
+                changed = true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(ipAddress) &&
+                !string.Equals(ipAddress, "unknown", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(device.IpAddress, ipAddress, StringComparison.Ordinal))
+            {
+                device.IpAddress = ipAddress;
+                changed = true;
+            }
+
+            if (!changed)
+                return true;
+
+            device.UpdatedAt = DateTime.UtcNow;
+            dbContext.SaveChanges();
+            _logger.LogInformation("设备身份信息已更新: {DeviceName} ({DeviceId})", device.DeviceName, deviceId);
+            _ = NotifyDeviceStatusChangedAsync("identity_updated", device.DeviceName, null, deviceId: deviceId);
             return true;
         }
 
