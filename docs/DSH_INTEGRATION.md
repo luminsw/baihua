@@ -470,7 +470,7 @@ pkill -f "dsh web"; npx @deepseek-ai/dsh web
 | `~/.dsh/cordis.patch.yml` | DSH 侧插件 config（桥接 token / drawToken），用户目录、非 git 仓库 |
 | `services/Baihua.Web/appsettings.json`（本地工作区） | `DshApi__Token` 本地值；该文件带 **skip-worktree** 标记，本地改动不进入 git（git 内版本恒为 `""`） |
 | `~/.baihua/config/webui.env` | Linux 原生部署的 WebUI 环境变量（systemd EnvironmentFile） |
-| `~/.baihua/config/server.env` → `BAIHUA_AI_EXTERNAL_TOKEN` | **跨机**算力池/绘图/AI shim 鉴权；设置后跨机需 token，本机(10.0.0.0/8)仍免鉴权；留空=局域网信任。由 systemd `EnvironmentFile` 注入 |
+| `~/.baihua/config/server.env` → `BAIHUA_AI_EXTERNAL_TOKEN` | **跨机**算力池/绘图/AI shim 鉴权；设置后跨机需 token，本机/管理网段（loopback + `BAIHUA_ADMIN_ALLOWED_NETS`）免鉴权；算力池/shim 留空=局域网信任，`/api/dsh/*` 留空则非本机 fail-closed。由 systemd `EnvironmentFile` 注入 |
 
 > 本机 DSH 零配置：三个插件 apply/启动时调用 `/api/dsh/config` 自举拓扑（本机免鉴权），`/api/dsh/pool`
 > 返回 peer 能力目录，`baihua_draw(target=节点名)` 即可跨机按名调用。若要启用「跨机需 token」，在

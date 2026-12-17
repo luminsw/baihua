@@ -70,3 +70,70 @@
 2. 后端限流补 `options.RejectionStatusCode = 429`。
 3. `.env` 凭据文件 `chmod 600` + 轮换口令。
 4. 确认 routers 未把 8788/5177 映射到公网；若要公网访问，前置 TLS 与认证。
+
+---
+
+# 第二轮独立复测（2026-12-17 晚）
+
+## 范围与方式
+
+- 对象：第一轮修复后的 `HEAD 08378e3`，本机 `Baihua.Server`(8788) 与 `Baihua.Web`(5177)，前置 nginx `:80`（`/api/auth/` → 5177，其余 `/api/`、`/mg/`、`/hubs/` → 8788，并把 `X-Forwarded-For` 设为 `$proxy_add_x_forwarded_for`）。
+- 方式：换一套检查思路重新做代码审计 + 动态验证：重点看**代理/回环视角**、**静态资源豁免**、**免签名路径**、**未配置 token 的 fail-open**、**配置/权限/限流是否真正生效**、**依赖 CVE**。全程只记录状态码，不打印/落盘 token、Cookie、口令；虚构 vaultId / deviceId，未修改业务数据/配置。
+- 服务在测试前处于停止状态，验证用 `bh build` + `bh start server` / `bh start webui` 拉起，完成后停回。
+
+## 基线与修复后对照矩阵（来源：本机 loopback 与局域网 IP 192.168.3.19）
+
+| # | 探测项 | 修复前 | 修复后 | 结论 |
+|---|--------|--------|--------|------|
+| 1 | loopback 直连 5177 `POST /api/auth/cli-token` | 200 | 200 | 本机 `bh dashboard` 保留 |
+| 2 | LAN 直连 5177 `POST /api/auth/cli-token` | 403 | 403 | 保持拒绝 |
+| 3 | LAN 经 nginx `:80` `POST /api/auth/cli-token` | **200** | **403** | SEC-004 修复 |
+| 4 | loopback 经 nginx `POST /api/auth/cli-token` | 200 | 200 | 本机经代理仍可用 |
+| 5 | LAN 经 nginx + XFF `127.0.0.1` cli-token | **200** | **403** | SEC-004 修复 |
+| 6 | loopback 直连 5177 + XFF `10.1.2.3` cli-token | **200** | **403** | 移除硬编码 10/8 生效 |
+| 7 | LAN 直连 5177 + XFF `127.0.0.1` cli-token | 403 | 403 | 未信任直连代理 |
+| 8 | LAN 直连 5177 `GET /api/studio/uploads/nonexistent-probe.png` | **404** | **401** | SEC-005 修复 |
+| 9 | LAN 直连 5177 `GET /api/metrics/summary`（无 Cookie） | 401 | 401 | 认证边界正常 |
+| 10 | LAN 经 nginx `GET /api/vaults/nonexistent-probe-vault/browse` | **404** | **401** | SEC-006 修复 |
+| 11 | LAN 直连 8788 同一 `/browse` | **404** | **401** | SEC-006 修复 |
+| 12 | loopback 8788 同一 `/browse` | 404 | 404 | WebUI 回环浏览保留 |
+| 13 | LAN 经 nginx `GET /api/vaults/nonexistent-probe-vault/notes-batch` | 401 | 401 | HMAC 生效 |
+| 14 | LAN 经 nginx `GET /api/devices` | 403 | 403 | 管理 API 收敛保持 |
+| 15 | LAN 经 nginx `POST /mg/server-msg/inbox`（`{"content":"probe","fromServerId":""}`） | **400（通过口令门）** | **401 口令校验失败** | SEC-008 修复 |
+| 16 | loopback 8788 同一 inbox 探测 | — | **401 口令校验失败** | fail-closed |
+| 17 | LAN 经 nginx `GET /mg/pool/v1/models` | 200 | 200 | 残留：算力池 token 未配置的设计行为 |
+| 18 | LAN 经 nginx `GET /mg/capabilities` | 200 | 200 | 残留：同上 |
+| 19 | LAN 经 nginx `GET /api/health` | 404 | 404 | 无此路由 |
+| 20 | LAN 直连 5177 `GET /login` | 200 | 200 | 登录页正常 |
+| 21 | LAN 经 nginx `GET /`（未登录） | — | 302 | 跳登录页 |
+| 22 | LAN 经 nginx 无签名 `GET /mg/note-count` | — | **401** | SEC-007 修复 |
+| 23 | LAN 经 nginx 无签名 `POST /mg/verify-token` | — | **401** | SEC-007 修复 |
+| 24 | LAN 经 nginx 无签名 `POST /mg/file_chunk` | — | **401** | SEC-007 修复 |
+| 25 | LAN 经 nginx 无签名 `GET /mg/manifest?...` | 401 | 401 | 回归正常 |
+| 26 | loopback 8788 `GET /api/dsh/config` | — | 200 | 本机 DSH 自举不受影响 |
+| 27 | LAN 直连 8788 `GET /api/dsh/config` | — | 403 | 非本机被访问控制拒绝 |
+
+## 限流 / 权限 / 回归验证
+
+- **SEC-001 回归**：LAN 请求 `POST /mg/auth/config`（无设备头）第 31 次 → **429**；带 31 个随机 `X-Device-Id` 时，修复前 31 次全 401（可轮换桶），修复后前 30 次 401、第 31 次 **429**（SEC-011）；随后经 nginx 同端点直接 429（共享真实 IP 桶）；loopback 带 31 个随机头仍全 401（保留 portproxy 按设备分桶）。
+- **SEC-009 WebUI 限流**：回环直连 `/api/metrics/summary` 连续请求，窗口内前 300 次 401，第 301 次（含窗口内已有 2 次 `/api` 调用）起 **429**。
+- **SEC-010 令牌文件权限**：`~/.baihua/bin/data/auth-tokens.json` 由 `-rw-r--r--` 变为 **`-rw-------`**。
+- **构建**：`dotnet build services/BaiHua.slnx -c Release` 成功（0 错误，1 条既有 `xUnit2029` 警告）。
+- **测试**：`dotnet test tests/Baihua.Family.Tests/Baihua.Family.Tests.csproj -c Debug` → **2337/2337 通过**。`-c Release --no-build` 下 13 个 `WebApplicationFactory` 夹具用例报 `FileNotFoundException: bh-server`：原因是 `Baihua.Server.csproj` 在 Release 固定 `RuntimeIdentifier=linux-x64`，macOS 上测试输出里的 apphost 为 Linux ELF，与本次安全改动无关；`-c Debug` 全量通过。
+- **依赖扫描**：`dotnet list services/BaiHua.slnx package --vulnerable --include-transitive` 覆盖全部 12 个项目，**未发现易受攻击的包**。
+
+## 第二轮修复文件（未提交）
+
+- `services/Baihua.Web/Program.cs`：可信代理 `ForwardedHeaders`、cli-token 来源校验重构（仅 loopback + `BAIHUA_ADMIN_ALLOWED_NETS`）、`/api/*` 全局限流挂载。
+- `services/Baihua.Web/Middleware/AuthenticationMiddleware.cs`：`/api/*` 不走静态扩展名免认证。
+- `services/Baihua.Web/Services/AuthService.cs`：令牌文件 Unix 0600。
+- `services/Baihua.Server/Program.cs`：`/browse` 仅可信来源免 HMAC；补齐移动端 HMAC/public 路径清单；限流分区键不再信任非回环来源的 `X-Device-Id`。
+- `services/Baihua.Core/Security/AdminNetworkPolicy.cs`：IPv4-mapped IPv6 归一化。
+- `services/Baihua.Modules.Family/Services/ServerMessaging/ServerMessageService.cs`：收件箱 fail-closed + 固定时间比较。
+- `services/Baihua.Modules.Family/Controllers/DshController.cs`：非本机 token fail-closed + 固定时间比较。
+
+## 第二轮局限与残留
+
+- 仍然只在本机与同一局域网（192.168.3.19）测试，未做公网/跨网段验证；未做主动 SQLi/XSS/DoS/CSRF 利用。
+- 残留风险与设计取舍（算力池 token 未配置时的局域网信任、`/ws/devices` 无握手鉴权、`/api/internal/notify-state-change` 私有网段无鉴权、`/mcp` 远程 token 被前置访问控制拦截、portproxy 下 `X-Device-Id` 分区、HTTP Cookie 无 Secure、OpenObserve 口令轮换）详见 `SECURITY_ISSUES_2026-12-17.md` 的「残留风险 / 设计取舍」。
+- 服务互联收件箱改为 fail-closed 后，两端都需配置 `BAIHUA_SERVER_MSG_TOKEN`，否则收件箱一律 401（按设计）。

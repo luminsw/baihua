@@ -61,7 +61,9 @@ public static class AdminNetworkPolicy
     {
         if (remoteIp == null)
             return false;
-        if (IPAddress.IsLoopback(remoteIp) || remoteIp.ToString() == "127.0.0.1" || remoteIp.ToString() == "::1")
+        if (remoteIp.IsIPv4MappedToIPv6)
+            remoteIp = remoteIp.MapToIPv4();
+        if (IPAddress.IsLoopback(remoteIp))
             return true;
         foreach (var net in allowedNets)
         {

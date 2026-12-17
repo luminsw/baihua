@@ -8,6 +8,14 @@
 | SEC-001 | 签名限流超限返回 503 而非 429 | 低-中 | 已修复 |
 | SEC-002 | 局域网整段放行管理 API，且 cli-token 可自助提权 | 中 | 已修复（含 cli-token 代码加固） |
 | SEC-003 | 服务环境文件明文存放口令 | 中 | 已修复（权限；口令轮换待用户决策） |
+| SEC-004 | 经 nginx 反代访问 WebUI cli-token 仍可被局域网自助签发 | 中-高 | 已修复 |
+| SEC-005 | WebUI `/api/*` 因静态文件扩展名免认证 | 中 | 已修复 |
+| SEC-006 | 后端 `/browse` 路径免 HMAC 条件过宽 | 中 | 已修复 |
+| SEC-007 | 移动端 HMAC/访问控制路径清单缺漏 | 低-中 | 已修复 |
+| SEC-008 | 服务器互联收件箱 / DSH 配置端点未配置口令时 fail-open、非常量时间比较 | 中 | 已修复 |
+| SEC-009 | WebUI `/api/*` 限流策略已定义但未挂载 | 低 | 已修复 |
+| SEC-010 | WebUI 登录令牌文件 Unix 权限 0644 | 低 | 已修复 |
+| SEC-011 | 服务端限流按客户端可控的 `X-Device-Id` 分区，可轮换绕过 | 低-中 | 已修复 |
 
 ---
 
@@ -42,7 +50,7 @@
   4. 验证：用不在列表的局域网设备访问 `http://<mac-ip>:8788/api/devices` 应返回 403；列表内设备正常。
 - **修复记录**（2026-12-17，mac 部署机 192.168.3.19 实测）：
   - **配置侧**：备份 `server.env` 为 `server.env.bak-20261217-105958` 后，将 `BAIHUA_ADMIN_ALLOWED_NETS=192.168.3.0/24` 注释掉，退化为默认「仅 loopback」。用户决策由「收窄到单 IP」进一步收紧为「仅本机 loopback」——手机同步走 `/mg/*`（在访问控制中间件 publicPaths 中）不查网段，不受影响。
-  - **代码侧（新发现并一并修复）**：审计中发现 WebUI 的 `/api/auth/cli-token` 端点硬编码放行整个 RFC1918（含 `192.168/16`），不读 `BAIHUA_ADMIN_ALLOWED_NETS`——即使后端收窄，同网段设备仍可通过该端点自助签发 7 天管理员会话。已在 `services/Baihua.Web/Program.cs` 改为 `IsCliTokenSourceAllowed`：仅放行 loopback、`BAIHUA_ADMIN_ALLOWED_NETS` 显式网段、容器/代理专用网段（10/8、172.16/12、169.254/16，非家庭局域网段），**移除 `192.168/16` 宽泛放行**。这样与后端管理 API 同策略，且不破坏 Docker/WSL 部署的 bh dashboard。
+  - **代码侧（新发现并一并修复）**：审计中发现 WebUI 的 `/api/auth/cli-token` 端点硬编码放行整个 RFC1918（含 `192.168/16`），不读 `BAIHUA_ADMIN_ALLOWED_NETS`——即使后端收窄，同网段设备仍可通过该端点自助签发 7 天管理员会话。已在 `services/Baihua.Web/Program.cs` 改为 `IsCliTokenSourceAllowed`：第一轮仅放行 loopback、`BAIHUA_ADMIN_ALLOWED_NETS` 显式网段、容器/代理专用网段（10/8、172.16/12、169.254/16），**移除 `192.168/16` 宽泛放行**。**第二轮已进一步移除上述容器网段放行并接入可信代理转发头，见 SEC-004。**
   - **验证**（重建 webui + 重启两服务后，从 `192.168.3.19` 非 loopback 源实测）：
     - `POST /api/auth/cli-token` → **403**（修复前 200，提权链路已断）；
     - `GET /api/devices`、`/api/logs` → **403**；公开端点 `/api/health/simple` → 200；
@@ -65,14 +73,92 @@
 - **待办（用户决策）**：评估是否轮换 OpenObserve 口令（进 OpenObserve UI 改 root 口令；删卷重来会丢数据，不建议）。
 - **状态**：已修复（权限；口令轮换为可选的后续动作，非阻断项）。
 
+## SEC-004 · 经 nginx 反代访问 WebUI cli-token 仍可被局域网自助签发
+
+- **位置**：`services/Baihua.Web/Program.cs`（`UseForwardedHeaders` / `IsCliTokenSourceAllowed`）。
+- **证据**（第二轮基线）：局域网 `192.168.3.19` 经本机 nginx `:80` 访问 `POST /api/auth/cli-token` 返回 **200**（第一轮只测了直连 5177 的 403）；经 nginx 伪造 `X-Forwarded-For: 127.0.0.1` 也得 200；本机直连 5177 且带 `X-Forwarded-For: 10.1.2.3` 也得 200（因硬编码放行 10/8）。
+- **根因**：WebUI 未启用 `ForwardedHeaders`，经 nginx 转发后看到的是代理回环地址 `127.0.0.1`，命中 loopback 放行；第一轮代码还保留 10/8、172.16/12、169.254/16 等容器网段硬编码放行。
+- **修复**：WebUI 配置并启用 `ForwardedHeaders`（只信任 loopback 与 `BAIHUA_TRUSTED_PROXY_NETS` 显式声明的代理网段，且挂在路由/限流之前）；`IsCliTokenSourceAllowed` 仅放行 loopback 与 `BAIHUA_ADMIN_ALLOWED_NETS`，移除所有硬编码容器网段，并统一处理 IPv4-mapped IPv6 地址；`AdminNetworkPolicy.IsAllowed` 同步补齐 IPv4-mapped IPv6 归一化。
+- **验证**：loopback 直连/经 nginx `POST /api/auth/cli-token` → 200；局域网直连/经 nginx → 403；局域网经 nginx 伪造 XFF `127.0.0.1` → 403；loopback 带 XFF `10.1.2.3` → 403；局域网直连带 XFF `127.0.0.1` → 403。
+- **部署注意**：若容器/WSL/非回环代理部署确实需要从非 loopback 源调用 cli-token，必须在 WebUI 配置中显式声明 `BAIHUA_ADMIN_ALLOWED_NETS`（以及非 loopback 代理时的 `BAIHUA_TRUSTED_PROXY_NETS`）；当前 `bh` 工具链默认只把 `BAIHUA_ADMIN_ALLOWED_NETS` 写入 `server.env`、未写入 `webui.env`，使用这类部署形态时需手工同步。
+- **状态**：已修复。
+
+## SEC-005 · WebUI `/api/*` 因静态文件扩展名免认证
+
+- **位置**：`services/Baihua.Web/Middleware/AuthenticationMiddleware.cs`（`IsExemptPath`）。
+- **证据**：基线从局域网直连 5177 访问 `GET /api/studio/uploads/nonexistent-probe.png` 返回 404（请求已穿过认证中间件到达端点/静态文件管线，只是文件不存在），而 `/api/metrics/summary` 返回 401。
+- **影响**：任何以 `.css/.js/.png/.jpg/.svg/.woff...` 结尾的 `/api/*` 路径都可能绕过 WebUI 的登录检查；若存在接受此类路径的 API 端点（如上传/附件读取），将造成未认证读取。
+- **修复**：在静态扩展名判断之前增加规则：所有 `/api/` 路径（除上面已明确豁免的 `/api/health`、`/api/internal`、`/api/auth/cli-token` 外）一律不适用静态扩展名豁免。
+- **验证**：局域网直连 `GET /api/studio/uploads/nonexistent-probe.png` → **401**（修复前 404）；`/api/metrics/summary` 仍为 401；静态资源与 `/login` 正常。
+- **状态**：已修复。
+
+## SEC-006 · 后端 `/browse` 路径免 HMAC 条件过宽
+
+- **位置**：`services/Baihua.Server/Program.cs`（HMAC 签名中间件 `isWebUiBrowse`）。
+- **证据**：基线从局域网经 nginx 或直连 8788 请求 `GET /api/vaults/nonexistent-probe-vault/browse` 返回 404（已进入控制器，未校验 HMAC）；`/api/vaults/.../notes-batch` 则返回 401。对应 WebUI 服务端调用 `_vaultHttpClient` 走回环 `/browse` 且不带 HMAC。
+- **修复**：将 `path.Contains("/browse")` 的全来源免签名改为 `isTrustedBrowse`：仅在来源 IP 为 loopback / `BAIHUA_ADMIN_ALLOWED_NETS` 时免签名，其余来源仍要求移动端 HMAC。
+- **验证**：局域网经 nginx 与直连 8788 的 `/browse` 均 → **401**（修复前 404）；回环 8788 `/browse` 仍为 404（WebUI 服务端回环浏览功能保留）；局域网 `/notes-batch`、`/mg/manifest` 无签名仍 401。
+- **状态**：已修复。
+
+## SEC-007 · 移动端 HMAC/访问控制路径清单缺漏
+
+- **位置**：`services/Baihua.Server/Program.cs`（`mobileApiPaths`、`publicPaths`）。
+- **证据**（代码审计）：`/mg/verify-token`、`/mg/note-count`、`/mg/file_chunk` 未进入 HMAC 签名路径清单；访问控制 `publicPaths` 也缺 `/mg/note-count`、`/mg/file_chunk`。未签名 LAN 请求可能直达控制器或收到不同状态码。
+- **修复**：把三者补入 `mobileApiPaths`（`/mg/file_chunk`、`/mg/verify-token`、`/mg/note-count`），并在 `publicPaths` 补齐 `/mg/file_chunk`、`/mg/note-count`，使已签名移动端请求仍能通过访问控制、未签名请求被 HMAC 拒绝。
+- **验证**：局域网经 nginx 无签名请求 `/mg/note-count`、`POST /mg/verify-token`、`POST /mg/file_chunk` 均 → **401**；`/mg/manifest` 无签名仍 401；既有 `Baihua.Family.Tests` 全量测试（Debug）通过。
+- **状态**：已修复。
+
+## SEC-008 · 服务器互联收件箱 / DSH 端点口令 fail-open
+
+- **位置**：`services/Baihua.Modules.Family/Services/ServerMessaging/ServerMessageService.cs`（`ReceiveMessageAsync`）、`services/Baihua.Modules.Family/Controllers/DshController.cs`（`Authorize`）。
+- **证据**：`BAIHUA_SERVER_MSG_TOKEN` 未配置时 `/mg/server-msg/inbox` 跳过口令校验（基线 LAN 探测带空 `fromServerId` 返回 400 而非 401，证明已通过校验门）；`DshController` 在 `BAIHUA_AI_EXTERNAL_TOKEN` 未配置时对非本机返回 true；token 比较使用普通 `string.Equals`。本机当前均未配置这两个 token。
+- **修复**：两处均改为未配置即拒绝（fail-closed）；新增加固定时间比较（双方 SHA-256 后 `CryptographicOperations.FixedTimeEquals`）；`/mg/server-msg/inbox` 仍要求有效共享口令才允许落库。
+- **验证**：局域网经 nginx 与回环 8788 的 `POST /mg/server-msg/inbox` 探测（`{"content":"probe","fromServerId":""}`）均 → **401** `{"error":"口令校验失败"}`（修复前 LAN 为 400/通过校验门）；本机 `/api/dsh/config` 回环仍正常（见测试报告）。**运维变化**：服务器互联功能两端都需配置 `BAIHUA_SERVER_MSG_TOKEN`，未配置时收件箱按设计拒绝。
+- **状态**：已修复。
+
+## SEC-009 · WebUI `/api/*` 限流策略未挂载
+
+- **位置**：`services/Baihua.Web/Program.cs`（`AddRateLimiter` / 管线）。
+- **证据**（代码审计）：`options.AddPolicy("api", ...)` 已定义但无任何端点引用 `"api"` 策略，且管线未调用 `UseRateLimiter()`，实际无 `/api/*` 限流。
+- **修复**：改为 `GlobalLimiter`，仅对 `/api/*` 按客户端 IP 分区（300 次/分钟），并在 `UseRouting()` 后挂 `UseRateLimiter()`；不影响 Blazor SignalR 与静态资源。
+- **验证**：回环直连 `/api/metrics/summary` 连续请求，窗口内前 300 次返回 401，第 301 次（含此前 2 次窗口内 `/api` 调用）起返回 **429**。
+- **状态**：已修复。
+
+## SEC-010 · WebUI 登录令牌文件 Unix 权限 0644
+
+- **位置**：`services/Baihua.Web/Services/AuthService.cs`（`TokensFilePath` 读写）。
+- **证据**：mac 部署机 `~/.baihua/bin/data/auth-tokens.json` 为 `-rw-r--r--`，同机其他本地用户可读 7 天管理员会话令牌。
+- **修复**：新增 `RestrictToCurrentUser`，加载与保存令牌文件后（非 Windows）收紧为 `0600`。
+- **验证**：重启后 `ls -l ~/.baihua/bin/data/auth-tokens.json` → **`-rw-------`**。
+- **状态**：已修复。
+
+## SEC-011 · 限流分区键采信客户端可控的 `X-Device-Id`
+
+- **位置**：`services/Baihua.Server/Program.cs`（`ResolvePairPartitionKey`，用于 `pair` / `auth-config` 策略）。
+- **证据**：第二轮测试对 `/mg/auth/config` 连续 31 次请求每次更换随机 `X-Device-Id`，全部返回 401、无 429（每次命中新的分区桶），可无限轮换头绕过 30 次/分钟的上限。
+- **修复**：仅当来源为 loopback（同机调用 / portproxy / 受信反代）时才采信 `X-Device-Id` 分区；非 loopback 来源一律按真实来源 IP 分区（同时归一化 IPv4-mapped IPv6）。保留 loopback 下的按设备分区语义，避免 Windows portproxy 场景多设备共用一个桶。
+- **验证**：局域网直连 `192.168.3.19:8788` 带 31 个随机 `X-Device-Id`：前 30 次 **401**、第 31 次 **429**；随后经 nginx 请求同端点直接 **429**（共享同一真实 IP 桶）；回环直连带 31 个随机 `X-Device-Id` 仍全部 401（按设备分桶语义保留）。
+- **状态**：已修复。
+
 ---
 
 ## 已验证有效的安全控制（无需处理）
 
 登录/401 边界、生产 Swagger 关闭、HMAC 签名与派生设备密钥与防重放、设备授权、CORS 白名单、XFF 伪造未绕过、静态文件遍历与敏感文件不可达、错误响应无堆栈泄露。详见 `SECURITY_TEST_2026-12-17.md`。
 
+## 残留风险 / 设计取舍（未改动，待用户决策）
+
+- **算力池 / AI shim 在未配置 `BAIHUA_AI_EXTERNAL_TOKEN` 时按局域网信任（fail-open，文档既定设计）**：本机当前未配置该 token，第二轮仍观测到局域网经 nginx 访问 `GET /mg/pool/v1/models`、`GET /mg/capabilities` 返回 200。`docs/DSH_INTEGRATION.md` 与 `docs/LAN_COMPUTE_POOL.md` 明确记录该行为；若家里存在不可信终端，建议在 `server.env` 配置 `BAIHUA_AI_EXTERNAL_TOKEN` 并重启（会影响跨机调用，需同步 DSH 侧 `drawToken`/`poolToken`）。`/api/dsh/*` 与 `/mg/server-msg/inbox` 已改为未配置即拒绝。
+- **`/ws/devices` 移动端 WebSocket 无握手鉴权**：`services/Baihua.Modules.Family/FamilyModule.cs` 直接接受连接，读取 query 的 `deviceId`/`deviceName`，并下发 `server_info`；`DeviceWebSocketHub.BroadcastAsync` 在目标 `deviceId` 无匹配连接时会降级为全量广播。局域网任意客户端可连接并获取服务器身份、部分广播事件（设备名/知识库名等）。修复需移动端协议配合（带签名/设备令牌），本次未改。
+- **WebUI `/api/internal/notify-state-change` 接受私有网段无鉴权调用**：仅触发状态 SignalR 刷新，不返回业务数据；容器形态需私有网段回调，未收紧。
+- **限流按设备分区在 loopback/portproxy 场景仍信任 `X-Device-Id`**：为兼容 Windows `netsh portproxy`（所有客户端在服务端看来都是 loopback），该场景下仍可轮换设备头分桶；非 loopback 直连与 nginx 反代已改为按真实 IP 分区。
+- **`/mcp` 远程 token 客户端被前置访问控制 403**：访问控制中间件先于 MCP token 校验，非 loopback/管理网段即使携带正确 `BAIHUA_AI_EXTERNAL_TOKEN` 也返回 403（fail-closed，属功能不一致而非绕过）；MCP token 比较仍为普通字符串比较。
+- **HTTP 明文部署**：`webui_auth` Cookie 无 `Secure` 标志；启用 HTTPS 后应补上。
+- **OpenObserve 口令轮换**：SEC-003 权限已修复，口令是否轮换仍待用户决策。
+
 ## 后续建议
 
-- 依赖库漏洞扫描：`dotnet list package --vulnerable`（本次未做）。
+- 依赖库漏洞扫描（第二轮已执行）：`dotnet list services/BaiHua.slnx package --vulnerable --include-transitive` 覆盖 12 个项目，未发现易受攻击的包。
 - 确认公网暴露面：路由器端口转发 / 云隧道配置（本次仅测本机与同网段）。
+- 评估是否为 `/mg/pool/*`、`/mg/ai/*`、`/mg/capabilities` 启用 token（当前默认局域网信任）。
 - 若启用 HTTPS：为管理员 Cookie 补 `Secure` 标志（当前纯 HTTP 部署不加，否则 Cookie 无法回传）。

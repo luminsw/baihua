@@ -6,6 +6,7 @@ using System.Threading.RateLimiting;
 
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting.StaticWebAssets;
+using Microsoft.AspNetCore.HttpOverrides;
 
 
 using Polly.Extensions.Http;
@@ -369,19 +370,39 @@ builder.Services.AddScoped(sp => sp.GetRequiredService<IHttpClientFactory>().Cre
 // Add HttpContextAccessor for accessing HttpContext in Blazor components
 builder.Services.AddHttpContextAccessor();
 
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+    options.KnownProxies.Add(IPAddress.Loopback);
+    options.KnownProxies.Add(IPAddress.IPv6Loopback);
+    foreach (var part in (builder.Configuration["BAIHUA_TRUSTED_PROXY_NETS"] ?? "")
+                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+    {
+        if (System.Net.IPNetwork.TryParse(part, out var net))
+            options.KnownIPNetworks.Add(net);
+    }
+});
+
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = 429;
 
     // API 路由限流（只限 /api/*），不影响 Blazor SignalR / 静态文件
-    options.AddPolicy("api", httpContext =>
-        RateLimitPartition.GetFixedWindowLimiter(
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+    {
+        var path = httpContext.Request.Path.Value ?? "";
+        if (!path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
+            return RateLimitPartition.GetNoLimiter("non-api");
+        return RateLimitPartition.GetFixedWindowLimiter(
             partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
             factory: _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = 300,
                 Window = TimeSpan.FromMinutes(1)
-            }));
+            });
+    });
 });
 
 WebApplication app;
@@ -409,7 +430,9 @@ if (basePath != "/")
     app.UsePathBase(basePath);
 }
 
+app.UseForwardedHeaders();
 app.UseRouting();
+app.UseRateLimiter();
 // 直接运行 apphost（非 dotnet run）时启用 Static Web Assets，否则静态资源 0 字节
 StaticWebAssetsLoader.UseStaticWebAssets(app.Environment, app.Configuration);
 
@@ -563,37 +586,21 @@ app.MapGet("/api/company-accounting/invoices/{id:guid}/attachment", async (
 
 // CLI 一次性令牌端点：仅供本机/宿主机调用，用于命令行一键授权
 // SEC-002：此端点签发的 token 经 ?cli-token= 可换取 7 天管理员会话，等同 WebUI 完全控制，
-// 因此来源校验必须与后端管理 API 同策略，不能默认信任整个 RFC1918（尤其 192.168/16
-// 正是家庭局域网段——同网段任意设备可自助提权）。放行来源：
-//   1) loopback（本机 bh dashboard）；
-//   2) BAIHUA_ADMIN_ALLOWED_NETS 显式配置的管理网段（与后端 AdminNetworkPolicy 同语义）；
-//   3) 容器/代理专用网段 10/8、172.16/12、169.254/16：Docker Desktop 端口映射后容器内
-//      看到的是网管/桥接网段、kind/k3s Pod 网段、WSL/wslc 的 link-local 端口代理，
-//      不放行会让这些部署形态下宿主机的 bh dashboard 被 403。这些网段不会是家庭局域网设备。
-// 注意：192.168/16 已从放行列表移除；若某个容器部署确实使用该段，请在
-// BAIHUA_ADMIN_ALLOWED_NETS 中显式声明，而非恢复这里的宽泛放行。
-static bool IsCliTokenSourceAllowed(System.Net.IPAddress? remoteIp)
+// 因此来源校验必须与后端管理 API 同策略：只放行 loopback 与 BAIHUA_ADMIN_ALLOWED_NETS
+// 显式配置的管理网段，不再默认信任任何 RFC1918/容器网段（10/8、172.16/12 常被家庭局域网使用）。
+// 反向代理部署时依赖 UseForwardedHeaders（仅信任 loopback + BAIHUA_TRUSTED_PROXY_NETS），
+// 这样经 nginx 转发的局域网请求会按真实来源 IP 判定，而不是按代理的回环地址放行。
+static bool IsCliTokenSourceAllowed(System.Net.IPAddress? remoteIp, IConfiguration configuration)
 {
     if (remoteIp == null)
         return false;
-    if (IPAddress.IsLoopback(remoteIp) || remoteIp.ToString() is "127.0.0.1" or "::1")
+    if (remoteIp.IsIPv4MappedToIPv6)
+        remoteIp = remoteIp.MapToIPv4();
+    if (IPAddress.IsLoopback(remoteIp))
         return true;
 
-    // 容器/代理专用网段（不含 192.168/16）
-    var containerNets = new[]
-    {
-        new System.Net.IPNetwork(IPAddress.Parse("10.0.0.0"), 8),
-        new System.Net.IPNetwork(IPAddress.Parse("172.16.0.0"), 12),
-        new System.Net.IPNetwork(IPAddress.Parse("169.254.0.0"), 16),
-    };
-    foreach (var net in containerNets)
-    {
-        try { if (net.Contains(remoteIp)) return true; }
-        catch { /* 地址族不匹配，跳过 */ }
-    }
-
     // 显式配置的管理网段（逗号分隔 CIDR），与后端 AdminNetworkPolicy 同语义
-    var raw = Environment.GetEnvironmentVariable("BAIHUA_ADMIN_ALLOWED_NETS");
+    var raw = configuration["BAIHUA_ADMIN_ALLOWED_NETS"];
     if (!string.IsNullOrWhiteSpace(raw))
     {
         foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -608,10 +615,10 @@ static bool IsCliTokenSourceAllowed(System.Net.IPAddress? remoteIp)
     return false;
 }
 
-app.MapPost("/api/auth/cli-token", (HttpContext context, Baihua.Web.Services.AuthService authService) =>
+app.MapPost("/api/auth/cli-token", (HttpContext context, Baihua.Web.Services.AuthService authService, IConfiguration configuration) =>
 {
     var remoteIp = context.Connection.RemoteIpAddress;
-    if (!IsCliTokenSourceAllowed(remoteIp))
+    if (!IsCliTokenSourceAllowed(remoteIp, configuration))
     {
         return Results.Json(new { error = "Forbidden", message = "CLI token 仅允许本机或管理网段请求" }, statusCode: 403);
     }

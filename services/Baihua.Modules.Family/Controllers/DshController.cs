@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Baihua.Modules.Family.Services.ComputePool;
 using Microsoft.AspNetCore.Mvc;
 
@@ -91,17 +93,27 @@ public class DshController : ControllerBase
                 return true;
         }
 
-        // 否则要求 BAIHUA_AI_EXTERNAL_TOKEN
+        // 否则要求 BAIHUA_AI_EXTERNAL_TOKEN；未配置时 fail-closed
         var expected = _configuration["BAIHUA_AI_EXTERNAL_TOKEN"] ?? "";
         if (string.IsNullOrEmpty(expected))
-            return true;
+            return false;
 
         var auth = Request.Headers.Authorization.FirstOrDefault();
-        if (!string.IsNullOrEmpty(auth) && auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-            return string.Equals(auth["Bearer ".Length..].Trim(), expected, StringComparison.Ordinal);
-        var token = Request.Headers["X-Server-Token"].FirstOrDefault();
-        if (string.Equals(token, expected, StringComparison.Ordinal)) return true;
+        if (!string.IsNullOrEmpty(auth) && auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+            && TokenEquals(auth["Bearer ".Length..].Trim(), expected))
+            return true;
+        if (TokenEquals(Request.Headers["X-Server-Token"].FirstOrDefault(), expected))
+            return true;
         var q = Request.Query["token"].FirstOrDefault() ?? Request.Query["x-server-token"].FirstOrDefault();
-        return string.Equals(q, expected, StringComparison.Ordinal);
+        return TokenEquals(q, expected);
+    }
+
+    private static bool TokenEquals(string? provided, string expected)
+    {
+        if (string.IsNullOrEmpty(provided))
+            return false;
+        var providedHash = SHA256.HashData(Encoding.UTF8.GetBytes(provided));
+        var expectedHash = SHA256.HashData(Encoding.UTF8.GetBytes(expected));
+        return CryptographicOperations.FixedTimeEquals(providedHash, expectedHash);
     }
 }

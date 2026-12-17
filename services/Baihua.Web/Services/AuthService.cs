@@ -102,6 +102,7 @@ public class AuthService
 
             if (File.Exists(TokensFilePath))
             {
+                RestrictToCurrentUser(TokensFilePath);
                 var json = File.ReadAllText(TokensFilePath);
                 var tokens = JsonSerializer.Deserialize<Dictionary<string, DateTime>>(json);
                 if (tokens != null)
@@ -112,6 +113,22 @@ public class AuthService
         {
             // 文件损坏时使用空字典
             _activeTokens = new ConcurrentDictionary<string, DateTime>();
+        }
+    }
+
+    /// <summary>Linux/macOS 上把令牌文件收紧为仅当前用户可读写（0600）。</summary>
+    private static void RestrictToCurrentUser(string path)
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+        try
+        {
+            if (File.Exists(path))
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+        catch
+        {
+            // 权限收紧失败不影响登录功能
         }
     }
 
@@ -131,6 +148,7 @@ public class AuthService
                 var json = JsonSerializer.Serialize(_activeTokens.ToDictionary(
                     kvp => kvp.Key, kvp => kvp.Value));
                 File.WriteAllText(TokensFilePath, json);
+                RestrictToCurrentUser(TokensFilePath);
             }
         }
         catch (Exception)

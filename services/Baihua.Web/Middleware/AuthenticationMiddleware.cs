@@ -146,6 +146,11 @@ public class AuthenticationMiddleware
                 return true;
         }
 
+        // API 路由不能因扩展名（如 /api/studio/uploads/x.png）绕过认证；
+        // API 自身的豁免路径（/api/health、/api/internal、/api/auth/cli-token）已在上面匹配
+        if (path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
+            return false;
+
         // 检查静态文件扩展名
         foreach (var ext in StaticExtensions)
         {

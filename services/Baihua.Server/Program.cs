@@ -258,12 +258,20 @@ builder.Services.AddRateLimiter(options =>
 
 static string ResolvePairPartitionKey(HttpContext httpContext)
 {
-    var deviceId = httpContext.Request.Headers["X-Device-Id"].FirstOrDefault();
-    if (!string.IsNullOrWhiteSpace(deviceId))
-        return $"dev:{deviceId}";
+    var remoteIp = httpContext.Connection.RemoteIpAddress;
+    if (remoteIp is not null && remoteIp.IsIPv4MappedToIPv6)
+        remoteIp = remoteIp.MapToIPv4();
 
-    // 没有设备标识时退回来源 IP；再取不到（同机 loopback 等）用一个固定桶
-    return $"ip:{httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+    // 仅 loopback（同机调用 / portproxy / 受信反代）才采信 X-Device-Id 分区：
+    // 非 loopback 来源（局域网直连等）改用真实来源 IP，防止用随机 X-Device-Id 轮换绕过限流。
+    if (remoteIp is not null && System.Net.IPAddress.IsLoopback(remoteIp))
+    {
+        var deviceId = httpContext.Request.Headers["X-Device-Id"].FirstOrDefault();
+        if (!string.IsNullOrWhiteSpace(deviceId))
+            return $"dev:{deviceId}";
+    }
+
+    return $"ip:{remoteIp?.ToString() ?? "unknown"}";
 }
 
 builder.Services.AddHealthChecks()
@@ -400,8 +408,9 @@ app.Use(async (context, next) =>
         "/api/vaults",
         "/api/sync/notes", "/api/sync/system", "/api/sync",
         "/mobile-vaults/push", "/mobile-vaults/unpush",
-        "/mg/manifest", "/mg/file", "/mg/cards",
+        "/mg/manifest", "/mg/file", "/mg/file_chunk", "/mg/cards",
         "/mg/vaults", "/mg/pair",
+        "/mg/verify-token", "/mg/note-count",
         "/mg/devices/revoke",
         "/mg/device-backup",
         "/mg/learn/",
@@ -423,12 +432,15 @@ app.Use(async (context, next) =>
     // 配对引导路径：此时设备还没有专属密钥，只能用二维码里的根密钥签名
     var bootstrapPaths = new[] { "/mg/pair" };
 
-    var isWebUiBrowse = path.Contains("/browse");
+    // WebUI 服务端浏览知识库走 /api/vaults/{id}/browse（回环调用、不带 HMAC）；
+    // 只有 loopback/管理网段才允许免签名，否则局域网可借 /browse 绕过签名读取知识库列表
+    var isTrustedBrowse = path.Contains("/browse")
+        && AdminNetworkPolicy.IsAllowed(context.Connection.RemoteIpAddress, adminAllowedNets);
     var isPublicPath = publicApiPaths.Any(p => path.StartsWith(p));
 
     if (signatureService != null &&
         mobileApiPaths.Any(p => path.StartsWith(p)) &&
-        !isWebUiBrowse &&
+        !isTrustedBrowse &&
         !isPublicPath)
     {
         string? body = null;
@@ -533,7 +545,8 @@ app.Use(async (context, next) =>
         "/api/sync/notes", "/api/sync/system", "/api/sync",
         "/api/discovery", "/mg/discovery",
         "/mobile-vaults/push", "/mobile-vaults/unpush",
-        "/mg/vaults", "/mg/manifest", "/mg/file", "/mg/cards",
+        "/mg/vaults", "/mg/manifest", "/mg/file", "/mg/file_chunk", "/mg/cards",
+        "/mg/note-count",
         "/mg/learn/",
         "/mg/pair", "/mg/pair/check",
         "/mg/register-device",

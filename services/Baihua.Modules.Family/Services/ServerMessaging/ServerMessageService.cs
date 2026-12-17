@@ -5,6 +5,8 @@ using Baihua.Core.Services;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace Baihua.Modules.Family.Services.ServerMessaging;
 
@@ -23,8 +25,17 @@ public class ServerMessageService
     private readonly Microsoft.AspNetCore.SignalR.IHubContext<Baihua.Core.Hubs.ServerMessageHub> _hub;
     private readonly ILogger<ServerMessageService> _logger;
 
-    /// <summary>本机共享口令（BAIHUA_SERVER_MSG_TOKEN）。未配置则接收端不做口令校验。 </summary>
+    /// <summary>本机共享口令（BAIHUA_SERVER_MSG_TOKEN）。未配置则拒绝接收对端消息（fail-closed）。</summary>
     public string LocalToken => _configuration["BAIHUA_SERVER_MSG_TOKEN"] ?? "";
+
+    private static bool FixedTimeTokenEquals(string? provided, string expected)
+    {
+        if (string.IsNullOrEmpty(provided))
+            return false;
+        var providedHash = SHA256.HashData(Encoding.UTF8.GetBytes(provided));
+        var expectedHash = SHA256.HashData(Encoding.UTF8.GetBytes(expected));
+        return CryptographicOperations.FixedTimeEquals(providedHash, expectedHash);
+    }
 
     public ServerMessageService(
         IDbContextFactory<FamilyDbContext> dbFactory,
@@ -238,13 +249,15 @@ public class ServerMessageService
         if (string.IsNullOrWhiteSpace(request.Content))
             return (false, "消息内容为空");
 
-        // 口令校验：本机配置了口令则必须匹配
+        // 口令校验：未配置或口令不匹配一律拒绝（home 部署此前 fail-open，任何局域网主机可伪造消息落库）
         var localToken = LocalToken;
-        if (!string.IsNullOrEmpty(localToken))
+        if (string.IsNullOrEmpty(localToken))
         {
-            if (string.IsNullOrEmpty(tokenHeader) || !string.Equals(tokenHeader, localToken, StringComparison.Ordinal))
-                return (false, "口令校验失败");
+            _logger.LogWarning("[ServerMsg] BAIHUA_SERVER_MSG_TOKEN 未配置，拒绝接收对端消息");
+            return (false, "口令校验失败");
         }
+        if (!FixedTimeTokenEquals(tokenHeader, localToken))
+            return (false, "口令校验失败");
 
         // 登记/更新对端（按 ServerId 去重）
         if (!string.IsNullOrWhiteSpace(request.FromServerId))
