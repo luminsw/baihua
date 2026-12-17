@@ -59,7 +59,7 @@ DSH 装在 `~/.dsh/`，插件挂在哪个 profile **取决于你用哪个入口*
 |---|---|---|
 | `baihua-dsh-plugin` | `/dsh-bridge/status` 仍返回 200（DSH 侧是活的），但 `baihua_draw*` / `baihua_medical_*` 连不上百花；`bh_*` 报 `bh` 不存在或执行失败 | 装百花服务并确认 `bh status` 正常；纯 DSH 机器可只留桥、把 `drawGatewayUrl`/`drawToken` 留空 |
 | `baihua-local-ai-dsh-plugin` | `local_ai_small_task` 明确报错（不是静默降级），主 agent 回退远程模型；`/dsh-local-ai/status` 模型列表为空 | macOS：`bh mlx start`（默认 `:8010/v1`，插件自动探测）；Windows/Linux：起 OVMS `:8000`；没有本机模型的机器可以不装 |
-| `hysteria-dsh-plugin` | 默认 `autoStart` 会在 DSH 启动时尝试拉起代理，缺 `hysteria` 二进制时 spawn `ENOENT` 刷日志 | 没装代理的机器：整段删掉该插件的 config（§2.6），或 `autoStart: false`，或干脆不装 |
+| `hysteria-dsh-plugin` | 默认 `autoStart` 会在 DSH 启动时尝试拉起代理，缺 `hysteria` 二进制时 spawn `ENOENT` 刷日志；**路径写错**也是这个症状（`auth-proxy ✅` 但 `hysteria ❌`、7890/1080 没监听） | 没装代理的机器：整段删掉该插件的 config（§2.6），或 `autoStart: false`，或干脆不装；装了先 `which hysteria`，把 `hysteriaBin` 写成它的绝对路径（macOS Homebrew 是 `/opt/homebrew/bin/hysteria`） |
 | `openvino-dsh-plugin` | `openvino_env_diag` 报"未安装 bindings / OVMS 未运行"；`openvino_status` 仍能扫模型目录并报"已下载未注册"；`openvino_bench`/`openvino_convert --dryRun=false` 需要 python + optimum | 状态类工具零配置可用；要推理/转换再装 OpenVINO 运行时（建议独立 venv，用 `config.pythonCmd` 指过去，别污染 OVMS 自带解释器） |
 | `@luminsw/icon-standard` | `icon_render` 报"没有找到 Chrome/Edge" | 装一个支持 `--headless=new --screenshot` 的浏览器，或设 `CHROME=<可执行文件绝对路径>`；**macOS 不会自动探测** `/Applications/Google Chrome.app`，要显式传 `icon_render.browser` 或设 `CHROME`；`icon_blueprint`/`icon_audit` 不依赖浏览器 |
 
@@ -264,7 +264,7 @@ DSH 配置分两层，都是 YAML patch，**同一 id 在两层都 insert 会报
 - id: dsh-hysteria-proxy          # 机器上没有 Hysteria 代理就整段删掉（默认路径不对会 ENOENT 刷屏）
   config:
     home: '~/myhysteria'
-    hysteriaBin: '~/myhysteria/hysteria-windows-amd64.exe'   # 其它平台换成对应二进制名
+    hysteriaBin: '~/myhysteria/hysteria-windows-amd64.exe'   # 其它平台换成对应二进制名；macOS Homebrew 是 /opt/homebrew/bin/hysteria（先 which hysteria 确认）
     autoStart: false             # 不想随 DSH 自动拉起就关
 
 - id: hmr                         # 覆盖默认 hmr 的 watch root，指向插件源码目录
@@ -448,3 +448,9 @@ Windows 主力机同日升到 `0.3.0-rc.1`。升级后插件页出现 5 个「�
     `openvino-dsh-plugin` 停在 0.1.0、`win-shell-dsh-plugin` 干脆没装）。后果就是"插件仓库里
     `package.json` 已经改好，插件页仍显示异常 / 行被停用"。本机开发按 §2.3 选单插件 bundle；
     继续用聚合包的机器要先在 `~/src/dsh-plugins` 里 `pnpm install` 把副本刷到新 commit。
+11. **hysteria 的 `hysteriaBin` 必须写实际绝对路径**——macOS Homebrew 是 `/opt/homebrew/bin/hysteria`
+    （Intel 是 `/usr/local/bin/hysteria`），**不是** `~/homebrew/bin/hysteria`。路径不对时插件每 30 秒
+    重试一次并写 `spawn ... ENOENT`（`~/.hysteria/client.log` / `diag.log`）；`proxy_status` 的表现是
+    `auth-proxy ✅` 但 `hysteria ❌`、7890/1080 未监听。先 `which hysteria` 确认，改
+    `~/.dsh/profiles/<profile>/cordis.patch.yml` 的 `hysteriaBin`，再 `set_bundle` 关→开重载即可
+    （2026-12-17 macOS 实测：`/Users/<你>/homebrew/bin/hysteria` → `/opt/homebrew/bin/hysteria` 后恢复）。
