@@ -1678,6 +1678,27 @@
   <data name="Devices_ColAuthorizedTime" xml:space="preserve">
     <value>授权时间</value>
   </data>
+  <data name="Devices_ColRole" xml:space="preserve">
+    <value>角色</value>
+  </data>
+  <data name="Devices_RoleAdmin" xml:space="preserve">
+    <value>管理员</value>
+  </data>
+  <data name="Devices_RoleFamily" xml:space="preserve">
+    <value>家庭成员</value>
+  </data>
+  <data name="Devices_RoleGuest" xml:space="preserve">
+    <value>访客</value>
+  </data>
+  <data name="Devices_RoleUpdated" xml:space="preserve">
+    <value>设备角色已更新</value>
+  </data>
+  <data name="Devices_RoleUpdateFailed" xml:space="preserve">
+    <value>修改角色失败: {0}</value>
+  </data>
+  <data name="Devices_RoleHint" xml:space="preserve">
+    <value>管理员可管理设备；家庭成员可使用移动端全部功能并访问 WebUI；访客仅可使用移动端基础功能，不能访问 WebUI。</value>
+  </data>
   <data name="Devices_Revoke" xml:space="preserve">
     <value>撤销授权</value>
   </data>

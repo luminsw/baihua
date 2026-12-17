@@ -79,6 +79,7 @@ public static class DatabaseInitializer
                     await EnsureCompanyTransactionColumnsAsync(context, logger, cancellationToken);
                     await EnsureCompanyCategoryColumnsAsync(context, logger, cancellationToken);
                     await EnsureCompanyInvoiceColumnsAsync(context, logger, cancellationToken);
+                    await EnsureAuthorizedDeviceRoleColumnAsync(context, logger, cancellationToken);
                 }
 
                 var tables = context.Model.GetEntityTypes()
@@ -335,12 +336,27 @@ public static class DatabaseInitializer
                 "ALTER TABLE \"CompanyInvoices\" ADD COLUMN \"AttachmentUploadedAt\" TEXT NULL;")
         ], cancellationToken);
 
+    /// <summary>
+    /// 移动端权限控制：为老库的 AuthorizedDevices 补 Role 列（默认 family，幂等）。
+    /// 表不存在时跳过（新库由 EF 按新模型直接建表）。
+    /// </summary>
+    public static Task EnsureAuthorizedDeviceRoleColumnAsync(
+        DbContext context,
+        ILogger logger,
+        CancellationToken cancellationToken = default)
+        => EnsureCompanySqliteColumnsAsync(context, logger, "AuthorizedDevices",
+        [
+            ("Role",
+                "ALTER TABLE \"AuthorizedDevices\" ADD COLUMN \"Role\" TEXT NOT NULL DEFAULT 'family';")
+        ], cancellationToken, "设备角色");
+
     private static async Task EnsureCompanySqliteColumnsAsync(
         DbContext context,
         ILogger logger,
         string table,
         (string Name, string AlterSql)[] columns,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string logCategory = "公司记账")
     {
         if (!context.Database.IsSqlite()) return;
 
@@ -374,11 +390,11 @@ public static class DatabaseInitializer
             try
             {
                 await context.Database.ExecuteSqlRawAsync(alterSql, cancellationToken);
-                logger.LogInformation("公司记账：{Table} 已补 {Column} 列", table, name);
+                logger.LogInformation("{Category}：{Table} 已补 {Column} 列", logCategory, table, name);
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "公司记账：{Table} 补 {Column} 列失败（继续，稍后可重试）", table, name);
+                logger.LogWarning(ex, "{Category}：{Table} 补 {Column} 列失败（继续，稍后可重试）", logCategory, table, name);
             }
         }
     }

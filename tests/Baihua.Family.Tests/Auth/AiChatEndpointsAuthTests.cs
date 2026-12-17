@@ -159,6 +159,55 @@ public class AiChatEndpointsAuthTests : IClassFixture<AiChatEndpointsAuthFixture
         var resp = await _fx.Client.SendAsync(req);
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
     }
+
+    // ---------- 角色权限：移动端访问 WebUI ----------
+
+    [Fact]
+    public async Task WebUiSession_GuestDevice_Returns403()
+    {
+        const string path = "/mg/webui/session";
+        var sig = _fx.Sign("POST", path, null, "guest-device-001");
+        using var req = new HttpRequestMessage(HttpMethod.Post, path);
+        req.Headers.Add("X-Mobile-Signature", sig);
+        req.Headers.Add("X-Device-Id", "guest-device-001");
+        req.Headers.Add("X-Device-Token", "guest-access-token");
+        var resp = await _fx.Client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+        Assert.Contains("访客", await resp.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task WebUiSession_FamilyDevice_ReturnsSessionUrl()
+    {
+        const string path = "/mg/webui/session";
+        var sig = _fx.Sign("POST", path, null);
+        using var req = new HttpRequestMessage(HttpMethod.Post, path);
+        req.Headers.Add("X-Mobile-Signature", sig);
+        req.Headers.Add("X-Device-Id", PairedDeviceId);
+        req.Headers.Add("X-Device-Token", "test-access-token");
+        var resp = await _fx.Client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        var json = await resp.Content.ReadAsStringAsync();
+        Assert.Contains("cli-token=test-cli-token", json);
+        Assert.Contains("\"role\":\"family\"", json);
+    }
+
+    [Fact]
+    public async Task WebUiSession_FamilyDeviceWithoutDeviceToken_Returns403()
+    {
+        const string path = "/mg/webui/session";
+        const string body = "{\"client\":\"no-token\"}";
+        var sig = _fx.Sign("POST", path, body);
+        using var req = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = new StringContent(body, Encoding.UTF8, "application/json")
+        };
+        req.Headers.Add("X-Mobile-Signature", sig);
+        req.Headers.Add("X-Device-Id", PairedDeviceId);
+        var resp = await _fx.Client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+        Assert.Contains("设备令牌无效", await resp.Content.ReadAsStringAsync());
+    }
 }
 
 /// <summary>
@@ -186,6 +235,9 @@ public sealed class AiChatEndpointsAuthFixture : IDisposable
     /// <summary>该知识库的磁盘目录（存在且为空 → 清单为空但 200）</summary>
     public string VaultPath { get; }
 
+    /// <summary>WebUI 一次性令牌 stub（/mg/webui/session 内部回环调用）</summary>
+    public StubHttpServer WebUiStub { get; }
+
     public AiChatEndpointsAuthFixture()
     {
         // ---- 环境变量隔离：不污染真实数据目录 ----
@@ -198,6 +250,11 @@ public sealed class AiChatEndpointsAuthFixture : IDisposable
 
         VaultPath = Path.Combine(_tempHome, "vaults", "测试知识库");
         Directory.CreateDirectory(Path.Combine(VaultPath, "notes"));
+
+        WebUiStub = new StubHttpServer(new Dictionary<string, (int Status, string ContentType, string Body)>
+        {
+            ["/api/auth/cli-token"] = (200, "application/json", "{\"token\":\"test-cli-token\"}")
+        });
 
         // ---- 预建库表（family / vault 同库，AI 表由 host 的 DatabaseInitializer 建） ----
         var familyDbPath = Path.Combine(_tempHome, "baihua.db");
@@ -219,7 +276,8 @@ public sealed class AiChatEndpointsAuthFixture : IDisposable
                 builder.ConfigureAppConfiguration((_, configuration) =>
                     configuration.AddInMemoryCollection(new Dictionary<string, string?>
                     {
-                        ["BAIHUA_AI_EXTERNAL_TOKEN"] = TestAiExternalToken
+                        ["BAIHUA_AI_EXTERNAL_TOKEN"] = TestAiExternalToken,
+                        ["WebUI:Url"] = WebUiStub.BaseUrl
                     }));
                 builder.ConfigureServices(services =>
                     TestSqliteDb.ConfigureSqlite(services, familyDbPath, familyDbPath));
@@ -247,6 +305,18 @@ public sealed class AiChatEndpointsAuthFixture : IDisposable
                 DeviceId = "paired-device-001",
                 DeviceName = "AI-01 测试机",
                 AccessToken = "test-access-token",
+                Role = "family",
+                Status = "Authorized",
+                AuthorizedTime = DateTime.UtcNow,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            });
+            ctx.AuthorizedDevices.Add(new AuthorizedDevice
+            {
+                DeviceId = "guest-device-001",
+                DeviceName = "访客测试机",
+                AccessToken = "guest-access-token",
+                Role = "guest",
                 Status = "Authorized",
                 AuthorizedTime = DateTime.UtcNow,
                 CreatedAt = DateTime.UtcNow,
@@ -273,6 +343,7 @@ public sealed class AiChatEndpointsAuthFixture : IDisposable
 
     public void Dispose()
     {
+        WebUiStub.Dispose();
         Client.Dispose();
         _factory.Dispose();
         Environment.SetEnvironmentVariable("BAIHUA_HOME", _oldBaihuaHome);

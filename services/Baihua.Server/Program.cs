@@ -4,6 +4,7 @@ using System.Text.Encodings.Web;
 using System.Text.Unicode;
 using System.Threading.RateLimiting;
 using Baihua.Contracts;
+using Baihua.Contracts.Devices;
 using Baihua.Contracts.Logging;
 using Baihua.Contracts.Metrics;
 using Baihua.Core;
@@ -421,6 +422,7 @@ app.Use(async (context, next) =>
         "/mg/devices/revoke",
         "/mg/device-backup",
         "/mg/learn/",
+        "/mg/webui/session",
         "/api/ai/chat"
     };
 
@@ -482,14 +484,17 @@ app.Use(async (context, next) =>
     await next();
 });
 
-// 已配对移动端的设备授权（原 family→vault / family→ai 两个转发中间件的职责，合并后进程内完成）：
-// - /api/ai/chat/*：必须来自已授权设备（HMAC 只证明"持有共享密钥"，不代表"已配对"）
+// 已配对移动端的设备授权与角色权限（原 family→vault / family→ai 两个转发中间件的职责，合并后进程内完成）：
+// - /api/ai/chat/*、/mg/webui/session、知识库同步/下载等路径：必须来自已授权设备（HMAC 只证明"持有共享密钥"，不代表"已配对"）
+// - 按设备角色（admin / family / guest）校验所需能力，无权限返回 403
 // - 知识库同步/下载路径：把设备的 AccessToken 以 Bearer 形式注入请求，供知识库模块的
 //   ISyncAuthorizationStrategy 校验（原实现靠转发时附加 Authorization 头）
 app.Use(async (context, next) =>
 {
     var path = context.Request.Path.Value ?? "";
-    var needsDeviceAuth = path.StartsWith("/api/ai/chat", StringComparison.OrdinalIgnoreCase);
+    var requiredCapability = DeviceCapabilityRules.GetRequiredCapability(path);
+    var needsDeviceAuth = path.StartsWith("/api/ai/chat", StringComparison.OrdinalIgnoreCase)
+        || requiredCapability != DeviceCapability.None;
     var isVaultSyncPath = vaultMobilePaths.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase));
 
     if (!needsDeviceAuth && !isVaultSyncPath)
@@ -516,6 +521,21 @@ app.Use(async (context, next) =>
         logger.LogWarning("[AUTH-DIAG] 拒绝未授权设备 {DeviceId}: {Path}", deviceId, path);
         context.Response.StatusCode = 401;
         await context.Response.WriteAsJsonAsync(new { error = "Device not authorized. Please complete pairing first." });
+        return;
+    }
+
+    if (requiredCapability != DeviceCapability.None &&
+        !DeviceRolePolicy.HasCapability(authorizedDevice.Role, requiredCapability))
+    {
+        var role = DeviceRoles.Normalize(authorizedDevice.Role);
+        logger.LogWarning("[Role] 拒绝设备 {DeviceId}（{Role}）访问 {Path}：需要 {Capability}",
+            deviceId, role, path, requiredCapability);
+        context.Response.StatusCode = 403;
+        await context.Response.WriteAsJsonAsync(new
+        {
+            error = DeviceCapabilityRules.GetDeniedMessage(requiredCapability, role),
+            role
+        });
         return;
     }
 
@@ -560,6 +580,7 @@ app.Use(async (context, next) =>
         "/mg/auth/config", "/mg/verify-token",
         "/mg/devices/revoke",
         "/mg/device-backup",
+        "/mg/webui/session",
         "/mg/server-msg/inbox",
 
         // MCP 端点自带 token 鉴权（见下方中间件），不能被访问控制提前 403

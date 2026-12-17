@@ -8,4 +8,7 @@ public record AuthConfigResponse
     public bool Success { get; init; }
     public string? SharedSecret { get; init; }
     public string? Message { get; init; }
+
+    /// <summary>设备角色：admin / family / guest</summary>
+    public string? Role { get; init; }
 }

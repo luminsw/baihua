@@ -56,6 +56,7 @@ namespace Baihua.Modules.Family.Controllers
                 DeviceId = d.DeviceId,
                 DeviceName = d.DeviceName,
                 SystemDeviceName = d.SystemDeviceName,
+                Role = d.Role,
                 AuthorizedTime = d.AuthorizedTime,
                 LastSyncTime = d.LastSyncTime,
                 IpAddress = d.IpAddress,
@@ -76,6 +77,7 @@ namespace Baihua.Modules.Family.Controllers
             {
                 DeviceId = d.DeviceId,
                 DeviceName = d.DeviceName,
+                Role = d.Role,
                 Status = d.Status.ToString(),
                 FirstRequestTime = d.FirstRequestTime,
                 AuthorizedTime = d.AuthorizedTime,
@@ -130,6 +132,26 @@ namespace Baihua.Modules.Family.Controllers
 
             _logger.LogInformation("设备授权已撤销，设备ID: {DeviceId}", request.DeviceId);
             return Ok(new { success = true, message = _loc["Devices_DeviceRevoked"] });
+        }
+
+        /// <summary>
+        /// WebUI 管理端修改设备角色：admin（管理员）/ family（家庭成员）/ guest（访客）。
+        /// </summary>
+        [HttpPost("role")]
+        public IActionResult UpdateDeviceRole([FromBody] UpdateDeviceRoleRequest request)
+        {
+            if (string.IsNullOrWhiteSpace(request?.DeviceId))
+                return BadRequest(new { error = _loc["Devices_DeviceIdRequired"] });
+
+            if (string.IsNullOrWhiteSpace(request.Role) || !Baihua.Contracts.Devices.DeviceRoles.IsValid(request.Role))
+                return BadRequest(new { error = _loc["Devices_InvalidRole"] });
+
+            var role = Baihua.Contracts.Devices.DeviceRoles.Normalize(request.Role);
+            if (!_deviceService.UpdateDeviceRole(request.DeviceId, role))
+                return BadRequest(new { error = _loc["Devices_DeviceNotFound"] });
+
+            _logger.LogInformation("设备角色已修改，设备ID: {DeviceId} -> {Role}", request.DeviceId, role);
+            return Ok(new { success = true, message = _loc["Devices_RoleUpdated"], role });
         }
 
         /// <summary>

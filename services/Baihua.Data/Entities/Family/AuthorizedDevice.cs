@@ -1,3 +1,5 @@
+using Baihua.Contracts.Devices;
+
 namespace Baihua.Data.Entities;
 
 /// <summary>
@@ -14,6 +16,10 @@ public class AuthorizedDevice
     public string? SystemDeviceName { get; set; }
     public string AccessToken { get; set; } = "";
     public string Status { get; set; } = "Authorized"; // Authorized, Revoked
+    /// <summary>
+    /// 设备角色：admin（管理员）/ family（家庭成员）/ guest（访客）
+    /// </summary>
+    public string Role { get; set; } = DeviceRoles.Family;
     public string? IpAddress { get; set; }
     public DateTime? LastSyncTime { get; set; }
     public DateTime AuthorizedTime { get; set; }

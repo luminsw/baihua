@@ -192,6 +192,7 @@
                     <span class="badge count-badge">@authorizedDevices.Count</span>
                 </div>
                 <div class="card-body">
+                    <div class="text-muted small mb-2">@L["Devices_RoleHint"]</div>
                     @if (isLoadingDevices)
                     {
                         <div class="text-muted small">@L["Devices_Loading"]</div>
@@ -209,6 +210,7 @@
                                         <th>@L["Devices_ColDisplayName"]</th>
                                         <th>@L["Devices_ColDeviceName"]</th>
                                         <th>@L["Devices_ColIpAddress"]</th>
+                                        <th>@L["Devices_ColRole"]</th>
                                         <th>@L["Devices_ColAuthorizedTime"]</th>
                                         <th>@L["Devices_ColActions"]</th>
                                     </tr>
@@ -225,6 +227,15 @@
                                                 @(string.IsNullOrEmpty(device.SystemDeviceName) ? "-" : device.SystemDeviceName)
                                             </td>
                                             <td class="text-muted small">@device.IpAddress</td>
+                                            <td>
+                                                <select class="form-select form-select-sm w-auto" value="@device.Role"
+                                                        @onchange="(e) => OnRoleChangedAsync(device.DeviceId, e.Value?.ToString() ?? string.Empty)"
+                                                        disabled="@isProcessingDevice">
+                                                    <option value="admin">@L["Devices_RoleAdmin"]</option>
+                                                    <option value="family">@L["Devices_RoleFamily"]</option>
+                                                    <option value="guest">@L["Devices_RoleGuest"]</option>
+                                                </select>
+                                            </td>
                                             <td class="small">
                                                 @(device.AuthorizedTime.HasValue ? device.AuthorizedTime.Value.ToLocalTime().ToString("MM-dd HH:mm") : "-")
                                             </td>
@@ -236,6 +247,10 @@
                                 </tbody>
                             </table>
                         </div>
+                    }
+                    @if (!string.IsNullOrEmpty(roleMessage))
+                    {
+                        <div class="small mt-2 @(roleError ? "text-danger" : "text-success")">@roleMessage</div>
                     }
                 </div>
             </div>
@@ -615,6 +630,7 @@
         public string DeviceId { get; set; } = "";
         public string DeviceName { get; set; } = "";
         public string? SystemDeviceName { get; set; }
+        public string Role { get; set; } = "family";
         public DateTime? AuthorizedTime { get; set; }
         public string IpAddress { get; set; } = "";
     }
@@ -644,6 +660,8 @@
     private List<PendingDeviceInfo> pendingDevices = new();
     private bool isLoadingDevices = true;
     private bool isProcessingDevice;
+    private string? roleMessage;
+    private bool roleError;
     private AIStatusSummary? aiStatus;
     private VaultStatusSummary? vaultStatus;
     private bool isInitialLoading = true;
@@ -807,6 +825,7 @@
                 DeviceId = d.DeviceId ?? "",
                 DeviceName = d.DeviceName ?? L["Devices_UnknownDevice"],
                 SystemDeviceName = d.SystemDeviceName,
+                Role = string.IsNullOrWhiteSpace(d.Role) ? "family" : d.Role,
                 AuthorizedTime = d.AuthorizedTime,
                 IpAddress = d.IpAddress ?? ""
             }).ToList();
@@ -897,6 +916,33 @@
         finally
         {
             isProcessingDevice = false;
+        }
+    }
+
+    private async Task OnRoleChangedAsync(string deviceId, string role)
+    {
+        if (string.IsNullOrWhiteSpace(role)) return;
+        try
+        {
+            isProcessingDevice = true;
+            var (success, msg) = await DevicesService.UpdateDeviceRoleAsync(deviceId, role);
+            roleMessage = msg;
+            roleError = !success;
+            if (success)
+            {
+                await LoadDevicesAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.LogError(ex, "修改设备角色失败");
+            roleMessage = L["Devices_RoleUpdateFailed", ex.Message];
+            roleError = true;
+        }
+        finally
+        {
+            isProcessingDevice = false;
+            await InvokeAsync(StateHasChanged);
         }
     }
 

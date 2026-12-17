@@ -13,6 +13,7 @@ using Baihua.Modules.Family.Services;
 using Baihua.Modules.Family.Services.Strategies;
 using Baihua.Contracts.Vaults;
 using Baihua.Contracts.Pairing;
+using Baihua.Contracts.Devices;
 
 namespace Baihua.Modules.Family.Controllers
 {
@@ -120,6 +121,7 @@ namespace Baihua.Modules.Family.Controllers
                         ipAddress = ipAddress,
                         requestId = authorizedDevice.DeviceId,
                         authorized = true,
+                        role = DeviceRoles.Normalize(authorizedDevice.Role),
                         accessToken = authorizedDevice.AccessToken,
                         sharedSecret = _signatureService.DeriveDeviceSecret(request.DeviceId)
                     });
@@ -169,6 +171,7 @@ namespace Baihua.Modules.Family.Controllers
                             ipAddress = ipAddress,
                             requestId = request.DeviceId,
                             authorized = true,
+                            role = DeviceRoles.Normalize(_deviceService.GetAuthorizedDeviceById(request.DeviceId)?.Role),
                             accessToken = accessToken,
                             sharedSecret = _signatureService.DeriveDeviceSecret(request.DeviceId)
                         });
@@ -186,6 +189,7 @@ namespace Baihua.Modules.Family.Controllers
                     ipAddress = ipAddress,
                     requestId = pairRequest.RequestId,
                     authorized = false,
+                    role = (string?)null,
                     accessToken = (string?)null
                 });
             }

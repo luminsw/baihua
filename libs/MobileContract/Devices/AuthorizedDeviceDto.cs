@@ -7,6 +7,7 @@ public record AuthorizedDeviceDto
 {
     public string DeviceId { get; init; } = "";
     public string DeviceName { get; init; } = "";
+    public string Role { get; init; } = "family";
     public DateTimeOffset? AuthorizedTime { get; init; }
     public DateTimeOffset? LastSyncTime { get; init; }
     public string? IpAddress { get; init; }

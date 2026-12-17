@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Localization;
 using Baihua.Core.Localization;
+using Baihua.Contracts.Devices;
 using MobileContract.Pairing;
 
 namespace Baihua.Modules.Family.Controllers;
@@ -94,6 +95,7 @@ public class AuthController : ControllerBase
             Success = true,
             // 下发该设备的派生密钥，而不是全服务器共用的根密钥
             SharedSecret = _signatureService.DeriveDeviceSecret(request.DeviceId),
+            Role = DeviceRoles.Normalize(authorizedDevice.Role),
             Message = _loc["AuthConfig_Success"]
         });
     }

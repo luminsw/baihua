@@ -242,6 +242,68 @@ public class DeviceServiceAuthFlowTests : IDisposable
         Assert.Equal(token1, token3);
     }
 
+    // ============ 角色权限 ============
+
+    [Fact]
+    public void AuthorizeDevice_defaults_role_to_family()
+    {
+        var service = CreateService();
+        var request = service.SubmitLanDiscoveryRequest("默认角色设备", deviceId: "android-role-default");
+        Assert.True(service.AuthorizeDevice(request.RequestId).success);
+
+        using var ctx = _factory.Object.CreateDbContext();
+        var device = ctx.AuthorizedDevices.Single(d => d.DeviceId == "android-role-default");
+        Assert.Equal("family", device.Role);
+        Assert.Equal("family", service.GetAuthorizedDeviceById("android-role-default")!.Role);
+    }
+
+    [Fact]
+    public void AutoAuthorizeDevice_defaults_role_to_family()
+    {
+        var service = CreateService();
+        var (ok, _, _) = service.AutoAuthorizeDevice("自动角色设备", deviceId: "android-auto-role");
+        Assert.True(ok);
+
+        using var ctx = _factory.Object.CreateDbContext();
+        var device = ctx.AuthorizedDevices.Single(d => d.DeviceId == "android-auto-role");
+        Assert.Equal("family", device.Role);
+    }
+
+    [Fact]
+    public void UpdateDeviceRole_changes_role_and_validates_input()
+    {
+        var service = CreateService();
+        var request = service.SubmitLanDiscoveryRequest("改角色设备", deviceId: "android-role-update");
+        service.AuthorizeDevice(request.RequestId);
+
+        Assert.True(service.UpdateDeviceRole("android-role-update", "guest"));
+        Assert.Equal("guest", service.GetAuthorizedDeviceById("android-role-update")!.Role);
+
+        Assert.True(service.UpdateDeviceRole("android-role-update", "admin"));
+        Assert.Equal("admin", service.GetAuthorizedDeviceById("android-role-update")!.Role);
+
+        // 非法角色 / 不存在的设备 → false，且不改变已有角色
+        Assert.False(service.UpdateDeviceRole("android-role-update", "root"));
+        Assert.False(service.UpdateDeviceRole("no-such-device", "guest"));
+        Assert.Equal("admin", service.GetAuthorizedDeviceById("android-role-update")!.Role);
+    }
+
+    [Fact]
+    public void Revoke_then_reauthorize_resets_role_to_family()
+    {
+        var service = CreateService();
+        var req1 = service.SubmitLanDiscoveryRequest("降级设备", deviceId: "android-role-reset");
+        service.AuthorizeDevice(req1.RequestId);
+        Assert.True(service.UpdateDeviceRole("android-role-reset", "admin"));
+
+        Assert.True(service.RevokeDevice("android-role-reset"));
+
+        var req2 = service.SubmitLanDiscoveryRequest("降级设备", deviceId: "android-role-reset");
+        Assert.True(service.AuthorizeDevice(req2.RequestId).success);
+
+        Assert.Equal("family", service.GetAuthorizedDeviceById("android-role-reset")!.Role);
+    }
+
     // ============ 一次性配对码 ============
 
     [Fact]

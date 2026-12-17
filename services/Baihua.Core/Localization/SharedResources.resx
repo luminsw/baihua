@@ -1448,6 +1448,12 @@
   <data name="Devices_DeviceRevoked" xml:space="preserve">
     <value>已撤销设备授权</value>
   </data>
+  <data name="Devices_InvalidRole" xml:space="preserve">
+    <value>无效的设备角色</value>
+  </data>
+  <data name="Devices_RoleUpdated" xml:space="preserve">
+    <value>设备角色已更新</value>
+  </data>
   <data name="Devices_RequestIdRequired" xml:space="preserve">
     <value>请求 ID 不能为空</value>
   </data>

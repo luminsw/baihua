@@ -27,6 +27,15 @@ public class RevokeDeviceRequest
 }
 
 /// <summary>
+/// 修改设备角色请求
+/// </summary>
+public class UpdateDeviceRoleRequest
+{
+    public string? DeviceId { get; set; }
+    public string? Role { get; set; }
+}
+
+/// <summary>
 /// 推送知识库同步通知请求
 /// </summary>
 public class PushToVaultRequest

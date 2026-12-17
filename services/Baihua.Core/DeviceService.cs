@@ -31,6 +31,8 @@ namespace Baihua.Core;
         public string DeviceName { get; set; } = string.Empty;
         /// <summary>系统设备名（与花记名互补展示）</summary>
         public string? SystemDeviceName { get; set; }
+        /// <summary>设备角色：admin / family / guest</summary>
+        public string Role { get; set; } = DeviceRoles.Family;
         public DeviceStatus Status { get; set; }
         public DateTime FirstRequestTime { get; set; }
         public DateTime? AuthorizedTime { get; set; }
@@ -337,6 +339,8 @@ namespace Baihua.Core;
                 _logger.LogInformation("设备重新授权（更新已撤销记录）: {DeviceName}, DeviceId: {DeviceId}, 原状态: {OldStatus}",
                     request.DeviceName, request.DeviceId, existingByDeviceId.Status);
                 existingByDeviceId.Status = "Authorized";
+                // 撤销后重新授权按新设备处理：角色回到默认的家庭成员
+                existingByDeviceId.Role = DeviceRoles.Family;
                 existingByDeviceId.DeviceName = request.DeviceName;
                 if (!string.IsNullOrEmpty(request.SystemDeviceName))
                 {
@@ -365,6 +369,7 @@ namespace Baihua.Core;
                 SystemDeviceName = request.SystemDeviceName,
                 AccessToken = accessToken,
                 Status = "Authorized",
+                Role = DeviceRoles.Family,
                 IpAddress = request.IpAddress,
                 AuthorizedTime = DateTime.UtcNow
             });
@@ -588,6 +593,7 @@ namespace Baihua.Core;
                 SystemDeviceName = systemDeviceName,
                 AccessToken = accessToken,
                 Status = "Authorized",
+                Role = DeviceRoles.Family,
                 IpAddress = ipAddress,
                 AuthorizedTime = DateTime.UtcNow,
                 CreatedAt = DateTime.UtcNow,
@@ -807,6 +813,7 @@ namespace Baihua.Core;
             if (device == null) return false;
 
             device.Status = "Authorized";
+            device.Role = DeviceRoles.Family;
             device.DeviceId = newDeviceId;
             if (ipAddress != null) device.IpAddress = ipAddress;
             device.UpdatedAt = DateTime.UtcNow;
@@ -815,6 +822,34 @@ namespace Baihua.Core;
             _logger.LogInformation("已撤销设备重新激活: {DeviceName}, 新DeviceId: {NewDeviceId}", deviceName, newDeviceId);
 
             _ = NotifyDeviceStatusChangedAsync("authorized", device.DeviceName, null, deviceId: newDeviceId);
+            return true;
+        }
+
+        /// <summary>
+        /// 修改已授权设备的角色（管理员 / 家庭成员 / 访客）。
+        /// 角色非法或设备不存在时返回 false。
+        /// </summary>
+        public bool UpdateDeviceRole(string deviceId, string role)
+        {
+            if (string.IsNullOrWhiteSpace(deviceId) || !DeviceRoles.IsValid(role))
+                return false;
+
+            var normalizedRole = DeviceRoles.Normalize(role);
+            using var dbContext = _dbContextFactory.CreateDbContext();
+            var device = dbContext.AuthorizedDevices
+                .FirstOrDefault(d => d.DeviceId == deviceId && d.Status == "Authorized");
+            if (device == null)
+                return false;
+
+            if (DeviceRoles.Normalize(device.Role) == normalizedRole)
+                return true;
+
+            device.Role = normalizedRole;
+            device.UpdatedAt = DateTime.UtcNow;
+            dbContext.SaveChanges();
+
+            _logger.LogInformation("设备角色已更新: {DeviceName} ({DeviceId}) -> {Role}", device.DeviceName, deviceId, normalizedRole);
+            _ = NotifyDeviceStatusChangedAsync("role_updated", device.DeviceName, null, deviceId: deviceId);
             return true;
         }
 
@@ -856,6 +891,7 @@ namespace Baihua.Core;
                 DeviceId = device.DeviceId,
                 DeviceName = device.DeviceName,
                 SystemDeviceName = device.SystemDeviceName,
+                Role = DeviceRoles.Normalize(device.Role),
                 Status = device.Status == "Authorized" ? DeviceStatus.Authorized : DeviceStatus.Revoked,
                 AuthorizedTime = device.AuthorizedTime,
                 LastSyncTime = device.LastSyncTime,

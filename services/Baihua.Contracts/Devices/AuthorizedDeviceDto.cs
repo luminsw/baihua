@@ -19,6 +19,12 @@ public class AuthorizedDeviceDto
     [JsonPropertyName("systemDeviceName")]
     public string? SystemDeviceName { get; set; }
 
+    /// <summary>
+    /// 设备角色：admin（管理员）/ family（家庭成员）/ guest（访客）
+    /// </summary>
+    [JsonPropertyName("role")]
+    public string Role { get; set; } = DeviceRoles.Family;
+
     [JsonPropertyName("authorizedTime")]
     public DateTime? AuthorizedTime { get; set; }
 

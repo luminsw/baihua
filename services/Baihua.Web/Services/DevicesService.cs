@@ -158,6 +158,32 @@ public class DevicesService
     }
 
     /// <summary>
+    /// 修改已授权设备的角色（admin / family / guest）
+    /// </summary>
+    public async Task<(bool success, string? message)> UpdateDeviceRoleAsync(string deviceId, string role)
+    {
+        try
+        {
+            var client = _httpClientFactory.CreateClient("FamilyApi");
+            var response = await client.PostAsJsonAsync("api/devices/role",
+                new UpdateDeviceRoleRequest { DeviceId = deviceId, Role = role });
+
+            if (response.IsSuccessStatusCode)
+            {
+                return (true, _loc["Devices_RoleUpdated"].Value);
+            }
+
+            var error = await response.Content.ReadAsStringAsync();
+            return (false, _loc["Devices_RoleUpdateFailed", error].Value);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "修改设备角色失败，DeviceId: {DeviceId}", deviceId);
+            return (false, _loc["Devices_RoleUpdateFailed", ex.Message].Value);
+        }
+    }
+
+    /// <summary>
     /// 把选中的知识库发送到移动端（定向推送 fetch_vaults 指令，仅在线设备可送达）
     /// </summary>
     public async Task<(bool success, FetchVaultsResponse? result, string? message)> SendVaultsToDevicesAsync(

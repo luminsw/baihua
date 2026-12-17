@@ -244,6 +244,7 @@ public class FamilyDbContext : DbContext
             entity.Property(e => e.DeviceName).HasMaxLength(200).IsRequired();
             entity.Property(e => e.AccessToken).HasMaxLength(500).IsRequired();
             entity.Property(e => e.Status).HasMaxLength(50).IsRequired().HasDefaultValue("Authorized");
+            entity.Property(e => e.Role).HasMaxLength(20).IsRequired().HasDefaultValue("family");
             entity.Property(e => e.IpAddress).HasMaxLength(50);
             entity.Property(e => e.AuthorizedTime).HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
