@@ -231,6 +231,9 @@ builder.Services.AddMcpServer()
 // 多设备家庭很容易在第 6 次被 429。按设备分区后，限流真正落在"每个设备"上。
 builder.Services.AddRateLimiter(options =>
 {
+    // 限流超限返回 429 而非默认 503（与 Baihua.Web 一致），避免被客户端/监控误判为服务故障。
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
     options.AddPolicy("pair", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
             partitionKey: ResolvePairPartitionKey(httpContext),

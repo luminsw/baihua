@@ -5,9 +5,9 @@
 
 | 编号 | 问题 | 等级 | 状态 |
 |------|------|------|------|
-| SEC-001 | 签名限流超限返回 503 而非 429 | 低-中 | 待修复 |
-| SEC-002 | 局域网整段放行管理 API，且 cli-token 可自助提权 | 中 | 待评估 |
-| SEC-003 | 服务环境文件明文存放口令 | 中 | 待修复 |
+| SEC-001 | 签名限流超限返回 503 而非 429 | 低-中 | 已修复 |
+| SEC-002 | 局域网整段放行管理 API，且 cli-token 可自助提权 | 中 | 待执行（mac） |
+| SEC-003 | 服务环境文件明文存放口令 | 中 | 部分修复 |
 
 ---
 
@@ -18,7 +18,8 @@
 - **影响**：限流被客户端/监控系统误判为"服务不可用"，可能触发无意义告警或错误重试。
 - **修复建议**：在后端 `AddRateLimiter` 选项中补 `options.RejectionStatusCode = 429;`（与 WebUI 一致）。若需更友好，再补 `Retry-After`。
 - **验证**：修复后重复 31 次请求，第 31 次应返回 429。
-- **状态**：待修复。
+- **修复记录**（2026-12-17）：在 `services/Baihua.Server/Program.cs` 的 `AddRateLimiter` 中补 `options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;`，与 `Baihua.Web` 对齐。`dotnet build` 0 警告 0 错误，`bh build-restart server` 后实测：同一虚构 `X-Device-Id` 连发 31 次 `POST /mg/auth/config`，前 30 次 401、第 31 次 **429**（修复前为 503）。
+- **状态**：已修复。
 
 ## SEC-002 · 局域网整段放行管理 API，且 cli-token 可自助提权
 
@@ -32,14 +33,26 @@
   1. 若无需局域网直连后端：移除或注释 `BAIHUA_ADMIN_ALLOWED_NETS`（默认仅 loopback），仅经 WebUI 代理访问；
   2. 若只需少数设备：把 `/24` 收窄为多个单 IP CIDR（如 `192.168.3.16/32,192.168.3.19/32`）；
   3. 确认路由器未把 8788/5177 映射到公网；若要公网访问，前置 TLS 与认证。
-- **状态**：待评估（属用户主动配置，需确认实际信任边界后决定）。
+- **决策**（2026-12-17，用户确认）：信任边界为「全部可信（仅家人手机/电脑）」，处理方式为「收窄到单 IP」。代码层确认：`/mg/*` 移动端路径在 `services/Baihua.Server/Program.cs` 访问控制中间件的 `publicPaths` 中直接放行、不查网段，故收窄**不会影响手机同步**；受网段限制的仅管理 API（`/api/devices`、`/api/logs`、`/api/auth/cli-token` 等）与 `/hubs/*`。loopback 默认放行，无需列入。
+- **mac 部署机操作步骤**（需在 `/Users/yanglumin` 机器上执行，当前 Windows 开发机无法直连）：
+  1. 查看已配对设备及其最近来源 IP（辅助判断；手机 IP 无需列入，`/mg/*` 不受网段限制）：
+     `sqlite3 ~/.baihua/db/baihua.db "SELECT DeviceId, DeviceName, IpAddress, AuthorizedTime FROM AuthorizedDevices WHERE Status='Authorized';"`
+  2. 备份并编辑：`cp ~/.baihua/config/server.env ~/.baihua/config/server.env.bak-$(date +%Y%m%d)`，将 `BAIHUA_ADMIN_ALLOWED_NETS=192.168.3.0/24` 改为需直连管理 API 的设备 `/32` 列表，如 `BAIHUA_ADMIN_ALLOWED_NETS=192.168.3.16/32,192.168.3.19/32`（若仅 loopback 则注释整行）。
+  3. 生效：`bh restart server`。
+  4. 验证：用不在列表的局域网设备访问 `http://<mac-ip>:8788/api/devices` 应返回 403；列表内设备正常。
+- **状态**：待执行（用户已决策收窄到单 IP，需在 mac 部署机按上述步骤操作）。
 
 ## SEC-003 · 服务环境文件明文存放口令
 
 - **位置**：`~/.baihua/config/server.env`、`~/.baihua/config/webui.env`（含 OpenObserve 口令，值略）。
 - **影响**：任何能读取该目录的本地用户/进程可直接取得口令。属本地凭据管理问题，非远端可利用漏洞。
 - **修复建议**：`chmod 600` 两个 env 文件；轮换已暴露的口令；如条件允许改用受管理的密钥存储。
-- **状态**：待修复。
+- **修复记录**（2026-12-17）：
+  - 工具链层：mac/Linux 的 `bh.sh` 生成/注入 `server.env`/`webui.env` 时已 `chmod 0600`（`tools/bh/shared/containers.sh` 的 `oo_inject_env`、`tools/bh/{linux,mac}/native/bh.sh` 的 install 段）；Windows 侧此前漏掉，已在 `tools/bh/win/native/bh.ps1` 的 `Get-OpenObservePassword` 写 `openobserve-password.txt` 后补 `icacls /inheritance:r /grant:r`（仅当前用户 + SYSTEM/Administrators，等价 600），三端一致。改 `.ps1` 后已复查 BOM 保留、语法通过。
+  - 本机（Windows）：已对现有的 `%USERPROFILE%\.baihua\openobserve-password.txt` 立即收紧 ACL，验证仅 SYSTEM/Administrators/lumin 可访问，无 Users/Everyone。
+  - mac 部署机（`/Users/yanglumin/.baihua`）：历史 `server.env`/`webui.env` 需在该机手动执行 `chmod 600 ~/.baihua/config/server.env ~/.baihua/config/webui.env`（新生成的文件工具链已自动 600）；口令轮换见下「待办」。
+- **待办（需在 mac 部署机执行）**：`chmod 600` 两个历史 env 文件；评估是否轮换 OpenObserve 口令（注意 `ZO_ROOT_USER_*` 只对空库首启生效，已初始化的库需进 OpenObserve UI 改 root 口令，或删卷重来会丢数据）。
+- **状态**：部分修复（工具链 + 本机已修；mac 历史文件与口令轮换待部署机执行）。
 
 ---
 

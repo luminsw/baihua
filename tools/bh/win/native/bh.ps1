@@ -2159,6 +2159,17 @@ function Get-OpenObservePassword {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OpenObservePasswordFile) | Out-Null
         # 无 BOM：带 BOM 时 Get-Content -Raw 会返回 \ufeff 开头的串，Trim() 去不掉
         [System.IO.File]::WriteAllText($OpenObservePasswordFile, $pw, (New-Object System.Text.UTF8Encoding($false)))
+        # 收紧权限（SEC-003）：等价 unix chmod 600——禁用继承，仅当前用户可读写，
+        # 另保留 SYSTEM/Administrators 兜底防自锁。mac/Linux 的 bh.sh 已 chmod 0600，
+        # Windows 侧此前漏掉，历史文件可能还是 644，这里重写口令时一并修正。
+        # 用 icacls 而非 Set-Acl：后者在非管理员会话下会因尝试写 SACL 报 SeSecurityPrivilege，
+        # 产生误导性 warning（DACL 虽已生效但用户看不到）；icacls 只改 DACL，干净可靠。
+        try {
+            & icacls $OpenObservePasswordFile /inheritance:r | Out-Null
+            & icacls $OpenObservePasswordFile /grant:r "$($env:USERNAME):(M)" "*S-1-5-18:(F)" "*S-1-5-32-544:(F)" | Out-Null
+        } catch {
+            Write-Warning ('[openobserve] 收紧口令文件权限失败：' + $_.Exception.Message)
+        }
     } catch {
         Write-Warning ('[openobserve] 写入口令文件失败：' + $_.Exception.Message)
         return ''
