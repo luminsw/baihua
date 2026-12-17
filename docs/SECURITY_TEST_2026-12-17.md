@@ -122,7 +122,7 @@
 - **测试**：`dotnet test tests/Baihua.Family.Tests/Baihua.Family.Tests.csproj -c Debug` → **2337/2337 通过**。`-c Release --no-build` 下 13 个 `WebApplicationFactory` 夹具用例报 `FileNotFoundException: bh-server`：原因是 `Baihua.Server.csproj` 在 Release 固定 `RuntimeIdentifier=linux-x64`，macOS 上测试输出里的 apphost 为 Linux ELF，与本次安全改动无关；`-c Debug` 全量通过。
 - **依赖扫描**：`dotnet list services/BaiHua.slnx package --vulnerable --include-transitive` 覆盖全部 12 个项目，**未发现易受攻击的包**。
 
-## 第二轮修复文件（未提交）
+## 第二轮修复文件（后提交为 `985de1c`）
 
 - `services/Baihua.Web/Program.cs`：可信代理 `ForwardedHeaders`、cli-token 来源校验重构（仅 loopback + `BAIHUA_ADMIN_ALLOWED_NETS`）、`/api/*` 全局限流挂载。
 - `services/Baihua.Web/Middleware/AuthenticationMiddleware.cs`：`/api/*` 不走静态扩展名免认证。
@@ -135,5 +135,44 @@
 ## 第二轮局限与残留
 
 - 仍然只在本机与同一局域网（192.168.3.19）测试，未做公网/跨网段验证；未做主动 SQLi/XSS/DoS/CSRF 利用。
-- 残留风险与设计取舍（算力池 token 未配置时的局域网信任、`/ws/devices` 无握手鉴权、`/api/internal/notify-state-change` 私有网段无鉴权、`/mcp` 远程 token 被前置访问控制拦截、portproxy 下 `X-Device-Id` 分区、HTTP Cookie 无 Secure、OpenObserve 口令轮换）详见 `SECURITY_ISSUES_2026-12-17.md` 的「残留风险 / 设计取舍」。
+- 残留风险与设计取舍（算力池 token 未配置时的局域网信任、`/ws/devices` 无握手鉴权、portproxy 下 `X-Device-Id` 分区、HTTP Cookie 无 Secure；`/api/internal/notify-state-change` 与 `/mcp` 已在第三轮追补中修复、OpenObserve 口令已轮换）详见 `SECURITY_ISSUES_2026-12-17.md` 的「残留风险 / 设计取舍」。
 - 服务互联收件箱改为 fail-closed 后，两端都需配置 `BAIHUA_SERVER_MSG_TOKEN`，否则收件箱一律 401（按设计）。
+
+---
+
+# 第三轮追补验证（2026-12-17 晚）
+
+## 范围与改动
+
+在第二轮修复提交 `985de1c` 之后，针对“低成本可修”的残留项与 OpenObserve 口令轮换做补测（当前代码改动未提交）：
+
+- `services/Baihua.Web/Program.cs`：`/api/internal/notify-state-change` 改用 `IsCliTokenSourceAllowed`（loopback + `BAIHUA_ADMIN_ALLOWED_NETS`），移除私有网段硬编码放行。
+- `services/Baihua.Server/Program.cs`：`/mcp` 加入访问控制 `publicPaths`，由 MCP token 中间件自行鉴权；Bearer / `X-Server-Token` / query token 改用 `DeviceTokenVerifier.IsAcceptable` 固定时间比较（未配置 token 仍 fail-closed）。
+- OpenObserve：通过本地 API `PUT /api/default/users/root@localhost.com`（`change_password` + `old_password`/`new_password`）修改已初始化库的 root 口令（未删卷），同步更新 `~/.baihua/openobserve-password.txt`、`server.env`、`webui.env`（均 `0600`，本文不记录口令值）。
+
+## 动态验证
+
+| 探测项 | 结果 |
+|--------|------|
+| loopback 直连 5177 `POST /api/internal/notify-state-change` | **200** |
+| LAN 192.168.3.19 直连 5177 同一端点 | **403**（修复前 200） |
+| LAN 直连 5177 + 伪造 `X-Forwarded-For: 127.0.0.1` | **403** |
+| LAN 经 nginx `:80` 同一端点 | **403** |
+| loopback 8788 `GET /mcp` | **405**（端点可达，非鉴权拦截） |
+| loopback 8788 `POST /mcp`（完整 initialize） | **200** |
+| LAN 8788 `GET` / `POST /mcp`（无 token） | **401**（修复前 403） |
+| LAN 8788 `POST /mcp`（错误 Bearer token） | **401** |
+| OpenObserve 旧口令 Basic Auth | **401** |
+| OpenObserve 新口令 Basic Auth（含容器重启后） | **200** |
+| server / webui 向 OpenObserve 推送日志 | 均 **200** |
+| 口令文件与两份 env 权限/一致性 | 均 `0600`，与 `OpenObserve__Password` 一致 |
+
+- 说明：本机未配置 `BAIHUA_AI_EXTERNAL_TOKEN`，因此局域网 `/mcp` 按 fail-closed 得 401；配置 token 后的远程放行分支由同一固定时间比较逻辑处理，未在本机动态验证。
+- 构建：`dotnet build services/BaiHua.slnx -c Release` 成功（0 错误，1 条既有 `xUnit2029` 警告）；`bh build server`、`bh build webui` 成功；`dotnet test tests/Baihua.Family.Tests/Baihua.Family.Tests.csproj -c Debug --no-restore` → **2337/2337 通过**。
+- 环境恢复：验证后 `bh stop server` / `bh stop webui` 均停止；OrbStack 为验证临时启动，已 `orbctl stop` 停回（`Stopped`）。
+
+## 第三轮修复文件（未提交）
+
+- `services/Baihua.Web/Program.cs`：notify-state-change 来源收紧。
+- `services/Baihua.Server/Program.cs`：`/mcp` publicPaths + 固定时间 token 比较。
+- `docs/SECURITY_ISSUES_2026-12-17.md`、`docs/SECURITY_TEST_2026-12-17.md`：记录本轮修复/轮换/验证（不含口令值）。

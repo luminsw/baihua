@@ -555,6 +555,9 @@ app.Use(async (context, next) =>
         "/mg/device-backup",
         "/mg/server-msg/inbox",
 
+        // MCP 端点自带 token 鉴权（见下方中间件），不能被访问控制提前 403
+        "/mcp",
+
         // 算力池：对端访问，各端点自校验（X-Server-Token / Bearer）
         "/mg/capabilities",
         "/mg/ai/",
@@ -603,13 +606,13 @@ app.Use(async (context, next) =>
             {
                 var auth = context.Request.Headers.Authorization.FirstOrDefault();
                 if (!string.IsNullOrEmpty(auth) && auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-                    ok = string.Equals(auth["Bearer ".Length..].Trim(), expected, StringComparison.Ordinal);
+                    ok = DeviceTokenVerifier.IsAcceptable(auth["Bearer ".Length..].Trim(), expected);
                 if (!ok)
-                    ok = string.Equals(context.Request.Headers["X-Server-Token"].FirstOrDefault(), expected, StringComparison.Ordinal);
+                    ok = DeviceTokenVerifier.IsAcceptable(context.Request.Headers["X-Server-Token"].FirstOrDefault(), expected);
                 if (!ok)
                 {
                     var q = context.Request.Query["token"].FirstOrDefault() ?? context.Request.Query["x-server-token"].FirstOrDefault();
-                    ok = string.Equals(q, expected, StringComparison.Ordinal);
+                    ok = DeviceTokenVerifier.IsAcceptable(q, expected);
                 }
             }
             else

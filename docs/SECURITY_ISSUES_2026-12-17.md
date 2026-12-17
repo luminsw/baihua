@@ -7,7 +7,7 @@
 |------|------|------|------|
 | SEC-001 | 签名限流超限返回 503 而非 429 | 低-中 | 已修复 |
 | SEC-002 | 局域网整段放行管理 API，且 cli-token 可自助提权 | 中 | 已修复（含 cli-token 代码加固） |
-| SEC-003 | 服务环境文件明文存放口令 | 中 | 已修复（权限；口令轮换待用户决策） |
+| SEC-003 | 服务环境文件明文存放口令 | 中 | 已修复（权限 0600 + 口令已轮换） |
 | SEC-004 | 经 nginx 反代访问 WebUI cli-token 仍可被局域网自助签发 | 中-高 | 已修复 |
 | SEC-005 | WebUI `/api/*` 因静态文件扩展名免认证 | 中 | 已修复 |
 | SEC-006 | 后端 `/browse` 路径免 HMAC 条件过宽 | 中 | 已修复 |
@@ -70,8 +70,8 @@
   - 本机（Windows）：已对现有的 `%USERPROFILE%\.baihua\openobserve-password.txt` 立即收紧 ACL，验证仅 SYSTEM/Administrators/lumin 可访问，无 Users/Everyone。
   - mac 部署机（`/Users/yanglumin/.baihua`）：历史 `server.env`/`webui.env` 需在该机手动执行 `chmod 600 ~/.baihua/config/server.env ~/.baihua/config/webui.env`（新生成的文件工具链已自动 600）；口令轮换见下「待办」。
 - **修复记录补记**（2026-12-17，mac 部署机）：已对 `server.env`、`webui.env` 执行 `chmod 600`，验证两者均为 `-rw-------`。口令轮换未执行——注意 `ZO_ROOT_USER_*` 只对空库首启生效，已初始化的库需进 OpenObserve UI 改 root 口令，或删卷重来会丢数据；此项留给用户决策。
-- **待办（用户决策）**：评估是否轮换 OpenObserve 口令（进 OpenObserve UI 改 root 口令；删卷重来会丢数据，不建议）。
-- **状态**：已修复（权限；口令轮换为可选的后续动作，非阻断项）。
+- **口令轮换记录**（2026-12-17 晚，mac 部署机）：用户确认轮换后，通过 OpenObserve 本地 API `PUT /api/default/users/root@localhost.com`（`change_password` + `old_password`/`new_password`）直接修改已初始化库中的 root 口令，未删除数据卷。新口令为 32 位强口令（含大小写/数字/特殊字符，字符集与 `oo_gen_password` 一致，本文不记录值），已写入 `~/.baihua/openobserve-password.txt` 并同步替换 `~/.baihua/config/server.env`、`webui.env` 的 `OpenObserve__Password=` 行，三文件均保持 `0600`。验证：旧口令换取的 Basic Auth 401、新口令 200；容器重启后新口令仍 200；server/webui 重启后向 OpenObserve 推送日志的响应均为 200。（OrbStack 原为停止状态，验证期间临时启动，完成后已停回；服务也已停回。）
+- **状态**：已修复（权限 0600 + 口令已轮换）。
 
 ## SEC-004 · 经 nginx 反代访问 WebUI cli-token 仍可被局域网自助签发
 
@@ -140,6 +140,23 @@
 - **验证**：局域网直连 `192.168.3.19:8788` 带 31 个随机 `X-Device-Id`：前 30 次 **401**、第 31 次 **429**；随后经 nginx 请求同端点直接 **429**（共享同一真实 IP 桶）；回环直连带 31 个随机 `X-Device-Id` 仍全部 401（按设备分桶语义保留）。
 - **状态**：已修复。
 
+## 追补修复 · 低成本残留项（2026-12-17 晚）
+
+### 1. WebUI `/api/internal/notify-state-change` 收紧来源校验
+
+- **位置**：`services/Baihua.Web/Program.cs`。
+- **修复**：移除硬编码放行 RFC1918 / link-local 的判断，复用 `IsCliTokenSourceAllowed`：仅允许 loopback 与 `BAIHUA_ADMIN_ALLOWED_NETS` 显式配置的管理网段；`UseForwardedHeaders` 已先于端点执行，经可信代理时按真实客户端 IP 判定。
+- **验证**：loopback 直连 5177 `POST /api/internal/notify-state-change` → **200**；局域网 `192.168.3.19` 直连 5177 → **403**（修复前 200）；局域网直连 + 伪造 `X-Forwarded-For: 127.0.0.1` → **403**；局域网经 nginx `:80` → **403**。
+- **部署注意**：容器/非回环部署下，后端经容器网络回调 WebUI 时需在 WebUI 侧配置 `BAIHUA_ADMIN_ALLOWED_NETS`（或经可信代理转发），否则会被 403 拒绝。
+- **状态**：已修复。
+
+### 2. 后端 `/mcp` 授权链修正与常量时间比较
+
+- **位置**：`services/Baihua.Server/Program.cs`。
+- **修复**：将 `/mcp` 加入访问控制中间件的 `publicPaths`，让非本机请求到达自身的 MCP token 校验中间件（不再被前置 403 拦截）；token 校验（Bearer / `X-Server-Token` / query）改用 `DeviceTokenVerifier.IsAcceptable` 固定时间比较；未配置 `BAIHUA_AI_EXTERNAL_TOKEN` 时保持 fail-closed。
+- **验证**：局域网 `192.168.3.19:8788` `GET`/`POST /mcp` 无 token、错误 token 均 → **401**（修复前 403）；loopback `GET /mcp` → 405、带完整 `initialize` 参数的 `POST /mcp` → **200**（MCP 端点可达）；当前主机未配置 `BAIHUA_AI_EXTERNAL_TOKEN`，远程来源按 fail-closed 拒绝。
+- **状态**：已修复。
+
 ---
 
 ## 已验证有效的安全控制（无需处理）
@@ -150,11 +167,8 @@
 
 - **算力池 / AI shim 在未配置 `BAIHUA_AI_EXTERNAL_TOKEN` 时按局域网信任（fail-open，文档既定设计）**：本机当前未配置该 token，第二轮仍观测到局域网经 nginx 访问 `GET /mg/pool/v1/models`、`GET /mg/capabilities` 返回 200。`docs/DSH_INTEGRATION.md` 与 `docs/LAN_COMPUTE_POOL.md` 明确记录该行为；若家里存在不可信终端，建议在 `server.env` 配置 `BAIHUA_AI_EXTERNAL_TOKEN` 并重启（会影响跨机调用，需同步 DSH 侧 `drawToken`/`poolToken`）。`/api/dsh/*` 与 `/mg/server-msg/inbox` 已改为未配置即拒绝。
 - **`/ws/devices` 移动端 WebSocket 无握手鉴权**：`services/Baihua.Modules.Family/FamilyModule.cs` 直接接受连接，读取 query 的 `deviceId`/`deviceName`，并下发 `server_info`；`DeviceWebSocketHub.BroadcastAsync` 在目标 `deviceId` 无匹配连接时会降级为全量广播。局域网任意客户端可连接并获取服务器身份、部分广播事件（设备名/知识库名等）。修复需移动端协议配合（带签名/设备令牌），本次未改。
-- **WebUI `/api/internal/notify-state-change` 接受私有网段无鉴权调用**：仅触发状态 SignalR 刷新，不返回业务数据；容器形态需私有网段回调，未收紧。
 - **限流按设备分区在 loopback/portproxy 场景仍信任 `X-Device-Id`**：为兼容 Windows `netsh portproxy`（所有客户端在服务端看来都是 loopback），该场景下仍可轮换设备头分桶；非 loopback 直连与 nginx 反代已改为按真实 IP 分区。
-- **`/mcp` 远程 token 客户端被前置访问控制 403**：访问控制中间件先于 MCP token 校验，非 loopback/管理网段即使携带正确 `BAIHUA_AI_EXTERNAL_TOKEN` 也返回 403（fail-closed，属功能不一致而非绕过）；MCP token 比较仍为普通字符串比较。
 - **HTTP 明文部署**：`webui_auth` Cookie 无 `Secure` 标志；启用 HTTPS 后应补上。
-- **OpenObserve 口令轮换**：SEC-003 权限已修复，口令是否轮换仍待用户决策。
 
 ## 后续建议
 

@@ -681,25 +681,13 @@ app.MapPost("/api/metrics/clear", (Baihua.Web.Services.RequestMetricsService met
 });
 
 // 内部通知回调：供 Baihua 后端在状态变化时主动推送
-// 仅允许 loopback 访问，防止外部滥用
-app.MapPost("/api/internal/notify-state-change", (HttpContext context, Baihua.Web.Hubs.StatusUpdateService status, [Microsoft.AspNetCore.Mvc.FromBody] NotifyStateChangeRequest request) =>
+// 来源校验与 cli-token 同策略：仅 loopback 与 BAIHUA_ADMIN_ALLOWED_NETS 显式配置的管理网段
+// （容器部署时后端经容器网络访问 WebUI，需在 WebUI 侧配置该网段或经可信代理转发）
+app.MapPost("/api/internal/notify-state-change", (HttpContext context, Baihua.Web.Hubs.StatusUpdateService status, IConfiguration configuration, [Microsoft.AspNetCore.Mvc.FromBody] NotifyStateChangeRequest request) =>
 {
-    var remoteIp = context.Connection.RemoteIpAddress;
-    if (remoteIp != null && !System.Net.IPAddress.IsLoopback(remoteIp))
+    if (!IsCliTokenSourceAllowed(context.Connection.RemoteIpAddress, configuration))
     {
-        // 容器形态：后端在同一个 bridge 网络里（172.x），wslc 端口代理为 169.254.x；
-        // 这里只接受回环 + 私有/link-local 网段，仍然拒绝公网来源
-        var isPrivate = false;
-        try
-        {
-            isPrivate =
-                new System.Net.IPNetwork(IPAddress.Parse("10.0.0.0"), 8).Contains(remoteIp) ||
-                new System.Net.IPNetwork(IPAddress.Parse("172.16.0.0"), 12).Contains(remoteIp) ||
-                new System.Net.IPNetwork(IPAddress.Parse("192.168.0.0"), 16).Contains(remoteIp) ||
-                new System.Net.IPNetwork(IPAddress.Parse("169.254.0.0"), 16).Contains(remoteIp);
-        }
-        catch { isPrivate = false; }
-        if (!isPrivate) { return Results.StatusCode(403); }
+        return Results.StatusCode(403);
     }
     if (request?.Type == "ai")
     {
