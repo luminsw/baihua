@@ -215,7 +215,7 @@ public sealed class VaultUplinkService
 
             item.LastTransferAt = last.FinishedAt;
             item.LastResult = last.Status == "succeeded"
-                ? $"新建 {last.Created} / 更新 {last.Updated} / 冲突 {last.Conflicts}"
+                ? $"新建 {last.Created} / 更新 {last.Updated} / 跳过 {last.Skipped} / 冲突 {last.Conflicts}"
                 : $"失败：{Truncate(last.Error, 60)}";
         }
 
