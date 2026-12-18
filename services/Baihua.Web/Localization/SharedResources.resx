@@ -3765,6 +3765,12 @@
   <data name="Nav_AiMetrics" xml:space="preserve">
     <value>AI 性能监控</value>
   </data>
+  <data name="Nav_VaultUplink" xml:space="preserve">
+    <value>传入花阁</value>
+  </data>
+  <data name="VaultUplink_PageTitle" xml:space="preserve">
+    <value>传入花阁</value>
+  </data>
   <data name="Nav_HardwareBenchmark" xml:space="preserve">
     <value>硬件评测</value>
   </data>

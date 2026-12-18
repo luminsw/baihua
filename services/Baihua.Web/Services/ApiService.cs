@@ -26,6 +26,7 @@ using Baihua.Contracts.Onboarding;
 using Baihua.Contracts.Generate;
 using Baihua.Contracts.Medical;
 using Baihua.Contracts.Draw;
+using Baihua.Contracts.Uplink;
 
 namespace Baihua.Web.Services
 {
@@ -370,6 +371,15 @@ namespace Baihua.Web.Services
         Task<CompanyCategoryListDto> GetCompanyCategoriesAsync(CancellationToken cancellationToken = default);
         Task<CompanyCategoryDto> CreateCompanyCategoryAsync(CompanyCategoryRequest request, CancellationToken cancellationToken = default);
         Task DeleteCompanyCategoryAsync(Guid id, CancellationToken cancellationToken = default);
+
+        // 百花 → 花阁 上行（管理员直传）
+        Task<UplinkStatusDto?> GetUplinkStatusAsync();
+        Task<(UplinkStatusDto? status, string? error)> PairUplinkAsync(UplinkPairRequestDto request);
+        Task<(bool ok, string? error)> UnbindUplinkAsync();
+        Task<List<UplinkVaultCandidateDto>> GetUplinkVaultsAsync();
+        Task<(string? jobId, string? error)> StartUplinkTransferAsync(UplinkTransferRequestDto request);
+        Task<UplinkTransferJobDto?> GetUplinkJobAsync(string jobId);
+        Task<List<UplinkTransferJobDto>> GetUplinkJobsAsync();
     }
 
 

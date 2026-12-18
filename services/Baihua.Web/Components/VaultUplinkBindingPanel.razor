@@ -1,0 +1,157 @@
+@using Baihua.Contracts.Uplink
+@using Baihua.Web.Services
+@inject IApiService ApiService
+@inject WebUiUserService UserService
+
+@* 花阁凭据绑定面板：设置页与「传入花阁」页共用；仅本机管理员可写。 *@
+
+@if (loading)
+{
+    <div class="text-center py-3">
+        <div class="spinner-border spinner-border-sm text-primary" role="status"></div>
+    </div>
+}
+else
+{
+    if (message != null)
+    {
+        <div class="alert alert-@(messageSuccess ? "success" : "danger") py-2">@message</div>
+    }
+
+    @if (status?.Bound == true)
+    {
+        <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
+            <div>
+                <div><strong>已绑定：</strong>@status.SourceName（<code>@status.SourceId</code>）</div>
+                <div class="small text-muted">
+                    @status.Endpoint · 行业 @string.Join("、", status.Industries)
+                    @if (!string.IsNullOrEmpty(status.VaultName))
+                    {
+                        <text> · 限定库 @status.VaultName</text>
+                    }
+                    · 覆盖 @(status.AllowOverwrite ? "允许" : "不允许")
+                    · 删除 @(status.AllowDelete ? "允许" : "不允许")
+                </div>
+                <div class="small text-muted">
+                    公钥指纹 <code>@status.Fingerprint</code> · 配对 @(status.PairedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "—")
+                </div>
+                @if (!string.IsNullOrEmpty(status.LastError))
+                {
+                    <div class="small text-danger">最近错误：@status.LastError</div>
+                }
+            </div>
+            @if (isLocalAdmin)
+            {
+                <button class="btn btn-sm btn-outline-danger" @onclick="UnbindAsync">解除本地绑定</button>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="text-muted small">尚未绑定花阁凭据。</div>
+    }
+
+    @if (isLocalAdmin)
+    {
+        <div class="row g-3 mt-1">
+            <div class="col-md-4">
+                <label class="form-label">花阁地址</label>
+                <input class="form-control" @bind="endpoint" placeholder="https://www.shzhengji.com" />
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">配对码（一次性）</label>
+                <input class="form-control font-monospace" @bind="code" placeholder="XXXX-XXXX-XXXX" />
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">写入行业</label>
+                <input class="form-control" @bind="industry" placeholder="例如：中医" />
+            </div>
+        </div>
+        <button class="btn btn-primary mt-3" @onclick="PairAsync" disabled="@pairing">
+            @(pairing ? "绑定中..." : (status?.Bound == true ? "重新绑定" : "绑定"))
+        </button>
+        <div class="small text-muted mt-2">
+            配对码在花阁 WUC「知识库 → 接入来源」生成。私钥只在本机加密保存，花阁只存公钥。
+        </div>
+    }
+    else
+    {
+        <div class="small text-muted mt-2">只有本机管理员可以绑定或解除凭据。</div>
+    }
+}
+
+@code {
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private UplinkStatusDto? status;
+    private bool loading = true;
+    private bool pairing;
+    private bool isLocalAdmin;
+    private string? message;
+    private bool messageSuccess;
+
+    private string endpoint = "https://www.shzhengji.com";
+    private string code = "";
+    private string industry = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = await UserService.GetAsync();
+        isLocalAdmin = user.IsLocalAdmin;
+        status = await ApiService.GetUplinkStatusAsync();
+        loading = false;
+    }
+
+    private async Task PairAsync()
+    {
+        if (string.IsNullOrWhiteSpace(endpoint) || string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(industry))
+        {
+            SetMessage("请填写花阁地址、配对码与行业", false);
+            return;
+        }
+
+        pairing = true;
+        StateHasChanged();
+        try
+        {
+            var (result, error) = await ApiService.PairUplinkAsync(new UplinkPairRequestDto
+            {
+                Endpoint = endpoint.Trim(),
+                Code = code.Trim(),
+                Industry = industry.Trim()
+            });
+
+            if (error != null)
+            {
+                SetMessage($"绑定失败：{error}", false);
+                return;
+            }
+
+            status = result;
+            code = "";
+            SetMessage($"绑定成功：{result!.SourceName}", true);
+            await OnChanged.InvokeAsync();
+        }
+        finally
+        {
+            pairing = false;
+        }
+    }
+
+    private async Task UnbindAsync()
+    {
+        var (ok, error) = await ApiService.UnbindUplinkAsync();
+        SetMessage(ok ? "已解除本地绑定（花阁侧如需彻底失效请在 WUC 吊销来源）" : $"解除失败：{error}", ok);
+        if (ok)
+        {
+            status = new UplinkStatusDto { Bound = false };
+            await OnChanged.InvokeAsync();
+        }
+    }
+
+    private void SetMessage(string text, bool success)
+    {
+        message = text;
+        messageSuccess = success;
+    }
+}

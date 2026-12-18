@@ -5,6 +5,7 @@
 @inject CapabilityService CapabilityService
 @inject GlobalStateService GlobalStateService
 @inject WebUiUserService UserService
+@inject IApiService ApiService
 @inject NavigationManager NavigationManager
 @inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
 @implements IDisposable
@@ -23,7 +24,9 @@
             (string.IsNullOrEmpty(i.RequiredRole) || i.RequiredRole == _userRole)
             && (!string.IsNullOrEmpty(i.RequiredFeature)
                 ? _featureVisibility.TryGetValue(i.RequiredFeature, out var v) && v
-                : true)).ToList();
+                : true)
+            // 传入花阁只有「已绑定凭据」时才出现：没有凭据就没有可用的传输入口
+            && (i.Href != "vault-uplink" || _uplinkBound)).ToList();
     var sceneItems = visibleItems.Where(i => i.Scene == _activeScene).ToList();
 }
 
@@ -87,6 +90,7 @@ else if (_activeScene == 0)
 @code {
     private int _activeScene = 0;
     private string _userRole = "";
+    private bool _uplinkBound;
     private readonly Dictionary<string, bool> _featureVisibility = new();
 
     /// <summary>场景定义（Id 用于分类与推断）</summary>
@@ -115,6 +119,7 @@ else if (_activeScene == 0)
         new("cards", "Nav_MemoryCards", "bi bi-layers", 0),
         new("search", "Nav_Search", "bi bi-search", 0),
         new("tasks", "Nav_Tasks", "bi bi-list-check", 0),
+        new("vault-uplink", "Nav_VaultUplink", "bi bi-cloud-arrow-up", 0, RequiredRole: DeviceRoles.Admin),
 
 
         // 👨‍👩‍👧 家庭（场景 1）
@@ -160,6 +165,20 @@ else if (_activeScene == 0)
 
         // 根据当前路由推断场景（查表）
         _activeScene = InferScene(NavigationManager.ToBaseRelativePath(NavigationManager.Uri));
+
+        // 「传入花阁」只在已绑定花阁凭据时显示（仅管理员会走到这里）
+        if (_userRole == DeviceRoles.Admin)
+        {
+            try
+            {
+                var status = await ApiService.GetUplinkStatusAsync();
+                _uplinkBound = status?.Bound == true;
+            }
+            catch
+            {
+                _uplinkBound = false;
+            }
+        }
 
         // 能力检测（只查被引用的特性）
         var features = AllItems.Select(i => i.RequiredFeature)

@@ -24,6 +24,10 @@
                 class="settings-tab @(_tab == "logs" ? "active" : "")" @onclick='() => SelectTab("logs")'>
             @L["Config_TabLogs"]
         </button>
+        <button type="button" role="tab" aria-selected="@(_tab == "uplink" ? "true" : "false")"
+                class="settings-tab @(_tab == "uplink" ? "active" : "")" @onclick='() => SelectTab("uplink")'>
+            接入花阁
+        </button>
     </div>
 
     @if (_tab == "prompts")
@@ -34,6 +38,10 @@
     {
         <LogSettingsPanel />
     }
+    else if (_tab == "uplink")
+    {
+        <VaultUplinkBindingPanel />
+    }
     else
     {
         <AiSettingsPanel />
@@ -41,7 +49,7 @@
 </div>
 
 @code {
-    private static readonly string[] ValidTabs = ["ai", "prompts", "logs"];
+    private static readonly string[] ValidTabs = ["ai", "prompts", "logs", "uplink"];
     private string _tab = "ai";
 
     [Parameter]

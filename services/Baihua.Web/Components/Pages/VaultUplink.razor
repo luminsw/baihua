@@ -1,0 +1,405 @@
+@page "/vault-uplink"
+@attribute [Authorize(Roles = "admin")]
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using Baihua.Contracts.Devices
+@using Baihua.Contracts.Uplink
+@using Baihua.Web.Services
+@inject IApiService ApiService
+@inject WebUiUserService UserService
+@inject NavigationManager Navigation
+@inject IStringLocalizer<Baihua.Web.Localization.SharedResources> L
+
+<PageTitle>@L["VaultUplink_PageTitle"]</PageTitle>
+
+<div class="container-fluid mt-4" style="max-width: 1000px;">
+    <div class="card">
+        <div class="card-header d-flex justify-content-between align-items-center">
+            <div>
+                <h2 class="mb-0">☁️ @L["VaultUplink_PageTitle"]</h2>
+                <small class="text-muted">把本机知识库直接推到花阁；仅管理员可用，普通用户与访客看不到此页</small>
+            </div>
+            <button class="btn btn-sm btn-outline-secondary" @onclick="RefreshAsync" disabled="@loading">🔄 刷新</button>
+        </div>
+        <div class="card-body">
+            @if (message != null)
+            {
+                <div class="alert alert-@(messageSuccess ? "success" : "danger") alert-dismissible fade show">
+                    @message
+                    <button type="button" class="btn-close" @onclick="() => message = null"></button>
+                </div>
+            }
+
+            @if (loading)
+            {
+                <div class="text-center py-5">
+                    <div class="spinner-border text-primary" role="status"></div>
+                </div>
+            }
+            else
+            {
+                @if (!isLocalAdmin)
+                {
+                    <div class="alert alert-warning">
+                        只有本机管理员可以绑定凭据。当前会话不是本机登录，无法修改绑定。
+                    </div>
+                }
+
+                @if (status != null && status.Bound)
+                {
+                    <div class="alert alert-info d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <div>
+                            <div><strong>已绑定：</strong>@status.SourceName（@status.SourceId）</div>
+                            <div class="small text-muted">
+                                花阁 @status.Endpoint · 行业 @string.Join("、", status.Industries)
+                                @if (!string.IsNullOrEmpty(status.VaultName))
+                                {
+                                    <text> · 限定库 @status.VaultName</text>
+                                }
+                                · 覆盖 @(status.AllowOverwrite ? "允许" : "不允许") · 删除 @(status.AllowDelete ? "允许" : "不允许")
+                            </div>
+                            @if (!string.IsNullOrEmpty(status.LastError))
+                            {
+                                <div class="small text-danger">最近错误：@status.LastError</div>
+                            }
+                        </div>
+                        @if (isLocalAdmin)
+                        {
+                            <button class="btn btn-sm btn-outline-danger" @onclick="UnbindAsync">解除绑定</button>
+                        }
+                    </div>
+
+                    @if (vaults.Count == 0)
+                    {
+                        <div class="alert alert-secondary">该来源允许的行业/知识库里，当前没有可上传的库。</div>
+                    }
+                    else
+                    {
+                        <h5 class="mt-4">选择要传入的知识库</h5>
+                        <table class="table table-hover align-middle">
+                            <thead>
+                                <tr>
+                                    <th>知识库</th>
+                                    <th>行业</th>
+                                    <th>笔记数</th>
+                                    <th>上次传输</th>
+                                    <th style="width: 240px;">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var vault in vaults)
+                                {
+                                    <tr>
+                                        <td class="fw-semibold">@vault.Name</td>
+                                        <td>@vault.Industry</td>
+                                        <td>@vault.NoteCount</td>
+                                        <td class="small text-muted">
+                                            @if (vault.LastTransferAt.HasValue)
+                                            {
+                                                <text>@vault.LastTransferAt.Value.ToLocalTime().ToString("MM-dd HH:mm") · @vault.LastResult</text>
+                                            }
+                                            else
+                                            {
+                                                <text>从未</text>
+                                            }
+                                        </td>
+                                        <td>
+                                            <button class="btn btn-sm btn-primary"
+                                                    @onclick="() => StartTransferAsync(vault)"
+                                                    disabled="@transferring">
+                                                传到花阁
+                                            </button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+
+                        <div class="row g-3 mt-1">
+                            <div class="col-md-4">
+                                <label class="form-label">传输模式</label>
+                                <select class="form-select" @bind="mode">
+                                    <option value="merge">合并（只增改，不删除云端）</option>
+                                    <option value="mirror" disabled="@(!status.AllowDelete)">镜像（同时删除本来源已从本地移除的笔记）</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4 d-flex align-items-end">
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" id="overwrite" @bind="overwrite" disabled="@(!status.AllowOverwrite)" />
+                                    <label class="form-check-label" for="overwrite">
+                                        覆盖云端已有笔记
+                                        @if (!status.AllowOverwrite)
+                                        {
+                                            <span class="text-muted small">（花阁未授权）</span>
+                                        }
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="small text-muted mt-2">
+                            默认只增改：云端原生笔记、被云端改过的笔记会列为「冲突」并跳过，不会覆盖。
+                        </div>
+                    }
+
+                    @if (currentJob != null)
+                    {
+                        <div class="card mt-4">
+                            <div class="card-header d-flex justify-content-between align-items-center">
+                                <strong>当前任务 @currentJob.VaultName</strong>
+                                <span class="badge bg-@JobBadge(currentJob.Status)">@JobStatusText(currentJob.Status)</span>
+                            </div>
+                            <div class="card-body">
+                                <div class="mb-2">@currentJob.Phase</div>
+                                <div class="progress mb-2" style="height: 22px;">
+                                    <div class="progress-bar" role="progressbar"
+                                         style="width: @ProgressPercent(currentJob)%">
+                                        @ProgressPercent(currentJob)%
+                                    </div>
+                                </div>
+                                <div class="small text-muted">
+                                    总数 @currentJob.Total · 已传 @currentJob.Sent · 新建 @currentJob.Created · 更新 @currentJob.Updated
+                                    · 跳过 @currentJob.Skipped · 冲突 @currentJob.Conflicts · @FormatBytes(currentJob.Bytes)
+                                </div>
+                                @if (!string.IsNullOrEmpty(currentJob.Error))
+                                {
+                                    <div class="alert alert-danger mt-2 mb-0 small">@currentJob.Error</div>
+                                }
+                                @if (currentJob.ConflictList.Count > 0)
+                                {
+                                    <details class="mt-2">
+                                        <summary class="small text-muted">查看冲突/跳过明细（@currentJob.ConflictList.Count）</summary>
+                                        <ul class="small mb-0 mt-1">
+                                            @foreach (var conflict in currentJob.ConflictList.Take(200))
+                                            {
+                                                <li><code>@conflict.Path</code> — @conflict.Reason</li>
+                                            }
+                                        </ul>
+                                    </details>
+                                }
+                            </div>
+                        </div>
+                    }
+                }
+                else
+                {
+                    <div class="alert alert-secondary">
+                        还没有绑定花阁凭据，因此没有传输入口。绑定后本页与左侧菜单才会出现。
+                    </div>
+                }
+
+                @if (isLocalAdmin && status?.Bound != true)
+                {
+                    <div class="card mt-4">
+                        <div class="card-header"><strong>绑定花阁</strong></div>
+                        <div class="card-body">
+                            <VaultUplinkBindingPanel OnChanged="RefreshAsync" />
+                        </div>
+                    </div>
+                }
+
+                @if (jobs.Count > 0)
+                {
+                    <h5 class="mt-4">最近任务</h5>
+                    <table class="table table-sm">
+                        <thead>
+                            <tr>
+                                <th>时间</th>
+                                <th>知识库</th>
+                                <th>状态</th>
+                                <th>结果</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var job in jobs)
+                            {
+                                <tr>
+                                    <td class="small text-muted">@job.StartedAt.ToLocalTime().ToString("MM-dd HH:mm")</td>
+                                    <td>@job.VaultName</td>
+                                    <td><span class="badge bg-@JobBadge(job.Status)">@JobStatusText(job.Status)</span></td>
+                                    <td class="small">
+                                        新建 @job.Created / 更新 @job.Updated / 跳过 @job.Skipped / 冲突 @job.Conflicts
+                                        @if (!string.IsNullOrEmpty(job.Error))
+                                        {
+                                            <span class="text-danger"> · @job.Error</span>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private UplinkStatusDto? status;
+    private List<UplinkVaultCandidateDto> vaults = new();
+    private List<UplinkTransferJobDto> jobs = new();
+    private UplinkTransferJobDto? currentJob;
+    private bool loading = true;
+    private bool transferring;
+    private bool isLocalAdmin;
+    private string? message;
+    private bool messageSuccess;
+
+    private string mode = "merge";
+    private bool overwrite;
+
+    private CancellationTokenSource? _pollCts;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = await UserService.GetAsync();
+        isLocalAdmin = user.IsLocalAdmin;
+        await RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        loading = true;
+        StateHasChanged();
+
+        status = await ApiService.GetUplinkStatusAsync();
+        if (status?.Bound == true)
+        {
+            vaults = await ApiService.GetUplinkVaultsAsync();
+            jobs = await ApiService.GetUplinkJobsAsync();
+            if (!status.AllowOverwrite) overwrite = false;
+            if (!status.AllowDelete && mode == "mirror") mode = "merge";
+
+            var latest = jobs.FirstOrDefault(j => j.Status is "running" or "queued");
+            if (latest != null && currentJob == null)
+            {
+                currentJob = latest;
+                StartPolling(latest.JobId);
+            }
+        }
+
+        loading = false;
+    }
+
+    private async Task UnbindAsync()
+    {
+        var (ok, error) = await ApiService.UnbindUplinkAsync();
+        SetMessage(ok ? "已解除本地绑定（如需彻底失效，请在花阁吊销该来源）" : $"解除失败：{error}", ok);
+        if (ok)
+        {
+            currentJob = null;
+            await RefreshAsync();
+        }
+    }
+
+    private async Task StartTransferAsync(UplinkVaultCandidateDto vault)
+    {
+        transferring = true;
+        StateHasChanged();
+        try
+        {
+            var request = new UplinkTransferRequestDto
+            {
+                VaultId = vault.VaultId,
+                Mode = mode,
+                Overwrite = overwrite
+            };
+
+            var (jobId, error) = await ApiService.StartUplinkTransferAsync(request);
+            if (error != null)
+            {
+                SetMessage($"发起失败：{error}", false);
+                return;
+            }
+
+            SetMessage($"已开始传输「{vault.Name}」", true);
+            currentJob = await ApiService.GetUplinkJobAsync(jobId!);
+            StartPolling(jobId!);
+            jobs = await ApiService.GetUplinkJobsAsync();
+        }
+        finally
+        {
+            transferring = false;
+        }
+    }
+
+    private void StartPolling(string jobId)
+    {
+        _pollCts?.Cancel();
+        _pollCts = new CancellationTokenSource();
+        _ = PollAsync(jobId, _pollCts.Token);
+    }
+
+    private async Task PollAsync(string jobId, CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1.5), ct);
+                var job = await ApiService.GetUplinkJobAsync(jobId);
+                if (job == null) return;
+
+                await InvokeAsync(() =>
+                {
+                    currentJob = job;
+                    StateHasChanged();
+                });
+
+                if (job.Status is not ("running" or "queued"))
+                {
+                    await InvokeAsync(async () =>
+                    {
+                        jobs = await ApiService.GetUplinkJobsAsync();
+                        vaults = await ApiService.GetUplinkVaultsAsync();
+                        StateHasChanged();
+                    });
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 页面刷新或新任务开始时主动取消
+        }
+        catch (Exception ex)
+        {
+            await InvokeAsync(() => SetMessage($"进度刷新失败：{ex.Message}", false));
+        }
+    }
+
+    private void SetMessage(string text, bool success)
+    {
+        message = text;
+        messageSuccess = success;
+    }
+
+    private static int ProgressPercent(UplinkTransferJobDto job)
+    {
+        if (job.Status == "succeeded") return 100;
+        if (job.Total <= 0) return 0;
+        return Math.Clamp((int)Math.Round(job.Sent * 100.0 / job.Total), 0, 100);
+    }
+
+    private static string JobBadge(string status) => status switch
+    {
+        "succeeded" => "success",
+        "failed" => "danger",
+        "running" => "primary",
+        _ => "secondary"
+    };
+
+    private static string JobStatusText(string status) => status switch
+    {
+        "queued" => "排队中",
+        "running" => "传输中",
+        "succeeded" => "成功",
+        "failed" => "失败",
+        _ => status
+    };
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
+        return $"{bytes / (1024.0 * 1024.0):F2} MB";
+    }
+}

@@ -16,6 +16,12 @@ public class VaultDbContext : DbContext
     public DbSet<Vault> Vaults => Set<Vault>();
     public DbSet<NoteEmbedding> NoteEmbeddings => Set<NoteEmbedding>();
 
+    /// <summary>花阁上行目标（绑定凭据）</summary>
+    public DbSet<UplinkTarget> UplinkTargets => Set<UplinkTarget>();
+
+    /// <summary>花阁上行任务历史</summary>
+    public DbSet<UplinkTransfer> UplinkTransfers => Set<UplinkTransfer>();
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         if (!optionsBuilder.IsConfigured)
@@ -73,6 +79,44 @@ public class VaultDbContext : DbContext
             entity.Property(e => e.NotePath).HasMaxLength(500).IsRequired();
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.UpdatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
+        });
+
+        modelBuilder.Entity<UplinkTarget>(entity =>
+        {
+            entity.ToTable("UplinkTargets");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.SourceId).IsUnique();
+            entity.HasIndex(e => e.Status);
+
+            entity.Property(e => e.SourceId).HasMaxLength(50).IsRequired();
+            entity.Property(e => e.SourceName).HasMaxLength(200).IsRequired();
+            entity.Property(e => e.Endpoint).HasMaxLength(300).IsRequired();
+            entity.Property(e => e.Industry).HasMaxLength(100).IsRequired();
+            entity.Property(e => e.IndustriesCsv).HasMaxLength(300).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.VaultName).HasMaxLength(200).IsRequired();
+            entity.Property(e => e.PrivateKeyEncrypted).IsRequired();
+            entity.Property(e => e.PublicKeyFingerprint).HasMaxLength(64).IsRequired();
+            entity.Property(e => e.Status).HasMaxLength(20).IsRequired();
+            entity.Property(e => e.LastError).HasMaxLength(1000).IsRequired().HasDefaultValue("");
+        });
+
+        modelBuilder.Entity<UplinkTransfer>(entity =>
+        {
+            entity.ToTable("UplinkTransfers");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => e.JobId).IsUnique();
+            entity.HasIndex(e => e.Status);
+            entity.HasIndex(e => e.StartedAt);
+
+            entity.Property(e => e.JobId).HasMaxLength(50).IsRequired();
+            entity.Property(e => e.SourceId).HasMaxLength(50).IsRequired();
+            entity.Property(e => e.VaultId).HasMaxLength(50).IsRequired();
+            entity.Property(e => e.VaultName).HasMaxLength(200).IsRequired();
+            entity.Property(e => e.Mode).HasMaxLength(20).IsRequired();
+            entity.Property(e => e.Status).HasMaxLength(20).IsRequired();
+            entity.Property(e => e.Phase).HasMaxLength(100).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.Error).HasMaxLength(1000).IsRequired().HasDefaultValue("");
+            entity.Property(e => e.ConflictsJson).IsRequired().HasDefaultValue("");
         });
     }
 
