@@ -569,30 +569,10 @@ public class ComputePoolService : IHostedService, IDisposable
         };
     }
 
-    // 本机 ComfyUI 在线探测结果缓存（60s）：算力池页每次 GetPoolView 都会重建本机节点，
-    // ComfyUI 没起时那次探测要等满 3s 超时 —— 加了缓存后页面刷新从 ~2s 掉到 ~100ms。
-    // 代价：ComfyUI 刚起/刚停时，「可绘图」标识最多滞后 60s（可接受）。
-    private static readonly TimeSpan DrawProbeTtl = TimeSpan.FromSeconds(60);
-    private DateTime _drawProbeAt = DateTime.MinValue;
-    private bool _drawProbeOnline;
-
-    /// <summary>短超时探测本机 ComfyUI 是否在线（用于算力池总览的绘图能力标识）。</summary>
-    private async Task<bool> ProbeDrawOnlineAsync()
-    {
-        if (DateTime.UtcNow - _drawProbeAt < DrawProbeTtl)
-            return _drawProbeOnline;
-        try
-        {
-            using var shortCt = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            _drawProbeOnline = await _draw.IsAvailableAsync(shortCt.Token);
-        }
-        catch
-        {
-            _drawProbeOnline = false;
-        }
-        _drawProbeAt = DateTime.UtcNow;
-        return _drawProbeOnline;
-    }
+    // ComfyUI 在线探测统一走 ComfyDrawService 的共享缓存（120s TTL + 1.5s 短超时 + 过期后台刷新）。
+    // 这里原先自己维护一份 60s 缓存，与 /mg/capabilities 各探一次；合并后对端每分钟轮询 /mg/capabilities、
+    // 每两分钟轮询 /mg/pool/v1/models，都不会再阻塞在 ComfyUI 未启动时的连接超时上（实测 2s/次）。
+    private Task<bool> ProbeDrawOnlineAsync() => _draw.IsAvailableCachedAsync();
 
     /// <summary>排行榜里该模型最近一次实测 token/s（无记录返回 null）。</summary>
     private double? GetBenchmarkTps(string modelName)

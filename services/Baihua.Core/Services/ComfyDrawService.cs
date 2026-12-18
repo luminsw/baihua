@@ -26,6 +26,71 @@ public class ComfyDrawService
     /// <summary>ComfyUI 是否在线。</summary>
     public Task<bool> IsAvailableAsync(CancellationToken ct = default) => _comfy.IsAvailableAsync(ct);
 
+    private static readonly TimeSpan AvailabilityTtl = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan AvailabilityTimeout = TimeSpan.FromSeconds(1.5);
+    private readonly SemaphoreSlim _availabilityLock = new(1, 1);
+    private DateTime _availabilityCheckedUtc = DateTime.MinValue;
+    private bool _availabilityCached;
+    private int _availabilityRefreshing;
+
+    /// <summary>
+    /// ComfyUI 是否在线（120 秒缓存 + 1.5 秒探测超时 + 过期后后台刷新）。
+    /// 背景：/mg/capabilities 被对端每分钟轮询，实时探测在 ComfyUI 未启动时要等满连接超时（实测 2~3.4s）。
+    /// 现在过期只触发一次后台刷新，调用方立即拿到旧值，稳态耗时接近 0；
+    /// 代价：ComfyUI 刚起/刚停时状态最多滞后 2 分钟（可接受，与算力池总览的定位一致）。
+    /// </summary>
+    public async Task<bool> IsAvailableCachedAsync(CancellationToken ct = default)
+    {
+        if (DateTime.UtcNow - _availabilityCheckedUtc < AvailabilityTtl)
+            return _availabilityCached;
+
+        // 已有历史值：先返回，后台刷新（stale-while-revalidate），不让轮询方等满探测超时
+        if (_availabilityCached || _availabilityCheckedUtc != DateTime.MinValue)
+        {
+            if (Interlocked.CompareExchange(ref _availabilityRefreshing, 1, 0) == 0)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try { await RefreshAvailabilityAsync(CancellationToken.None); }
+                    finally { Volatile.Write(ref _availabilityRefreshing, 0); }
+                });
+            }
+            return _availabilityCached;
+        }
+
+        // 首次（进程启动后还没有任何结果）：同步探测，保证首个调用方拿到真实值
+        await RefreshAvailabilityAsync(ct);
+        return _availabilityCached;
+    }
+
+    private async Task RefreshAvailabilityAsync(CancellationToken ct)
+    {
+        await _availabilityLock.WaitAsync(ct);
+        try
+        {
+            using var shortCt = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            shortCt.CancelAfter(AvailabilityTimeout);
+            try
+            {
+                _availabilityCached = await _comfy.IsAvailableAsync(shortCt.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                _availabilityCached = false; // 探测自身超时 → 视为离线
+            }
+            catch
+            {
+                _availabilityCached = false;
+            }
+
+            _availabilityCheckedUtc = DateTime.UtcNow;
+        }
+        finally
+        {
+            _availabilityLock.Release();
+        }
+    }
+
     /// <summary>可用 checkpoint 列表。</summary>
     public Task<List<string>> GetCheckpointsAsync(CancellationToken ct = default) => _comfy.GetCheckpointsAsync(ct);
 

@@ -96,7 +96,8 @@ public class CapabilitiesController : ControllerBase
         }
 
         // 绘图能力：对端可据以判断是否调用 /mg/pool/v1/draw/*
-        var comfyOnline = await _draw.IsAvailableAsync(ct);
+        // 用带 60s 缓存 + 短超时的探测：本端点被对端每分钟轮询，实时探测在 ComfyUI 未启动时要等满超时（实测 ~2s/次）
+        var comfyOnline = await _draw.IsAvailableCachedAsync(ct);
         var drawCapability = new DrawCapabilityDto
         {
             ComfyOnline = comfyOnline,

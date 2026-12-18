@@ -92,9 +92,10 @@ public class ServiceMetricsMiddleware
                     }
                     else if (statusCode >= 400)
                     {
-                        if (statusCode is 401 or 403)
+                        if (statusCode is 401 or 403 or 499)
                         {
-                            // 401/403 由安全中间件单独告警；这里保留 Debug，避免扫描流量刷告警
+                            // 401/403 由安全中间件单独告警；499 是客户端主动断开（见 GlobalExceptionFilter）
+                            // 都保留 Debug，避免扫描流量/页面刷新刷告警
                             _logger.LogDebug(
                                 "请求被拒绝 {Method} {Path} -> {StatusCode} ({ElapsedMs}ms)",
                                 method, path, statusCode, elapsedMs);

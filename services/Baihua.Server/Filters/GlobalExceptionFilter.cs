@@ -23,6 +23,20 @@ namespace Baihua.Server.Filters
             var requestPath = context.HttpContext.Request.Path;
             var requestMethod = context.HttpContext.Request.Method;
 
+            // 客户端主动断开（页面刷新/跳转、调用方等到超时放弃）不是服务端故障：
+            // 记 Debug 并返回 499（nginx 约定的 client closed request），不再刷 500/ERR。
+            if (exception is OperationCanceledException
+                && context.HttpContext.RequestAborted.IsCancellationRequested)
+            {
+                _logger.LogDebug(
+                    "Request canceled by client at {Method} {Path}",
+                    requestMethod,
+                    requestPath);
+                context.Result = new StatusCodeResult(StatusCodes.Status499ClientClosedRequest);
+                context.ExceptionHandled = true;
+                return;
+            }
+
             // 记录结构化日志（展开内部异常，便于诊断数据库更新失败）
             var inner = exception.InnerException;
             _logger.LogError(
