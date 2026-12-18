@@ -110,24 +110,42 @@ public sealed class UplinkClient
         }
     }
 
+    /// <summary>签名读取云端一篇笔记；笔记或库不存在时抛 StatusCode=404 的 UplinkRemoteException。</summary>
+    public async Task<UplinkRemoteNoteDto> ReadNoteAsync(
+        Uri endpoint, UplinkBinding binding, string industry, string vaultName, string notePath, CancellationToken ct = default)
+    {
+        var escapedPath = string.Join('/', notePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString));
+        return await SendSignedAsync<UplinkRemoteNoteDto>(
+            endpoint,
+            HttpMethod.Get,
+            $"/api/uplink/notes/{Uri.EscapeDataString(industry)}/{Uri.EscapeDataString(vaultName)}/{escapedPath}",
+            binding,
+            null,
+            null,
+            ct,
+            // 花阁用 Request.Path.Value（已解码）拼签名原文：中文行业/库名必须按未转义形式签名
+            canonicalPathAndQuery: $"/api/uplink/notes/{industry}/{vaultName}/{notePath}");
+    }
+
     private async Task<T> SendSignedAsync<T>(
         Uri endpoint,
         HttpMethod method,
         string path,
         UplinkBinding binding,
-        object body,
+        object? body,
         string? sessionToken,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? canonicalPathAndQuery = null)
     {
         var uri = new Uri(endpoint, path);
-        var json = JsonSerializer.Serialize(body, Json);
-        var bytes = Encoding.UTF8.GetBytes(json);
+        // GET 不带请求体：bodyHash 取空串哈希，与花阁 ReadBodyAsync 读到空内容的口径一致
+        var bytes = body == null ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(JsonSerializer.Serialize(body, Json));
 
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var nonce = UplinkCrypto.NewNonce();
         var canonical = UplinkCrypto.BuildCanonical(
             method.Method,
-            uri.PathAndQuery,
+            canonicalPathAndQuery ?? uri.PathAndQuery,
             timestamp,
             nonce,
             UplinkCrypto.Sha256Hex(bytes),
@@ -135,13 +153,14 @@ public sealed class UplinkClient
         var signature = UplinkCrypto.Sign(binding.PrivateKeyPkcs8, canonical);
 
         var client = CreateClient();
-        using var request = new HttpRequestMessage(method, uri)
+        using var request = new HttpRequestMessage(method, uri);
+        if (body != null)
         {
-            Content = new ByteArrayContent(bytes)
+            request.Content = new ByteArrayContent(bytes)
             {
                 Headers = { ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json") { CharSet = "utf-8" } }
-            }
-        };
+            };
+        }
         request.Headers.TryAddWithoutValidation(UplinkCrypto.SourceIdHeader, binding.SourceId);
         request.Headers.TryAddWithoutValidation(UplinkCrypto.TimestampHeader, timestamp.ToString());
         request.Headers.TryAddWithoutValidation(UplinkCrypto.NonceHeader, nonce);

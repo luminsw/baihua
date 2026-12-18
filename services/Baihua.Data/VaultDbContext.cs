@@ -22,6 +22,8 @@ public class VaultDbContext : DbContext
     /// <summary>花阁上行任务历史</summary>
     public DbSet<UplinkTransfer> UplinkTransfers => Set<UplinkTransfer>();
 
+    public DbSet<UplinkIgnoredNote> UplinkIgnoredNotes => Set<UplinkIgnoredNote>();
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         if (!optionsBuilder.IsConfigured)
@@ -117,6 +119,17 @@ public class VaultDbContext : DbContext
             entity.Property(e => e.Phase).HasMaxLength(100).IsRequired().HasDefaultValue("");
             entity.Property(e => e.Error).HasMaxLength(1000).IsRequired().HasDefaultValue("");
             entity.Property(e => e.ConflictsJson).IsRequired().HasDefaultValue("");
+        });
+
+        modelBuilder.Entity<UplinkIgnoredNote>(entity =>
+        {
+            entity.ToTable("UplinkIgnoredNotes");
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.VaultId, e.NotePath }).IsUnique();
+
+            entity.Property(e => e.VaultId).HasMaxLength(50).IsRequired();
+            entity.Property(e => e.NotePath).HasMaxLength(500).IsRequired();
+            entity.Property(e => e.CreatedAt).HasDefaultValueSql("CURRENT_TIMESTAMP");
         });
     }
 

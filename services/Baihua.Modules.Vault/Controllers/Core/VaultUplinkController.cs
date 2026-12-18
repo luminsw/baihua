@@ -82,4 +82,54 @@ public class VaultUplinkController : ControllerBase
     [HttpGet("transfers")]
     public async Task<ActionResult<List<UplinkTransferJobDto>>> ListJobsAsync(CancellationToken ct)
         => Ok(await _uplink.ListJobsAsync(20, ct));
+
+    /// <summary>取消正在传输的任务。</summary>
+    [HttpPost("transfers/{jobId}/cancel")]
+    public async Task<IActionResult> CancelAsync(string jobId, CancellationToken ct)
+    {
+        var outcome = await _uplink.CancelAsync(jobId, ct);
+        return outcome.Error != null
+            ? StatusCode(outcome.StatusCode, new { error = outcome.Error })
+            : Ok(new { cancelled = true });
+    }
+
+    /// <summary>按原参数重试（只补传云端还缺的内容）。</summary>
+    [HttpPost("transfers/{jobId}/retry")]
+    public async Task<IActionResult> RetryAsync(string jobId, CancellationToken ct)
+    {
+        var outcome = await _uplink.RetryAsync(jobId, ct);
+        return outcome.Error != null
+            ? StatusCode(outcome.StatusCode, new { error = outcome.Error })
+            : Ok(new { jobId = outcome.Value });
+    }
+
+    /// <summary>冲突详情：本地与云端正文。</summary>
+    [HttpGet("transfers/{jobId}/conflicts/{*path}")]
+    public async Task<IActionResult> GetConflictAsync(string jobId, string path, CancellationToken ct)
+    {
+        var outcome = await _uplink.GetConflictDetailAsync(jobId, path, ct);
+        return outcome.Error != null
+            ? StatusCode(outcome.StatusCode, new { error = outcome.Error })
+            : Ok(outcome.Value);
+    }
+
+    /// <summary>某知识库的忽略清单。</summary>
+    [HttpGet("vaults/{vaultId}/ignored")]
+    public async Task<ActionResult<List<string>>> ListIgnoredAsync(string vaultId, CancellationToken ct)
+        => Ok(await _uplink.ListIgnoredAsync(vaultId, ct));
+
+    /// <summary>忽略一篇笔记（之后整库传输不再包含它）。</summary>
+    [HttpPost("vaults/{vaultId}/ignored")]
+    public async Task<IActionResult> AddIgnoredAsync(string vaultId, [FromBody] UplinkIgnoreRequestDto request, CancellationToken ct)
+    {
+        var outcome = await _uplink.AddIgnoredAsync(vaultId, request.Path, ct);
+        return outcome.Error != null
+            ? StatusCode(outcome.StatusCode, new { error = outcome.Error })
+            : Ok(new { added = outcome.Value });
+    }
+
+    /// <summary>取消忽略。</summary>
+    [HttpDelete("vaults/{vaultId}/ignored")]
+    public async Task<IActionResult> RemoveIgnoredAsync(string vaultId, [FromQuery] string path, CancellationToken ct)
+        => Ok(new { removed = await _uplink.RemoveIgnoredAsync(vaultId, path, ct) });
 }

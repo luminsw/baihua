@@ -380,6 +380,12 @@ namespace Baihua.Web.Services
         Task<(string? jobId, string? error)> StartUplinkTransferAsync(UplinkTransferRequestDto request);
         Task<UplinkTransferJobDto?> GetUplinkJobAsync(string jobId);
         Task<List<UplinkTransferJobDto>> GetUplinkJobsAsync();
+        Task<(bool ok, string? error)> CancelUplinkTransferAsync(string jobId);
+        Task<(string? jobId, string? error)> RetryUplinkTransferAsync(string jobId);
+        Task<(UplinkConflictDetailDto? detail, string? error)> GetUplinkConflictAsync(string jobId, string path);
+        Task<List<string>> GetUplinkIgnoredAsync(string vaultId);
+        Task<(bool ok, string? error)> AddUplinkIgnoredAsync(string vaultId, string path);
+        Task<(bool ok, string? error)> RemoveUplinkIgnoredAsync(string vaultId, string path);
     }
 
 

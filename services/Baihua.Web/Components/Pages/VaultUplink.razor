@@ -114,6 +114,34 @@
                             </tbody>
                         </table>
 
+                        @if (ignoredVault != null)
+                        {
+                            <div class="card mt-2">
+                                <div class="card-header py-2 d-flex justify-content-between align-items-center">
+                                    <span class="small">「@ignoredVault.Name」的忽略清单：这些笔记以后整库传输都不会上传</span>
+                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => ignoredVault = null">收起</button>
+                                </div>
+                                <div class="card-body py-2">
+                                    @if (ignoredPaths.Count == 0)
+                                    {
+                                        <div class="small text-muted">暂无被忽略的笔记。在下方冲突明细里可以逐篇忽略。</div>
+                                    }
+                                    else
+                                    {
+                                        <ul class="small mb-0">
+                                            @foreach (var path in ignoredPaths)
+                                            {
+                                                <li class="d-flex justify-content-between align-items-center py-1">
+                                                    <code>@path</code>
+                                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => RemoveIgnoredAsync(path)">取消忽略</button>
+                                                </li>
+                                            }
+                                        </ul>
+                                    }
+                                </div>
+                            </div>
+                        }
+
                         <div class="row g-3 mt-1">
                             <div class="col-md-4">
                                 <label class="form-label">传输模式</label>
@@ -157,7 +185,22 @@
                                 </div>
                                 <div class="small text-muted">
                                     总数 @currentJob.Total · 已传 @currentJob.Sent · 新建 @currentJob.Created · 更新 @currentJob.Updated
-                                    · 跳过 @currentJob.Skipped · 冲突 @currentJob.Conflicts · @FormatBytes(currentJob.Bytes)
+                                    · 云端一致 @currentJob.Skipped · 冲突 @currentJob.Conflicts
+                                    · 本地跳过 @currentJob.LocalSkipped · 已忽略 @currentJob.Ignored · @FormatBytes(currentJob.Bytes)
+                                </div>
+                                <div class="mt-2 d-flex gap-2">
+                                    @if (currentJob.Status is "running" or "queued")
+                                    {
+                                        <button class="btn btn-sm btn-outline-danger" @onclick="CancelJobAsync" disabled="@cancelling">
+                                            @(cancelling ? "取消中…" : "取消传输")
+                                        </button>
+                                    }
+                                    else
+                                    {
+                                        <button class="btn btn-sm btn-outline-primary" @onclick="() => RetryJobAsync(currentJob.JobId)" disabled="@transferring">
+                                            重试（只补传云端还缺的内容）
+                                        </button>
+                                    }
                                 </div>
                                 @if (!string.IsNullOrEmpty(currentJob.Error))
                                 {
@@ -165,12 +208,33 @@
                                 }
                                 @if (currentJob.ConflictList.Count > 0)
                                 {
-                                    <details class="mt-2">
-                                        <summary class="small text-muted">查看冲突/跳过明细（@currentJob.ConflictList.Count）</summary>
-                                        <ul class="small mb-0 mt-1">
+                                    <details class="mt-2" open>
+                                        <summary class="small text-muted">云端冲突（@currentJob.ConflictList.Count）：可对比、覆盖或忽略</summary>
+                                        <ul class="small mb-0 mt-1 list-unstyled">
                                             @foreach (var conflict in currentJob.ConflictList.Take(200))
                                             {
-                                                <li><code>@conflict.Path</code> — @conflict.Reason</li>
+                                                <li class="d-flex flex-wrap align-items-center gap-2 py-1">
+                                                    <code>@conflict.Path</code>
+                                                    <span class="text-muted">@ConflictReasonText(conflict.Reason)</span>
+                                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => ShowConflictAsync(conflict.Path)">对比</button>
+                                                    <button class="btn btn-sm btn-outline-warning"
+                                                            disabled="@(!status!.AllowOverwrite || transferring)"
+                                                            title="@(status!.AllowOverwrite ? "用本地内容覆盖云端这一篇" : "花阁未给该来源开覆盖权限")"
+                                                            @onclick="() => OverwriteConflictAsync(conflict.Path)">覆盖重传</button>
+                                                    <button class="btn btn-sm btn-outline-secondary" @onclick="() => IgnoreConflictAsync(conflict.Path)">忽略</button>
+                                                </li>
+                                            }
+                                        </ul>
+                                    </details>
+                                }
+                                @if (currentJob.LocalSkipList.Count > 0)
+                                {
+                                    <details class="mt-2">
+                                        <summary class="small text-muted">本地未上传（@currentJob.LocalSkipList.Count）：这些文件没有离开本机</summary>
+                                        <ul class="small mb-0 mt-1">
+                                            @foreach (var skip in currentJob.LocalSkipList.Take(200))
+                                            {
+                                                <li><code>@skip.Path</code> — @skip.Reason</li>
                                             }
                                         </ul>
                                     </details>
@@ -216,10 +280,20 @@
                                     <td>@job.VaultName</td>
                                     <td><span class="badge bg-@JobBadge(job.Status)">@JobStatusText(job.Status)</span></td>
                                     <td class="small">
-                                        新建 @job.Created / 更新 @job.Updated / 跳过 @job.Skipped / 冲突 @job.Conflicts
+                                        新建 @job.Created / 更新 @job.Updated / 云端一致 @job.Skipped / 冲突 @job.Conflicts
+                                        @if (job.LocalSkipped > 0 || job.Ignored > 0)
+                                        {
+                                            <text> / 本地跳过 @job.LocalSkipped / 忽略 @job.Ignored</text>
+                                        }
                                         @if (!string.IsNullOrEmpty(job.Error))
                                         {
                                             <span class="text-danger"> · @job.Error</span>
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (job.Status is not ("running" or "queued"))
+                                        {
+                                            <button class="btn btn-sm btn-outline-primary" @onclick="() => RetryJobAsync(job.JobId)" disabled="@transferring">重试</button>
                                         }
                                     </td>
                                 </tr>
@@ -232,6 +306,49 @@
     </div>
 </div>
 
+@if (conflictDetail != null || conflictLoading)
+{
+    <div class="modal fade show d-block" tabindex="-1" style="background: rgba(0,0,0,.4);">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">冲突对比：<code>@conflictDetail?.Path</code></h5>
+                    <button type="button" class="btn-close" @onclick="() => conflictDetail = null"></button>
+                </div>
+                <div class="modal-body">
+                    @if (conflictLoading)
+                    {
+                        <div class="text-center py-4"><div class="spinner-border text-primary"></div></div>
+                    }
+                    else if (conflictDetail != null)
+                    {
+                        <div class="small text-muted mb-2">
+                            原因：@ConflictReasonText(conflictDetail.Reason)
+                            @if (!string.IsNullOrEmpty(conflictDetail.RemoteUpdatedAt))
+                            {
+                                <text> · 云端更新于 @conflictDetail.RemoteUpdatedAt</text>
+                            }
+                        </div>
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <h6>本机百花 @(conflictDetail.LocalContent == null ? "（本地已没有这篇）" : "")</h6>
+                                <pre class="border rounded p-2 small" style="max-height: 55vh; overflow: auto; white-space: pre-wrap;">@conflictDetail.LocalContent</pre>
+                            </div>
+                            <div class="col-md-6">
+                                <h6>花阁云端 @(conflictDetail.RemoteContent == null ? "（云端没有这篇）" : "")</h6>
+                                <pre class="border rounded p-2 small" style="max-height: 55vh; overflow: auto; white-space: pre-wrap;">@conflictDetail.RemoteContent</pre>
+                            </div>
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="() => conflictDetail = null">关闭</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
 @code {
     private UplinkStatusDto? status;
     private List<UplinkVaultCandidateDto> vaults = new();
@@ -239,9 +356,15 @@
     private UplinkTransferJobDto? currentJob;
     private bool loading = true;
     private bool transferring;
+    private bool cancelling;
     private bool isLocalAdmin;
     private string? message;
     private bool messageSuccess;
+
+    private UplinkVaultCandidateDto? ignoredVault;
+    private List<string> ignoredPaths = new();
+    private UplinkConflictDetailDto? conflictDetail;
+    private bool conflictLoading;
 
     private string mode = "merge";
     private bool overwrite;
@@ -321,6 +444,142 @@
         }
     }
 
+    private async Task CancelJobAsync()
+    {
+        if (currentJob == null) return;
+        cancelling = true;
+        try
+        {
+            var (ok, error) = await ApiService.CancelUplinkTransferAsync(currentJob.JobId);
+            SetMessage(ok ? "已请求取消，正在停止后续批次…" : $"取消失败：{error}", ok);
+            if (ok) currentJob = await ApiService.GetUplinkJobAsync(currentJob.JobId);
+        }
+        finally
+        {
+            cancelling = false;
+        }
+    }
+
+    private async Task RetryJobAsync(string jobId)
+    {
+        transferring = true;
+        StateHasChanged();
+        try
+        {
+            var (newJobId, error) = await ApiService.RetryUplinkTransferAsync(jobId);
+            if (error != null || newJobId == null)
+            {
+                SetMessage($"重试失败：{error ?? "未返回新任务"}", false);
+                return;
+            }
+
+            SetMessage("已按原参数重新发起，云端一致的笔记会自动跳过", true);
+            currentJob = await ApiService.GetUplinkJobAsync(newJobId);
+            StartPolling(newJobId);
+            jobs = await ApiService.GetUplinkJobsAsync();
+        }
+        finally
+        {
+            transferring = false;
+        }
+    }
+
+    private async Task ShowConflictAsync(string path)
+    {
+        if (currentJob == null) return;
+        conflictLoading = true;
+        conflictDetail = null;
+        StateHasChanged();
+        try
+        {
+            var (detail, error) = await ApiService.GetUplinkConflictAsync(currentJob.JobId, path);
+            if (error != null)
+            {
+                SetMessage($"读取冲突详情失败：{error}", false);
+                return;
+            }
+
+            conflictDetail = detail;
+        }
+        finally
+        {
+            conflictLoading = false;
+        }
+    }
+
+    /// <summary>只覆盖重传这一篇：其余笔记不进清单。</summary>
+    private async Task OverwriteConflictAsync(string path)
+    {
+        if (currentJob == null || status?.AllowOverwrite != true) return;
+        transferring = true;
+        StateHasChanged();
+        try
+        {
+            var (jobId, error) = await ApiService.StartUplinkTransferAsync(new UplinkTransferRequestDto
+            {
+                VaultId = currentJob.VaultId,
+                Mode = "merge",
+                Overwrite = true,
+                OnlyPaths = new List<string> { path }
+            });
+
+            if (error != null || jobId == null)
+            {
+                SetMessage($"覆盖重传失败：{error ?? "未返回任务"}", false);
+                return;
+            }
+
+            SetMessage($"已开始覆盖重传：{path}", true);
+            conflictDetail = null;
+            currentJob = await ApiService.GetUplinkJobAsync(jobId);
+            StartPolling(jobId);
+            jobs = await ApiService.GetUplinkJobsAsync();
+        }
+        finally
+        {
+            transferring = false;
+        }
+    }
+
+    private async Task IgnoreConflictAsync(string path)
+    {
+        if (currentJob == null) return;
+        var (ok, error) = await ApiService.AddUplinkIgnoredAsync(currentJob.VaultId, path);
+        SetMessage(ok ? $"已忽略 {path}，下次整库传输不会再上传它" : $"忽略失败：{error}", ok);
+        if (ok && ignoredVault != null)
+        {
+            ignoredPaths = await ApiService.GetUplinkIgnoredAsync(ignoredVault.VaultId);
+        }
+    }
+
+    private async Task ToggleIgnoredAsync(UplinkVaultCandidateDto vault)
+    {
+        if (ignoredVault?.VaultId == vault.VaultId)
+        {
+            ignoredVault = null;
+            return;
+        }
+
+        ignoredVault = vault;
+        ignoredPaths = await ApiService.GetUplinkIgnoredAsync(vault.VaultId);
+    }
+
+    private async Task RemoveIgnoredAsync(string path)
+    {
+        if (ignoredVault == null) return;
+        var (ok, error) = await ApiService.RemoveUplinkIgnoredAsync(ignoredVault.VaultId, path);
+        SetMessage(ok ? $"已取消忽略 {path}" : $"取消忽略失败：{error}", ok);
+        if (ok) ignoredPaths = await ApiService.GetUplinkIgnoredAsync(ignoredVault.VaultId);
+    }
+
+    private static string ConflictReasonText(string reason) => reason switch
+    {
+        "cloud-native" => "云端原生笔记",
+        "other-source" => "来自其他来源",
+        "cloud-edited" => "云端已修改",
+        _ => reason
+    };
+
     private void StartPolling(string jobId)
     {
         _pollCts?.Cancel();
@@ -383,6 +642,7 @@
     {
         "succeeded" => "success",
         "failed" => "danger",
+        "cancelled" => "warning",
         "running" => "primary",
         _ => "secondary"
     };
@@ -393,6 +653,7 @@
         "running" => "传输中",
         "succeeded" => "成功",
         "failed" => "失败",
+        "cancelled" => "已取消",
         _ => status
     };
 

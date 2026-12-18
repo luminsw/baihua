@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Baihua.Contracts.Uplink;
 using Baihua.Contracts.Vaults;
@@ -36,6 +37,9 @@ public sealed class VaultUplinkService
     private readonly ILogger<VaultUplinkService> _logger;
 
     private int _running;
+
+    /// <summary>运行中任务的取消令牌：任务结束（成功/失败/取消）时移除并释放。</summary>
+    private readonly ConcurrentDictionary<string, CancellationTokenSource> _jobCancellation = new();
 
     public VaultUplinkService(
         IDbContextFactory<VaultDbContext> dbFactory,
@@ -296,9 +300,20 @@ public sealed class VaultUplinkService
                 await db.SaveChangesAsync(ct);
             }
 
+            var onlyPaths = request.OnlyPaths?
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(p => p.Trim().Replace('\\', '/').Trim('/'))
+                .Where(IsSafeNotePath)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
             var vaultPath = vault.Path;
             var vaultName = vault.Name;
-            _ = Task.Run(() => RunTransferAsync(jobId, binding, vaultPath, vaultName, effectiveIndustry, mode, request.Overwrite));
+            var cancellation = new CancellationTokenSource();
+            _jobCancellation[jobId] = cancellation;
+            _ = Task.Run(() => RunTransferAsync(
+                jobId, binding, vault.Id, vaultPath, vaultName, effectiveIndustry, mode, request.Overwrite,
+                onlyPaths, cancellation));
 
             return UplinkOutcome<string>.Ok(jobId);
         }
@@ -327,12 +342,134 @@ public sealed class VaultUplinkService
         return jobs.Select(MapJob).ToList();
     }
 
+    /// <summary>取消正在传输的任务：中断后续批次并放弃花阁会话（已提交的笔记不回滚）。</summary>
+    public async Task<UplinkOutcome<bool>> CancelAsync(string jobId, CancellationToken ct = default)
+    {
+        var job = await GetJobAsync(jobId, ct);
+        if (job == null) return UplinkOutcome<bool>.Fail("任务不存在", 404);
+        if (job.Status is not ("queued" or "running"))
+        {
+            return UplinkOutcome<bool>.Fail("任务已结束，无需取消", 400);
+        }
+
+        if (!_jobCancellation.TryGetValue(jobId, out var cancellation))
+        {
+            return UplinkOutcome<bool>.Fail("任务不是本进程发起的（可能重启过服务），无法取消", 400);
+        }
+
+        cancellation.Cancel();
+        return UplinkOutcome<bool>.Ok(true);
+    }
+
+    /// <summary>按原任务的库、模式、覆盖开关重新发起一次传输。花阁按内容哈希去重，重试只补传缺失部分。</summary>
+    public async Task<UplinkOutcome<string>> RetryAsync(string jobId, CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var job = await db.UplinkTransfers.AsNoTracking().FirstOrDefaultAsync(t => t.JobId == jobId, ct);
+        if (job == null) return UplinkOutcome<string>.Fail("任务不存在", 404);
+        if (job.Status is "queued" or "running")
+        {
+            return UplinkOutcome<string>.Fail("任务仍在进行，请先取消或等待结束", 400);
+        }
+
+        return await StartTransferAsync(new UplinkTransferRequestDto
+        {
+            VaultId = job.VaultId,
+            Mode = job.Mode,
+            Overwrite = job.Overwrite
+        }, ct);
+    }
+
+    /// <summary>冲突详情：本地正文 + 云端正文（云端读取走同一套签名鉴权）。</summary>
+    public async Task<UplinkOutcome<UplinkConflictDetailDto>> GetConflictDetailAsync(
+        string jobId, string notePath, CancellationToken ct = default)
+    {
+        var normalized = (notePath ?? "").Trim().Replace('\\', '/').Trim('/');
+        if (!IsSafeNotePath(normalized))
+        {
+            return UplinkOutcome<UplinkConflictDetailDto>.Fail("笔记路径无效", 400);
+        }
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var job = await db.UplinkTransfers.AsNoTracking().FirstOrDefaultAsync(t => t.JobId == jobId, ct);
+        if (job == null) return UplinkOutcome<UplinkConflictDetailDto>.Fail("任务不存在", 404);
+
+        var reason = DeserializeConflicts(job.ConflictsJson)
+            .FirstOrDefault(c => string.Equals(c.Path, normalized, StringComparison.OrdinalIgnoreCase))?.Reason ?? "";
+
+        var detail = new UplinkConflictDetailDto { Path = normalized, Reason = reason };
+
+        var vault = _vaultSettings.GetVaults()
+            .FirstOrDefault(v => string.Equals(v.Id, job.VaultId, StringComparison.OrdinalIgnoreCase));
+        if (vault != null && !string.IsNullOrWhiteSpace(vault.Path))
+        {
+            var notesRoot = Path.GetFullPath(Path.Combine(vault.Path, UplinkManifestBuilder.NotesFolder));
+            var fullPath = Path.GetFullPath(Path.Combine(notesRoot, normalized + ".md"));
+            if (fullPath.StartsWith(notesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal) && File.Exists(fullPath))
+            {
+                var content = await File.ReadAllTextAsync(fullPath, ct);
+                detail.LocalContent = content;
+                detail.LocalSha256 = UplinkCrypto.Sha256Hex(System.Text.Encoding.UTF8.GetBytes(content));
+            }
+        }
+
+        var binding = await _store.GetActiveAsync(ct);
+        if (binding == null)
+        {
+            return UplinkOutcome<UplinkConflictDetailDto>.Ok(detail);
+        }
+
+        var industry = vault == null || string.IsNullOrWhiteSpace(vault.Industry) ? binding.Industry : vault.Industry;
+        try
+        {
+            var remote = await _client.ReadNoteAsync(new Uri(binding.Endpoint), binding, industry, job.VaultName, normalized, ct);
+            detail.RemoteContent = remote.Content;
+            detail.RemoteSha256 = remote.Sha256;
+            detail.RemoteTitle = remote.Title;
+            detail.RemoteUpdatedAt = remote.UpdatedAt;
+        }
+        catch (UplinkRemoteException ex) when (ex.StatusCode == 404)
+        {
+            // 云端没有这篇（例如已被删除）：只展示本地
+        }
+        catch (UplinkRemoteException ex)
+        {
+            // 云端读取失败不能把整个详情拖成 500：本地对比仍可用，错误如实告知
+            return UplinkOutcome<UplinkConflictDetailDto>.Fail($"读取云端正文失败：{ex.Message}", 502);
+        }
+
+        return UplinkOutcome<UplinkConflictDetailDto>.Ok(detail);
+    }
+
+    /// <summary>查看某知识库的忽略清单。</summary>
+    public async Task<List<string>> ListIgnoredAsync(string vaultId, CancellationToken ct = default)
+    {
+        var paths = await _store.GetIgnoredPathsAsync(vaultId, ct);
+        return paths.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public async Task<UplinkOutcome<bool>> AddIgnoredAsync(string vaultId, string notePath, CancellationToken ct = default)
+    {
+        var normalized = (notePath ?? "").Trim().Replace('\\', '/').Trim('/');
+        if (!IsSafeNotePath(normalized))
+        {
+            return UplinkOutcome<bool>.Fail("笔记路径无效", 400);
+        }
+
+        var added = await _store.AddIgnoredAsync(vaultId, normalized, ct);
+        return UplinkOutcome<bool>.Ok(added);
+    }
+
+    public Task<bool> RemoveIgnoredAsync(string vaultId, string notePath, CancellationToken ct = default)
+        => _store.RemoveIgnoredAsync(vaultId, (notePath ?? "").Trim().Replace('\\', '/').Trim('/'), ct);
+
     // ---------------- 传输执行 ----------------
 
     private async Task RunTransferAsync(
-        string jobId, UplinkBinding binding, string vaultPath, string vaultName, string industry,
-        string mode, bool overwrite)
+        string jobId, UplinkBinding binding, string vaultId, string vaultPath, string vaultName, string industry,
+        string mode, bool overwrite, IReadOnlyList<string>? onlyPaths, CancellationTokenSource cancellation)
     {
+        var ct = cancellation.Token;
         var endpoint = new Uri(binding.Endpoint);
         string? sessionId = null;
         string? sessionToken = null;
@@ -345,25 +482,51 @@ public sealed class VaultUplinkService
                 j.Status = "running";
                 j.Phase = "生成清单";
             });
+            ct.ThrowIfCancellationRequested();
 
             var build = UplinkManifestBuilder.Build(vaultPath, DefaultMaxNoteBytes, DefaultMaxNotes);
 
-            var localSkipped = build.Skipped.ToList();
+            // 本地跳过单独分类：不再混入「云端冲突」
+            var localSkipped = build.Skipped
+                .Select(s => new UplinkConflictDto { Path = s.Path, Reason = s.Reason, Kind = "localSkip" })
+                .ToList();
+
+            var ignoredPaths = await _store.GetIgnoredPathsAsync(vaultId, ct);
+            var ignored = build.Items
+                .Where(i => ignoredPaths.Contains(i.Path))
+                .Select(i => new UplinkConflictDto { Path = i.Path, Reason = "已忽略", Kind = "ignored" })
+                .ToList();
+
+            var items = ignored.Count > 0
+                ? build.Items.Where(i => !ignoredPaths.Contains(i.Path)).ToList()
+                : build.Items;
+
+            // 单篇重传：只保留指定路径
+            if (onlyPaths is { Count: > 0 })
+            {
+                var only = onlyPaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                items = items.Where(i => only.Contains(i.Path)).ToList();
+            }
+
+            // 过滤后必须重算清单哈希，否则花阁校验的清单与实际提交不一致
+            manifestHash = UplinkManifestBuilder.ComputeManifestHash(items);
+            var totalBytes = items.Sum(i => i.Size);
+
             await UpdateJobAsync(jobId, j =>
             {
-                j.Phase = $"上传中 0/{build.Items.Count}";
-                j.Total = build.Items.Count;
-                j.Skipped = localSkipped.Count;
-                j.Conflicts = localSkipped.Count;
-                j.ConflictsJson = SerializeConflicts(localSkipped);
+                j.Phase = $"上传中 0/{items.Count}";
+                j.Total = items.Count;
+                j.Skipped = 0;
+                j.Conflicts = 0;
+                j.ConflictsJson = SerializeConflicts(localSkipped.Concat(ignored).ToList());
             });
 
-            if (build.Items.Count == 0)
+            if (items.Count == 0)
             {
                 await UpdateJobAsync(jobId, j =>
                 {
                     j.Status = "succeeded";
-                    j.Phase = "没有可上传的笔记";
+                    j.Phase = ignored.Count > 0 ? "没有可上传的笔记（其余均已忽略）" : "没有可上传的笔记";
                     j.FinishedAt = DateTime.UtcNow;
                 });
                 return;
@@ -378,25 +541,25 @@ public sealed class VaultUplinkService
                 {
                     Industry = industry,
                     VaultName = vaultName,
-                    TotalBytes = build.TotalBytes,
-                    ManifestHash = build.ManifestHash,
-                    Items = build.Items
+                    TotalBytes = totalBytes,
+                    ManifestHash = manifestHash,
+                    Items = items
                 }
             };
 
             await UpdateJobAsync(jobId, j => j.Phase = "申请传输会话");
-            var session = await _client.CreateSessionAsync(endpoint, binding, sessionRequest);
+            var session = await _client.CreateSessionAsync(endpoint, binding, sessionRequest, ct);
             sessionId = session.SessionId;
             sessionToken = session.SessionToken;
-            manifestHash = build.ManifestHash;
 
-            var conflicts = localSkipped.Concat(ToConflicts(session.Conflicts)).ToList();
+            var conflicts = ToConflicts(session.Conflicts);
+            var notes = localSkipped.Concat(ignored).Concat(conflicts).ToList();
             await UpdateJobAsync(jobId, j =>
             {
                 j.Total = session.Need.Count;
-                j.Skipped = session.Skipped.Count + localSkipped.Count;
+                j.Skipped = session.Skipped.Count;
                 j.Conflicts = conflicts.Count;
-                j.ConflictsJson = SerializeConflicts(conflicts);
+                j.ConflictsJson = SerializeConflicts(notes);
                 j.Phase = $"上传中 0/{session.Need.Count}";
             });
 
@@ -409,8 +572,10 @@ public sealed class VaultUplinkService
 
             foreach (var batch in BuildBatches(needPaths, build, maxBatchItems, maxBatchBytes))
             {
+                ct.ThrowIfCancellationRequested();
+
                 var batchRequest = new HgBatchRequest { Items = batch };
-                var batchResponse = await _client.UploadBatchAsync(endpoint, binding, sessionId, sessionToken, batchRequest);
+                var batchResponse = await _client.UploadBatchAsync(endpoint, binding, sessionId, sessionToken, batchRequest, ct);
                 sent += batchResponse.Accepted;
 
                 if (batchResponse.Rejected.Count > 0)
@@ -423,7 +588,7 @@ public sealed class VaultUplinkService
 
                 var progress = sent;
                 var conflictCount = conflicts.Count;
-                var snapshot = SerializeConflicts(conflicts);
+                var snapshot = SerializeConflicts(localSkipped.Concat(ignored).Concat(conflicts).ToList());
                 await UpdateJobAsync(jobId, j =>
                 {
                     j.Sent = progress;
@@ -433,8 +598,9 @@ public sealed class VaultUplinkService
                 });
             }
 
+            ct.ThrowIfCancellationRequested();
             await UpdateJobAsync(jobId, j => j.Phase = "提交");
-            var commit = await _client.CommitAsync(endpoint, binding, sessionId, sessionToken, manifestHash);
+            var commit = await _client.CommitAsync(endpoint, binding, sessionId, sessionToken, manifestHash, ct);
             sessionId = null; // 已提交，后续不再 abort
 
             await _store.TouchAsync(binding.SourceId, true, "");
@@ -446,8 +612,8 @@ public sealed class VaultUplinkService
                 j.Sent = commit.Created + commit.Updated;
                 j.Created = commit.Created;
                 j.Updated = commit.Updated;
-                j.Skipped = commit.Skipped + localSkipped.Count;
-                j.Conflicts = commit.Conflicts + localSkipped.Count;
+                j.Skipped = commit.Skipped;
+                j.Conflicts = commit.Conflicts;
                 j.Bytes = commit.Bytes;
                 j.FinishedAt = DateTime.UtcNow;
                 if (!string.IsNullOrWhiteSpace(commit.VaultId))
@@ -459,6 +625,22 @@ public sealed class VaultUplinkService
             _logger.LogInformation(
                 "上行完成：job={JobId} vault={VaultName} created={Created} updated={Updated} skipped={Skipped} conflicts={Conflicts}",
                 jobId, vaultName, commit.Created, commit.Updated, commit.Skipped, commit.Conflicts);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            _logger.LogInformation("上行任务被用户取消：job={JobId} vault={VaultName}", jobId, vaultName);
+
+            if (sessionId != null && sessionToken != null)
+            {
+                await _client.AbortAsync(endpoint, binding, sessionId, sessionToken);
+            }
+
+            await UpdateJobAsync(jobId, j =>
+            {
+                j.Status = "cancelled";
+                j.Phase = "已取消；已上传但未提交的批次不会入库，重试会补齐";
+                j.FinishedAt = DateTime.UtcNow;
+            });
         }
         catch (Exception ex)
         {
@@ -480,6 +662,8 @@ public sealed class VaultUplinkService
         }
         finally
         {
+            _jobCancellation.TryRemove(jobId, out _);
+            cancellation.Dispose();
             Interlocked.Exchange(ref _running, 0);
         }
     }
@@ -542,26 +726,44 @@ public sealed class VaultUplinkService
         }
     }
 
-    private static UplinkTransferJobDto MapJob(UplinkTransfer job) => new()
+    private static UplinkTransferJobDto MapJob(UplinkTransfer job)
     {
-        JobId = job.JobId,
-        Status = job.Status,
-        Phase = job.Phase,
-        VaultName = job.VaultName,
-        Mode = job.Mode,
-        Overwrite = job.Overwrite,
-        Total = job.Total,
-        Sent = job.Sent,
-        Created = job.Created,
-        Updated = job.Updated,
-        Skipped = job.Skipped,
-        Conflicts = job.Conflicts,
-        Bytes = job.Bytes,
-        StartedAt = job.StartedAt,
-        FinishedAt = job.FinishedAt,
-        Error = job.Error,
-        ConflictList = DeserializeConflicts(job.ConflictsJson)
-    };
+        var notes = DeserializeConflicts(job.ConflictsJson);
+        // 旧记录没有 Kind：全部按云端冲突展示，保持历史显示不变
+        var conflicts = notes.Where(n => n.Kind is not ("localSkip" or "ignored")).ToList();
+
+        return new UplinkTransferJobDto
+        {
+            JobId = job.JobId,
+            Status = job.Status,
+            Phase = job.Phase,
+            VaultId = job.VaultId,
+            VaultName = job.VaultName,
+            Mode = job.Mode,
+            Overwrite = job.Overwrite,
+            Total = job.Total,
+            Sent = job.Sent,
+            Created = job.Created,
+            Updated = job.Updated,
+            Skipped = job.Skipped,
+            Conflicts = conflicts.Count,
+            LocalSkipped = notes.Count(n => n.Kind == "localSkip"),
+            Ignored = notes.Count(n => n.Kind == "ignored"),
+            Bytes = job.Bytes,
+            StartedAt = job.StartedAt,
+            FinishedAt = job.FinishedAt,
+            Error = job.Error,
+            ConflictList = conflicts,
+            LocalSkipList = notes.Where(n => n.Kind == "localSkip").ToList()
+        };
+    }
+
+    /// <summary>笔记路径必须是相对路径且不能跳出 notes/ 目录。</summary>
+    private static bool IsSafeNotePath(string path)
+        => !string.IsNullOrWhiteSpace(path)
+           && !path.StartsWith('/')
+           && !Path.IsPathRooted(path)
+           && !path.Split('/').Any(part => part is ".." or ".");
 
     private static List<UplinkConflictDto> ToConflicts(IEnumerable<HgPlanItem> items)
         => items.Select(i => new UplinkConflictDto { Path = i.Path, Reason = i.Reason }).ToList();

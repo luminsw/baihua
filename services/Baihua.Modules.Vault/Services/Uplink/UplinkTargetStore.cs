@@ -175,6 +175,52 @@ public sealed class UplinkTargetStore
         await db.SaveChangesAsync(ct);
     }
 
+    /// <summary>某知识库的忽略清单（路径比较大小写不敏感，与清单口径一致）。</summary>
+    public async Task<HashSet<string>> GetIgnoredPathsAsync(string vaultId, CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var paths = await db.UplinkIgnoredNotes
+            .AsNoTracking()
+            .Where(n => n.VaultId == vaultId)
+            .Select(n => n.NotePath)
+            .ToListAsync(ct);
+        return paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>加入忽略清单；已存在返回 false。</summary>
+    public async Task<bool> AddIgnoredAsync(string vaultId, string notePath, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(vaultId) || string.IsNullOrWhiteSpace(notePath)) return false;
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var exists = await db.UplinkIgnoredNotes
+            .AnyAsync(n => n.VaultId == vaultId && n.NotePath == notePath, ct);
+        if (exists) return false;
+
+        db.UplinkIgnoredNotes.Add(new UplinkIgnoredNote
+        {
+            VaultId = vaultId,
+            NotePath = notePath,
+            CreatedAt = DateTime.UtcNow
+        });
+        await db.SaveChangesAsync(ct);
+        return true;
+    }
+
+    /// <summary>取消忽略；不存在返回 false。</summary>
+    public async Task<bool> RemoveIgnoredAsync(string vaultId, string notePath, CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var rows = await db.UplinkIgnoredNotes
+            .Where(n => n.VaultId == vaultId && n.NotePath == notePath)
+            .ToListAsync(ct);
+        if (rows.Count == 0) return false;
+
+        db.UplinkIgnoredNotes.RemoveRange(rows);
+        await db.SaveChangesAsync(ct);
+        return true;
+    }
+
     private static IReadOnlyList<string> SplitIndustries(string csv)
         => string.IsNullOrWhiteSpace(csv)
             ? Array.Empty<string>()
