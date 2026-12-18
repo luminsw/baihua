@@ -239,8 +239,11 @@ C:\Users\lumin\src\
 ## 访问授权
 
 ```bash
-# 一键打开管理面板（自动启动服务）
+# 一键打开管理面板（WebUI 未运行会自动启动，cli-token 自动登录）
 bh dashboard
+
+# 生成「百花」桌面/开始菜单快捷方式：双击即开（无控制台窗口，服务没起会自动拉起）
+bh shortcut --all
 ```
 
 WebUI（5177）用 CLI Token Cookie 登录；管理 API（8788）默认仅允许 loopback 访问，容器/反向代理部署用 `BAIHUA_ADMIN_ALLOWED_NETS`（CIDR 列表）显式放行网段，`BAIHUA_TRUSTED_PROXY_NETS` 声明受信任代理网段；移动端走 `/mg/*` 公开端点 + HMAC 签名设备鉴权。

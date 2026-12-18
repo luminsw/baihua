@@ -51,7 +51,8 @@ function Show-Help {
     Write-Host '  bh status                状态总览（不带参数也是它；--json 给脚本/插件）'
     Write-Host '  bh logs <svc> [n] [-f]   看日志（默认 server 50 行；-f 跟随，-e 看 stderr）'
     Write-Host '  bh doctor [--fix]        本机体检（--fix 自动修可确定的问题）'
-    Write-Host '  bh dashboard             打开管理面板（自动登录），并打印可粘贴到其它浏览器的登录链接（--no-open 只打印）'
+    Write-Host '  bh dashboard             打开管理面板（自动登录；WebUI 没起会先拉起），并打印可粘贴到其它浏览器的登录链接（--no-open 只打印）'
+    Write-Host '  bh shortcut [--all]      生成「百花」桌面/开始菜单快捷方式：双击打开（无黑框，服务没起会自动拉起）'
     Write-Host ''
     Write-Host '服务控制:'
     Write-Host '  bh start|stop|restart [svc]   默认全部（server 8788 → webui 5177）'
@@ -220,8 +221,8 @@ if ($Arg1 -in @('install', 'uninstall')) {
 if ($Arg1 -in @('help', '-h', '--help')) { Show-Help; exit 0 }
 # 旧写法 bh k8s <cmd> / bh-k3s <cmd>：k3s 只属于 Linux，给出明确指引而非静默失败
 if ($Arg1 -eq 'k8s') {
-    Write-Warning "[bh] 'k8s' 不是 Windows 子命令：k3s 只在 Linux（tools/bh/linux/k8s/bh.sh）。"
-    Write-Warning "[bh] Windows 只有 native 形态（dotnet 进程 + SQLite）；不支持在 WSL 里开发或跑 k3s。"
+    Write-Warning "[bh] 'k8s' 不是 Windows 子命令：k3s 已退役，只在 Linux（tools/bh/linux/k8s/bh.sh）。"
+    Write-Warning "[bh] Windows 只有 native 形态（dotnet 进程 + SQLite）；k3s/k8s 与 PostgreSQL 均已退役，不支持在 WSL 里开发或跑 k3s。"
     exit 1
 }
 

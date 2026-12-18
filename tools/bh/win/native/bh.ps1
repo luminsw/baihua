@@ -27,8 +27,13 @@
                         preset = 幂等预置「百花 · 股票模块可观测」仪表板 + 5 条告警；
                         第二个参数给 https:// 开头的是 webhook（自动建目的地并挂上，
                         必须是公网 URL——OpenObserve 的 SSRF 防护拒绝内网地址）
-    dashboard [--no-open]  open browser with cli-token auto-login；同时打印带 cli-token 的登录链接
+    dashboard [--no-open] [--no-start]
+                        open browser with cli-token auto-login；WebUI 未运行时会先 bh start
+                        （--no-start 只看不启）。同时打印带 cli-token 的登录链接
                         （5 分钟内有效，可粘贴到任意浏览器），--no-open 只打印不打开
+    shortcut [--desktop|--startmenu|--all] [--remove]
+                        生成「百花」快捷方式（默认桌面）：双击打开管理面板，无控制台窗口，
+                        服务没起会自动拉起并自动登录；--remove 删除已生成的快捷方式
     open                open browser to http://localhost:5177
     help                this help
 
@@ -105,6 +110,7 @@ function Help-Text {
     Write-Host '  bh logs <svc> [n] [-f]   看日志（默认 server 50 行；-f 跟随，-e 看 stderr）'
     Write-Host '  bh doctor [--fix]        本机体检（--fix 自动修可确定的问题）'
     Write-Host '  bh dashboard [--no-open] 打开管理面板（自动登录），并打印可粘贴到其它浏览器的登录链接'
+    Write-Host '  bh shortcut [--all]      生成「百花」桌面快捷方式：双击打开（服务没起会自动拉起）'
     Write-Host ''
     Write-Host '全部命令:'
     foreach ($l in $usage) { Write-Host $l }
@@ -1881,8 +1887,19 @@ function Show-Logs($svcName, $n, [switch]$Follow, [switch]$ErrLog) {
 }
 
 function Open-Dashboard {
-    param([switch]$NoOpen)
+    param([switch]$NoOpen, [switch]$NoStart)
     $base = 'http://127.0.0.1:5177'
+    # 服务没起时先拉起（2026-12-18）：dashboard 现在也是桌面/开始菜单快捷方式的落点，
+    # 家里人双击时服务根本没跑，旧实现直接打开 5177 → 「无法访问此网站」，比多等一会儿更糟。
+    # Start-One 幂等：已在跑的服务跳过，不会把正在服务的进程重启。
+    # --no-start 留给排查「为什么起不来」的场景，避免自动拉起掩盖现场。
+    if (-not $NoStart -and -not (Test-PortOpen 5177)) {
+        Write-Host '[dashboard] WebUI(5177) 未运行 → 先启动百花（冷启动可能要 1~3 分钟）…'
+        $failed = Start-Targets $Services 'dashboard'
+        if ($failed.Count -gt 0) {
+            Write-Warning ('[dashboard] 未就绪：' + ($failed -join ', ') + '（bh logs <svc> / bh doctor 排查）')
+        }
+    }
     try {
         $resp = Invoke-WebRequest -Uri "$base/api/auth/cli-token" -Method POST -UseBasicParsing -TimeoutSec 15
         $token = ($resp.Content | ConvertFrom-Json).token
@@ -1900,6 +1917,100 @@ function Open-Dashboard {
         if ($NoOpen) { return }
         Start-Process $base
     }
+}
+
+# ---- 桌面 / 开始菜单快捷方式（双击打开百花，取代「开终端敲 bh dashboard」）--------
+# 2026-12-18：家里用的人不该先学会命令行。快捷方式 → bh-launch-v3.exe（GUI 子系统，无控制台）
+# → powershell -File bh.ps1 dashboard（服务没起会先拉起 + cli-token 自动登录）。
+function Get-BaihuaIconPath {
+    # .lnk 的 IconLocation 只认 .ico/.exe/.dll，直接写 favicon.png 不生效（会退回无图标）。
+    # favicon.png 是单张 64×64，按 Vista+ 的「PNG 压缩 ICO」容器包一层即可：22 字节头 + 原 PNG。
+    $cached = Join-Path (Join-Path $DataHome 'bin') 'baihua.ico'
+    $src = @(
+        (Join-Path $Root 'services\Baihua.Web\wwwroot\favicon.png'),  # 开发仓库
+        (Join-Path $Root 'apps\webui\wwwroot\favicon.png')            # 部署包
+    ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $src) { return '' }
+    if ((Test-Path $cached) -and ((Get-Item $cached).LastWriteTime -ge (Get-Item $src).LastWriteTime)) { return $cached }
+    try {
+        $png = [IO.File]::ReadAllBytes($src)
+        # PNG: 8 字节签名 + IHDR 长度(4) + 'IHDR'(4) → 宽高在 16..23，大端
+        $w = ([int]$png[16] -shl 24) -bor ([int]$png[17] -shl 16) -bor ([int]$png[18] -shl 8) -bor [int]$png[19]
+        $h = ([int]$png[20] -shl 24) -bor ([int]$png[21] -shl 16) -bor ([int]$png[22] -shl 8) -bor [int]$png[23]
+        $bw = if ($w -ge 256) { [byte]0 } else { [byte]$w }
+        $bh2 = if ($h -ge 256) { [byte]0 } else { [byte]$h }
+        $ico = New-Object byte[] (22 + $png.Length)
+        $ico[2] = 1; $ico[4] = 1                     # type=icon, count=1
+        $ico[6] = $bw; $ico[7] = $bh2                # 宽高（0 表示 256）
+        $ico[10] = 1                                 # planes=1
+        $ico[12] = 32                                # bpp=32
+        [BitConverter]::GetBytes([int]$png.Length).CopyTo($ico, 14)
+        [BitConverter]::GetBytes([int]22).CopyTo($ico, 18)
+        $png.CopyTo($ico, 22)
+        New-Item -ItemType Directory -Force -Path (Split-Path $cached) | Out-Null
+        [IO.File]::WriteAllBytes($cached, $ico)
+        return $cached
+    } catch {
+        Write-Warning ('[shortcut] 生成图标失败（不影响使用）：' + $_.Exception.Message)
+        return ''
+    }
+}
+
+function Invoke-Shortcut {
+    param([string[]]$CliArgs = @())
+    $desktop = $false; $startMenu = $false; $remove = $false
+    foreach ($a in @($CliArgs)) {
+        if ([string]::IsNullOrWhiteSpace($a)) { continue }
+        switch -Regex ($a.ToLower()) {
+            '^--?desktop$'                { $desktop = $true }
+            '^--?(startmenu|start-menu)$' { $startMenu = $true }
+            '^--?all$'                    { $desktop = $true; $startMenu = $true }
+            '^--?(remove|uninstall|off)$' { $remove = $true }
+            default { Write-Warning ("[shortcut] 忽略参数: $a（可用: --desktop --startmenu --all --remove）") }
+        }
+    }
+    if (-not $desktop -and -not $startMenu) { $desktop = $true }
+    $places = @()
+    if ($desktop) { $places += @{ Label = '桌面'; Dir = [Environment]::GetFolderPath('Desktop') } }
+    if ($startMenu) { $places += @{ Label = '开始菜单'; Dir = (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs') } }
+    $name = '百花.lnk'
+
+    if ($remove) {
+        $removed = @()
+        foreach ($p in $places) {
+            $f = Join-Path $p.Dir $name
+            if (Test-Path $f) { Remove-Item $f -Force; $removed += $p.Label }
+        }
+        if ($removed.Count -gt 0) { Write-Host ('[shortcut] 已删除：' + ($removed -join '、')) -ForegroundColor Green }
+        else { Write-Host '[shortcut] 没有找到要删除的快捷方式' -ForegroundColor DarkGray }
+        return
+    }
+
+    $launcher = Get-BhLauncherExe
+    $ps1Shim = Get-BhPs1ShimPath
+    $icon = Get-BaihuaIconPath
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($p in $places) {
+        if (-not (Test-Path $p.Dir)) { New-Item -ItemType Directory -Force -Path $p.Dir | Out-Null }
+        $file = Join-Path $p.Dir $name
+        $sc = $shell.CreateShortcut($file)
+        if ($launcher) {
+            # GUI 子系统的启动器：双击不弹黑框；它再调 powershell 跑 dashboard（服务没起会先拉起）
+            $sc.TargetPath = $launcher
+            $sc.Arguments = '--ps1 "' + $ps1Shim + '" dashboard'
+        } else {
+            # 兜底：没有启动器时用隐藏窗口的 powershell（会闪一下），别让快捷方式指向不存在的东西
+            $sc.TargetPath = 'powershell.exe'
+            $sc.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $ps1Shim + '" dashboard'
+        }
+        $sc.WorkingDirectory = Split-Path -Parent $ps1Shim
+        if ($icon) { $sc.IconLocation = $icon + ',0' }
+        $sc.Description = '百花 · 打开管理面板（未运行会自动启动，自动登录）'
+        $sc.Save()
+        Write-Host ('[shortcut] 已生成（' + $p.Label + '）：' + $file) -ForegroundColor Green
+    }
+    Write-Host '[shortcut] 双击即打开 http://127.0.0.1:5177（自动登录）；服务未运行时先拉起，冷启动约 1~3 分钟'
+    if (-not $launcher) { Write-Warning '[shortcut] 没能生成 bh-launch.exe，快捷方式会短暂闪一个控制台窗口' }
 }
 
 # ---- Open WebUI（AI 对话页，wslc 容器 bh-open-webui，:8080）--------------------
@@ -3022,6 +3133,10 @@ function Get-BhShimPath {
 function Show-Autostart {
     $lnk = Join-Path $StartupDir 'baihua-native.lnk'
     $cmdFile = Join-Path $StartupDir 'baihua-native.cmd'
+    # 旧名（wslc 时代，2026-11-25 前生成）：指向的仍是 bh start，功能等价，只是文件名叫 wslc。
+    # 以前只认 native 两个名字 → 明明有自启项却报「未启用」，重新跑 on 又留下两份。
+    $legacyLnk = Join-Path $StartupDir 'baihua-wslc.lnk'
+    $legacyCmd = Join-Path $StartupDir 'baihua-wslc.cmd'
     Write-Host '[autostart] 百花（native）登录自启（用户级 Startup 目录，不需要管理员）'
     if (Test-Path $lnk) {
         Write-Host '[autostart] 状态: 已启用（无窗口：.lnk → bh-launch.exe）' -ForegroundColor Green
@@ -3029,6 +3144,10 @@ function Show-Autostart {
     } elseif (Test-Path $cmdFile) {
         Write-Host '[autostart] 状态: 已启用（旧式 .cmd，登录时会闪一个最小化控制台）' -ForegroundColor Yellow
         Write-Host ('[autostart] 文件: ' + $cmdFile + '  ← 重新执行 bh autostart on 可换成无窗口的 .lnk')
+    } elseif ((Test-Path $legacyLnk) -or (Test-Path $legacyCmd)) {
+        $f = if (Test-Path $legacyLnk) { $legacyLnk } else { $legacyCmd }
+        Write-Host '[autostart] 状态: 已启用（旧名遗留项，功能正常）' -ForegroundColor Yellow
+        Write-Host ('[autostart] 文件: ' + $f + '  ← 重新执行 bh autostart on 会换成新名字')
     } else {
         Write-Host '[autostart] 状态: 未启用' -ForegroundColor DarkGray
         Write-Host '[autostart] 开启: bh autostart on'
@@ -3089,12 +3208,20 @@ function Enable-Autostart {
     if (-not (Test-Path (Join-Path $HOME '.local\bin\bh.ps1'))) {
         Write-Warning '[autostart] 用的是仓库内入口；建议先 bh install（装定位器），仓库搬家后才不用重开自启'
     }
+    # 旧名（wslc 时代）清理：留着会和新的 .lnk 各跑一次 bh start（幂等，但没必要）
+    foreach ($legacy in @('baihua-wslc.lnk', 'baihua-wslc.cmd')) {
+        $p = Join-Path $StartupDir $legacy
+        if (Test-Path $p) {
+            Remove-Item $p -Force -ErrorAction SilentlyContinue
+            Write-Host ('[autostart] 已清理旧名自启项: ' + $legacy)
+        }
+    }
     Write-Host '[autostart] 下次登录生效（现在想看效果：bh start）'
 }
 
 function Disable-Autostart {
     $removed = @()
-    foreach ($f in @('baihua-native.lnk', 'baihua-native.cmd')) {
+    foreach ($f in @('baihua-native.lnk', 'baihua-native.cmd', 'baihua-wslc.lnk', 'baihua-wslc.cmd')) {
         $path = Join-Path $StartupDir $f
         if (Test-Path $path) { Remove-Item $path -Force -ErrorAction SilentlyContinue; $removed += $f }
     }
@@ -3255,8 +3382,9 @@ switch ($Command.ToLower()) {
     'openvino'  { Invoke-OvmsCommand }
     'dashboard' {
         $dArgs = @(Get-ServiceArgs)
-        Open-Dashboard -NoOpen:($dArgs -contains '--no-open')
+        Open-Dashboard -NoOpen:($dArgs -contains '--no-open') -NoStart:($dArgs -contains '--no-start')
     }
+    'shortcut'  { Invoke-Shortcut (Get-ServiceArgs) }
     'open'      { Start-Process 'http://127.0.0.1:5177' }
     'open-webui' { Invoke-OpenWebUI $Arg1 }
     'openobserve' { Invoke-OpenObserve $Arg1 }

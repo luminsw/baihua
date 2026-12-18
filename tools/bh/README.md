@@ -101,9 +101,16 @@ netsh advfirewall firewall delete rule name="baihua-k3s-80"
 | `bh update` | git pull + build + start + 放行防火墙（仅开发仓库形态） |
 | `bh backup [目录]` | 冷备份数据目录（排除 bin/logs/models/venv）→ zip + .sha256；默认输出仓库根 `backup\`；需先 `bh stop` |
 | `bh restore <zip> [-y]` | 恢复数据目录（旧目录改名 `.pre-restore-<时间>` 保留，可回滚）；需先 `bh stop` |
-| `bh autostart on\|off\|status` | 登录自启（用户级 Startup，写 `baihua-native.lnk`） |
+| `bh autostart on\|off\|status` | 登录自启（用户级 Startup，写 `baihua-native.lnk`；会顺带清理旧名 `baihua-wslc.*`） |
+| `bh dashboard [--no-open] [--no-start]` | 打开管理面板并自动登录（`cli-token`）；WebUI 未运行时会先 `bh start`（`--no-start` 只看不启），`--no-open` 只打印登录链接 |
+| `bh shortcut [--desktop\|--startmenu\|--all] [--remove]` | 生成「百花」快捷方式（默认桌面）：双击打开管理面板，**无控制台窗口**，服务没起会自动拉起并自动登录；`--remove` 删除 |
 | `bh install` / `uninstall` | 安装 / 移除定位器与用户 PATH |
 | `bh help` | 帮助 |
+
+**打开百花（给家里人用的最简路径，2026-12-18）**：`bh shortcut --all` 生成桌面 + 开始菜单快捷方式
+（`百花.lnk` → `bh-launch-v3.exe --ps1 <bh.ps1> dashboard`，图标取自 WebUI `favicon.png`）。双击后：
+未运行 → 先拉起（冷启动 1~3 分钟，之后热启动约 4 秒）→ 取 `cli-token` → 默认浏览器自动登录进首页。
+不再需要开终端敲 `bh dashboard`；`bh dashboard` 本身也补上了同样的「未运行则先启动」行为。
 
 **启停语义（2026-12-09 收紧）**：`bh start` 只在「端口由本服务进程（`bh-*.exe`，或 `dotnet run` 调试实例）监听」时认为已就绪。
 
