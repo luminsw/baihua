@@ -1761,7 +1761,7 @@ function Show-Status {
     Write-Host ("{0,-8} port={1,-5} {2}" -f 'observe', $oo.port, $ooState) -ForegroundColor $ooColor
     Write-Host ''
     Write-Host 'WebUI  http://localhost:5177      后端  http://127.0.0.1:8788（server 绑 0.0.0.0）'
-    Write-Host '下一步  bh dashboard 打开面板 · bh doctor 体检 · bh help 全部命令'
+    Write-Host '下一步  双击桌面「百花」或 bh dashboard 打开面板 · bh doctor 体检 · bh help 全部命令'
 }
 
 function Show-StatusJson {
@@ -1886,6 +1886,25 @@ function Show-Logs($svcName, $n, [switch]$Follow, [switch]$ErrLog) {
     ($text -split "\r?\n") | Where-Object { $_ -ne '' } | Select-Object -Last $n
 }
 
+# ---- Windows 已知文件夹 / 打开浏览器（平台相关的东西只在这里，业务代码别自己拼）----
+# 为什么不用 $env:APPDATA 拼 "Microsoft\Windows\Start Menu\..."：桌面被 OneDrive 重定向、
+# 开始菜单被组策略改过路径时，环境变量给的是旧位置，只有 SHGetKnownFolderPath（.NET 的
+# SpecialFolder 封装）知道真实路径。拿不到时返回 ''，由调用方决定降级方式（不猜）。
+function Get-KnownFolder {
+    param([string]$Name)
+    try {
+        $p = [Environment]::GetFolderPath($Name)
+        if ($p -and (Test-Path -LiteralPath $p)) { return $p }
+    } catch { }
+    return ''
+}
+
+function Open-Url {
+    # 用 ShellExecute 交给默认浏览器；没有默认浏览器 / 被策略拦时别把整个命令带崩
+    param([string]$Url)
+    try { Start-Process $Url -ErrorAction Stop; return $true } catch { return $false }
+}
+
 function Open-Dashboard {
     param([switch]$NoOpen, [switch]$NoStart)
     $base = 'http://127.0.0.1:5177'
@@ -1909,13 +1928,13 @@ function Open-Dashboard {
         Write-Host '[dashboard] 登录链接（5 分钟内有效，可粘贴到任意浏览器；请勿外传）:'
         Write-Host "           $url"
         if ($NoOpen) { Write-Host '[dashboard] --no-open：未打开浏览器'; return }
-        Start-Process $url
-        Write-Host '[dashboard] 已在默认浏览器打开'
+        if (Open-Url $url) { Write-Host '[dashboard] 已在默认浏览器打开' }
+        else { Write-Warning '[dashboard] 没能调用默认浏览器：请把上面的链接手动粘到浏览器' }
     } catch {
         Write-Host "[dashboard] cli-token failed ($($_.Exception.Message)), opening plain URL"
         Write-Host "           $base"
         if ($NoOpen) { return }
-        Start-Process $base
+        $null = Open-Url $base
     }
 }
 
@@ -1925,18 +1944,25 @@ function Open-Dashboard {
 function Get-BaihuaIconPath {
     # .lnk 的 IconLocation 只认 .ico/.exe/.dll，直接写 favicon.png 不生效（会退回无图标）。
     # favicon.png 是单张 64×64，按 Vista+ 的「PNG 压缩 ICO」容器包一层即可：22 字节头 + 原 PNG。
-    $cached = Join-Path (Join-Path $DataHome 'bin') 'baihua.ico'
+    $cached = [IO.Path]::Combine($DataHome, 'bin', 'baihua.ico')
+    # 用 Path.Combine 而不是 Join-Path + 'a\b\c'：分隔符由平台决定，多段路径不会因为
+    # 手写反斜杠/正斜杠混用而在 UNC 或异常根路径上拼出双分隔符。
     $src = @(
-        (Join-Path $Root 'services\Baihua.Web\wwwroot\favicon.png'),  # 开发仓库
-        (Join-Path $Root 'apps\webui\wwwroot\favicon.png')            # 部署包
-    ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+        [IO.Path]::Combine($Root, 'services', 'Baihua.Web', 'wwwroot', 'favicon.png'),  # 开发仓库
+        [IO.Path]::Combine($Root, 'apps', 'webui', 'wwwroot', 'favicon.png')            # 部署包
+    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     if (-not $src) { return '' }
-    if ((Test-Path $cached) -and ((Get-Item $cached).LastWriteTime -ge (Get-Item $src).LastWriteTime)) { return $cached }
+    if ((Test-Path -LiteralPath $cached) -and ((Get-Item -LiteralPath $cached).LastWriteTime -ge (Get-Item -LiteralPath $src).LastWriteTime)) { return $cached }
     try {
         $png = [IO.File]::ReadAllBytes($src)
         # PNG: 8 字节签名 + IHDR 长度(4) + 'IHDR'(4) → 宽高在 16..23，大端
         $w = ([int]$png[16] -shl 24) -bor ([int]$png[17] -shl 16) -bor ([int]$png[18] -shl 8) -bor [int]$png[19]
         $h = ([int]$png[20] -shl 24) -bor ([int]$png[21] -shl 16) -bor ([int]$png[22] -shl 8) -bor [int]$png[23]
+        if ($w -le 0 -or $h -le 0 -or $w -gt 256 -or $h -gt 256) {
+            # ICO 目录项每边 1 字节，0 表示 256 —— 超过 256 无法表达，不硬塞成错误尺寸
+            Write-Warning ('[shortcut] favicon {0}x{1} 超出 ICO 单图表征范围（1~256），跳过图标' -f $w, $h)
+            return ''
+        }
         $bw = if ($w -ge 256) { [byte]0 } else { [byte]$w }
         $bh2 = if ($h -ge 256) { [byte]0 } else { [byte]$h }
         $ico = New-Object byte[] (22 + $png.Length)
@@ -1947,7 +1973,7 @@ function Get-BaihuaIconPath {
         [BitConverter]::GetBytes([int]$png.Length).CopyTo($ico, 14)
         [BitConverter]::GetBytes([int]22).CopyTo($ico, 18)
         $png.CopyTo($ico, 22)
-        New-Item -ItemType Directory -Force -Path (Split-Path $cached) | Out-Null
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $cached) | Out-Null
         [IO.File]::WriteAllBytes($cached, $ico)
         return $cached
     } catch {
@@ -1971,15 +1997,26 @@ function Invoke-Shortcut {
     }
     if (-not $desktop -and -not $startMenu) { $desktop = $true }
     $places = @()
-    if ($desktop) { $places += @{ Label = '桌面'; Dir = [Environment]::GetFolderPath('Desktop') } }
-    if ($startMenu) { $places += @{ Label = '开始菜单'; Dir = (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs') } }
+    if ($desktop) {
+        # 桌面可能被 OneDrive / 组策略重定向：只认 API 给的真实路径，拿不到就不猜 %USERPROFILE%\Desktop
+        $dir = Get-KnownFolder 'Desktop'
+        if ($dir) { $places += @{ Label = '桌面'; Dir = $dir } }
+        else { Write-Warning '[shortcut] 找不到桌面目录（被重定向又未注册？）；可改用 --startmenu' }
+    }
+    if ($startMenu) {
+        $dir = Get-KnownFolder 'Programs'
+        if (-not $dir -and $env:APPDATA) { $dir = [IO.Path]::Combine($env:APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs') }
+        if ($dir) { $places += @{ Label = '开始菜单'; Dir = $dir } }
+        else { Write-Warning '[shortcut] 找不到开始菜单 Programs 目录' }
+    }
+    if ($places.Count -eq 0) { Write-Warning '[shortcut] 没有可写入的目录，未生成快捷方式'; return }
     $name = '百花.lnk'
 
     if ($remove) {
         $removed = @()
         foreach ($p in $places) {
-            $f = Join-Path $p.Dir $name
-            if (Test-Path $f) { Remove-Item $f -Force; $removed += $p.Label }
+            $f = [IO.Path]::Combine($p.Dir, $name)
+            if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force; $removed += $p.Label }
         }
         if ($removed.Count -gt 0) { Write-Host ('[shortcut] 已删除：' + ($removed -join '、')) -ForegroundColor Green }
         else { Write-Host '[shortcut] 没有找到要删除的快捷方式' -ForegroundColor DarkGray }
@@ -1991,8 +2028,8 @@ function Invoke-Shortcut {
     $icon = Get-BaihuaIconPath
     $shell = New-Object -ComObject WScript.Shell
     foreach ($p in $places) {
-        if (-not (Test-Path $p.Dir)) { New-Item -ItemType Directory -Force -Path $p.Dir | Out-Null }
-        $file = Join-Path $p.Dir $name
+        if (-not (Test-Path -LiteralPath $p.Dir)) { New-Item -ItemType Directory -Force -Path $p.Dir | Out-Null }
+        $file = [IO.Path]::Combine($p.Dir, $name)
         $sc = $shell.CreateShortcut($file)
         if ($launcher) {
             # GUI 子系统的启动器：双击不弹黑框；它再调 powershell 跑 dashboard（服务没起会先拉起）
@@ -2003,8 +2040,12 @@ function Invoke-Shortcut {
             $sc.TargetPath = 'powershell.exe'
             $sc.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $ps1Shim + '" dashboard'
         }
-        $sc.WorkingDirectory = Split-Path -Parent $ps1Shim
-        if ($icon) { $sc.IconLocation = $icon + ',0' }
+        $workDir = Split-Path -Parent $ps1Shim
+        if (-not $workDir -or -not (Test-Path -LiteralPath $workDir)) { $workDir = $Root }
+        $sc.WorkingDirectory = $workDir
+        # IconLocation 是 "路径,索引" 的字符串：路径里一旦有逗号会被当成分隔符（图标变空白/错乱），
+        # 这种环境宁可没有图标，也不留一个坏值
+        if ($icon -and $icon.IndexOf(',') -lt 0) { $sc.IconLocation = $icon + ',0' }
         $sc.Description = '百花 · 打开管理面板（未运行会自动启动，自动登录）'
         $sc.Save()
         Write-Host ('[shortcut] 已生成（' + $p.Label + '）：' + $file) -ForegroundColor Green
@@ -2951,8 +2992,10 @@ function Invoke-ElevatedCmdFile([string[]]$Lines) {
         Write-Host ('[fix] --no-elevate：跳过需要管理员的操作 → ' + ($Lines | Select-Object -Last 1))
         return $false
     }
-    $tmp = Join-Path $env:TEMP ('bh-elev-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.cmd')
-    Set-Content -Path $tmp -Value $Lines -Encoding ASCII
+    # TEMP 被清空/重定向（服务账户、组策略）时 $env:TEMP 是空串，Join-Path 会拼出**相对路径**，
+    # 临时 cmd 就落到了当前目录（提权后可能被别人读到）。GetTempPath 有回退，且带尾分隔符。
+    $tmp = [IO.Path]::Combine([IO.Path]::GetTempPath(), 'bh-elev-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.cmd')
+    Set-Content -LiteralPath $tmp -Value $Lines -Encoding ASCII
     try {
         $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', $tmp) -Verb RunAs -PassThru -ErrorAction Stop
         $null = $proc.WaitForExit(120000)
@@ -3119,7 +3162,8 @@ function Invoke-DoctorFix {
 }
 
 # ---- 登录自启（用户级 Startup 目录：不需要管理员，也不碰系统服务）----------------
-$StartupDir = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
+$StartupDir = Get-KnownFolder 'Startup'
+if (-not $StartupDir) { $StartupDir = [IO.Path]::Combine($env:APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup') }
 $AutostartFile = Join-Path $StartupDir 'baihua-native.cmd'
 $OvmsStartupFile = Join-Path $StartupDir 'ovms-wslc.cmd'
 
