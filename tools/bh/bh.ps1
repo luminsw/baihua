@@ -24,12 +24,9 @@
 $All = @($args)
 
 $ErrorActionPreference = 'Stop'
-# 调用方不是传统 Windows 控制台时（Git Bash / MSYS，或输出被管道/文件接走）按 UTF-8 写中文，
-# 否则对方读到的是 GBK 字节（Git Bash 里表现为满屏乱码）。传统 cmd / Windows Terminal 不动，
-# 免得在 GBK 代码页控制台里反而把中文打成乱码。
-if ($env:MSYSTEM -or [Console]::IsOutputRedirected) {
-    try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
-}
+# 全程 UTF-8：输出侧兼容 Git Bash / 重定向；输入侧保证 PowerShell 解码 dotnet/git 的
+# 原生输出时不按 GBK 解（否则中文变成「姝ｅ湪…」）。
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
 $Root = Split-Path -Parent $PSCommandPath          # tools/bh
 $Repo = Split-Path -Parent (Split-Path -Parent $Root)   # 仓库根 / 部署包根
 # 提权子进程首选 PowerShell 7（pwsh），没有就退回 Windows PowerShell

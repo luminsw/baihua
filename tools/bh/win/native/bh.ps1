@@ -49,12 +49,14 @@ $Arg2 = if ($ArgList.Count -gt 2) { [string]$ArgList[2] } else { '' }
 $MoreArgs = @($ArgList | Select-Object -Skip 3)
 
 $ErrorActionPreference = 'Stop'
-# 调用方不是传统 Windows 控制台时（Git Bash / MSYS，或输出被管道/文件接走）按 UTF-8 写中文，
-# 否则对方读到的是 GBK 字节（Git Bash 里表现为满屏乱码）。传统 cmd / Windows Terminal 不动，
-# 免得在 GBK 代码页控制台里反而把中文打成乱码。
-if ($env:MSYSTEM -or [Console]::IsOutputRedirected) {
-    try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
-}
+# 全程按 UTF-8 收发中文。
+# 一是输出侧：调用方不是传统 Windows 控制台时（Git Bash / MSYS，或输出被管道/文件接走），
+# 不设 UTF-8 会把中文按 GBK 字节写出去。
+# 二是输入侧（2026-12-18 修）：PowerShell 解码原生进程（dotnet publish / git）的 stdout/stderr
+# 用的就是 [Console]::OutputEncoding。以前只在「输出被重定向」时才设，普通 Windows 控制台
+# 默认是 GBK，于是 dotnet 的 UTF-8 中文被按 GBK 解成「姝ｅ湪纭畾…」这类乱码。
+# dotnet / git 现在都按 UTF-8 输出，这里无条件设 UTF-8，两个方向一起对齐。
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false) } catch { }
 # 退出码累加器：任何「没起来 / 没停下 / 参数未知」都在这里记一笔，脚本末尾统一 exit。
 # 以前末尾无条件 exit 0 —— 编译失败、服务没监听、外来进程占端口，调用方（脚本 / CI / DSH 桥）全看到 0。
 $script:ExitCode = 0
