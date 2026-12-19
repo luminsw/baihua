@@ -61,7 +61,7 @@ public class ComfyStudioOptions
     public int PromptTranslateTimeoutSeconds { get; set; } = 20;
 
     /// <summary>翻译提示词用的 OVMS 文本模型。</summary>
-    public string PromptTranslateModel { get; set; } = "qwen3-4b";
+    public string PromptTranslateModel { get; set; } = "qwen3.5-4b";
 
     /// <summary>启动 :8188 的脚本（留空则不支持页面内启动）。</summary>
     public string StartOvScript { get; set; } = "";
