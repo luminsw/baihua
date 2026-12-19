@@ -25,6 +25,54 @@
     <pre class="prompt-text">@BootstrapPrompt</pre>
 </div>
 
+<div class="prompt-card mb-4" data-testid="local-runtime-panel">
+    <div class="prompt-card-header">
+        <h2>⚙️ 本地推理服务（启停）</h2>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="RefreshRuntimes" disabled="@(runtimeBusy || runtimesLoading)">
+            @(runtimesLoading ? "⏳ 读取中…" : "🔄 刷新")
+        </button>
+    </div>
+    <p class="prompt-card-desc">
+        macOS Apple Silicon 的本机模型服务为<strong>手启</strong>（登录不再自启），可在下方按需启停；运行时会占用统一内存，不用时建议停掉。
+    </p>
+    @if (runtimes.Count == 0 && !runtimesLoading)
+    {
+        <div class="alert alert-light border small mb-0">未发现本机推理服务（或当前平台不支持 MLX）。</div>
+    }
+    else
+    {
+        <div class="runtime-grid">
+            @foreach (var rt in runtimes)
+            {
+                <div class="runtime-card @(rt.Running ? "ready" : "") @(rt.Busy ? "busy" : "")" data-runtime="@rt.Id">
+                    <span class="runtime-dot"></span>
+                    <div class="runtime-info">
+                        <strong>@rt.Label</strong>
+                        <span class="small text-muted">@rt.Description</span>
+                        <span class="small text-muted">
+                            :@rt.Port · @RuntimeStateText(rt)
+                            @if (!string.IsNullOrEmpty(rt.Model))
+                            {
+                                <text> · 模型 @rt.Model</text>
+                            }
+                        </span>
+                    </div>
+                    <button class="btn btn-sm @(rt.Running ? "btn-outline-secondary" : "btn-outline-primary")"
+                            data-runtime-action="@rt.Id"
+                            disabled="@(runtimeBusy || rt.Busy || !rt.Supported || (!rt.Installed && !rt.Running))"
+                            @onclick="() => ToggleRuntimeAsync(rt)">
+                        @RuntimeButtonLabel(rt)
+                    </button>
+                </div>
+            }
+        </div>
+    }
+    @if (!string.IsNullOrEmpty(runtimeMessage))
+    {
+        <div class="runtime-progress @(runtimeFailed ? "danger" : "")" role="status">@runtimeMessage</div>
+    }
+</div>
+
 @if (isLoading)
 {
     <div class="loading-spinner">
@@ -154,6 +202,17 @@ else
     }
 
     .tool-generic { background: var(--bh-surface-3); color: var(--bh-ink-700); }
+
+    .runtime-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; }
+    .runtime-card { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--bh-border); border-radius: 10px; background: var(--bh-surface); }
+    .runtime-card.ready { border-color: var(--bh-success-solid); }
+    .runtime-card.busy { border-color: var(--bh-brand-500); }
+    .runtime-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bh-ink-300); flex: none; }
+    .runtime-card.ready .runtime-dot { background: var(--bh-success-solid); }
+    .runtime-info { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; line-height: 1.3; }
+    .runtime-info .text-muted { font-size: 11px; word-break: break-word; }
+    .runtime-progress { margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: var(--bh-surface-2); font-size: 12px; }
+    .runtime-progress.danger { color: var(--bh-danger-solid); }
 </style>
 
 @code {
@@ -161,6 +220,12 @@ else
     private bool isRefreshing = false;
     private bool promptCopied = false;
     private List<LocalModelRegistryDto> models = new();
+
+    private List<LocalRuntimeStatusDto> runtimes = new();
+    private bool runtimesLoading = true;
+    private bool runtimeBusy = false;
+    private string? runtimeMessage;
+    private bool runtimeFailed = false;
 
     private const string BootstrapPrompt = """
 你正在协助用户初始化本机 AI 推理环境。请按以下步骤操作：
@@ -205,7 +270,7 @@ else
 
         try
         {
-            await LoadAsync();
+            await Task.WhenAll(LoadAsync(), LoadRuntimeAsync());
         }
         catch (Exception ex)
         {
@@ -214,6 +279,7 @@ else
         finally
         {
             isLoading = false;
+            runtimesLoading = false;
             StateHasChanged();
         }
     }
@@ -226,9 +292,10 @@ else
     private async Task Refresh()
     {
         isRefreshing = true;
+        runtimesLoading = true;
         try
         {
-            await LoadAsync();
+            await Task.WhenAll(LoadAsync(), LoadRuntimeAsync());
         }
         catch (Exception ex)
         {
@@ -237,6 +304,131 @@ else
         finally
         {
             isRefreshing = false;
+            runtimesLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadRuntimeAsync()
+    {
+        try
+        {
+            runtimes = await ApiService.GetLocalRuntimeStatusAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "加载本地推理服务状态失败");
+        }
+    }
+
+    private async Task RefreshRuntimes()
+    {
+        runtimesLoading = true;
+        StateHasChanged();
+        try
+        {
+            await LoadRuntimeAsync();
+        }
+        finally
+        {
+            runtimesLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private static string RuntimeStateText(LocalRuntimeStatusDto rt)
+    {
+        if (rt.Busy) return rt.Running ? "运行中（正在停止…）" : "启动中…";
+        if (rt.Running) return "运行中";
+        if (!rt.Supported) return "当前平台不支持";
+        if (!rt.Installed) return "未安装";
+        return "未启动";
+    }
+
+    private static string RuntimeButtonLabel(LocalRuntimeStatusDto rt)
+    {
+        if (rt.Busy) return "处理中…";
+        if (rt.Running) return "停止";
+        return "启动";
+    }
+
+    /// <summary>启停按钮：调用后端（后台启动 bh start），随后轮询状态直到就绪/停止或超时。</summary>
+    private async Task ToggleRuntimeAsync(LocalRuntimeStatusDto rt)
+    {
+        if (runtimeBusy || rt.Busy) return;
+
+        var starting = !rt.Running;
+        runtimeBusy = true;
+        runtimeFailed = false;
+        runtimeMessage = starting
+            ? $"正在启动 {rt.Label}（:{rt.Port}）…"
+            : $"正在停止 {rt.Label}（:{rt.Port}）…";
+        StateHasChanged();
+
+        try
+        {
+            var result = await ApiService.LocalRuntimeActionAsync(rt.Id, starting ? "start" : "stop");
+            if (!string.IsNullOrWhiteSpace(result?.Message))
+                runtimeMessage = result!.Message;
+            if (result?.Ok == false)
+                runtimeFailed = true;
+
+            // 成功才继续轮询；失败直接显示原因
+            if (result?.Ok != false)
+            {
+                var deadline = DateTimeOffset.UtcNow.AddSeconds(starting ? 150 : 30);
+                var done = false;
+                while (DateTimeOffset.UtcNow < deadline)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(2));
+                    await LoadRuntimeAsync();
+                    var cur = runtimes.FirstOrDefault(x => x.Id == rt.Id);
+                    if (cur == null) break;
+                    if (!string.IsNullOrWhiteSpace(cur.Message))
+                        runtimeMessage = cur.Message;
+
+                    if (starting && cur.Running)
+                    {
+                        runtimeMessage = $"{rt.Label} 已就绪（:{rt.Port}）";
+                        runtimeFailed = false;
+                        done = true;
+                        break;
+                    }
+                    if (!starting && !cur.Running)
+                    {
+                        runtimeMessage = $"{rt.Label} 已停止（:{cur.Port} 已释放）";
+                        runtimeFailed = false;
+                        done = true;
+                        break;
+                    }
+                    if (!cur.Busy && !cur.Running && starting)
+                    {
+                        runtimeFailed = true;
+                        runtimeMessage = cur.Message ?? $"{rt.Label} 启动失败（可查看 bh mlx logs）";
+                        done = true;
+                        break;
+                    }
+                    StateHasChanged();
+                }
+                if (!done)
+                {
+                    runtimeFailed = true;
+                    runtimeMessage = starting
+                        ? $"{rt.Label} 启动超时：{Math.Round((DateTimeOffset.UtcNow - deadline.AddSeconds(150)).TotalSeconds)} 秒内未就绪，可查看 bh mlx logs"
+                        : $"{rt.Label} 停止超时：仍显示运行中，请刷新后再试";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            runtimeFailed = true;
+            runtimeMessage = $"{rt.Label} 操作失败：{ex.Message}";
+            Logger.LogWarning(ex, "本地推理服务操作失败: {Id}", rt.Id);
+        }
+        finally
+        {
+            runtimeBusy = false;
+            await LoadRuntimeAsync();
             StateHasChanged();
         }
     }

@@ -1244,6 +1244,37 @@ namespace Baihua.Web.Services
         }
 
 
+        public async Task<List<LocalRuntimeStatusDto>> GetLocalRuntimeStatusAsync(CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                using var quick = new CancellationTokenSource(QuickCallTimeout);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+                using var response = await _httpClient.GetAsync("/api/local-models/runtime", linked.Token);
+                response.EnsureSuccessStatusCode();
+                return await response.Content.ReadFromJsonAsync<List<LocalRuntimeStatusDto>>(linked.Token) ?? new List<LocalRuntimeStatusDto>();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "获取本地推理服务状态失败");
+                return new List<LocalRuntimeStatusDto>();
+            }
+        }
+
+        public async Task<LocalRuntimeActionDto> LocalRuntimeActionAsync(string id, string action, CancellationToken cancellationToken = default)
+        {
+            // 启动接口最多等 2.5 秒即返回（后台继续跑 bh start），普通 30s 超时足够
+            using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+            using var response = await _httpClient.PostAsync($"/api/local-models/runtime/{Uri.EscapeDataString(id)}/{Uri.EscapeDataString(action)}", null, linked.Token);
+            var body = await response.Content.ReadAsStringAsync(linked.Token);
+            if (!response.IsSuccessStatusCode)
+                throw new InvalidOperationException(ExtractError(body, response.StatusCode));
+            return await response.Content.ReadFromJsonAsync<LocalRuntimeActionDto>(linked.Token)
+                   ?? new LocalRuntimeActionDto { Ok = false, Message = "接口返回为空" };
+        }
+
+
         #endregion
 
 

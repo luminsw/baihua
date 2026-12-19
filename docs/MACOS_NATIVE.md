@@ -233,6 +233,7 @@ bh mlx stop                  # 停止（venv 与模型缓存保留）
   用 `BAIHUA_MLX_MODEL` 或 `bh mlx model` 改。更大的模型按内存选（32G 可上 8B/14B 4bit）。
 - **手启**：launchd 单元 `RunAtLoad=false`、`KeepAlive=false`，登录不会自动拉起本地模型（避免开机即占内存）；
   `bh mlx install` 结束时会启动一次，之后重启/登录后需 `bh mlx start` 手动拉起，`bh mlx stop` 手动停止。
+  WebUI「本地模型」页（`/local-models`）的「本地推理服务」卡片也提供启动 / 停止按钮（调 `POST /api/local-models/runtime/{id}/start|stop`）。
 - **下载源**：HuggingFace 主站国内常不可达，默认走 `https://hf-mirror.com`；
   用 `BAIHUA_MLX_HF_ENDPOINT` 覆盖。**首次下载模型较慢**（按网速几分钟到十几分钟），
   `bh mlx logs` 可看进度；若安装时没下完，`bh mlx start` 手动拉起后继续下载。

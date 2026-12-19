@@ -128,6 +128,7 @@ public sealed class FamilyModule : IBaihuaModule
         // === 设备配对与实时推送 ===
         services.AddSingleton<DeviceWebSocketHub>();
         services.AddSingleton<LocalModelRegistryService>();
+        services.AddSingleton<LocalRuntimeService>();
         services.AddSingleton<PairingService>();
         services.AddSingleton<IPairingStrategy, FamilyPairingStrategy>();
         services.AddSingleton<MobileContract.Services.IPairingService, Services.Adapters.MobileDeviceServiceAdapter>();
