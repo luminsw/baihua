@@ -1122,7 +1122,13 @@ ovms_show_status() {
     state="$(ct_state "$OVMS_CONTAINER" 2>/dev/null || true)"
     if port_listening "$OVMS_PORT"; then
         local models
-        models="$(curl -fsS -m 3 "http://127.0.0.1:${OVMS_PORT}/v1/models" 2>/dev/null | tr ',' '\n' | grep '"id"' | cut -d'"' -f4 | tr '\n' ' ' 2>/dev/null || true)"
+        # 按 "id": "..." 直接提取模型名：OVMS /v1/models 是单行 JSON，
+        # 不能先 tr ',' 再按行 cut（单行下切出来的是字面量 id）。
+        models="$(curl -fsS -m 3 "http://127.0.0.1:${OVMS_PORT}/v1/models" 2>/dev/null \
+            | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]*"' \
+            | sed -E 's/^.*:[[:space:]]*"([^"]*)"$/\1/' \
+            | tr '\n' ' ' 2>/dev/null || true)"
+        models="${models% }"
         info "状态: RUNNING  http://127.0.0.1:${OVMS_PORT}（容器 ${OVMS_CONTAINER}: ${state:-external}）${models:+  模型: $models}"
     elif [ -n "$state" ]; then
         info "状态: STOPPED（容器 ${OVMS_CONTAINER}: ${state}）；bh ovms start 启动"
