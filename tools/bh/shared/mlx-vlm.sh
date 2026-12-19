@@ -126,8 +126,8 @@ mlx_vlm_write_plist() {
         <key>PYTHONUNBUFFERED</key><string>1</string>
     </dict>
     <key>WorkingDirectory</key><string>$MLX_VL_HOME</string>
-    <key>RunAtLoad</key><true/>
-    <key>KeepAlive</key><true/>
+    <key>RunAtLoad</key><false/>
+    <key>KeepAlive</key><false/>
     <key>StandardOutPath</key><string>$MLX_VL_LOG</string>
     <key>StandardErrorPath</key><string>$MLX_VL_LOG</string>
 </dict>
@@ -208,6 +208,8 @@ mlx_vlm_install() {
     launchctl unload "$MLX_VL_PLIST" >/dev/null 2>&1 || true
     local loaded=0
     if launchctl load "$MLX_VL_PLIST" >/dev/null 2>&1; then
+        # 手启模式（RunAtLoad=false）：load 只注册单元，需再 start 才会拉起进程
+        launchctl start "$MLX_VL_LABEL" 2>/dev/null || true
         sleep 2
         mlx_vlm_plist_running && loaded=1
     fi
@@ -255,12 +257,12 @@ mlx_vlm_start() {
     launchctl unload "$MLX_VL_PLIST" >/dev/null 2>&1 || true
     local loaded=0
     if launchctl load "$MLX_VL_PLIST" >/dev/null 2>&1; then
+        # 手启模式（RunAtLoad=false）：load 只注册单元，需再 start 才会拉起进程
+        launchctl start "$MLX_VL_LABEL" 2>/dev/null || true
         sleep 2
         mlx_vlm_plist_running && loaded=1
     fi
-    if [ "$loaded" -eq 1 ]; then
-        launchctl start "$MLX_VL_LABEL" 2>/dev/null || true
-    else
+    if [ "$loaded" -eq 0 ]; then
         mlx_vlm_start_bg "$model"
     fi
     if mlx_vlm_wait_ready 120; then

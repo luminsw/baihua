@@ -231,9 +231,11 @@ bh mlx stop                  # 停止（venv 与模型缓存保留）
 - **端口**：默认 `:8010`，绑 `0.0.0.0`（局域网可用）。用 `BAIHUA_MLX_PORT` 覆盖。
 - **模型**：默认 `mlx-community/Qwen3-4B-4bit`（4bit 量化约 2.5GB，M 系列 16G 统一内存可跑）。
   用 `BAIHUA_MLX_MODEL` 或 `bh mlx model` 改。更大的模型按内存选（32G 可上 8B/14B 4bit）。
+- **手启**：launchd 单元 `RunAtLoad=false`、`KeepAlive=false`，登录不会自动拉起本地模型（避免开机即占内存）；
+  `bh mlx install` 结束时会启动一次，之后重启/登录后需 `bh mlx start` 手动拉起，`bh mlx stop` 手动停止。
 - **下载源**：HuggingFace 主站国内常不可达，默认走 `https://hf-mirror.com`；
   用 `BAIHUA_MLX_HF_ENDPOINT` 覆盖。**首次下载模型较慢**（按网速几分钟到十几分钟），
-  `bh mlx logs` 可看进度，下载完成后 launchd 会 KeepAlive 自动拉起。
+  `bh mlx logs` 可看进度；若安装时没下完，`bh mlx start` 手动拉起后继续下载。
 - **思考模式默认关闭（重要）**：Qwen3 是混合思考模型，默认会把推理过程写进 `reasoning`
   字段、正文 `content` 留空——Open WebUI / 百花网关这类标准 OpenAI 客户端会显示**空白回复**。
   脚本启动时统一带 `--chat-template-args '{"enable_thinking":false}'`，让正文直接进 `content`。
@@ -263,7 +265,7 @@ bh mlx stop                  # 停止（venv 与模型缓存保留）
   （pid 记在 `$BAIHUA_HOME/mlx/mlx.pid`），`bh mlx status` 照常显示 RUNNING。
   区别只是**不能自启**：启动它的终端/会话结束后进程可能被回收，需要再 `bh mlx start`。
   该域状态只能靠**重新登录或重启**恢复；plist 已在 `~/Library/LaunchAgents`，
-  下次登录 launchd 会自动加载（RunAtLoad + KeepAlive），无需再手动启动。
+  下次登录 launchd 会自动加载单元但不启动（手启模式），需 `bh mlx start` 手动拉起。
 - **数据与卸载**：venv 在 `$BAIHUA_HOME/mlx/venv`，模型缓存在 `~/.cache/huggingface`（受 HF_ENDPOINT 影响），
   launchd 单元 `~/Library/LaunchAgents/com.baihua.mlx.plist`。`bh mlx stop` 只停服务不删数据。
 
@@ -295,7 +297,8 @@ bh mlx-vlm start|stop|restart
   启动时传 repo id 并设置 `HF_HUB_OFFLINE=1`，因此启动和识别都不依赖网络。
   改 `BAIHUA_MLX_VL_MODEL` 或改 `ComfyStudio:MlxVisionModel` 时，两边必须一致且模型文件已就位。
 - **就绪判定**：以 `GET /health` 返回 `"model_ready":true` 为准（不是端口一开就算就绪）；
-  首次加载约 2 秒。launchd 单元 `~/Library/LaunchAgents/com.baihua.mlx-vlm.plist`，
+  首次加载约 2 秒。与文本 MLX 一样是**手启**：plist `RunAtLoad=false`，登录不自启，
+  需 `bh mlx-vlm start` 手动拉起（`install` 后会启动一次）。launchd 单元 `~/Library/LaunchAgents/com.baihua.mlx-vlm.plist`，
   加载失败时回退后台进程（pid `$BAIHUA_HOME/mlx-vl/mlx-vlm.pid`），日志在 `$BAIHUA_HOME/logs/mlx-vlm.log`。
 - **接入百花**：`services/Baihua.Server/appsettings.json` 的 `ComfyStudio:VisionEndpoints` 默认已包含
   macOS 的 `mlx-vlm`（优先级 10，`:8011`）与全平台的 `ovms`（优先级 20，`:8000`）；

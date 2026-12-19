@@ -6,7 +6,7 @@
 #   - Python venv 隔离在 $DATA_HOME/mlx/venv，不污染系统 Python；
 #   - mlx_lm.server 提供 OpenAI 兼容 API（/v1/models + /v1/chat/completions），
 #     百花网关和现有 AiProviderModelHealthService 探测可直接复用；
-#   - 用 launchd 托管（与 server/webui 同机制），崩了自动拉起、登录自启；
+#   - 用 launchd 按需托管（与 server/webui 同机制），不随登录自启，需手动 bh mlx start；
 #   - 默认模型 Qwen3-4B-4bit：M 系列 16G 统一内存可跑，量化后约 2.5GB；
 #   - HuggingFace 主站在国内常不可达，默认走 hf-mirror，可用 BAIHUA_MLX_HF_ENDPOINT 覆盖。
 #
@@ -93,8 +93,8 @@ $tmpl_block
         <key>HF_ENDPOINT</key><string>$MLX_HF_ENDPOINT</string>
         <key>PYTHONUNBUFFERED</key><string>1</string>
     </dict>
-    <key>RunAtLoad</key><true/>
-    <key>KeepAlive</key><true/>
+    <key>RunAtLoad</key><false/>
+    <key>KeepAlive</key><false/>
     <key>StandardOutPath</key><string>$MLX_LOG</string>
     <key>StandardErrorPath</key><string>$MLX_LOG</string>
 </dict>
@@ -168,6 +168,8 @@ mlx_install() {
     launchctl unload "$MLX_PLIST" >/dev/null 2>&1 || true
     local loaded=0
     if launchctl load "$MLX_PLIST" >/dev/null 2>&1; then
+        # 手启模式（RunAtLoad=false）：load 只注册单元，需再 start 才会拉起进程
+        launchctl start "$MLX_LABEL" 2>/dev/null || true
         sleep 2
         mlx_plist_running && loaded=1
     fi
@@ -204,12 +206,12 @@ mlx_start() {
     mlx_write_plist "$model"
     local loaded=0
     if launchctl load "$MLX_PLIST" 2>/dev/null; then
+        # 手启模式（RunAtLoad=false）：load 只注册单元，需再 start 才会拉起进程
+        launchctl start "$MLX_LABEL" 2>/dev/null || true
         sleep 2
         mlx_plist_running && loaded=1
     fi
-    if [ "$loaded" -eq 1 ]; then
-        launchctl start "$MLX_LABEL" 2>/dev/null || true
-    else
+    if [ "$loaded" -eq 0 ]; then
         mlx_start_bg "$model"
     fi
     if mlx_wait_port 60; then info "就绪 http://${MLX_HOST}:${MLX_PORT}/v1"; else warn "60s 内未就绪（bh mlx logs 查看）"; fi
