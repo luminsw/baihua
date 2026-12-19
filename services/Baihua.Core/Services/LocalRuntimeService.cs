@@ -8,11 +8,13 @@ using Microsoft.Extensions.Options;
 namespace Baihua.Core.Services;
 
 /// <summary>
-/// 本地推理服务（bh 托管的 mlx / mlx-vlm）启停与状态探测。
+/// 本地推理服务（bh 托管）启停与状态探测，供 WebUI「本地模型」页使用。
 ///
-/// 这两个 LaunchAgent 已改为手启（RunAtLoad=false），登录不再自动拉起；
-/// 这里给 WebUI「本地模型」页提供按需启停：调用 bh mlx^{start,stop} 与 bh mlx-vlm^{start,stop}。
-/// 仅 macOS Apple Silicon 支持 MLX，其它平台返回 Supported=false（Windows 用 OVMS / 生成工作室）。
+/// - macOS Apple Silicon：mlx / mlx-vlm（LaunchAgent 手启，RunAtLoad=false），
+///   调用 bh mlx^{start,stop} 与 bh mlx-vlm^{start,stop}；
+/// - Windows：OVMS（:8000，bh 自动识别 wslc 容器 / Windows 服务 / 外部进程形态），
+///   调用 bh ovms start|stop；
+/// - 其它情况（如 Linux）没有受管服务，返回空列表。
 /// </summary>
 public class LocalRuntimeService
 {
@@ -47,25 +49,40 @@ public class LocalRuntimeService
 
     private static IEnumerable<RuntimeDef> Definitions()
     {
-        yield return new RuntimeDef(
-            "mlx",
-            "文本推理 · MLX",
-            "本机对话 / 编程模型（Qwen3 等），OpenAI 兼容 :8010；手启命令 bh mlx start",
-            "mlx",
-            "BAIHUA_MLX_PORT",
-            8010,
-            Path.Combine("mlx", "model"),
-            Path.Combine("mlx", "venv", "bin", "python"));
+        if (OperatingSystem.IsMacOS())
+        {
+            yield return new RuntimeDef(
+                "mlx",
+                "文本推理 · MLX",
+                "本机对话 / 编程模型（Qwen3 等），OpenAI 兼容 :8010；手启命令 bh mlx start",
+                "mlx",
+                "BAIHUA_MLX_PORT",
+                8010,
+                Path.Combine("mlx", "model"),
+                Path.Combine("mlx", "venv", "bin", "python"));
 
-        yield return new RuntimeDef(
-            "mlx-vlm",
-            "视觉理解 · MLX-VLM",
-            "本机图像 / 视频理解与发票 OCR，OpenAI 兼容 :8011；手启命令 bh mlx-vlm start",
-            "mlx-vlm",
-            "BAIHUA_MLX_VL_PORT",
-            8011,
-            Path.Combine("mlx-vl", "model.id"),
-            Path.Combine("mlx-vl", "venv", "bin", "python"));
+            yield return new RuntimeDef(
+                "mlx-vlm",
+                "视觉理解 · MLX-VLM",
+                "本机图像 / 视频理解与发票 OCR，OpenAI 兼容 :8011；手启命令 bh mlx-vlm start",
+                "mlx-vlm",
+                "BAIHUA_MLX_VL_PORT",
+                8011,
+                Path.Combine("mlx-vl", "model.id"),
+                Path.Combine("mlx-vl", "venv", "bin", "python"));
+        }
+        else if (OperatingSystem.IsWindows())
+        {
+            yield return new RuntimeDef(
+                "ovms",
+                "本地推理 · OVMS",
+                "本机 OpenVINO 模型服务（Intel GPU / CPU），OpenAI 兼容 :8000；启停命令 bh ovms start / stop",
+                "ovms",
+                "BAIHUA_OVMS_PORT",
+                8000,
+                "",
+                "");
+        }
     }
 
     private static RuntimeDef? FindDef(string id) =>
@@ -80,8 +97,10 @@ public class LocalRuntimeService
         return null;
     }
 
-    private static bool IsSupported() =>
-        OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+    private static bool Supports(RuntimeDef def) =>
+        def.Id == "ovms"
+            ? OperatingSystem.IsWindows()
+            : OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 
     private static string HomeDir()
     {
@@ -100,6 +119,9 @@ public class LocalRuntimeService
     {
         try
         {
+            // OVMS 可能是 wslc 容器 / Windows 服务 / 外部进程，具体形态交给 bh ovms 识别；
+            // 这里不凭目录判断，避免把 Windows 服务形态误判为「未安装」而禁用启动按钮。
+            if (def.Id == "ovms") return true;
             var venv = Path.Combine(HomeDir(), def.VenvPython);
             return File.Exists(venv);
         }
@@ -181,7 +203,7 @@ public class LocalRuntimeService
                 Label = def.Label,
                 Description = def.Description,
                 Port = port,
-                Supported = IsSupported(),
+                Supported = Supports(def),
                 Installed = IsInstalled(def),
                 Running = running,
                 Busy = busy,
@@ -197,12 +219,8 @@ public class LocalRuntimeService
     public async Task<LocalRuntimeActionDto> StartAsync(string id, CancellationToken ct = default)
     {
         var def = FindDef(id) ?? throw new ArgumentException($"未知本地推理服务: {id}");
-        if (!IsSupported())
-            return new LocalRuntimeActionDto
-            {
-                Ok = false,
-                Message = "当前平台不支持 MLX（仅 macOS Apple Silicon 可用）；Windows 请在生成工作室使用 OVMS"
-            };
+        if (!Supports(def))
+            return new LocalRuntimeActionDto { Ok = false, Message = "当前平台不支持该本地推理服务" };
         if (!IsInstalled(def))
             return new LocalRuntimeActionDto { Ok = false, Message = $"尚未安装（bh {def.BhCommand} install）" };
         if (await ProbeAsync(def))
@@ -275,8 +293,8 @@ public class LocalRuntimeService
     public async Task<LocalRuntimeActionDto> StopAsync(string id, CancellationToken ct = default)
     {
         var def = FindDef(id) ?? throw new ArgumentException($"未知本地推理服务: {id}");
-        if (!IsSupported())
-            return new LocalRuntimeActionDto { Ok = false, Message = "当前平台不支持 MLX（仅 macOS Apple Silicon 可用）" };
+        if (!Supports(def))
+            return new LocalRuntimeActionDto { Ok = false, Message = "当前平台不支持该本地推理服务" };
 
         if (_jobs.TryGetValue(def.Id, out var job) && job.Busy)
             return new LocalRuntimeActionDto { Ok = false, Message = "服务正在启动中，请稍候再停止" };
