@@ -156,7 +156,7 @@ else
                                             <span class="text-secondary small ms-2">本机模型</span>
                                             @if (_remoteNodes.Count > 0)
                                             {
-                                                <button class="btn btn-sm btn-outline-secondary ms-1 deploy-btn" @onclick="() => OpenDeployAsync(model.Name)" disabled="@_busy">📦 布署</button>
+                                                <button class="btn btn-sm btn-outline-secondary ms-1 deploy-btn" @onclick="() => OpenDeployAsync(model.Name)" disabled="@_busy">📦 部署</button>
                                             }
                                         }
                                     </div>
@@ -169,14 +169,14 @@ else
                 @if (node.IsLocal && _deployModel != null)
                 {
                     <div class="deploy-panel mt-2">
-                        <span class="small">📦 布署 <b>@_deployModel</b> 到：</span>
+                        <span class="small">📦 部署 <b>@_deployModel</b> 到：</span>
                         <select class="form-select form-select-sm d-inline-block w-auto" @bind="_deployTarget">
                             @foreach (var rn in _remoteNodes)
                             {
                                 <option value="@rn.ServerId">@rn.Name（@rn.HostUrl）</option>
                             }
                         </select>
-                        <button class="btn btn-sm btn-primary ms-2" @onclick="ConfirmDeployAsync" disabled="@(_busy || string.IsNullOrEmpty(_deployTarget))">执行布署</button>
+                        <button class="btn btn-sm btn-primary ms-2" @onclick="ConfirmDeployAsync" disabled="@(_busy || string.IsNullOrEmpty(_deployTarget))">执行部署</button>
                         <button class="btn btn-sm btn-outline-secondary ms-1" @onclick="CancelDeploy" disabled="@_busy">取消</button>
                         <div class="form-text small">对端将从本机模型商店拉取模型并启动常驻推理服务（大模型需数分钟，页面请勿关闭）</div>
                     </div>
@@ -432,7 +432,7 @@ else
             var (ok, message, error) = await ApiService.DeployComputeModelAsync(_deployTarget, _deployModel);
             if (ok)
             {
-                _message = message ?? $"已布署 {_deployModel} 到 {target?.Name}";
+                _message = message ?? $"已部署 {_deployModel} 到 {target?.Name}";
                 _deployModel = null;
             }
             else
