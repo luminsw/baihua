@@ -14,7 +14,8 @@ namespace Baihua.Core.Services;
 ///   调用 bh mlx^{start,stop} 与 bh mlx-vlm^{start,stop}；
 /// - Windows：OVMS（:8000，bh 自动识别 wslc 容器 / Windows 服务 / 外部进程形态），
 ///   调用 bh ovms start|stop；
-/// - 其它情况（如 Linux）没有受管服务，返回空列表。
+/// - Linux：OVMS（:8000，bh 管理 bh-openvino 容器），同样调用 bh ovms start|stop；
+/// - 其它情况没有受管服务，返回空列表。
 /// </summary>
 public class LocalRuntimeService
 {
@@ -71,7 +72,7 @@ public class LocalRuntimeService
                 Path.Combine("mlx-vl", "model.id"),
                 Path.Combine("mlx-vl", "venv", "bin", "python"));
         }
-        else if (OperatingSystem.IsWindows())
+        else if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
         {
             yield return new RuntimeDef(
                 "ovms",
@@ -99,7 +100,7 @@ public class LocalRuntimeService
 
     private static bool Supports(RuntimeDef def) =>
         def.Id == "ovms"
-            ? OperatingSystem.IsWindows()
+            ? OperatingSystem.IsWindows() || OperatingSystem.IsLinux()
             : OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 
     private static string HomeDir()
@@ -119,8 +120,8 @@ public class LocalRuntimeService
     {
         try
         {
-            // OVMS 可能是 wslc 容器 / Windows 服务 / 外部进程，具体形态交给 bh ovms 识别；
-            // 这里不凭目录判断，避免把 Windows 服务形态误判为「未安装」而禁用启动按钮。
+            // OVMS 的具体形态（wslc 容器 / Windows 服务 / Linux podman 容器 / 外部进程）交给 bh ovms 识别；
+            // 这里不凭目录判断，避免把合法形态误判为「未安装」而禁用启动按钮。
             if (def.Id == "ovms") return true;
             var venv = Path.Combine(HomeDir(), def.VenvPython);
             return File.Exists(venv);

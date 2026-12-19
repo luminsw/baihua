@@ -153,6 +153,9 @@ bh — 百花 Linux 原生服务管理（systemd + SQLite）
                              AI 对话页（容器 bh-open-webui，:8080）
   bh openobserve [install|start|stop|restart|status|logs [n]]
                              指标/日志后端（容器 bh-openobserve，:5082）
+  bh ovms [status|start|stop|restart|logs [n]]
+                             本地推理 OVMS（容器 bh-openvino，:8000；需先按 docker/docker-compose.yml
+                             的 inference profile 创建容器；与 Windows 的 bh ovms 对齐）
 
 环境变量
   BAIHUA_HOME                数据目录（默认 ~/.baihua）
@@ -1107,6 +1110,94 @@ update_all() {
     service_action start
 }
 
+# ---------- 本地推理（OVMS 容器，:8000）----------
+# Linux 原生部署不创建 OVMS 容器：全容器化部署按 docker/docker-compose.yml 的
+# --profile inference 生成 bh-openvino 后，这里负责按需启停它（与 Windows bh ovms 对齐）。
+OVMS_CONTAINER="bh-openvino"
+OVMS_PORT=8000
+
+ovms_show_status() {
+    tag ovms
+    local state
+    state="$(ct_state "$OVMS_CONTAINER" 2>/dev/null || true)"
+    if port_listening "$OVMS_PORT"; then
+        local models
+        models="$(curl -fsS -m 3 "http://127.0.0.1:${OVMS_PORT}/v1/models" 2>/dev/null | tr ',' '\n' | grep '"id"' | cut -d'"' -f4 | tr '\n' ' ' 2>/dev/null || true)"
+        info "状态: RUNNING  http://127.0.0.1:${OVMS_PORT}（容器 ${OVMS_CONTAINER}: ${state:-external}）${models:+  模型: $models}"
+    elif [ -n "$state" ]; then
+        info "状态: STOPPED（容器 ${OVMS_CONTAINER}: ${state}）；bh ovms start 启动"
+    else
+        info "状态: STOPPED（未找到容器 ${OVMS_CONTAINER}）；参考 docker/docker-compose.yml 的 inference profile 创建"
+    fi
+}
+
+ovms_start() {
+    tag ovms
+    ct_available || { ct_install_hint; return 1; }
+    local state
+    state="$(ct_state "$OVMS_CONTAINER" 2>/dev/null || true)"
+    if [ "$state" = "running" ] && port_listening "$OVMS_PORT"; then
+        info "已在运行 http://127.0.0.1:${OVMS_PORT}"
+        return 0
+    fi
+    if [ -z "$state" ]; then
+        warn "未找到容器 ${OVMS_CONTAINER}；请先按 docker/docker-compose.yml 的 inference profile 创建 OVMS 容器"
+        return 1
+    fi
+    info "启动容器 ${OVMS_CONTAINER} ..."
+    ctr start "$OVMS_CONTAINER" >/dev/null 2>&1 || { warn "启动容器失败"; return 1; }
+    if ct_wait_port "$OVMS_PORT" 120; then
+        info "就绪 http://127.0.0.1:${OVMS_PORT}"
+    else
+        warn "120s 内 :${OVMS_PORT} 未就绪（容器日志: bh ovms logs 100）"
+        return 1
+    fi
+}
+
+ovms_stop() {
+    tag ovms
+    ct_available || { ct_install_hint; return 1; }
+    local state
+    state="$(ct_state "$OVMS_CONTAINER" 2>/dev/null || true)"
+    if [ "$state" != "running" ]; then
+        if port_listening "$OVMS_PORT"; then
+            warn ":${OVMS_PORT} 被外部进程占用（不是容器 ${OVMS_CONTAINER}），bh 不接管"
+        else
+            info "未在运行"
+        fi
+        return 0
+    fi
+    info "停止容器 ${OVMS_CONTAINER} ..."
+    ctr stop "$OVMS_CONTAINER" >/dev/null 2>&1 || { warn "停止容器失败"; return 1; }
+    local i=0
+    while [ "$i" -lt 30 ]; do
+        port_listening "$OVMS_PORT" || break
+        i=$((i + 1)); sleep 1
+    done
+    if port_listening "$OVMS_PORT"; then
+        warn ":${OVMS_PORT} 30s 内仍在监听"
+        return 1
+    fi
+    info "已停止（容器与模型文件还在，bh ovms start 可恢复）"
+}
+
+ovms_logs() {
+    tag ovms
+    ct_available || { ct_install_hint; return 1; }
+    ctr logs --tail "${1:-50}" "$OVMS_CONTAINER" 2>&1
+}
+
+ovms_invoke() {
+    local action="${1:-status}"
+    case "$action" in
+        start)   ovms_start ;;
+        stop)    ovms_stop ;;
+        restart) ovms_stop; ovms_start ;;
+        logs)    ovms_logs "${2:-50}" ;;
+        *)       ovms_show_status ;;
+    esac
+}
+
 # ---------- 入口 ----------
 
 case "${1:-help}" in
@@ -1128,6 +1219,7 @@ case "${1:-help}" in
         ;;
     open-webui)   tag open-webui;   ct_invoke open-webui   "${2:-status}" "${3:-}" ;;
     openobserve)  tag openobserve;  ct_invoke openobserve  "${2:-status}" "${3:-}" ;;
+    ovms)         ovms_invoke "${2:-status}" "${3:-}" ;;
     dashboard) open_dashboard ;;
     update)    update_all ;;
     *)

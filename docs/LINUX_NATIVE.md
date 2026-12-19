@@ -64,6 +64,7 @@ bh open-webui status / logs 100
   **必须 `bh restart server` 后指标推送才不 401**。`ZO_ROOT_USER_*` 只在空卷首启生效。
 - 镜像站回退、卷保留语义与 macOS 相同（详见 `docs/MACOS_NATIVE.md` 同名章节）。
 - **不进 `bh status --json`**：JSON 契约由 DSH 插件消费，容器组件用独立 `bh open-webui status` 查看。
+- **本地推理 OVMS（容器 `bh-openvino`，:8000）**：先按 `docker/docker-compose.yml` 的 `inference` profile 创建容器；之后用 `bh ovms status|start|stop|restart|logs [n]` 启停（与 Windows 的 `bh ovms` 对齐）。WebUI「本地模型」页的「本地推理服务」面板会调用它。
 
 ## 安装
 

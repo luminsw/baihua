@@ -38,7 +38,7 @@
         <p class="prompt-card-desc">
             这里管理本机由百花托管的本地推理服务：<strong>macOS Apple Silicon</strong> 用 MLX / MLX-VLM
             （先按上方提示词安装，也可执行 <code>bh mlx install</code> / <code>bh mlx-vlm install</code>），
-            <strong>Windows</strong> 用 OVMS（<code>bh ovms start</code> / <code>stop</code>）。
+            <strong>Windows / Linux</strong> 用 OVMS（<code>bh ovms start</code> / <code>stop</code>）。
             它们默认<strong>手启</strong>，可在下方按需启停；运行时会占用内存 / 显存，不用时建议停掉。
             Ollama 等其它后端不在此处启停。
         </p>
@@ -60,7 +60,7 @@
                 <p class="small text-muted mb-0">
                     开启后，算力池或 AI 调用请求未运行的本机模型服务时，会自动执行启动命令。
                     模型加载可能占用数 GB 内存，造成卡顿、频繁换页，内存紧张时甚至影响其它应用；首次请求也会变慢。
-                    只影响本机受管服务（macOS 的 MLX / MLX-VLM、Windows 的 OVMS），对端主机模型不会自动启动。
+                    只影响本机受管服务（macOS 的 MLX / MLX-VLM、Windows / Linux 的 OVMS），对端主机模型不会自动启动。
                 </p>
                 @if (!string.IsNullOrEmpty(runtimeAutoStartError))
                 {
@@ -70,7 +70,7 @@
         </div>
         @if (runtimes.Count == 0 && !runtimesLoading)
         {
-            <div class="alert alert-light border small mb-0">未发现可管理的本机推理服务。macOS Apple Silicon 支持 MLX / MLX-VLM，Windows 支持 OVMS；其它平台请按上方提示词安装对应的后端。</div>
+            <div class="alert alert-light border small mb-0">未发现可管理的本机推理服务。macOS Apple Silicon 支持 MLX / MLX-VLM，Windows / Linux 支持 OVMS；其它平台请按上方提示词安装对应的后端。</div>
         }
         else
         {
