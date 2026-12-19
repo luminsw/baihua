@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Text.Json;
 using Baihua.Contracts.LocalModels;
 using Microsoft.Extensions.Logging;
@@ -201,7 +199,7 @@ public class LocalRuntimeService
         if (await ProbeAsync(def))
             return new LocalRuntimeActionDto { Ok = true, Message = "已在运行" };
 
-        var bh = ResolveBh();
+        var bh = BhCli.Resolve(_options.Value.BhScript);
         if (string.IsNullOrWhiteSpace(bh))
             return new LocalRuntimeActionDto { Ok = false, Message = "未找到 bh CLI，请检查百花安装（bh install / ~/.local/bin/bh）" };
 
@@ -232,9 +230,9 @@ public class LocalRuntimeService
     {
         try
         {
-            var (code, output) = await RunBhAsync(bhPath, new[] { def.BhCommand, "start" }, TimeSpan.FromSeconds(180), CancellationToken.None);
+            var (code, output) = await BhCli.RunAsync(bhPath, new[] { def.BhCommand, "start" }, TimeSpan.FromSeconds(180), CancellationToken.None);
             var running = await ProbeAsync(def);
-            var tail = LastLine(output, 400);
+            var tail = BhCli.LastLine(output, 400);
             lock (job)
             {
                 if (code == 0 && running)
@@ -277,11 +275,11 @@ public class LocalRuntimeService
         if (!await ProbeAsync(def))
             return new LocalRuntimeActionDto { Ok = true, Message = "未在运行" };
 
-        var bh = ResolveBh();
+        var bh = BhCli.Resolve(_options.Value.BhScript);
         if (string.IsNullOrWhiteSpace(bh))
             return new LocalRuntimeActionDto { Ok = false, Message = "未找到 bh CLI，请检查百花安装（bh install / ~/.local/bin/bh）" };
 
-        var (code, output) = await RunBhAsync(bhPath: bh, args: new[] { def.BhCommand, "stop" }, timeout: TimeSpan.FromSeconds(30), ct: ct);
+        var (code, output) = await BhCli.RunAsync(bhPath: bh, args: new[] { def.BhCommand, "stop" }, timeout: TimeSpan.FromSeconds(30), ct: ct);
         var stopped = false;
         for (var i = 0; i < 12; i++)
         {
@@ -289,7 +287,7 @@ public class LocalRuntimeService
             if (!await ProbeAsync(def)) { stopped = true; break; }
         }
 
-        var tail = LastLine(output, 400);
+        var tail = BhCli.LastLine(output, 400);
         var message = stopped
             ? $"{def.Label} 已停止（:{PortOf(def)} 已释放）"
             : $"{def.Label} 停止失败：{(string.IsNullOrWhiteSpace(tail) ? $"bh {def.BhCommand} stop 退出码 {code}" : tail)}";
@@ -304,128 +302,5 @@ public class LocalRuntimeService
             }
         }
         return new LocalRuntimeActionDto { Ok = stopped, Message = message };
-    }
-
-    private async Task<(int Code, string Output)> RunBhAsync(string bhPath, string[] args, TimeSpan timeout, CancellationToken ct)
-    {
-        var psi = new ProcessStartInfo
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true
-        };
-        if (bhPath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) || OperatingSystem.IsWindows())
-        {
-            psi.FileName = "pwsh";
-            psi.ArgumentList.Add("-NoProfile");
-            psi.ArgumentList.Add("-ExecutionPolicy");
-            psi.ArgumentList.Add("Bypass");
-            psi.ArgumentList.Add("-File");
-            psi.ArgumentList.Add(bhPath);
-        }
-        else
-        {
-            psi.FileName = "/bin/bash";
-            psi.ArgumentList.Add(bhPath);
-        }
-        foreach (var arg in args) psi.ArgumentList.Add(arg);
-
-        using var proc = Process.Start(psi) ?? throw new InvalidOperationException("启动 bh 进程失败");
-        var sb = new StringBuilder();
-        void Capture(object? _, DataReceivedEventArgs e)
-        {
-            if (e.Data == null) return;
-            lock (sb)
-            {
-                sb.AppendLine(e.Data);
-                if (sb.Length > 16000) sb.Remove(0, 8000);
-            }
-        }
-        proc.OutputDataReceived += Capture;
-        proc.ErrorDataReceived += Capture;
-        proc.BeginOutputReadLine();
-        proc.BeginErrorReadLine();
-
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        linked.CancelAfter(timeout);
-        try
-        {
-            await proc.WaitForExitAsync(linked.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            try { proc.Kill(entireProcessTree: true); } catch { /* 进程可能已退出 */ }
-            lock (sb) return (-1, sb.ToString() + "\n操作超时");
-        }
-        await Task.Delay(200);
-        lock (sb) return (proc.ExitCode, sb.ToString());
-    }
-
-    private static string LastLine(string output, int maxLen)
-    {
-        var lines = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var line = lines.LastOrDefault() ?? "";
-        return line.Length <= maxLen ? line : line[^maxLen..];
-    }
-
-    /// <summary>
-    /// 解析 bh CLI 路径：优先 ComfyStudio:BhScript 配置，再按 BAIHUA_HOME/bin、数据目录 repo 标记、
-    /// ~/.local/bin/bh、程序集向上查找 tools/bh 的顺序自动发现（与 ComfyStudioService 一致）。
-    /// </summary>
-    private string ResolveBh()
-    {
-        var configured = _options.Value.BhScript;
-        if (!string.IsNullOrWhiteSpace(configured))
-        {
-            if (Path.IsPathRooted(configured)) return configured;
-            var homeCfg = Environment.GetEnvironmentVariable("BAIHUA_HOME");
-            return string.IsNullOrWhiteSpace(homeCfg) ? configured : Path.Combine(homeCfg, configured);
-        }
-
-        var candidates = new List<string>();
-        var scriptNames = OperatingSystem.IsWindows()
-            ? new[] { "bh.ps1", "bh.cmd" }
-            : new[] { "bh.sh", "bh" };
-        var homeDir = Environment.GetEnvironmentVariable("BAIHUA_HOME");
-        if (!string.IsNullOrWhiteSpace(homeDir))
-        {
-            foreach (var name in scriptNames)
-            {
-                candidates.Add(Path.Combine(homeDir, "bin", name));
-                candidates.Add(Path.Combine(homeDir, name));
-            }
-            try
-            {
-                var marker = Path.Combine(homeDir, "config", "repo");
-                if (File.Exists(marker))
-                {
-                    var repo = File.ReadLines(marker).FirstOrDefault()?.Trim();
-                    if (!string.IsNullOrWhiteSpace(repo))
-                    {
-                        foreach (var name in scriptNames)
-                            candidates.Add(Path.Combine(repo, "tools", "bh", name));
-                    }
-                }
-            }
-            catch
-            {
-                // 标记不可读时继续走其它候选
-            }
-        }
-        if (!OperatingSystem.IsWindows())
-        {
-            var userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (!string.IsNullOrWhiteSpace(userHome))
-                candidates.Add(Path.Combine(userHome, ".local", "bin", "bh"));
-        }
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir != null)
-        {
-            foreach (var name in scriptNames)
-                candidates.Add(Path.Combine(dir.FullName, "tools", "bh", name));
-            dir = dir.Parent;
-        }
-        return candidates.FirstOrDefault(File.Exists) ?? "";
     }
 }

@@ -331,6 +331,10 @@ namespace Baihua.Web.Services
         Task<Dictionary<string, Baihua.Contracts.Draw.StudioPresetCapabilityDto>> GetStudioPresetsAsync(CancellationToken cancellationToken = default);
         Task<Baihua.Contracts.Draw.StudioServiceActionDto?> StudioServiceActionAsync(string name, string action, CancellationToken cancellationToken = default);
 
+        // AI 对话入口页（Open WebUI 可选容器组件）状态与启停
+        Task<Baihua.Contracts.OpenWebUi.OpenWebUiRuntimeStatusDto?> GetOpenWebUiRuntimeStatusAsync(CancellationToken cancellationToken = default);
+        Task<Baihua.Contracts.OpenWebUi.OpenWebUiRuntimeActionDto> OpenWebUiRuntimeActionAsync(string action, CancellationToken cancellationToken = default);
+
         /// <summary>
         /// 读取工作室媒体（upload/results）字节，供 WebUI 同源代理 /api/studio/{path} 使用。
         /// 返回 null 表示后端没有该文件（页面按缺图处理）。

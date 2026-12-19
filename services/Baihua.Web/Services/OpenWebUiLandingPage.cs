@@ -57,6 +57,21 @@ public static class OpenWebUiLandingPage
   }
   .btn:hover { filter: brightness(1.08); }
   .addr { color: #6b7280; font-size: 13px; word-break: break-all; }
+  .service-control {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+    margin: 14px 0 0; padding: 12px 14px; border: 1px solid #e3e6ea; border-radius: 10px;
+    background: #f6f8fa;
+  }
+  .service-state { flex: 1 1 180px; font-size: 14px; font-weight: 600; }
+  .state-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: #8c959f; }
+  .service-state.running .state-dot { background: #1a7f37; }
+  .service-button {
+    border: 0; border-radius: 9px; padding: 9px 16px; background: #ff2442; color: #fff;
+    cursor: pointer; font: inherit; font-size: 13.5px; font-weight: 600;
+  }
+  .service-button.stop { background: #e8ebef; color: inherit; }
+  .service-button:disabled { opacity: .55; cursor: default; }
+  .service-message { flex: 1 0 100%; margin: 0; font-size: 12.5px; line-height: 1.5; color: #6b7280; min-height: 1.2em; }
   .status { font-size: 13.5px; margin: 8px 0 0; min-height: 1.4em; }
   .status.ok { color: #1a7f37; }
   .status.warn { color: #9a6700; }
@@ -92,6 +107,10 @@ public static class OpenWebUiLandingPage
     body { background: #0d1117; color: #e6edf3; }
     .card { background: #161b22; border-color: #30363d; box-shadow: none; }
     .lead, .addr, .muted { color: #9aa4b2; }
+    .service-control { background: #1c2128; border-color: #30363d; }
+    .service-button.stop { background: #30363d; }
+    .service-message { color: #9aa4b2; }
+    .service-state.running .state-dot { background: #3fb950; }
     .addr code, code { background: #21262d; }
     .hint { background: #1c2128; border-color: #30363d; }
     .diagnostics { background: #1c2128; border-color: #30363d; }
@@ -109,14 +128,15 @@ public static class OpenWebUiLandingPage
 <main class="card">
   <h1><span class="dot"></span>AI 对话页</h1>
   <p class="lead">
-    AI 对话由 <strong>Open WebUI</strong> 提供，它是一个独立应用，百花的部署包<strong>不再内置</strong>它：
-    镜像在境外仓库（压缩后约 1.5&nbsp;GB），默认部署时拉取很慢，交给需要的人按需安装更合适。
-    部署好之后，点下面的按钮就能打开，本页无需改动。
+    AI 对话由 <strong>Open WebUI</strong> 提供，它是一个独立应用，百花的部署包<strong>不再内置</strong>它。
+    需要用的话，用 <code>bh open-webui install</code> 按需安装（首次拉取镜像较慢）；装好后
+    可在下方启动 / 停止，点上面的按钮打开对话页。
   </p>
   <div class="actions">
     <a class="btn" href="__BASE_URL__/" target="_blank" rel="noopener">打开 AI 对话页 ↗</a>
     <span class="addr">地址：<code>__BASE_URL__</code></span>
   </div>
+  __SERVICE_CONTROL__
   <p class="status" id="ow-status" aria-live="polite"></p>
   <p class="hint muted">
     百花自身的 AI 功能（虚拟师父、知识生成、每日卡片、摘要等）不依赖 Open WebUI，照常可用；
@@ -139,58 +159,34 @@ public static class OpenWebUiLandingPage
   </section>
 
   <details id="ow-steps">
-    <summary>还没有部署？展开看部署步骤（约 5 分钟）</summary>
+    <summary>还没有安装？展开看安装与连接说明</summary>
     <ol>
-      <li><strong>用 bh 一键安装（推荐，可跳过下面的手工步骤）</strong>：<code>bh open-webui install</code>
-        会自动拉镜像、建容器，并把模型来源接到百花网关（容器内经 host 别名访问 8788 的
-        <code>/mg/ai/v1</code>，本机 MLX、局域网算力池、云端模型都会出现在下拉列表里）。
-        状态用 <code>bh open-webui status|logs</code> 查看。只有手工部署时才需要走下面 2～5 步。</li>
-      <li><strong>拉取镜像</strong>（体积大，慢就换国内镜像站，内容相同、版本可能略滞后）：
-        <pre>docker pull ghcr.io/open-webui/open-webui:main
-
-# 国内镜像站（拉取慢时用这个）
-docker pull ghcr.nju.edu.cn/open-webui/open-webui:main</pre>
-      </li>
-      <li><strong>启动容器</strong>（对话数据存在命名卷 <code>open-webui</code> 里，换镜像不丢历史）：
-        <pre>docker run -d --name open-webui --restart unless-stopped \
-  -p 8080:8080 \
-  -v open-webui:/app/backend/data \
-  ghcr.io/open-webui/open-webui:main</pre>
-        <ul>
-          <li>装在本服务器上最省事：本页按钮默认就指向 <code>__BASE_URL__</code>，装完即可点开。</li>
-          <li>百花 Linux 原生部署本身不依赖 docker；如果这台机器没有 docker，
-            参考官方文档用其它方式部署 Open WebUI 即可，百花只要求它能访问到 8788。</li>
-          <li>装在另一台机器也行，见第 5 步。</li>
-        </ul>
-      </li>
-      <li><strong>首次打开创建管理员</strong>：浏览器访问 <code>__BASE_URL__</code>，
-        第一个注册的账号就是管理员。</li>
-      <li><strong>接入百花模型网关</strong>（这样模型列表里会出现云端和算力池文本模型）：
-        进入 <em>管理员设置 → 连接 → OpenAI API</em>，填：
-        <pre>基础地址（Base URL）: __GATEWAY_URL__
-API Key:             随便填一个非空值（如 baihua）</pre>
-        <ul>
-          <li>如果百花管理员配置了 <code>BAIHUA_AI_EXTERNAL_TOKEN</code>，API Key 必须填它的值。</li>
-          <li>保存后点该页面的「刷新」，模型会自动出现在下拉列表里。</li>
-          <li>模型 ID 使用 <code>baihua.</code> 前缀区分百花网关来源。</li>
-          <li>百花网关目前只支持纯文本对话（含流式响应）；多模态聊天内容会报错，独立媒体和 embedding 接口尚未实现。</li>
-          <li>地址里的主机名必须是 Open WebUI 能访问到的百花地址（通常是局域网 IP）；
-            容器里的 <code>localhost</code> 指向容器自己，不能填 localhost。</li>
-        </ul>
-      </li>
-      <li><strong>（可选）添加本地推理服务直连</strong>：如需额外的本地模型连接，
-        在「连接 → OpenAI API」中添加一个新的连接，地址填对应服务的 OpenAI 兼容端点，API Key 留空或随意填写。
-        平台说明：Intel 机器可部署 OVMS（OpenVINO，地址形如 <code>http://&lt;本机IP&gt;:8000/v3</code>）；
-        Apple Silicon（M 系列）用 MLX，OVMS/OpenVINO 不适用。模型 ID 前缀取决于所用服务。
-        这些本地服务提供文本（部分含图片），不提供音频、视频或 embedding。</li>
-      <li><strong>装在别的机器 / 换端口时</strong>：把百花 WebUI 的配置
+      <li><strong>用 bh 一键安装（推荐）</strong>：在百花宿主机执行
+        <pre>bh open-webui install</pre>
+        会拉取固定版本镜像（v0.13.5）、创建容器 <code>bh-open-webui</code>，并把模型来源接到百花网关
+        （<code>/mg/ai/v1</code>，本机 MLX、局域网算力池、云端模型都会出现在下拉列表里）。
+        之后直接用本页的启动 / 停止按钮，或 <code>bh open-webui start|stop</code>。
+        首次拉取镜像较大，可能需要几分钟或更久。</li>
+      <li><strong>各平台的容器运行时</strong>：Windows 用 WSL 的 <code>wslc.exe</code>（WSL ≥ 2.9.3）；
+        macOS 用 OrbStack 或 podman；Linux 用 podman rootless。
+        这些由 <code>bh</code> 自动探测，没有也不影响百花核心功能。</li>
+      <li><strong>状态与日志</strong>：
+        <pre>bh open-webui status
+bh open-webui logs 100</pre>
+        <code>bh open-webui stop</code> 只停止并移除容器，聊天数据卷 <code>bh-openwebui-data</code> 保留，
+        下次启动聊天记录还在。</li>
+      <li><strong>怎么打开</strong>：地址是 <code>__BASE_URL__</code>。
+        bh 管理的实例默认关闭登录（<code>WEBUI_AUTH=false</code>），仅适合可信的家庭内网；
+        如需暴露到公网，请自行加认证和防火墙。</li>
+      <li><strong>模型网关</strong>：bh 安装时会自动把模型连接指向百花网关的
+        <code>__GATEWAY_URL__</code>。只有自己另行部署的 Open WebUI 才需要在
+        「管理员设置 → 连接 → OpenAI API」中填写这个地址和任意非空 API Key；
+        如果百花配置了 <code>BAIHUA_AI_EXTERNAL_TOKEN</code>，Key 必须与它一致。
+        百花网关目前只支持纯文本对话（含流式响应）。</li>
+      <li><strong>装在别的机器 / 换端口</strong>：把百花 WebUI 的配置
         <code>OpenWebUi:BaseUrl</code>（环境变量 <code>OpenWebUi__BaseUrl</code>）改成
-        <code>http://&lt;那台机器的IP&gt;:&lt;端口&gt;</code>，重启 webui 后本页按钮立即指向它。
-        当前解析出的地址见页面顶部的「地址」。</li>
-      <li><strong>数据与卸载</strong>：
-        <pre>docker rm -f open-webui            # 停止并删除容器（对话数据还在卷里）
-docker volume rm open-webui         # 连数据一起删（不可恢复，先导出备份再执行）</pre>
-      </li>
+        <code>http://&lt;那台机器的IP&gt;:&lt;端口&gt;</code> 并重启 webui。
+        本页的启动 / 停止按钮只管理当前这台机器上由 bh 托管的实例。</li>
     </ol>
     <p class="muted">
       官方文档：<a href="https://docs.openwebui.com/" target="_blank" rel="noopener">docs.openwebui.com</a>
@@ -209,26 +205,38 @@ docker volume rm open-webui         # 连数据一起删（不可恢复，先导
   var testButton = document.getElementById('test-local-model');
   var testResultEl = document.getElementById('test-result');
   var selectedModelId = null;
+  var serviceStateEl = document.getElementById('ow-service-state');
+  var serviceLabelEl = document.getElementById('ow-service-label');
+  var serviceToggle = document.getElementById('ow-service-toggle');
+  var serviceMessageEl = document.getElementById('ow-service-message');
+  var servicePoll = null;
+  var servicePollUntil = 0;
+  var serviceRunning = null;
   var target = "__BASE_URL__/";
   if (!statusEl || !window.fetch || !window.AbortController) {
     if (statusEl) { statusEl.textContent = ''; }
     return;
   }
-  var ctrl = new AbortController();
-  var timer = setTimeout(function () { ctrl.abort(); }, 4000);
-  // 跨源 no-cors 探测：只要能连上（哪怕返回 401/HTML）就 resolve；DNS/连接失败会 reject。
-  fetch(target, { mode: 'no-cors', cache: 'no-store', signal: ctrl.signal })
-    .then(function () {
-      clearTimeout(timer);
-      statusEl.textContent = '✓ 已检测到 Open WebUI，点上面的按钮即可开始对话。';
-      statusEl.className = 'status ok';
-    })
-    .catch(function () {
-      clearTimeout(timer);
-      statusEl.textContent = '尚未检测到 Open WebUI —— 按下面步骤部署后刷新本页即可。';
-      statusEl.className = 'status warn';
-      if (stepsEl) { stepsEl.open = true; }
-    });
+  function probeOpenWebUi() {
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 4000);
+    // 跨源 no-cors 探测：只要能连上（哪怕返回 401/HTML）就 resolve；DNS/连接失败会 reject。
+    fetch(target, { mode: 'no-cors', cache: 'no-store', signal: ctrl.signal })
+      .then(function () {
+        clearTimeout(timer);
+        statusEl.textContent = '✓ 已检测到 Open WebUI，点上面的按钮即可开始对话。';
+        statusEl.className = 'status ok';
+      })
+      .catch(function () {
+        clearTimeout(timer);
+        statusEl.textContent = '尚未检测到 Open WebUI —— '
+          + (serviceToggle ? '可点上方「启动 Open WebUI」，或' : '请联系管理员启动，或')
+          + '按下面步骤安装后刷新本页。';
+        statusEl.className = 'status warn';
+        if (stepsEl) { stepsEl.open = true; }
+      });
+  }
+  probeOpenWebUi();
 
   // Tier2 细分为「本机推理」与「局域网算力池」：两者都能提供模型，但本机是否有推理服务不同。
   function providerKind(provider) {
@@ -333,6 +341,92 @@ docker volume rm open-webui         # 连数据一起删（不可恢复，先导
   }
 
   refreshButton.addEventListener('click', loadDiagnostics);
+
+  function setServiceState(status) {
+    if (!serviceToggle || !serviceStateEl || !serviceLabelEl || !serviceMessageEl) return;
+    var wasRunning = serviceRunning;
+    serviceRunning = status.running === true;
+    var busy = status.busy === true;
+    var available = status.available !== false;
+    serviceStateEl.className = 'service-state' + (serviceRunning ? ' running' : '');
+    if (busy) {
+      serviceLabelEl.textContent = serviceRunning ? 'Open WebUI 正在停止…' : 'Open WebUI 正在启动…';
+      serviceToggle.textContent = '处理中…';
+      serviceToggle.disabled = true;
+    } else {
+      serviceLabelEl.textContent = serviceRunning ? 'Open WebUI：运行中' : 'Open WebUI：未运行';
+      serviceToggle.textContent = serviceRunning ? '停止 Open WebUI' : '启动 Open WebUI';
+      serviceToggle.className = 'service-button' + (serviceRunning ? ' stop' : '');
+      serviceToggle.disabled = !available;
+    }
+    serviceMessageEl.textContent = status.message || (available ? '' : '未找到 bh CLI，无法在此启停；可手工部署后直接打开。');
+    if (wasRunning !== null && wasRunning !== serviceRunning) probeOpenWebUi();
+  }
+
+  async function loadServiceStatus() {
+    if (!serviceToggle) return null;
+    try {
+      var response = await fetch('/api/open-webui/status', { cache: 'no-store' });
+      var payload = await response.json().catch(function () { return null; });
+      if (!response.ok) throw new Error((payload && (payload.error || payload.detail)) || ('HTTP ' + response.status));
+      if (!payload) throw new Error('接口返回为空');
+      setServiceState(payload);
+      return payload;
+    } catch (error) {
+      if (serviceStateEl) serviceStateEl.className = 'service-state';
+      if (serviceLabelEl) serviceLabelEl.textContent = '无法读取 Open WebUI 服务状态';
+      if (serviceMessageEl) serviceMessageEl.textContent = error.message;
+      if (serviceToggle) { serviceToggle.disabled = true; serviceToggle.textContent = '请刷新重试'; }
+      return null;
+    }
+  }
+
+  function stopServicePolling() {
+    if (servicePoll) { clearTimeout(servicePoll); servicePoll = null; }
+    servicePollUntil = 0;
+  }
+
+  function scheduleServicePolling() {
+    if (servicePoll || !serviceToggle) return;
+    if (!servicePollUntil) servicePollUntil = Date.now() + 20 * 60 * 1000;
+    servicePoll = setTimeout(async function () {
+      servicePoll = null;
+      if (Date.now() > servicePollUntil) { servicePollUntil = 0; return; }
+      var status = await loadServiceStatus();
+      if (status && status.busy) scheduleServicePolling();
+      else servicePollUntil = 0;
+    }, 2000);
+  }
+
+  async function toggleService() {
+    if (!serviceToggle || serviceToggle.disabled) return;
+    var action = serviceRunning ? 'stop' : 'start';
+    stopServicePolling();
+    serviceToggle.disabled = true;
+    serviceToggle.textContent = action === 'start' ? '正在启动…' : '正在停止…';
+    if (serviceMessageEl) serviceMessageEl.textContent = action === 'start'
+      ? '首次启动会拉取镜像，可能需要几分钟；请保持本页打开。'
+      : '正在停止 Open WebUI…';
+    try {
+      var response = await fetch('/api/open-webui/' + action, { method: 'POST' });
+      var payload = await response.json().catch(function () { return null; });
+      if (!response.ok) throw new Error((payload && (payload.error || payload.detail)) || ('HTTP ' + response.status));
+      if (payload && payload.message && serviceMessageEl) serviceMessageEl.textContent = payload.message;
+      var status = await loadServiceStatus();
+      if (status && status.busy) { servicePollUntil = 0; scheduleServicePolling(); }
+    } catch (error) {
+      if (serviceMessageEl) serviceMessageEl.textContent = '操作失败：' + error.message;
+      if (serviceToggle) {
+        serviceToggle.disabled = false;
+        serviceToggle.textContent = serviceRunning ? '停止 Open WebUI' : '启动 Open WebUI';
+      }
+    }
+  }
+
+  if (serviceToggle) {
+    serviceToggle.addEventListener('click', toggleService);
+    loadServiceStatus().then(function (status) { if (status && status.busy) scheduleServicePolling(); });
+  }
   testButton.addEventListener('click', async function () {
     if (!selectedModelId) return;
     testButton.disabled = true;
@@ -388,12 +482,27 @@ docker volume rm open-webui         # 连数据一起删（不可恢复，先导
         return $"{request.Scheme}://{request.Host}/mg/ai/v1";
     }
 
-    public static string Render(string baseUrl, string gatewayUrl)
+    private const string AdminServiceControl = """
+  <div class="service-control" data-testid="open-webui-service-control">
+    <span class="service-state" id="ow-service-state" aria-live="polite">
+      <span class="state-dot"></span><span id="ow-service-label">正在读取 Open WebUI 服务状态…</span>
+    </span>
+    <button class="service-button" id="ow-service-toggle" data-testid="open-webui-service-toggle" type="button" disabled>请稍候…</button>
+    <p class="service-message" id="ow-service-message" aria-live="polite"></p>
+  </div>
+""";
+
+    private const string NonAdminServiceNotice = """
+  <p class="muted" data-testid="open-webui-service-admin-only">Open WebUI 服务启停仅管理员可用。</p>
+""";
+
+    public static string Render(string baseUrl, string gatewayUrl, bool canManageService = false)
     {
         var encoder = HtmlEncoder.Default;
         return Template
             .Replace("__BASE_URL__", encoder.Encode(baseUrl))
-            .Replace("__GATEWAY_URL__", encoder.Encode(gatewayUrl));
+            .Replace("__GATEWAY_URL__", encoder.Encode(gatewayUrl))
+            .Replace("__SERVICE_CONTROL__", canManageService ? AdminServiceControl : NonAdminServiceNotice);
     }
 
     /// <summary>从 URL 里取主机名（含 IPv6 方括号）；解析不出来返回 null。</summary>

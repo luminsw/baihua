@@ -529,11 +529,12 @@ app.MapGet("/open-webui", (HttpContext http, IConfiguration cfg) =>
         cfg["OpenWebUi:BaseUrl"], cfg["Baihua:PublicBaseUrl"], http.Request);
     var gatewayUrl = Baihua.Web.Services.OpenWebUiLandingPage.ResolveGatewayUrl(
         cfg["Baihua:PublicBaseUrl"], http.Request);
+    var canManageService = http.User.IsInRole(DeviceRoles.Admin);
 
     // 地址可能随配置变化，且页面内容就是「当前地址」，避免浏览器缓存旧页面/旧地址
     http.Response.Headers.CacheControl = "no-store";
     return Results.Content(
-        Baihua.Web.Services.OpenWebUiLandingPage.Render(baseUrl, gatewayUrl),
+        Baihua.Web.Services.OpenWebUiLandingPage.Render(baseUrl, gatewayUrl, canManageService),
         "text/html; charset=utf-8");
 });
 
@@ -570,6 +571,38 @@ app.MapPost("/open-webui/test-chat", async (
 
     return Results.Ok(new { modelId = request.ModelId, text });
 }).RequireAuthorization();
+
+// AI 对话入口页的 Open WebUI 服务状态与启停（仅管理员；页面上的按钮通过这里调用后端）。
+var openWebUiApi = app.MapGroup("/api/open-webui").RequireAuthorization("AdminOnly");
+openWebUiApi.MapGet("/status", async (Baihua.Web.Services.IApiService api, CancellationToken cancellationToken) =>
+{
+    var status = await api.GetOpenWebUiRuntimeStatusAsync(cancellationToken);
+    return status is null
+        ? Results.Json(new { error = "读取 Open WebUI 服务状态失败（后端不可用）" }, statusCode: StatusCodes.Status502BadGateway)
+        : Results.Ok(status);
+});
+openWebUiApi.MapPost("/start", async (Baihua.Web.Services.IApiService api, CancellationToken cancellationToken) =>
+{
+    try
+    {
+        return Results.Ok(await api.OpenWebUiRuntimeActionAsync("start", cancellationToken));
+    }
+    catch (Exception ex)
+    {
+        return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status502BadGateway);
+    }
+});
+openWebUiApi.MapPost("/stop", async (Baihua.Web.Services.IApiService api, CancellationToken cancellationToken) =>
+{
+    try
+    {
+        return Results.Ok(await api.OpenWebUiRuntimeActionAsync("stop", cancellationToken));
+    }
+    catch (Exception ex)
+    {
+        return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status502BadGateway);
+    }
+});
 
 app.MapRazorComponents<Baihua.Web.Components.App>()
     .AddInteractiveServerRenderMode();
