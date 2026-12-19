@@ -24,6 +24,11 @@ public class LocalRuntimeService
     private readonly HttpClient _http;
     private readonly ConcurrentDictionary<string, RuntimeJob> _jobs = new();
 
+    // OVMS 期望模型清单缓存（$BAIHUA_HOME/models/config.container.json，5s TTL）；
+    // 只用于就绪判定，读不到时退回「清单非空即为就绪」。
+    private string[] _ovmsExpected = Array.Empty<string>();
+    private DateTime _ovmsExpectedAt = DateTime.MinValue;
+
     private sealed class RuntimeJob
     {
         public bool Busy;
@@ -147,7 +152,12 @@ public class LocalRuntimeService
         }
     }
 
-    /// <summary>探测服务是否就绪：文本 mlx 看 /v1/models 是否 2xx；视觉 mlx-vlm 看 /health 的 model_ready。</summary>
+    /// <summary>
+    /// 探测服务是否「真的可用」：mlx-vlm 看 /health 的 model_ready；文本运行时（mlx / OVMS）
+    /// 要求 /v1/models 里的模型清单非空，OVMS 还要求覆盖 config.container.json 注册的全部模型。
+    /// 只看 HTTP 200 是不够的：OVMS 的 REST 端口先起来，模型再逐个注册（embedding 先、LLM 后），
+    /// 那种状态下前端会显示「已就绪」并列出调不通的模型。
+    /// </summary>
     private async Task<bool> ProbeAsync(RuntimeDef def)
     {
         var port = PortOf(def);
@@ -172,12 +182,81 @@ public class LocalRuntimeService
                 }
             }
             using var models = await _http.GetAsync($"http://127.0.0.1:{port}/v1/models", cts.Token);
-            return models.IsSuccessStatusCode;
+            if (!models.IsSuccessStatusCode) return false;
+            var served = ParseModelIds(await models.Content.ReadAsStringAsync(cts.Token));
+            if (served.Count == 0) return false;   // 端口通了但一个模型都没注册
+            if (def.Id != "ovms") return true;     // mlx：有模型即就绪
+
+            var expected = ExpectedOvmsModels();
+            if (expected.Length == 0) return true; // 读不到注册清单时不额外加码
+            return expected.All(served.Contains);
         }
         catch
         {
             return false;
         }
+    }
+
+    /// <summary>从 /v1/models 响应里取模型 id 集合（解析失败返回空集）。</summary>
+    private static HashSet<string> ParseModelIds(string body)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("data", out var data)
+                || data.ValueKind != JsonValueKind.Array)
+                return ids;
+            foreach (var e in data.EnumerateArray())
+            {
+                if (e.ValueKind == JsonValueKind.Object
+                    && e.TryGetProperty("id", out var id)
+                    && id.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(id.GetString()))
+                    ids.Add(id.GetString()!);
+            }
+        }
+        catch
+        {
+            // 非 JSON / 结构不符：当作没有模型
+        }
+        return ids;
+    }
+
+    /// <summary>OVMS 注册的期望模型 id 清单（读 $BAIHUA_HOME/models/config.container.json，5s 缓存）。</summary>
+    private string[] ExpectedOvmsModels()
+    {
+        if (DateTime.UtcNow - _ovmsExpectedAt < TimeSpan.FromSeconds(5)) return _ovmsExpected;
+        try
+        {
+            var path = Path.Combine(HomeDir(), "models", "config.container.json");
+            var ids = new List<string>();
+            if (File.Exists(path))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(path));
+                if (doc.RootElement.TryGetProperty("model_config_list", out var list)
+                    && list.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var e in list.EnumerateArray())
+                    {
+                        if (e.TryGetProperty("config", out var cfg)
+                            && cfg.TryGetProperty("name", out var name)
+                            && name.ValueKind == JsonValueKind.String
+                            && !string.IsNullOrWhiteSpace(name.GetString()))
+                            ids.Add(name.GetString()!);
+                    }
+                }
+            }
+            _ovmsExpected = ids.ToArray();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "读取 OVMS 注册清单失败，就绪判定退回「清单非空即就绪」");
+            _ovmsExpected = Array.Empty<string>();
+        }
+        _ovmsExpectedAt = DateTime.UtcNow;
+        return _ovmsExpected;
     }
 
     public async Task<List<LocalRuntimeStatusDto>> GetStatusAsync(CancellationToken ct = default)
@@ -198,6 +277,10 @@ public class LocalRuntimeService
                 }
             }
             var port = PortOf(def);
+            // 在跑且不在切换过程中：文案一律以实际探测为准，别留下上一次的失败残留
+            // （典型：启动任务超时置了「启动失败」，但服务随后其实起来了）。
+            if (running && !busy)
+                message = $"{def.Label} 已就绪（:{port}）";
             result.Add(new LocalRuntimeStatusDto
             {
                 Id = def.Id,

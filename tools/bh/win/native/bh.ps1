@@ -601,9 +601,17 @@ function Start-Ovms {
                 # 优先用机器自带的拉起脚本：内含端口占用检查 + 等所有模型就绪
                 Write-Host ('[ovms] 启动容器 ' + $st.Container + '（' + $boot + '）...')
                 $shellExe = if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' } else { 'powershell' }
-                & $shellExe -NoProfile -ExecutionPolicy Bypass -File $boot
+                $bootOut = @(& $shellExe -NoProfile -ExecutionPolicy Bypass -File $boot 2>&1 | ForEach-Object { "$_" })
+                $bootOut | Where-Object { $_ -and $_.Trim() } | ForEach-Object { Write-Host ('  ' + $_) }
                 if ($LASTEXITCODE -ne 0) {
-                    Write-Warning ('[ovms] 拉起脚本退出码 ' + $LASTEXITCODE + '（详见 %BAIHUA_HOME%\ovms\README.md）')
+                    # 把脚本自己给的原因带出来（如「缺少模型注册清单：…」「注册清单引用了不存在的模型目录：…」），
+                    # 否则调用方（本地模型页 / AI 桥）只能看到「退出码 1」，无从判断该改什么。
+                    $reason = ''
+                    for ($i = $bootOut.Count - 1; $i -ge 0; $i--) {
+                        if ($bootOut[$i] -and $bootOut[$i].Trim()) { $reason = $bootOut[$i].Trim(); break }
+                    }
+                    if ($reason) { Write-Warning ('[ovms] 拉起脚本失败（退出码 ' + $LASTEXITCODE + '）：' + $reason) }
+                    else { Write-Warning ('[ovms] 拉起脚本退出码 ' + $LASTEXITCODE + '（详见 %BAIHUA_HOME%\ovms\README.md）') }
                     return
                 }
             } else {
