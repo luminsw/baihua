@@ -26,82 +26,86 @@
     <pre class="prompt-text">@BootstrapPrompt</pre>
 </div>
 
-<div class="prompt-card mb-4" data-testid="local-runtime-panel">
-    <div class="prompt-card-header">
-        <h2>⚙️ 本地推理服务（启停）</h2>
-        <button class="btn btn-sm btn-outline-secondary" @onclick="RefreshRuntimes" disabled="@(runtimeBusy || runtimesLoading)">
-            @(runtimesLoading ? "⏳ 读取中…" : "🔄 刷新")
-        </button>
-    </div>
-    <p class="prompt-card-desc">
-        这里只管理 <strong>macOS Apple Silicon</strong> 的本机模型服务（先按上方提示词安装，也可执行
-        <code>bh mlx install</code> / <code>bh mlx-vlm install</code>）。它们默认<strong>手启</strong>
-        （登录不自启），可在下方按需启停；运行时会占用统一内存，不用时建议停掉。
-        Windows / Linux 的 OVMS、Ollama 等不在此处启停。
-    </p>
-    <div class="runtime-auto-start-panel" data-testid="local-runtime-auto-start">
-        <button type="button" class="runtime-switch @(runtimeAutoStart ? "on" : "")"
-                role="switch" aria-checked="@(runtimeAutoStart ? "true" : "false")"
-                aria-label="本地模型被请求时自动启动"
-                data-testid="local-runtime-auto-start-switch"
-                disabled="@(runtimeAutoStartLoading || runtimeAutoStartSaving)"
-                @onclick="ToggleRuntimeAutoStartAsync">
-            <span class="runtime-switch-knob"></span>
-        </button>
-        <div class="runtime-auto-start-copy">
-            <strong>模型被请求时自动启动本地服务</strong>
-            <span class="small text-muted">
-                @(runtimeAutoStartLoading ? "正在读取设置…" : runtimeAutoStart ? "已开启" : "已关闭（默认）")
-                @if (runtimeAutoStartSaving) { <text> · 保存中…</text> }
-            </span>
-            <p class="small text-muted mb-0">
-                开启后，算力池或 AI 调用请求未运行的本机 MLX / MLX-VLM 模型时，会自动执行启动命令。
-                模型加载可能占用数 GB 统一内存，造成卡顿、频繁换页，内存紧张时甚至影响其它应用；首次请求也会变慢。
-                只影响本机 macOS Apple Silicon，对端主机模型不会自动启动。
-            </p>
-            @if (!string.IsNullOrEmpty(runtimeAutoStartError))
-            {
-                <div class="alert alert-danger small py-1 px-2 mb-0 mt-2" role="alert">@runtimeAutoStartError</div>
-            }
+@if (runtimes.Any(r => r.Supported))
+{
+    <div class="prompt-card mb-4" data-testid="local-runtime-panel">
+        <div class="prompt-card-header">
+            <h2>⚙️ 本地推理服务（启停）</h2>
+            <button class="btn btn-sm btn-outline-secondary" @onclick="RefreshRuntimes" disabled="@(runtimeBusy || runtimesLoading)">
+                @(runtimesLoading ? "⏳ 读取中…" : "🔄 刷新")
+            </button>
         </div>
-    </div>
-    @if (runtimes.Count == 0 && !runtimesLoading)
-    {
-        <div class="alert alert-light border small mb-0">未发现可管理的本机推理服务。MLX / MLX-VLM 仅支持 macOS Apple Silicon；其它平台请按上方提示词安装对应的后端。</div>
-    }
-    else
-    {
-        <div class="runtime-grid">
-            @foreach (var rt in runtimes)
-            {
-                <div class="runtime-card @(rt.Running ? "ready" : "") @(rt.Busy ? "busy" : "")" data-runtime="@rt.Id">
-                    <span class="runtime-dot"></span>
-                    <div class="runtime-info">
-                        <strong>@rt.Label</strong>
-                        <span class="small text-muted">@rt.Description</span>
-                        <span class="small text-muted">
-                            :@rt.Port · @RuntimeStateText(rt)
-                            @if (!string.IsNullOrEmpty(rt.Model))
-                            {
-                                <text> · 模型 @rt.Model</text>
-                            }
-                        </span>
+        <p class="prompt-card-desc">
+            这里只管理 <strong>macOS Apple Silicon</strong> 的本机模型服务（先按上方提示词安装，也可执行
+            <code>bh mlx install</code> / <code>bh mlx-vlm install</code>）。它们默认<strong>手启</strong>
+            （登录不自启），可在下方按需启停；运行时会占用统一内存，不用时建议停掉。
+            Windows / Linux 的 OVMS、Ollama 等不在此处启停。
+        </p>
+        <div class="runtime-auto-start-panel" data-testid="local-runtime-auto-start">
+            <button type="button" class="runtime-switch @(runtimeAutoStart ? "on" : "")"
+                    role="switch" aria-checked="@(runtimeAutoStart ? "true" : "false")"
+                    aria-label="本地模型被请求时自动启动"
+                    data-testid="local-runtime-auto-start-switch"
+                    disabled="@(runtimeAutoStartLoading || runtimeAutoStartSaving)"
+                    @onclick="ToggleRuntimeAutoStartAsync">
+                <span class="runtime-switch-knob"></span>
+            </button>
+            <div class="runtime-auto-start-copy">
+                <strong>模型被请求时自动启动本地服务</strong>
+                <span class="small text-muted">
+                    @(runtimeAutoStartLoading ? "正在读取设置…" : runtimeAutoStart ? "已开启" : "已关闭（默认）")
+                    @if (runtimeAutoStartSaving) { <text> · 保存中…</text> }
+                </span>
+                <p class="small text-muted mb-0">
+                    开启后，算力池或 AI 调用请求未运行的本机 MLX / MLX-VLM 模型时，会自动执行启动命令。
+                    模型加载可能占用数 GB 统一内存，造成卡顿、频繁换页，内存紧张时甚至影响其它应用；首次请求也会变慢。
+                    只影响本机 macOS Apple Silicon，对端主机模型不会自动启动。
+                </p>
+                @if (!string.IsNullOrEmpty(runtimeAutoStartError))
+                {
+                    <div class="alert alert-danger small py-1 px-2 mb-0 mt-2" role="alert">@runtimeAutoStartError</div>
+                }
+            </div>
+        </div>
+        @if (runtimes.Count == 0 && !runtimesLoading)
+        {
+            <div class="alert alert-light border small mb-0">未发现可管理的本机推理服务。MLX / MLX-VLM 仅支持 macOS Apple Silicon；其它平台请按上方提示词安装对应的后端。</div>
+        }
+        else
+        {
+            <div class="runtime-grid">
+                @foreach (var rt in runtimes)
+                {
+                    <div class="runtime-card @(rt.Running ? "ready" : "") @(rt.Busy ? "busy" : "")" data-runtime="@rt.Id">
+                        <span class="runtime-dot"></span>
+                        <div class="runtime-info">
+                            <strong>@rt.Label</strong>
+                            <span class="small text-muted">@rt.Description</span>
+                            <span class="small text-muted">
+                                :@rt.Port · @RuntimeStateText(rt)
+                                @if (!string.IsNullOrEmpty(rt.Model))
+                                {
+                                    <text> · 模型 @rt.Model</text>
+                                }
+                            </span>
+                        </div>
+                        <button class="btn btn-sm @(rt.Running ? "btn-outline-secondary" : "btn-outline-primary")"
+                                data-runtime-action="@rt.Id"
+                                disabled="@(runtimeBusy || rt.Busy || !rt.Supported || (!rt.Installed && !rt.Running))"
+                                @onclick="() => ToggleRuntimeAsync(rt)">
+                            @RuntimeButtonLabel(rt)
+                        </button>
                     </div>
-                    <button class="btn btn-sm @(rt.Running ? "btn-outline-secondary" : "btn-outline-primary")"
-                            data-runtime-action="@rt.Id"
-                            disabled="@(runtimeBusy || rt.Busy || !rt.Supported || (!rt.Installed && !rt.Running))"
-                            @onclick="() => ToggleRuntimeAsync(rt)">
-                        @RuntimeButtonLabel(rt)
-                    </button>
-                </div>
-            }
-        </div>
-    }
-    @if (!string.IsNullOrEmpty(runtimeMessage))
-    {
-        <div class="runtime-progress @(runtimeFailed ? "danger" : "")" role="status">@runtimeMessage</div>
-    }
-</div>
+                }
+            </div>
+        }
+        @if (!string.IsNullOrEmpty(runtimeMessage))
+        {
+            <div class="runtime-progress @(runtimeFailed ? "danger" : "")" role="status">@runtimeMessage</div>
+        }
+    </div>
+
+}
 
 @if (isLoading)
 {
