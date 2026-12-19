@@ -354,7 +354,7 @@ public sealed class VisionEndpointRoutingTests
     }
 
     [Fact]
-    public async Task StopService_VisionRemoteEndpoint_ThrowsClearError()
+    public async Task StopService_VisionRemoteEndpoint_SkipsWithoutKilling()
     {
         using var host = new StudioHost(o =>
         {
@@ -369,13 +369,14 @@ public sealed class VisionEndpointRoutingTests
         });
         var svc = host.CreateService();
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => svc.StopServiceAsync("vision"));
-        Assert.Contains("不是本机地址", ex.Message);
-        Assert.Contains("远程视觉", ex.Message);
+        // 远程端点后端不能也不应停止：跳过而非抛错，避免误杀外部服务。
+        var result = await svc.StopServiceAsync("vision");
+        Assert.True(result.Ok);
+        Assert.Contains("外部管理", result.Message);
     }
 
     [Fact]
-    public async Task StopService_VisionUnsupportedRuntime_ThrowsClearError()
+    public async Task StopService_VisionExternalRuntime_SkipsWithoutSpawning()
     {
         using var host = new StudioHost(o =>
         {
@@ -390,9 +391,64 @@ public sealed class VisionEndpointRoutingTests
         });
         var svc = host.CreateService();
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => svc.StopServiceAsync("vision"));
-        Assert.Contains("未配置受支持的本地运行时", ex.Message);
-        Assert.Contains("自定义端点", ex.Message);
+        // 外部管理端点（Runtime 留空）后端不拉起/停止进程；未配 bh 脚本也不应抛 FileNotFound。
+        var result = await svc.StopServiceAsync("vision");
+        Assert.True(result.Ok);
+        Assert.Contains("外部管理", result.Message);
+    }
+
+    [Fact]
+    public async Task StartService_VisionExternalRuntime_DoesNotSpawnBh()
+    {
+        using var host = new StudioHost(o =>
+        {
+            o.VisionEndpoints =
+            [
+                new VisionEndpointOption
+                {
+                    Id = "external", Label = "外部兼容端点", BaseUrl = "http://127.0.0.1:9999",
+                    Model = "m", Runtime = "external", Priority = 10
+                }
+            ];
+        });
+        var svc = host.CreateService();
+
+        var result = await svc.StartServiceAsync("vision");
+        Assert.False(result.Ok);
+        Assert.Contains("外部进程管理", result.Message);
+    }
+
+    [Theory]
+    [InlineData("ovms", true)]
+    [InlineData("mlx-vlm", true)]
+    [InlineData("external", false)]
+    [InlineData("", false)]
+    [InlineData("vllm", false)]
+    [InlineData("llama.cpp", false)]
+    public void IsManagedRuntime_OnlyOvmsAndMlxVlmAreManaged(string runtime, bool managed)
+    {
+        Assert.Equal(managed, VisionEndpointResolver.IsManagedRuntime(runtime));
+    }
+
+    [Fact]
+    public void Resolve_ExternalAliasRuntime_NormalizedAndNotManaged()
+    {
+        var options = new ComfyStudioOptions
+        {
+            VisionEndpoints =
+            [
+                new VisionEndpointOption
+                {
+                    Id = "ext", BaseUrl = "http://127.0.0.1:9999", Model = "m",
+                    Runtime = "openai-compatible", Platforms = ["*"], Priority = 10
+                }
+            ]
+        };
+
+        var ep = VisionEndpointResolver.Resolve(options, "windows")[0];
+        Assert.Equal("external", ep.Runtime);
+        Assert.False(VisionEndpointResolver.IsManagedRuntime(ep.Runtime));
+        Assert.True(ep.IsLocal);
     }
 
     [Fact]

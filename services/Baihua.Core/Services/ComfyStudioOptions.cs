@@ -20,7 +20,11 @@ public class ComfyStudioOptions
     /// <summary>容器内无法访问 127.0.0.1 时的回退地址。</summary>
     public string FallbackHost { get; set; } = "172.30.208.1";
 
-    /// <summary>OVMS 视觉模型服务（Windows/Linux；macOS 上为可选回退）。</summary>
+    /// <summary>
+    /// OVMS（OpenVINO Model Server）视觉模型服务，仅适配 Intel CPU/iGPU/dGPU（OpenVINO 栈）。
+    /// 这是遗留默认后端；NVIDIA / AMD / Apple Silicon 等其它显卡请在 VisionEndpoints 里配置
+    /// 对应 OpenAI 兼容服务（vLLM、TensorRT-LLM、llama.cpp server、ROCm、MLX 等）。
+    /// </summary>
     public string OvmsUrl { get; set; } = "http://127.0.0.1:8000";
 
     /// <summary>OVMS 视觉模型 ID。</summary>
@@ -35,6 +39,7 @@ public class ComfyStudioOptions
     /// <summary>
     /// 多平台视觉端点列表。非空时优先生效（按 Platforms 匹配当前系统并按 Priority 排序，
     /// 调用失败自动回退到下一个）；留空则由 OvmsUrl / MlxVisionUrl 推导默认端点。
+    /// 协议为 OpenAI 兼容，与后端厂商无关；Runtime 留空或 external 表示外部管理、后端不自动启停。
     /// </summary>
     public List<VisionEndpointOption> VisionEndpoints { get; set; } = new();
 
@@ -64,7 +69,7 @@ public class ComfyStudioOptions
     /// <summary>启动 :8189 的脚本（留空则不支持页面内启动）。</summary>
     public string StartMainScript { get; set; } = "";
 
-    /// <summary>bh CLI 路径，用于 ovms / mlx-vlm 的 start/stop（留空则自动查找）。</summary>
+    /// <summary>bh CLI 路径，用于托管运行时（ovms / mlx-vlm）的 start/stop；external 端点不使用（留空则自动查找）。</summary>
     public string BhScript { get; set; } = "";
 
     /// <summary>工作流与灵感库资源目录（留空则用 ContentRootPath/ComfyStudioResources）。</summary>

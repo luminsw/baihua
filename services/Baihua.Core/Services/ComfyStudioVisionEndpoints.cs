@@ -25,7 +25,12 @@ public sealed class VisionEndpointOption
     /// <summary>数字越小越优先，失败时按顺序回退。</summary>
     public int Priority { get; set; } = 100;
 
-    /// <summary>本地启停运行时：ovms / mlx-vlm；远程或手工管理的端点留空。</summary>
+    /// <summary>
+    /// 后端托管的本地运行时：ovms（Intel OpenVINO Model Server）/ mlx-vlm（Apple Silicon MLX）。
+    /// 留空或 external 表示外部/OpenAI 兼容进程，由用户或系统服务手工管理，后端不自动启停。
+    /// 其它推理后端（vLLM、TensorRT-LLM、llama.cpp server、ROCm 等）只要暴露 OpenAI 兼容接口，
+    /// 填 BaseUrl/Model 并把 Runtime 留空或 external 即可被调用，无需后端启停。
+    /// </summary>
     public string Runtime { get; set; } = "";
 
     /// <summary>可选 Bearer Token（远程 OpenAI 兼容服务）。</summary>
@@ -70,7 +75,9 @@ public sealed record VisionEndpoint(
 public sealed record VisionDescribeResult(string Text, VisionEndpoint Endpoint);
 
 /// <summary>
-/// 视觉端点解析：按当前操作系统筛选 VisionEndpoints 并按 Priority 排序。
+/// 视觉端点解析：按当前操作系统筛选 VisionEndpoints 并按 Priority 排序，调用失败自动回退。
+/// 协议为 OpenAI 兼容 /v1/chat/completions，与推理后端厂商无关：vLLM、TensorRT-LLM、
+/// llama.cpp server、ROCm、本地 oMLX 等只要暴露兼容接口即可填入。
 /// 未配置 VisionEndpoints 时由 OvmsUrl / MlxVisionUrl 推导默认端点：
 /// macOS 优先本地 MLX-VLM(:8011) 再回退 OVMS(:8000)，Windows/Linux 只用 OVMS。
 /// </summary>
@@ -78,6 +85,19 @@ public static class VisionEndpointResolver
 {
     public const string RuntimeOvms = "ovms";
     public const string RuntimeMlxVlm = "mlx-vlm";
+
+    /// <summary>外部/OpenAI 兼容进程：不由后端启停，仅参与探测与调用。</summary>
+    public const string RuntimeExternal = "external";
+
+    /// <summary>
+    /// 判断该运行时是否由后端通过 bh CLI 托管启停。仅 ovms / mlx-vlm 为托管运行时；
+    /// external、留空及其它未知值均视为外部管理端点，后端只调用、不拉起或停止进程。
+    /// </summary>
+    public static bool IsManagedRuntime(string? runtime)
+    {
+        var value = (runtime ?? "").Trim().ToLowerInvariant();
+        return value is RuntimeOvms or RuntimeMlxVlm;
+    }
 
     public static string CurrentPlatform =>
         OperatingSystem.IsMacOS() ? "macos" :
@@ -190,14 +210,23 @@ public static class VisionEndpointResolver
     private static string NormalizeRuntime(string? runtime, string? id)
     {
         var value = (runtime ?? "").Trim().ToLowerInvariant();
-        if (value.Length > 0) return value;
+        if (value.Length > 0) return NormalizeRuntimeAlias(value);
         return (id ?? "").Trim().ToLowerInvariant() switch
         {
             "mlx" or "mlx-vlm" => RuntimeMlxVlm,
             "ovms" => RuntimeOvms,
+            "external" => RuntimeExternal,
             _ => ""
         };
     }
+
+    private static string NormalizeRuntimeAlias(string value) => value switch
+    {
+        "mlx" or "mlx-vlm" => RuntimeMlxVlm,
+        "ovms" => RuntimeOvms,
+        "external" or "openai" or "openai-compatible" or "openai-compat" => RuntimeExternal,
+        _ => value
+    };
 
     private static string NormalizeBaseUrl(string? raw, string? id)
     {

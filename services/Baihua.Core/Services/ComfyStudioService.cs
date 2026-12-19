@@ -852,6 +852,17 @@ public sealed class ComfyStudioService : BackgroundService
         return endpoints[0];
     }
 
+    /// <summary>
+    /// 返回后端可托管启停的主视觉端点；非本机或 Runtime 为 external/留空/未知值时返回 null，
+    /// 这类外部管理端点后端只探测与调用，不拉起或停止其进程。
+    /// </summary>
+    private VisionEndpoint? ManagedVisionEndpoint()
+    {
+        var ep = TryResolvePrimaryVisionEndpoint();
+        if (ep is null) return null;
+        return ep.IsLocal && VisionEndpointResolver.IsManagedRuntime(ep.Runtime) ? ep : null;
+    }
+
     private VisionEndpoint? TryResolvePrimaryVisionEndpoint()
     {
         try
@@ -870,6 +881,9 @@ public sealed class ComfyStudioService : BackgroundService
         if (!endpoint.IsLocal)
             throw new InvalidOperationException(
                 $"视觉端点 {endpoint.Target} 不是本机地址，无法自动{verb}；请手工管理该服务");
+        if (!VisionEndpointResolver.IsManagedRuntime(endpoint.Runtime))
+            throw new InvalidOperationException(
+                $"视觉端点 {endpoint.Target} 由外部进程管理（Runtime=external 或留空），后端不自动{verb}；请手工管理对应服务");
         var command = endpoint.Runtime switch
         {
             VisionEndpointResolver.RuntimeMlxVlm => "mlx-vlm",
@@ -954,6 +968,8 @@ public sealed class ComfyStudioService : BackgroundService
                 // full load 占满 16GB，采样时 fp8 反量化必 OOM。改用 --novram 分块加载。
                 await SpawnAsync(_options.StartMainScript, new[] { "-NoVram", "-CpuVae" }, "comfy-main"); break;
             case "vision":
+                // 外部管理端点（external/留空/未知 Runtime、远程地址）后端不拉起进程，保持现状由探测决定是否就绪。
+                if (ManagedVisionEndpoint() is null) return;
                 await SpawnAsync(_options.BhScript, VisionRuntimeArgs(RequirePrimaryVisionEndpoint(), "start"), "vision"); break;
             default:
                 throw new ArgumentException($"未知服务: {name}");
@@ -979,6 +995,13 @@ public sealed class ComfyStudioService : BackgroundService
 
         if (await ProbeServiceAsync(name, ct))
             return new StudioServiceActionDto { Ok = true, Message = "服务已就绪" };
+
+        if (name == "vision" && ManagedVisionEndpoint() is null)
+            return new StudioServiceActionDto
+            {
+                Ok = false,
+                Message = "该视觉端点由外部进程管理（Runtime=external 或留空，或为远程地址），后端不自动启动；请先手工启动对应服务"
+            };
 
         await _serviceLock.WaitAsync(ct);
         try
@@ -1009,6 +1032,13 @@ public sealed class ComfyStudioService : BackgroundService
                 case "edit":
                 case "video": StopPort(8189); break;
                 case "vision":
+                    // 外部管理端点不由后端停止进程，避免误杀用户自启的推理服务。
+                    if (ManagedVisionEndpoint() is null)
+                        return new StudioServiceActionDto
+                        {
+                            Ok = true,
+                            Message = "外部管理的视觉端点，后端未停止其进程；请手工管理对应服务"
+                        };
                     await SpawnAsync(_options.BhScript, VisionRuntimeArgs(RequirePrimaryVisionEndpoint(), "stop"), "vision-stop");
                     // 容器 stop 是异步的：等它真的不可达再返回。否则页面刚看到"未启动"就点"启动"，
                     // start 会和仍在进行的 stop 打架（实机：视觉服务自此再也没起来）。
