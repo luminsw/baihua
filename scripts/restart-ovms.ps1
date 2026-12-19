@@ -1,4 +1,4 @@
-# ============================================================
+﻿# ============================================================
 # 重启本机 OVMS（:8000）并等待配置里的模型全部就绪
 # ------------------------------------------------------------
 # 为什么会存在这个脚本：
@@ -14,7 +14,7 @@
 #
 # 用法（普通 PowerShell 即可，不需要管理员）:
 #   powershell -ExecutionPolicy Bypass -File restart-ovms.ps1
-#   powershell -ExecutionPolicy Bypass -File restart-ovms.ps1 -ConfigName config.container.cpu.json
+#   powershell -ExecutionPolicy Bypass -File restart-ovms.ps1 -ConfigName config.gpu-only.json
 #
 # 输出：控制台进度 + 结果写回 $BAIHUA_HOME\models\ovms_restart_result.txt
 #      （首行 OK: <模型清单> 或 Error: <原因>，退出码 0 / 1）
