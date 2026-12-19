@@ -110,8 +110,12 @@ public class OpenWebUiRuntimeService
         {
             var (code, output) = await BhCli.RunAsync(bh, new[] { "open-webui", "start" },
                 TimeSpan.FromMinutes(20), CancellationToken.None);
-            var running = await ProbeAsync(CancellationToken.None);
             var tail = BhCli.LastLine(output, 400);
+            var running = await ProbeAsync(CancellationToken.None);
+            // bh 判就绪是看端口已监听；Open WebUI 还要几秒才稳定响应，首次 HTTP 探测可能被连接重置。
+            // 输出明确是「就绪」时再等最多 60s，避免刚启动就被误判失败（实测停止再启动必现）。
+            if (!running && code == 0 && output.Contains("就绪 http", StringComparison.Ordinal))
+                running = await WaitForRunningAsync(TimeSpan.FromSeconds(60));
             lock (_stateLock)
             {
                 _message = running
@@ -128,6 +132,17 @@ public class OpenWebUiRuntimeService
         finally
         {
             lock (_stateLock) _busy = false;
+        }
+    }
+
+    private async Task<bool> WaitForRunningAsync(TimeSpan timeout)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (true)
+        {
+            if (await ProbeAsync(CancellationToken.None)) return true;
+            if (DateTimeOffset.UtcNow >= deadline) return false;
+            await Task.Delay(TimeSpan.FromSeconds(1));
         }
     }
 
