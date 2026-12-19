@@ -249,9 +249,14 @@ public class LocalRuntimeService
         {
             // 请求已断开不影响后台启动任务
         }
-        string msg;
-        lock (job) msg = job.Message;
-        return new LocalRuntimeActionDto { Ok = true, Message = msg };
+        // 2.5s 内就失败的后台任务（如容器不存在、bh 命令直接退出）如实返回失败，
+        // 不能把「启动失败」包装成 Ok=true 让调用方误以为已受理。
+        lock (job)
+        {
+            if (!job.Busy && job.Success == false)
+                return new LocalRuntimeActionDto { Ok = false, Message = job.Message };
+            return new LocalRuntimeActionDto { Ok = true, Message = job.Message };
+        }
     }
 
     private async Task RunStartJobAsync(RuntimeDef def, string bhPath, RuntimeJob job)

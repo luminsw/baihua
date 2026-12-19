@@ -36,10 +36,29 @@ public class LocalRuntimeSettingsServiceTests
         }
     }
 
+    public static TheoryData<string, string?> ManagedRuntimePortCases()
+    {
+        var cases = new TheoryData<string, string?>();
+        // LocalRuntimeService.Definitions 按平台定义受管运行时：
+        // macOS = MLX / MLX-VLM，Windows / Linux = OVMS（:8000）。
+        if (OperatingSystem.IsMacOS())
+        {
+            cases.Add("http://127.0.0.1:8010/v1", "mlx");
+            cases.Add("http://127.0.0.1:8011/v1", "mlx-vlm");
+            cases.Add("http://127.0.0.1:8000/v1", null);
+        }
+        else
+        {
+            cases.Add("http://127.0.0.1:8000/v1", "ovms");
+            cases.Add("http://127.0.0.1:8010/v1", null);
+            cases.Add("http://127.0.0.1:8011/v1", null);
+        }
+        cases.Add("http://127.0.0.1:11434/v1", null);
+        return cases;
+    }
+
     [Theory]
-    [InlineData("http://127.0.0.1:8010/v1", "mlx")]
-    [InlineData("http://127.0.0.1:8011/v1", "mlx-vlm")]
-    [InlineData("http://127.0.0.1:11434/v1", null)]
+    [MemberData(nameof(ManagedRuntimePortCases))]
     public void ResolveRuntimeIdForBaseUrl_MatchesManagedRuntimePorts(string baseUrl, string? expected)
     {
         Assert.Equal(expected, LocalRuntimeService.ResolveRuntimeIdForBaseUrl(baseUrl));
