@@ -39,6 +39,32 @@
         （登录不自启），可在下方按需启停；运行时会占用统一内存，不用时建议停掉。
         Windows / Linux 的 OVMS、Ollama 等不在此处启停。
     </p>
+    <div class="runtime-auto-start-panel" data-testid="local-runtime-auto-start">
+        <button type="button" class="runtime-switch @(runtimeAutoStart ? "on" : "")"
+                role="switch" aria-checked="@(runtimeAutoStart ? "true" : "false")"
+                aria-label="本地模型被请求时自动启动"
+                data-testid="local-runtime-auto-start-switch"
+                disabled="@(runtimeAutoStartLoading || runtimeAutoStartSaving)"
+                @onclick="ToggleRuntimeAutoStartAsync">
+            <span class="runtime-switch-knob"></span>
+        </button>
+        <div class="runtime-auto-start-copy">
+            <strong>模型被请求时自动启动本地服务</strong>
+            <span class="small text-muted">
+                @(runtimeAutoStartLoading ? "正在读取设置…" : runtimeAutoStart ? "已开启" : "已关闭（默认）")
+                @if (runtimeAutoStartSaving) { <text> · 保存中…</text> }
+            </span>
+            <p class="small text-muted mb-0">
+                开启后，算力池或 AI 调用请求未运行的本机 MLX / MLX-VLM 模型时，会自动执行启动命令。
+                模型加载可能占用数 GB 统一内存，造成卡顿、频繁换页，内存紧张时甚至影响其它应用；首次请求也会变慢。
+                只影响本机 macOS Apple Silicon，对端主机模型不会自动启动。
+            </p>
+            @if (!string.IsNullOrEmpty(runtimeAutoStartError))
+            {
+                <div class="alert alert-danger small py-1 px-2 mb-0 mt-2" role="alert">@runtimeAutoStartError</div>
+            }
+        </div>
+    </div>
     @if (runtimes.Count == 0 && !runtimesLoading)
     {
         <div class="alert alert-light border small mb-0">未发现可管理的本机推理服务。MLX / MLX-VLM 仅支持 macOS Apple Silicon；其它平台请按上方提示词安装对应的后端。</div>
@@ -217,6 +243,14 @@ else
     .runtime-info .text-muted { font-size: 11px; word-break: break-word; }
     .runtime-progress { margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: var(--bh-surface-2); font-size: 12px; }
     .runtime-progress.danger { color: var(--bh-danger-solid); }
+    .runtime-auto-start-panel { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--bh-border); border-radius: 10px; background: var(--bh-surface); }
+    .runtime-auto-start-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .runtime-switch { position: relative; flex: none; width: 42px; height: 24px; padding: 0; border: 1px solid var(--bh-border-strong); border-radius: 999px; background: var(--bh-surface-3); cursor: pointer; }
+    .runtime-switch-knob { position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--bh-ink-300); transition: left .15s; }
+    .runtime-switch.on { border-color: var(--bh-brand-500); background: var(--bh-brand-500); }
+    .runtime-switch.on .runtime-switch-knob { left: 20px; background: var(--bh-on-cta); }
+    .runtime-switch:disabled { opacity: .55; cursor: default; }
+    .runtime-switch:focus-visible { outline: 2px solid var(--bh-brand-500); outline-offset: 2px; }
 </style>
 
 @code {
@@ -230,6 +264,14 @@ else
     private bool runtimeBusy = false;
     private string? runtimeMessage;
     private bool runtimeFailed = false;
+    private bool runtimeAutoStart;
+    private bool runtimeAutoStartLoading = true;
+    private bool runtimeAutoStartSaving = false;
+    private string? runtimeAutoStartError;
+
+    private const string RuntimeAutoStartWarning =
+        "开启后，当模型请求命中未运行的本地推理服务时，百花会自动启动它。" +
+        "模型加载可能占用数 GB 统一内存，导致卡顿、频繁换页，内存紧张时甚至影响其它应用。确认开启？";
 
     private const string BootstrapPrompt = """
 你正在协助用户初始化本机 AI 推理环境。请按以下步骤操作，只安装与当前平台匹配的后端：
@@ -300,7 +342,7 @@ else
 
         try
         {
-            await Task.WhenAll(LoadAsync(), LoadRuntimeAsync());
+            await Task.WhenAll(LoadAsync(), LoadRuntimeAsync(), LoadRuntimeSettingsAsync());
         }
         catch (Exception ex)
         {
@@ -325,7 +367,7 @@ else
         runtimesLoading = true;
         try
         {
-            await Task.WhenAll(LoadAsync(), LoadRuntimeAsync());
+            await Task.WhenAll(LoadAsync(), LoadRuntimeAsync(), LoadRuntimeSettingsAsync());
         }
         catch (Exception ex)
         {
@@ -348,6 +390,58 @@ else
         catch (Exception ex)
         {
             Logger.LogWarning(ex, "加载本地推理服务状态失败");
+        }
+    }
+
+    private async Task LoadRuntimeSettingsAsync()
+    {
+        try
+        {
+            var loaded = await ApiService.GetLocalRuntimeSettingsAsync();
+            if (loaded is not null) runtimeAutoStart = loaded.AutoStart;
+        }
+        finally
+        {
+            runtimeAutoStartLoading = false;
+        }
+    }
+
+    private async Task ToggleRuntimeAutoStartAsync()
+    {
+        if (runtimeAutoStartLoading || runtimeAutoStartSaving) return;
+
+        var enabling = !runtimeAutoStart;
+        runtimeAutoStartError = null;
+        if (enabling)
+        {
+            try
+            {
+                if (!await JSRuntime.InvokeAsync<bool>("confirm", RuntimeAutoStartWarning)) return;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogDebug(ex, "自动启动风险确认框调用失败");
+                runtimeAutoStartError = "无法显示风险确认，未开启自动启动。";
+                return;
+            }
+        }
+
+        runtimeAutoStartSaving = true;
+        StateHasChanged();
+        try
+        {
+            var saved = await ApiService.SaveLocalRuntimeAutoStartAsync(enabling);
+            runtimeAutoStart = saved?.AutoStart ?? enabling;
+        }
+        catch (Exception ex)
+        {
+            runtimeAutoStartError = $"保存自动启动设置失败：{ex.Message}";
+            Logger.LogWarning(ex, "保存本地推理按需启动设置失败");
+        }
+        finally
+        {
+            runtimeAutoStartSaving = false;
+            StateHasChanged();
         }
     }
 

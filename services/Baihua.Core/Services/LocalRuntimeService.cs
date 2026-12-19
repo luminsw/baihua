@@ -71,6 +71,15 @@ public class LocalRuntimeService
     private static RuntimeDef? FindDef(string id) =>
         Definitions().FirstOrDefault(d => string.Equals(d.Id, id, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>把本地 AI provider 的 BaseUrl 对应回受管本地运行时 id（按端口；找不到返回 null）。</summary>
+    public static string? ResolveRuntimeIdForBaseUrl(string? baseUrl)
+    {
+        if (!Uri.TryCreate(baseUrl?.Trim(), UriKind.Absolute, out var uri)) return null;
+        foreach (var def in Definitions())
+            if (PortOf(def) == uri.Port) return def.Id;
+        return null;
+    }
+
     private static bool IsSupported() =>
         OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 

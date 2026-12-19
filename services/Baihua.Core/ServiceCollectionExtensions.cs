@@ -15,6 +15,7 @@ public static class ServiceCollectionExtensions
     {
         services.AddSingleton<AnthropicAiClient>();
         services.AddSingleton<LocalAiAutoStarter>();
+        services.AddSingleton<LocalRuntimeSettingsService>();
         services.AddSingleton<AiMetricsService>();
         services.AddSingleton<AiClientService>();
         return services;

@@ -280,6 +280,8 @@ namespace Baihua.Web.Services
         Task<List<LocalModelRegistryDto>> GetLocalModelRegistryAsync(CancellationToken cancellationToken = default);
         Task<List<LocalRuntimeStatusDto>> GetLocalRuntimeStatusAsync(CancellationToken cancellationToken = default);
         Task<LocalRuntimeActionDto> LocalRuntimeActionAsync(string id, string action, CancellationToken cancellationToken = default);
+        Task<LocalRuntimeSettingsDto?> GetLocalRuntimeSettingsAsync(CancellationToken cancellationToken = default);
+        Task<LocalRuntimeSettingsDto> SaveLocalRuntimeAutoStartAsync(bool enabled, CancellationToken cancellationToken = default);
 
 
         // 请求指标统计

@@ -1274,6 +1274,36 @@ namespace Baihua.Web.Services
                    ?? new LocalRuntimeActionDto { Ok = false, Message = "接口返回为空" };
         }
 
+        public async Task<LocalRuntimeSettingsDto?> GetLocalRuntimeSettingsAsync(CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                using var quick = new CancellationTokenSource(QuickCallTimeout);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+                using var response = await _httpClient.GetAsync("/api/local-models/runtime/settings", linked.Token);
+                response.EnsureSuccessStatusCode();
+                return await response.Content.ReadFromJsonAsync<LocalRuntimeSettingsDto>(linked.Token);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "读取本地推理按需启动设置失败");
+                return null;
+            }
+        }
+
+        public async Task<LocalRuntimeSettingsDto> SaveLocalRuntimeAutoStartAsync(bool enabled, CancellationToken cancellationToken = default)
+        {
+            using var quick = new CancellationTokenSource(QuickCallTimeout);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, quick.Token);
+            using var response = await _httpClient.PostAsJsonAsync("/api/local-models/runtime/settings",
+                new LocalRuntimeSettingsDto { AutoStart = enabled }, linked.Token);
+            var body = await response.Content.ReadAsStringAsync(linked.Token);
+            if (!response.IsSuccessStatusCode)
+                throw new InvalidOperationException(ExtractError(body, response.StatusCode));
+            return await response.Content.ReadFromJsonAsync<LocalRuntimeSettingsDto>(linked.Token)
+                   ?? new LocalRuntimeSettingsDto { AutoStart = enabled };
+        }
+
 
         #endregion
 

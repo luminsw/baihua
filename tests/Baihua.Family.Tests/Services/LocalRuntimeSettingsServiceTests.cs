@@ -1,0 +1,47 @@
+using Baihua.Contracts;
+using Baihua.Core.Services;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace Baihua.Family.Tests.Services;
+
+[Collection(ProcessEnvCollection.Name)]
+public class LocalRuntimeSettingsServiceTests
+{
+    [Fact]
+    public void DefaultsOff_AndPersistsAcrossInstances()
+    {
+        var oldHome = Environment.GetEnvironmentVariable("BAIHUA_HOME");
+        var temp = Path.Combine(Path.GetTempPath(), "baihua-local-runtime-" + Guid.NewGuid().ToString("N"));
+        Environment.SetEnvironmentVariable("BAIHUA_HOME", temp);
+        BaihuaPaths.Reset();
+        try
+        {
+            var first = new LocalRuntimeSettingsService(NullLogger<LocalRuntimeSettingsService>.Instance);
+            Assert.False(first.GetAutoStart());
+
+            first.SetAutoStart(true);
+            var reloaded = new LocalRuntimeSettingsService(NullLogger<LocalRuntimeSettingsService>.Instance);
+            Assert.True(reloaded.GetAutoStart());
+            Assert.Contains("\"autoStart\":true", File.ReadAllText(Path.Combine(temp, "local-runtime-settings.json")));
+
+            reloaded.SetAutoStart(false);
+            Assert.False(new LocalRuntimeSettingsService(NullLogger<LocalRuntimeSettingsService>.Instance).GetAutoStart());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("BAIHUA_HOME", oldHome);
+            BaihuaPaths.Reset();
+            try { if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true); } catch { }
+        }
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1:8010/v1", "mlx")]
+    [InlineData("http://127.0.0.1:8011/v1", "mlx-vlm")]
+    [InlineData("http://127.0.0.1:11434/v1", null)]
+    public void ResolveRuntimeIdForBaseUrl_MatchesManagedRuntimePorts(string baseUrl, string? expected)
+    {
+        Assert.Equal(expected, LocalRuntimeService.ResolveRuntimeIdForBaseUrl(baseUrl));
+    }
+}

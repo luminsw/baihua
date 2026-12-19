@@ -11,13 +11,26 @@ namespace Baihua.Core.Services
     public class LocalAiAutoStarter
     {
         private readonly ILogger<LocalAiAutoStarter> _logger;
+        private readonly LocalRuntimeSettingsService? _runtimeSettings;
+        private readonly LocalRuntimeService? _runtime;
         private static readonly Dictionary<string, DateTime> _lastStartAttempts = new();
+        private static readonly SemaphoreSlim ManagedStartLock = new(1, 1);
         private static readonly TimeSpan StartCooldown = TimeSpan.FromSeconds(30);
         private static readonly TimeSpan MaxWaitTime = TimeSpan.FromSeconds(15);
 
         public LocalAiAutoStarter(ILogger<LocalAiAutoStarter> logger)
+            : this(logger, null, null)
+        {
+        }
+
+        public LocalAiAutoStarter(
+            ILogger<LocalAiAutoStarter> logger,
+            LocalRuntimeSettingsService? runtimeSettings,
+            LocalRuntimeService? runtime)
         {
             _logger = logger;
+            _runtimeSettings = runtimeSettings;
+            _runtime = runtime;
         }
 
         /// <summary>
@@ -43,6 +56,20 @@ namespace Baihua.Core.Services
             if (await IsPortOpenAsync(uri.Host, uri.Port))
                 return true;
 
+            // 受管的 MLX / MLX-VLM 走按需自动启动开关；默认关闭，避免未征得同意就占数 GB 内存。
+            var managedRuntimeId = _runtime is not null && _runtimeSettings is not null
+                ? LocalRuntimeService.ResolveRuntimeIdForBaseUrl(baseUrl)
+                : null;
+            if (managedRuntimeId is not null)
+            {
+                if (!_runtimeSettings!.GetAutoStart())
+                {
+                    _logger.LogDebug("本地模型服务 {ProviderId} 未运行；按需自动启动开关关闭，跳过", providerId);
+                    return false;
+                }
+                return await TryEnsureManagedRuntimeAsync(managedRuntimeId, uri);
+            }
+
             var key = $"{providerId}:{uri.Host}:{uri.Port}";
             lock (_lastStartAttempts)
             {
@@ -56,6 +83,75 @@ namespace Baihua.Core.Services
             }
 
             return await TryStartAsync(providerId, uri);
+        }
+
+        /// <summary>
+        /// 按需启动受管的本地 MLX / MLX-VLM：与页面手动启停共用 LocalRuntimeService 的 busy 状态，
+        /// 并用一个进程级锁避免并发请求重复加载/同时加载多个大模型。
+        /// </summary>
+        private async Task<bool> TryEnsureManagedRuntimeAsync(string runtimeId, Uri uri)
+        {
+            await ManagedStartLock.WaitAsync();
+            try
+            {
+                if (await IsPortOpenAsync(uri.Host, uri.Port)) return true;
+
+                var key = $"managed:{runtimeId}";
+                lock (_lastStartAttempts)
+                {
+                    if (_lastStartAttempts.TryGetValue(key, out var lastAttempt)
+                        && DateTime.Now - lastAttempt < StartCooldown)
+                    {
+                        _logger.LogDebug("本地模型服务 {RuntimeId} 自动启动冷却中，跳过", runtimeId);
+                        return false;
+                    }
+                }
+
+                _logger.LogInformation("请求命中未运行的本地模型服务 {RuntimeId}，按需自动启动: {Host}:{Port}",
+                    runtimeId, uri.Host, uri.Port);
+                var result = await _runtime!.StartAsync(runtimeId);
+                if (!result.Ok && !result.Message.Contains("正在启动", StringComparison.Ordinal))
+                {
+                    _logger.LogWarning("按需启动本地模型服务 {RuntimeId} 失败: {Message}", runtimeId, result.Message);
+                    MarkAutoStartAttempt(key);
+                    return false;
+                }
+
+                var deadline = DateTime.UtcNow.AddSeconds(90);
+                while (DateTime.UtcNow < deadline)
+                {
+                    if (await IsPortOpenAsync(uri.Host, uri.Port))
+                    {
+                        _logger.LogInformation("本地模型服务 {RuntimeId} 按需启动就绪", runtimeId);
+                        lock (_lastStartAttempts) _lastStartAttempts.Remove(key);
+                        return true;
+                    }
+
+                    var states = await _runtime.GetStatusAsync();
+                    var cur = states.FirstOrDefault(x => string.Equals(x.Id, runtimeId, StringComparison.OrdinalIgnoreCase));
+                    if (cur is not { Busy: true })
+                    {
+                        _logger.LogWarning("本地模型服务 {RuntimeId} 按需启动未成功: {Message}",
+                            runtimeId, cur?.Message ?? "状态未知");
+                        MarkAutoStartAttempt(key);
+                        return false;
+                    }
+                    await Task.Delay(500);
+                }
+
+                _logger.LogWarning("本地模型服务 {RuntimeId} 按需启动超时", runtimeId);
+                MarkAutoStartAttempt(key);
+                return false;
+            }
+            finally
+            {
+                ManagedStartLock.Release();
+            }
+        }
+
+        private static void MarkAutoStartAttempt(string key)
+        {
+            lock (_lastStartAttempts) _lastStartAttempts[key] = DateTime.Now;
         }
 
         private static bool IsLocalUrl(string url)
