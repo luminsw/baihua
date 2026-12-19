@@ -168,6 +168,8 @@ GET /mg/capabilities
   按模型名在"本机 AI 服务 + 对端广播"里找候选节点，本机优先，对端按实测 TPS 从快到慢
   路由（`FindBestNodeAsync`），请求/响应按字节流透传（支持流式 SSE）；全网无该模型 → 404。
   每台机器的对外推理端点统一为 `{入口}/mg/pool/v1`（capabilities 自动广播）。
+  `GET /mg/pool/v1/models` 的条目带 `name` 与 `sourceHost`：对端模型展示名为「主机名 · 模型名」
+  （如 `望月台 · qwen3-4b`）；`id` 仍是模型原名（`qwen3-4b`），路由不受展示名影响。
 - 路由示例：本机 qwen2-5-vl-7b → 本机 AI shim → GPU；对端有更快的同名模型 → 自动走对端。
 - /compute 页：同名模型跨节点对比，"⚡最快"角标 + TPS 排序。
 - 注：failover（首选节点失败自动降级）与任务级调度留待 M3 v2。

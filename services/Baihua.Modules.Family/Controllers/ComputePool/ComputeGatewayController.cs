@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Baihua.Contracts.ComputePool;
 using Baihua.Modules.Family.Services.ComputePool;
 using Microsoft.AspNetCore.Mvc;
 
@@ -46,13 +47,57 @@ public class ComputeGatewayController : ControllerBase
     {
         if (!Authorize()) return Unauthorized(new { error = "invalid token" });
         var view = await _poolService.GetPoolViewAsync(ct);
-        var models = view.Nodes
-            .SelectMany(n => n.Providers)
-            .SelectMany(p => p.Models)
-            .Select(m => new { id = m.Name, @object = "model", owned_by = "pool" })
-            .DistinctBy(m => m.id)
+        var models = BuildPoolModelEntries(view)
+            .Select(m => new
+            {
+                id = m.Id,
+                name = m.Name,
+                @object = "model",
+                owned_by = "pool",
+                sourceHost = m.SourceHost
+            })
             .ToList();
         return Ok(new { @object = "list", data = models });
+    }
+
+    /// <summary>
+    /// /mg/pool/v1/models 的展示条目：id 保持模型原名（网关路由按它查）。
+    /// 首个出现的来源优先（本机节点在 GetPoolViewAsync 里排第一）；对端模型在 name
+    /// 前加「主机名 · 模型名」，本机模型保持原名，避免把远端模型误认为本机重复项。
+    /// </summary>
+    internal static IReadOnlyList<PoolModelEntry> BuildPoolModelEntries(ComputePoolViewDto view)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var entries = new List<PoolModelEntry>();
+        foreach (var node in view.Nodes)
+        {
+            foreach (var provider in node.Providers)
+            {
+                foreach (var model in provider.Models)
+                {
+                    var id = (model.Name ?? "").Trim();
+                    if (id.Length == 0 || !seen.Add(id)) continue;
+                    var sourceHost = node.IsLocal ? null : HostLabel(node);
+                    entries.Add(new PoolModelEntry(
+                        id,
+                        sourceHost is null ? id : $"{sourceHost} · {id}",
+                        sourceHost));
+                }
+            }
+        }
+        return entries;
+    }
+
+    internal sealed record PoolModelEntry(string Id, string Name, string? SourceHost);
+
+    private static string? HostLabel(ComputePoolNodeDto node)
+    {
+        var name = node.Name?.Trim();
+        if (!string.IsNullOrEmpty(name)) return name;
+        if (Uri.TryCreate(node.HostUrl?.Trim(), UriKind.Absolute, out var uri)
+            && !string.IsNullOrWhiteSpace(uri.Host))
+            return uri.Host;
+        return null;
     }
 
     /// <summary>聊天补全（OpenAI 兼容，按模型名路由全网最快节点）。</summary>
