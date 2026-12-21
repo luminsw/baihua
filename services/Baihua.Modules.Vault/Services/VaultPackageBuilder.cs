@@ -74,7 +74,7 @@ internal static class VaultPackageBuilder
 
     public static long SourceLastWriteTicks(List<PackageFile> files) =>
         files.Count == 0
-            ? DateTime.UtcNow.Ticks
+            ? 0 // 空库用稳定哨兵值，保证空包可被缓存、不会每次重新打包
             : files.Max(f => System.IO.File.GetLastWriteTimeUtc(f.FullPath).Ticks);
 
     public static byte[] BuildPackage(List<PackageFile> files)

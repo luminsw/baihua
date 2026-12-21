@@ -5,6 +5,7 @@ using Baihua.Core.Security;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Localization;
+using Microsoft.Extensions.Caching.Memory;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Baihua.Data;
@@ -36,6 +37,7 @@ namespace Baihua.Modules.Vault.Controllers;
         private readonly IVaultNameResolver _vaultNameResolver;
         private readonly IVaultQueryService _vaultQuery;
         private readonly IStringLocalizer<SharedResources> _loc;
+        private readonly IMemoryCache _packageCache;
 
         // 支持的文件扩展名
         private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -66,7 +68,8 @@ namespace Baihua.Modules.Vault.Controllers;
             RequestSignatureService signatureService,
             IVaultNameResolver vaultNameResolver,
             IVaultQueryService vaultQuery,
-            IStringLocalizer<SharedResources> loc)
+            IStringLocalizer<SharedResources> loc,
+            IMemoryCache packageCache)
         {
             _vaultSettings = vaultSettings;
             _deviceService = deviceService;
@@ -77,6 +80,7 @@ namespace Baihua.Modules.Vault.Controllers;
             _vaultNameResolver = vaultNameResolver;
             _vaultQuery = vaultQuery;
             _loc = loc;
+            _packageCache = packageCache;
         }
 
         /// <summary>

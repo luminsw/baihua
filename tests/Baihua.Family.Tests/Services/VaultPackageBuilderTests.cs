@@ -72,6 +72,18 @@ public class VaultPackageBuilderTests : IDisposable
         Assert.Equal("笔记正文", reader.ReadToEnd());
     }
 
+    [Fact]
+    public void SourceLastWriteTicks_EmptyVaultIsStableZero_SourceFileIsPositive()
+    {
+        var empty = VaultPackageBuilder.SourceLastWriteTicks(new List<VaultPackageBuilder.PackageFile>());
+        Assert.Equal(0, empty);
+
+        Directory.CreateDirectory(Path.Combine(_root, "notes"));
+        File.WriteAllText(Path.Combine(_root, "notes", "a.md"), "x");
+        var files = VaultPackageBuilder.CollectFiles(_root, Allowed, ExcludedDirs);
+        Assert.True(VaultPackageBuilder.SourceLastWriteTicks(files) > 0);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root))

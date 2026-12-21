@@ -165,8 +165,12 @@ builder.Services.AddDbContextFactory<AIDbContext>(options =>
     DbConnections.Configure(options);
 }, ServiceLifetime.Singleton);
 
-// ---------------- 共享服务（Core，各模块均可注入） ----------------
-builder.Services.AddMemoryCache();
+// 共享服务（Core，各模块均可注入）
+// SizeLimit 为内存缓存总字节预算；打包包按条目大小计入，超限由缓存按滑动过期/LRU 回收。
+builder.Services.AddMemoryCache(o =>
+{
+    o.SizeLimit = 64 * 1024 * 1024;
+});
 builder.Services.AddDistributedMemoryCache();
 builder.Services.AddHttpClient();
 builder.Services.AddHttpClient("WebUI", c => c.Timeout = TimeSpan.FromSeconds(5));
