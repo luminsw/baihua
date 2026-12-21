@@ -89,7 +89,7 @@ IBaihuaModule[] modules = [new FamilyModule(), new AiModule(), new VaultModule()
 // 合并前这些路径由 family 转发到 vault 时附加 Bearer Token，现改为进程内注入。
 string[] vaultMobilePaths =
 [
-    "/mg/manifest", "/mg/file", "/mg/file_chunk", "/mg/cards",
+    "/mg/manifest", "/mg/file", "/mg/file_chunk", "/mg/cards", "/mg/package",
     "/mg/vaults", "/mg/verify-token", "/mg/note-count",
     "/mg/learn/",
     "/api/sync/",
@@ -417,7 +417,7 @@ app.Use(async (context, next) =>
         "/api/vaults",
         "/api/sync/notes", "/api/sync/system", "/api/sync",
         "/mobile-vaults/push", "/mobile-vaults/unpush",
-        "/mg/manifest", "/mg/file", "/mg/file_chunk", "/mg/cards",
+        "/mg/manifest", "/mg/file", "/mg/file_chunk", "/mg/cards", "/mg/package",
         "/mg/vaults", "/mg/pair",
         "/mg/verify-token", "/mg/note-count",
         "/mg/devices",
@@ -613,7 +613,7 @@ app.Use(async (context, next) =>
         "/api/sync/notes", "/api/sync/system", "/api/sync",
         "/api/discovery", "/mg/discovery",
         "/mobile-vaults/push", "/mobile-vaults/unpush",
-        "/mg/vaults", "/mg/manifest", "/mg/file", "/mg/file_chunk", "/mg/cards",
+        "/mg/vaults", "/mg/manifest", "/mg/file", "/mg/file_chunk", "/mg/cards", "/mg/package",
         "/mg/note-count",
         "/mg/learn/",
         "/mg/pair", "/mg/pair/check",
