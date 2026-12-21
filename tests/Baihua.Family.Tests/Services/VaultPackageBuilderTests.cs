@@ -84,6 +84,24 @@ public class VaultPackageBuilderTests : IDisposable
         Assert.True(VaultPackageBuilder.SourceLastWriteTicks(files) > 0);
     }
 
+    [Fact]
+    public void CollectFiles_IncludeImagesFalse_ExcludesBinaryImageKeepsText()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "notes"));
+        File.WriteAllText(Path.Combine(_root, "notes", "a.md"), "# A");
+        File.WriteAllText(Path.Combine(_root, "notes", "data.json"), "[]");
+        File.WriteAllBytes(Path.Combine(_root, "notes", "pic.png"), new byte[] { 1, 2, 3 });
+
+        var withoutImages = VaultPackageBuilder.CollectFiles(_root, Allowed, ExcludedDirs, includeImages: false);
+        var relWithout = withoutImages.Select(f => f.RelPath).ToArray();
+        Assert.Contains("a.md", relWithout);
+        Assert.Contains("data.json", relWithout);
+        Assert.DoesNotContain("pic.png", relWithout);
+
+        var withImages = VaultPackageBuilder.CollectFiles(_root, Allowed, ExcludedDirs, includeImages: true);
+        Assert.Contains(withImages.Select(f => f.RelPath), r => r == "pic.png");
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root))

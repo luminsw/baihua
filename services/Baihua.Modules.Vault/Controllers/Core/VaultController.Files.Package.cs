@@ -44,7 +44,7 @@ public partial class VaultController
 
         try
         {
-            var files = VaultPackageBuilder.CollectFiles(baseVaultPath, AllowedExtensions, ExcludedDirs);
+            var files = VaultPackageBuilder.CollectFiles(baseVaultPath, AllowedExtensions, ExcludedDirs, includeImages: _packageIncludeImages);
             var sourceTicks = VaultPackageBuilder.SourceLastWriteTicks(files);
             var cacheKey = $"vault-package:{vaultId}";
             var etag = $"\"{vaultId}-{sourceTicks}\"";

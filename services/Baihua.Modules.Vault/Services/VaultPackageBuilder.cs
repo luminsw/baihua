@@ -11,10 +11,17 @@ internal static class VaultPackageBuilder
 {
     public sealed record PackageFile(string RelPath, string FullPath);
 
+    /// <summary>图片二进制扩展名（.md/.json 为文本资源，不在此列）。</summary>
+    public static readonly HashSet<string> BinaryImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"
+    };
+
     public static List<PackageFile> CollectFiles(
         string basePath,
         HashSet<string> allowedExtensions,
-        HashSet<string> excludedDirs)
+        HashSet<string> excludedDirs,
+        bool includeImages = true)
     {
         var result = new List<PackageFile>();
         var notesPath = System.IO.Path.Combine(basePath, "notes");
@@ -22,15 +29,15 @@ internal static class VaultPackageBuilder
 
         if (System.IO.Directory.Exists(notesPath))
         {
-            CollectDir(notesPath, notesPath, "", allowedExtensions, excludedDirs, result);
+            CollectDir(notesPath, notesPath, "", allowedExtensions, excludedDirs, result, includeImages);
         }
         if (System.IO.Directory.Exists(cardsPath))
         {
-            CollectDir(cardsPath, cardsPath, "cards/", allowedExtensions, excludedDirs, result);
+            CollectDir(cardsPath, cardsPath, "cards/", allowedExtensions, excludedDirs, result, includeImages);
         }
         if (result.Count == 0 && !System.IO.Directory.Exists(notesPath) && !System.IO.Directory.Exists(cardsPath))
         {
-            CollectDir(basePath, basePath, "", allowedExtensions, excludedDirs, result);
+            CollectDir(basePath, basePath, "", allowedExtensions, excludedDirs, result, includeImages);
         }
         return result;
     }
@@ -41,7 +48,8 @@ internal static class VaultPackageBuilder
         string prefix,
         HashSet<string> allowedExtensions,
         HashSet<string> excludedDirs,
-        List<PackageFile> result)
+        List<PackageFile> result,
+        bool includeImages)
     {
         foreach (var dir in System.IO.Directory.GetDirectories(current))
         {
@@ -49,13 +57,18 @@ internal static class VaultPackageBuilder
             {
                 continue;
             }
-            CollectDir(root, dir, prefix, allowedExtensions, excludedDirs, result);
+            CollectDir(root, dir, prefix, allowedExtensions, excludedDirs, result, includeImages);
         }
 
         foreach (var file in System.IO.Directory.GetFiles(current))
         {
             var ext = System.IO.Path.GetExtension(file);
             if (!allowedExtensions.Contains(ext))
+            {
+                continue;
+            }
+            // 开关关闭时不把图片二进制打进官网包（资源有限）；文本 .md/.json 仍纳入。
+            if (!includeImages && BinaryImageExtensions.Contains(ext))
             {
                 continue;
             }

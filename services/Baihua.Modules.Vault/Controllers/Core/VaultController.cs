@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Localization;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Baihua.Data;
@@ -38,6 +39,7 @@ namespace Baihua.Modules.Vault.Controllers;
         private readonly IVaultQueryService _vaultQuery;
         private readonly IStringLocalizer<SharedResources> _loc;
         private readonly IMemoryCache _packageCache;
+        private readonly bool _packageIncludeImages;
 
         // 支持的文件扩展名
         private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -69,7 +71,8 @@ namespace Baihua.Modules.Vault.Controllers;
             IVaultNameResolver vaultNameResolver,
             IVaultQueryService vaultQuery,
             IStringLocalizer<SharedResources> loc,
-            IMemoryCache packageCache)
+            IMemoryCache packageCache,
+            IConfiguration configuration)
         {
             _vaultSettings = vaultSettings;
             _deviceService = deviceService;
@@ -81,6 +84,8 @@ namespace Baihua.Modules.Vault.Controllers;
             _vaultQuery = vaultQuery;
             _loc = loc;
             _packageCache = packageCache;
+            // 花阁官网 ZIP 是否打包图片二进制，默认关闭（资源有限）；百花逐文件链路不受此开关影响。
+            _packageIncludeImages = configuration.GetValue<bool?>("VaultPackage:IncludeImages") ?? false;
         }
 
         /// <summary>
