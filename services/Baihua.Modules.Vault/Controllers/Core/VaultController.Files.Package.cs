@@ -46,8 +46,10 @@ public partial class VaultController
         {
             var files = VaultPackageBuilder.CollectFiles(baseVaultPath, AllowedExtensions, ExcludedDirs, includeImages: _packageIncludeImages);
             var sourceTicks = VaultPackageBuilder.SourceLastWriteTicks(files);
-            var cacheKey = $"vault-package:{vaultId}";
-            var etag = $"\"{vaultId}-{sourceTicks}\"";
+            // 图片开关纳入缓存键/ETag，切换配置后强制重建，避免命中陈旧包。
+            var imageTag = _packageIncludeImages ? "img" : "noimg";
+            var cacheKey = $"vault-package:{vaultId}:{imageTag}";
+            var etag = $"\"{vaultId}-{imageTag}-{sourceTicks}\"";
 
             if (_packageCache.TryGetValue(cacheKey, out PackageCacheEntry? cached) &&
                 cached is { } first && first.SourceLastWriteTicks >= sourceTicks)
