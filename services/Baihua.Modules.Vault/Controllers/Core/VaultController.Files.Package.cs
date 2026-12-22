@@ -83,7 +83,8 @@ public partial class VaultController
                     result = new PackageCacheEntry(bytes, sourceTicks);
                     _packageCache.Set(cacheKey, result, new MemoryCacheEntryOptions
                     {
-                        Size = bytes.LongLength,
+                        // 条目大小计入全局 SizeLimit；下限兜底避免空包 Size=0 不占配额而常驻（与花gate 口径一致）。
+                        Size = Math.Max(1L, bytes.LongLength),
                         SlidingExpiration = TimeSpan.FromMinutes(10),
                         Priority = CacheItemPriority.Normal
                     });
