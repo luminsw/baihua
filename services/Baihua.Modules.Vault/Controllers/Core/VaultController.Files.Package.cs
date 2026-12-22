@@ -95,6 +95,13 @@ public partial class VaultController
                 gate.Release();
             }
 
+            // 重建 / 双检命中 / 新建三分支在出口统一核对条件请求：ETag 未变则 304，不重传包体。
+            if (string.Equals(Request.Headers.IfNoneMatch.ToString(), etag, StringComparison.Ordinal))
+            {
+                Response.Headers.ETag = etag;
+                return StatusCode(304);
+            }
+
             Response.Headers.ETag = etag;
             return File(result.Bytes, "application/zip", $"vault-{vaultId}.zip");
         }
