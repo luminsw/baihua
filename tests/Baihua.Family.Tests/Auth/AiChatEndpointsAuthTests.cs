@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -158,6 +159,35 @@ public class AiChatEndpointsAuthTests : IClassFixture<AiChatEndpointsAuthFixture
         req.Headers.Add("X-Device-Id", PairedDeviceId);
         var resp = await _fx.Client.SendAsync(req);
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+    }
+
+    [Fact]
+    public async Task Manifest_EntryDigest_IsRealSha256OfBytes_NotTimestamp()
+    {
+        // 防回归：清单 Size 须为原始字节长度、Sha256 须为原始字节小写 hex（64 位），
+        // 不能退化为修改时间戳占位。
+        var rel = "digest-regression.md";
+        var bytes = Encoding.UTF8.GetBytes("百花摘要回归测试\n");
+        var notesDir = Path.Combine(_fx.VaultPath, "notes");
+        File.WriteAllBytes(Path.Combine(notesDir, rel), bytes);
+
+        var path = $"/mg/manifest?vaultId={_fx.VaultId}&since=0";
+        var sig = _fx.Sign("GET", path, null);
+        using var req = new HttpRequestMessage(HttpMethod.Get, path);
+        req.Headers.Add("X-Mobile-Signature", sig);
+        req.Headers.Add("X-Device-Id", PairedDeviceId);
+        var resp = await _fx.Client.SendAsync(req);
+        Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+
+        var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+        var entry = doc.RootElement.GetProperty("files").EnumerateArray()
+            .First(e => e.GetProperty("relPath").GetString() == rel);
+
+        Assert.Equal(bytes.LongLength, entry.GetProperty("size").GetInt64());
+        var sha = entry.GetProperty("sha256").GetString();
+        Assert.NotNull(sha);
+        Assert.Equal(64, sha!.Length);
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), sha);
     }
 
     // ---------- 角色权限：移动端访问 WebUI ----------
