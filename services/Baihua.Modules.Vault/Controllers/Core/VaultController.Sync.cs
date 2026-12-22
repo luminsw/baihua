@@ -8,6 +8,7 @@ using Baihua.Data;
 using Baihua.Core.Services;
 using Baihua.Core.Services.Strategies;
 using Baihua.Contracts.Vaults;
+using Baihua.Modules.Vault.Services.Uplink;
 
 namespace Baihua.Modules.Vault.Controllers;
 
@@ -154,13 +155,15 @@ public partial class VaultController
                     continue;
                 }
 
+                // 与包内字节口径一致：按原始字节计算 Size 与 SHA256（小写 hex），供客户端完整性校验。
+                var bytes = System.IO.File.ReadAllBytes(file);
                 files.Add(new ManifestFile
                 {
                     RelPath = relativePath,
                     Op = "upsert",
                     Mtime = modifiedUnix,
-                    Size = fileInfo.Length,
-                    Sha256 = modifiedUnix.ToString()
+                    Size = bytes.LongLength,
+                    Sha256 = UplinkCrypto.Sha256Hex(bytes)
                 });
             }
         }
