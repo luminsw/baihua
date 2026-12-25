@@ -289,3 +289,7 @@ backup/
 
 # JiuwenSwarm runtime file operation logs
 .agent_history/
+
+# 行情/持仓分析研报：含个人持仓与资产明细，本仓库为公开仓库，勿入库
+# 正式留存走百花 MCP 报告存储（baihua_stock_report_save），可用 /api/stock/reports/{id} 打开
+portfolio-checkup-*.html
