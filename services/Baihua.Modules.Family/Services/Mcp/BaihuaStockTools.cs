@@ -32,6 +32,7 @@ public sealed class BaihuaStockTools
     private readonly StockBacktestService? _backtest;
     private readonly StockShadowService? _shadow;
     private readonly StockAllocationService? _allocation;
+    private readonly StockAnalysisReportService? _reports;
     private static readonly JsonSerializerOptions JsonOpts = JsonSerializerOptions.Web;
 
     public BaihuaStockTools(
@@ -39,13 +40,15 @@ public sealed class BaihuaStockTools
         StockValuationService? valuation = null,
         StockBacktestService? backtest = null,
         StockShadowService? shadow = null,
-        StockAllocationService? allocation = null)
+        StockAllocationService? allocation = null,
+        StockAnalysisReportService? reports = null)
     {
         _stock = stock;
         _valuation = valuation;
         _backtest = backtest;
         _shadow = shadow;
         _allocation = allocation;
+        _reports = reports;
     }
 
     [McpServerTool(Name = "baihua_stock_portfolio"), Description("查看百花股票组合总览：持仓明细（代码/名称/股数/成本价/现价/浮动盈亏/权重/规则结论/提示/持有计划）、总资产/本金/真实收益/仓位占比、各账户汇总、跨账户敞口、组合级警告。")]
@@ -823,6 +826,103 @@ public sealed class BaihuaStockTools
                 PlanExitNote = exitNote
             }, ct);
             return JsonSerializer.Serialize(new { ok = result.Success, result, change }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
+    // ---- 行情与持仓分析报告：AI 分析完写入，人和其它 AI 回读 ----
+    // 纯记录型数据，不参与账本计算，所以保存不加 confirm；删除保留 confirm 门槛。
+
+    private static string ReportsNotConfigured()
+        => JsonSerializer.Serialize(new { ok = false, error = "报告服务未配置" }, JsonOpts);
+
+    [McpServerTool(Name = "baihua_stock_report_save"),
+     Description("保存一份行情/持仓分析报告（md 或 html 全文），供人和其它 AI 回看。title 标题必填；format 为 md/html（大小写不敏感）；content 为正文全文，服务端原样保存、不转义（上限 50 万字符，超限拒绝）。可选：summary 一句话结论、author 产出者（模型/agent/人名）、codes 关联标的（逗号分隔 6 位代码）、asOf 报告所依据行情时点、tags 逗号分隔标签、sourceTools 本次调用过的 MCP 工具名。返回带 id 的报告元数据；修订请另存一条，不做覆盖。")]
+    public async Task<string> ReportSave(string title, string format, string content,
+        string? summary = null, string? author = null, string? codes = null, DateTime? asOf = null,
+        string? tags = null, string? sourceTools = null, CancellationToken ct = default)
+    {
+        try
+        {
+            if (_reports == null) return ReportsNotConfigured();
+
+            var result = await _reports.SaveAsync(new StockReportSaveRequest
+            {
+                Title = title, Format = format, Content = content,
+                Summary = summary, Author = author, Codes = codes, AsOf = asOf,
+                Tags = tags, SourceTools = sourceTools
+            }, ct);
+            return JsonSerializer.Serialize(new { ok = result.Ok, error = result.Error, report = result.Report }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
+    [McpServerTool(Name = "baihua_stock_report_list"),
+     Description("列举已保存的行情/持仓分析报告（只回元数据、不含正文，按时间倒序）。limit 默认 20（1~100）；format 可选 md/html；code 可选按关联标的精确筛选；tag 可选按标签筛选。返回 total/returned/truncated 与 items；要读全文请用 baihua_stock_report_get。")]
+    public async Task<string> ReportList(int limit = 20, string? format = null, string? code = null,
+        string? tag = null, CancellationToken ct = default)
+    {
+        try
+        {
+            if (_reports == null) return ReportsNotConfigured();
+            var reports = await _reports.ListAsync(limit, format, code, tag, ct);
+            return JsonSerializer.Serialize(new { ok = true, reports }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
+    [McpServerTool(Name = "baihua_stock_report_get"),
+     Description("按 id 读取一份行情/持仓分析报告的全文（md 或 html 原样返回），含标题、摘要、作者、关联标的、行情时点、标签、来源工具。先用 baihua_stock_report_list 取 id。人也可以直接用浏览器打开 /api/stock/reports/{id}。")]
+    public async Task<string> ReportGet(int id, CancellationToken ct = default)
+    {
+        try
+        {
+            if (_reports == null) return ReportsNotConfigured();
+            var report = await _reports.GetAsync(id, ct);
+            if (report == null)
+                return JsonSerializer.Serialize(new { ok = false, error = $"报告 {id} 不存在" }, JsonOpts);
+            return JsonSerializer.Serialize(new { ok = true, report }, JsonOpts);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { ok = false, error = ex.Message }, JsonOpts);
+        }
+    }
+
+    [McpServerTool(Name = "baihua_stock_report_delete"),
+     Description("删除一份行情/持仓分析报告。confirm=false（默认）只回显即将删除的报告元数据，confirm=true 才真正删除。")]
+    public async Task<string> ReportDelete(int id, bool confirm = false, CancellationToken ct = default)
+    {
+        try
+        {
+            if (_reports == null) return ReportsNotConfigured();
+            var meta = await _reports.GetMetaAsync(id, ct);
+            if (meta == null)
+                return JsonSerializer.Serialize(new { ok = false, error = $"报告 {id} 不存在" }, JsonOpts);
+
+            var change = new { id = meta.Id, title = meta.Title, format = meta.Format, createdAt = meta.CreatedAt };
+            if (!confirm)
+                return JsonSerializer.Serialize(new
+                {
+                    ok = true, dryRun = true, change,
+                    hint = "确认无误后以 confirm=true 重新调用"
+                }, JsonOpts);
+
+            var removed = await _reports.DeleteAsync(id, ct);
+            return JsonSerializer.Serialize(new
+            {
+                ok = removed, removed, change,
+                error = removed ? null : $"报告 {id} 已不存在"
+            }, JsonOpts);
         }
         catch (Exception ex)
         {

@@ -428,3 +428,50 @@ public class StockRuleKnobSetting
 
     public DateTime UpdatedAt { get; set; }
 }
+
+/// <summary>
+/// 行情与持仓分析报告：AI 做完分析后把成果（md / html 全文）存进来，人和其它 AI 回读。
+///
+/// 为什么独立成表：本库初始化只补「缺失的表」，不给已存在的表加列；而且报告与账本
+/// 是完全不同的两类数据——报告不参与任何组合计算，删掉也不会让权重或盈亏算错。
+/// 一次保存 = 一条独立快照，不做原地修改（修订就新增一条），所以没有 UpdatedAt。
+/// 正文原样保存、不转义：html 报告常带图表与内联脚本，转义会让浏览器打开时变成一堆文本。
+/// </summary>
+public class StockAnalysisReport
+{
+    [Key]
+    [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
+    public int Id { get; set; }
+
+    /// <summary>标题</summary>
+    public string Title { get; set; } = "";
+
+    /// <summary>md / html（小写）</summary>
+    public string Format { get; set; } = "md";
+
+    /// <summary>正文全文</summary>
+    public string Content { get; set; } = "";
+
+    /// <summary>一句话摘要 / TL;DR</summary>
+    public string Summary { get; set; } = "";
+
+    /// <summary>产出者（模型名 / agent 名 / 人名）</summary>
+    public string Author { get; set; } = "";
+
+    /// <summary>关联标的，逗号分隔的 6 位代码</summary>
+    public string Codes { get; set; } = "";
+
+    /// <summary>报告所依据行情的时点</summary>
+    public DateTime? AsOf { get; set; }
+
+    /// <summary>逗号分隔标签</summary>
+    public string Tags { get; set; } = "";
+
+    /// <summary>生成时调用过的 MCP 工具名（逗号分隔）</summary>
+    public string SourceTools { get; set; } = "";
+
+    /// <summary>正文字符数，列举时不读全文也能看出体量</summary>
+    public int ContentLength { get; set; }
+
+    public DateTime CreatedAt { get; set; }
+}

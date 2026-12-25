@@ -63,6 +63,9 @@ public class FamilyDbContext : DbContext
     public DbSet<StockShadowTrade> StockShadowTrades => Set<StockShadowTrade>();
     public DbSet<StockShadowSnapshot> StockShadowSnapshots => Set<StockShadowSnapshot>();
 
+    // 行情与持仓分析报告：AI 写入、人和其它 AI 回读（独立表，不参与账本计算）
+    public DbSet<StockAnalysisReport> StockAnalysisReports => Set<StockAnalysisReport>();
+
     // 公司记账：账套 / 税务参数 / 资金账户 / 流水 / 发票（与家庭记账 JSON 文件独立）
     public DbSet<CompanyBook> CompanyBooks => Set<CompanyBook>();
     public DbSet<CompanyTaxSetting> CompanyTaxSettings => Set<CompanyTaxSetting>();

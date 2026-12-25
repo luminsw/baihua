@@ -61,6 +61,8 @@ public sealed class FamilyModule : IBaihuaModule
         services.AddSingleton<StockLedgerBackupService>();
         services.AddSingleton<StockAllocationService>();
         services.AddSingleton<StockBenchmarkService>();
+        // 行情与持仓分析报告（MCP 写入 + 只读 HTTP 端点回读）
+        services.AddSingleton<StockAnalysisReportService>();
         services.AddHostedService<StockSnapshotScheduler>();
         services.AddSingleton<TopicSuggestionService>();
         services.AddSingleton<FamilyBudgetService>();

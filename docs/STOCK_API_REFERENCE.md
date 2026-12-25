@@ -108,6 +108,26 @@
 | `GET /portfolio/export` | `since`（UTC，ISO 8601，**需 URL 编码**） | **流式 JSON（camelCase，无缩进）** | `?since=` 只过滤**流水型表**（持仓 / 现金仍全量）；`mode=incremental` 档**禁止 `replace` 恢复**。事务内逐行写、按 64KB 分批异步落流，内存不再 O(全表)；WebUI「账本备份 → 导出范围」可选整本 / 7 天 / 30 天 / 自定义起点 |
 | `POST /portfolio/restore` | `StockLedgerRestoreRequest` | `StockLedgerRestoreResult` | `Confirm=false` 只预检不改数据；`replace` 会先清空七表 |
 
+### 3.6 行情与持仓分析报告（2026-12-25 新增）
+
+| 方法 / 路径 | 参数 | 返回 | 边界与坑 |
+|---|---|---|---|
+| `GET /reports` | `limit`（默认 20，钳到 1~100）/ `format` / `code` / `tag` | `StockReportListDto` | 只回元数据、**不含 `content`**；按 `CreatedAt` 倒序、同毫秒按 `Id` 倒序；`total` 是**过滤后**总数；`code` / `tag` 按逗号分隔精确匹配 |
+| `GET /reports/{id:int}` | `id` | 报告正文原文 | `html` → `text/html; charset=utf-8`，`md` → `text/markdown; charset=utf-8`；不存在 404。正文**原样输出、不转义**（研报常带图表与内联脚本，转义会让浏览器打开变纯文本） |
+
+**写面只经 MCP 工具**（`BaihuaStockTools`，工具名 `baihua_stock_report_*`），这里不提供保存 / 删除路由，避免扩大未授权的写入口：
+
+| 工具 | 作用 |
+|---|---|
+| `baihua_stock_report_save` | 存一份 `md` / `html` 全文；可带 `summary` / `author` / `codes` / `asOf` / `tags` / `sourceTools`；返回带 `id` 的元数据。纯记录型数据，不带 `confirm`；一次保存一条快照，修订另存不覆盖 |
+| `baihua_stock_report_list` | 列举元数据（不含全文），支持 `format` / `code` / `tag` 过滤 |
+| `baihua_stock_report_get` | 按 `id` 读全文 |
+| `baihua_stock_report_delete` | `confirm=false` 预览、`confirm=true` 才删 |
+
+数据落在独立表 `StockAnalysisReports`（`DatabaseInitializer` 自动补表，**不给已有表加列**），
+不参与任何组合计算；正文上限 50 万字符，`codes` 只保留 6 位数字、非法项丢弃而非整条报错。
+设计取舍见 `docs/superpowers/specs/2026-12-25-stock-analysis-report-storage-design.md`。
+
 ## 四、分页口径（`trades` 与 `capital` 共用）
 
 两个查询都实现 `Normalize()`，规则由 `StockPaging` 统一提供，纠正过什么写进返回 DTO 的 `Hint`：
