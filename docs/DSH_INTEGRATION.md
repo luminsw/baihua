@@ -162,6 +162,9 @@ DSH 0.2.x 重做了「插件」页与设置表单，0.1.x 的客户端 API **整
   75 首方 / 135 题）由 `baihua-dsh-plugin/scripts/import-jingfang-notes.mjs` 转成
   `中医师承/notes/方剂/<方名>.md`（只新增不覆盖），写后 `POST /api/search/reindex`
   重建 FTS5，检索用 2~5 字短词（方名/单症/病机）命中，整句长查询会掉到文件扫描且命中率低。
+  **实测两个性能点**（2026-12-29）：`baihua_vault_search` 单次约 30 秒（语义重排开销）；
+  用空格拼多个词会退到 `SearchByScanningFiles` 并 60 秒超时失败。persona 因此写死
+  「一次一个短词」，并限一轮最多 3 次 search / 3 次 read_note。
 - **桌面端（desktop profile）另有一份同步副本**：该 profile 归 Electron 应用独占，CLI 不能
   dump/启动它（`profile "desktop" is managed exclusively by the Electron application`），
   而且桌面端没装 `baihua-dsh-plugin`，所以定义直接写在
