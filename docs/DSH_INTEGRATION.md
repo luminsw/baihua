@@ -137,10 +137,31 @@ DSH 0.2.x 重做了「插件」页与设置表单，0.1.x 的客户端 API **整
   同一个 id **不能 insert 两次**（否则 `duplicate loader entry id`）。
 - 「百花中医」preset 已从旧目录格式移植，并**随 `baihua-dsh-plugin` 的 bundle 分发**：
   文件 `baihua-dsh-plugin/presets/baihua-tcm.patch.yml`（已加入该包 `dsh.bundle.patch` 数组），
-  行 id `preset-baihua-tcm`、`config.id: baihua-tcm`；组合 = persona（原 `text` → `prefix`）+
-  `tool-web(fetch:false)` + `tool-ask-user` + compaction 组（含 tool-result-pruner）。
+  行 id `preset-baihua-tcm`、`config.id: baihua-tcm`；组合 = persona（红旗筛查 → 最小数据集 → 四诊 →
+  八纲/六经 → 经方 → 复诊闭环）+ **`baihua-dsh-plugin/tcm-guard`** + `tool-web(fetch:true)` +
+  `tool-ask-user` + compaction 组（含 tool-result-pruner）。
   **装了该插件就有这个预设**，profile patch 里不要再 insert 同名 id（只写覆盖）。
   旧目录 `~/.dsh/.agent-presets/baihua-tcm/` 保留为历史副本，**不再被读取**。
+- **中医 preset 为什么要工具守卫（`src/tcm-guard.js`）**：preset 只是往 profile 的插件树上「加」，
+  继承来的注册工具（2026-12 实测 160~163 个：`win_run`、`bh_*`、`baihua_stock_*`、
+  `baihua_studio_*`、`openvino_*`、`mcp__playwright__*`、`mcp__gitnexus__*`、`cua_run_code` 等）
+  并没有被移除，persona 里写「不要调用」≠ 模型看不到。守卫的做法是：在 `agent/created` 与
+  `tools/change` 时扫一遍 `agents.list()`，凡 `agentPresets.composedPreset(agent.ctx) === 'baihua-tcm'`
+  就 `agent.ctx.tools.restrict({ allow: DEFAULT_ALLOW })`（11 项：web_search/web_fetch/
+  ask_user_question + 5 个 `baihua_medical_*` + 3 个 `baihua_vault_{list,search,read_note}`），
+  restrict 抛「unknown inherited tool」时按 50~5000ms 退避重试（preset 行在定义期加载，
+  那时 web/ask 行与 MCP 工具可能还没注册）；restrict 覆盖不到的 per-agent 工具（`cua_run_code`）
+  再用 `ctx.tools.guard` 在 `tools/pre-execute` 之后单调拒绝。
+  **`tools/change` 这一路不能省**：新会话常见顺序是「先建 agent → 再选 preset」，
+  只在 `agent/created` 挂会整条错过。
+  实测 163 → 12 个可见工具，`cua_run_code` 调用被拒；`baihua_vault_write_note` / `create`
+  **故意不给**（写入归拜师 preset，避免污染策展库）。
+- **中医知识库落地形态**：`~/.baihua/vaults/local/中医/` 下是多个**独立 vault**（`中医师承` 14、
+  `鼻渊通`、`清涕证治`、`中医抗敏`、`中医养生秘籍`、`岐黄养生`），vault id 是 GUID，
+  只能经 `baihua_vault_list` 运行时发现。经方题库（`data/tcm-quiz/jingfang-package.json`，
+  75 首方 / 135 题）由 `baihua-dsh-plugin/scripts/import-jingfang-notes.mjs` 转成
+  `中医师承/notes/方剂/<方名>.md`（只新增不覆盖），写后 `POST /api/search/reindex`
+  重建 FTS5，检索用 2~5 字短词（方名/单症/病机）命中，整句长查询会掉到文件扫描且命中率低。
 - **桌面端（desktop profile）另有一份同步副本**：该 profile 归 Electron 应用独占，CLI 不能
   dump/启动它（`profile "desktop" is managed exclusively by the Electron application`），
   而且桌面端没装 `baihua-dsh-plugin`，所以定义直接写在
