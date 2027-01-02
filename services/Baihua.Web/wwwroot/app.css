@@ -1600,10 +1600,9 @@ select.form-select-sm + .enhanced-select-wrapper .enhanced-select-trigger {
     strong, b, .fw-bold {
         color: var(--bh-ink-900);
     }
-    /* 排除组件自己的按钮/卡片链接：它们的 color 由页面令牌决定（.cta-btn 压 --bh-cta 底必须白字） */
-    a:not(.btn):not(.nav-link):not(.quick-link):not(.cta-btn):not(.guide-button):not(.section-link) {
-        color: var(--bh-brand-600);
-    }
+    /* 注意：本块嵌套在 [data-bs-theme="dark"] 内，裸 `a` 规则优先级会压过侧栏
+       `.nav-group a` / `.nav-group a.active` 和 FAB 菜单链接，把它们染成品牌蓝。
+       侧栏始终深色，不能套用正文链接色；正文链接色由 v2 的 `a, .btn-link` 统一处理。 */
 
     /* ---- 代码块 ---- */
     code, pre {
