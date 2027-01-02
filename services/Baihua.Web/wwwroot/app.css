@@ -1963,6 +1963,9 @@ body.baihua-qr-fullscreen-open {
    放在文件末尾，靠层叠顺序覆盖前面的历史规则。
    ============================================================= */
 :root {
+    /* 本站已自行实现亮/暗主题；向浏览器声明双 scheme，避免 Safari Adaptive Dark Mode 二次改色 */
+    color-scheme: light dark;
+
     /* 品牌色阶（由原 var(--bh-brand-500) 微调，提高文字对比度） */
     --bh-brand-700: #14657f;
     --bh-brand-600: #1d7f9e;

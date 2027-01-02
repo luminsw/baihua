@@ -422,8 +422,10 @@
 <script>
     // 主题切换 — 纯 JS 实现，不依赖 Blazor circuit
     (function() {
-        // 初始化：从 localStorage 加载主题
-        const savedTheme = localStorage.getItem('webui-theme') || 'light';
+        // 初始化：优先用户显式选过的主题，否则跟随系统外观（与 App.razor 的 <head> 脚本一致）
+        const storedTheme = localStorage.getItem('webui-theme');
+        const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        const savedTheme = (storedTheme === 'dark' || storedTheme === 'light') ? storedTheme : (prefersDark ? 'dark' : 'light');
         document.documentElement.setAttribute('data-bs-theme', savedTheme);
         updateThemeIcon(savedTheme);
 

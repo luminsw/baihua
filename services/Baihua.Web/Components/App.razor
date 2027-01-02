@@ -6,12 +6,15 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- 告知浏览器本站自己支持亮/暗两套主题，避免 Safari 27.3+ 的 Adaptive Dark Mode 再次自动反色 -->
+    <meta name="color-scheme" content="light dark" />
     <script>
         (function () {
-            try {
-                var theme = localStorage.getItem('webui-theme') || 'light';
-                document.documentElement.setAttribute('data-bs-theme', theme);
-            } catch (e) { }
+            var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+            var saved = null;
+            try { saved = localStorage.getItem('webui-theme'); } catch (e) { }
+            var theme = (saved === 'dark' || saved === 'light') ? saved : (prefersDark ? 'dark' : 'light');
+            document.documentElement.setAttribute('data-bs-theme', theme);
         })();
     </script>
     @{
